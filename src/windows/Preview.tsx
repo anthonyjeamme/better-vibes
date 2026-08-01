@@ -24,6 +24,7 @@ import ContextMenu from "../components/ContextMenu";
 import PreviewHome from "../components/PreviewHome";
 import { bookmarks, sameUrl, useBookmarks } from "../store/bookmarks";
 import getClassName from "../lib/classname";
+import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { subscribe } from "../lib/subscribe";
 import { stream } from "../store/acpStream";
 import { usePreviewTabs } from "../store/previewTabs";
@@ -181,13 +182,6 @@ function Thumb({ projectId, path }: { projectId: string; path: string }) {
   return <img {...cn("thumb")} src={src} alt="" />;
 }
 
-function pickMime() {
-  for (const m of ["audio/webm;codecs=opus", "audio/webm", "audio/ogg"]) {
-    if (MediaRecorder.isTypeSupported(m)) return m;
-  }
-  return "";
-}
-
 /** Ce qu'un humain dirait en montrant l'endroit du doigt. */
 function describe(a: Annotate) {
   const bits: string[] = [];
@@ -304,7 +298,6 @@ export default function Preview({
   }, [home, tabs[active]?.id]);
 
   const hole = useRef<HTMLDivElement>(null);
-  const mic = useRef<MediaStream | null>(null);
   const rec = useRef<MediaRecorder | null>(null);
   const meter = useRef<{ ctx: AudioContext; timer: number } | null>(null);
   /** Endroit à remettre en évidence dès que la page annoncera être prête. */
@@ -602,30 +595,33 @@ export default function Preview({
 
           try {
             // Première note : l'autorisation se demande ici. Ensuite le flux
-            // reste ouvert et l'enregistrement démarre sans délai.
-            if (!mic.current) {
-              mic.current = await navigator.mediaDevices.getUserMedia({
-                audio: true,
-              });
-            }
+            // reste ouvert et l'enregistrement démarre sans délai — mais on
+            // vérifie qu'il est vivant, voir `lib/mic`.
+            const stream = await micStream();
             // Un tampon par enregistrement, pas un partagé : deux notes qui se
             // chevauchent mélangeraient leur audio.
             const parts: BlobPart[] = [];
             const mime = pickMime();
-            const mr = new MediaRecorder(
-              mic.current,
-              mime ? { mimeType: mime } : {}
-            );
+            const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
+            const since = Date.now();
             mr.ondataavailable = (ev) => {
               if (ev.data.size) parts.push(ev.data);
             };
             mr.onstop = () => {
               setRecording(false);
+              // Un geste trop court n'est pas une note : on n'en dit rien.
+              if (Date.now() - since < MIN_MS) return;
+              if (wasSilenced(stream)) {
+                setError(
+                  "the microphone gave nothing — another application may be holding it"
+                );
+                return;
+              }
               void transcribe(mr.mimeType || mime || "audio/webm", parts, ctx);
             };
             rec.current = mr;
             mr.start();
-            startMeter(mic.current);
+            startMeter(stream);
             setRecording(true);
           } catch (err) {
             stopMeter();
@@ -637,12 +633,7 @@ export default function Preview({
     [projectId, transcribe, label, current, startMeter, stopMeter]
   );
 
-  useEffect(
-    () => () => {
-      mic.current?.getTracks().forEach((t) => t.stop());
-    },
-    []
-  );
+  useEffect(() => releaseMic, []);
 
   const go = (raw: string) => {
     // Un champ vide n'est pas une adresse. Sans ça, `Entrée` sur un onglet neuf

@@ -14,6 +14,7 @@ import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Stream from "../components/Stream";
 import TabStrip from "../components/TabStrip";
 import getClassName from "../lib/classname";
+import { MIN_MS, micStream, pickMime, wasSilenced } from "../lib/mic";
 import { streamOf, useAcpStream, type Entry } from "../store/acpStream";
 import styles from "./Conversations.module.scss";
 
@@ -100,7 +101,6 @@ function Thread({
   const box = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const mic = useRef<MediaStream | null>(null);
   const rec = useRef<MediaRecorder | null>(null);
 
   // Tant qu'on n'a pas choisi, on ne démarre rien : lancer un agent créerait
@@ -266,17 +266,24 @@ function Thread({
     if (listening) return rec.current?.stop();
     setMicError(null);
     try {
-      if (!mic.current) {
-        mic.current = await navigator.mediaDevices.getUserMedia({ audio: true });
-      }
+      // Le flux est gardé ouvert entre deux dictées, mais revalidé : une autre
+      // application peut l'avoir pris entre-temps. Voir `lib/mic`.
+      const stream = await micStream();
       const parts: BlobPart[] = [];
-      const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg"].find(
-        (m) => MediaRecorder.isTypeSupported(m)
-      );
-      const mr = new MediaRecorder(mic.current, mime ? { mimeType: mime } : {});
+      const mime = pickMime();
+      const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
+      const since = Date.now();
       mr.ondataavailable = (ev) => ev.data.size && parts.push(ev.data);
       mr.onstop = () => {
         setListening(false);
+        // Un appui trop bref n'est pas une dictée : rien à dire.
+        if (Date.now() - since < MIN_MS) return;
+        if (wasSilenced(stream)) {
+          setMicError(
+            "the microphone gave nothing — another application may be holding it"
+          );
+          return;
+        }
         void (async () => {
           try {
             const blob = new Blob(parts, { type: mr.mimeType || mime });
