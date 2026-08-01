@@ -1,0 +1,113 @@
+{
+  "_": [
+    "Les zones de ce projet. Écrit à la main : un domaine se gagne, il ne se",
+    "déduit pas. Le critère (charte §3) est qu'une catégorie n'est légitime que",
+    "si elle est à la fois un lieu de l'attention — quelque chose dont on dit",
+    "« aujourd'hui je bosse sur ça » — et un lieu du code.",
+    "",
+    "Les chemins servent d'empreinte. Ils ne couvrent pas tout, et c'est normal :",
+    "ce qui est partagé (TabStrip, ContextMenu, lib/) appartient à plusieurs",
+    "domaines, et une tâche a le droit d'en tenir plusieurs."
+  ],
+  "domains": [
+    {
+      "id": "agent",
+      "name": "Agent",
+      "note": "Le dialogue avec Claude Code : ACP, nos outils MCP, le contexte qu'on lui donne, ce qu'il coûte. Ce qu'on regarde quand il ne répond plus ou qu'il répond à côté.",
+      "paths": [
+        "src-tauri/src/acp.rs",
+        "src-tauri/src/mcp.rs",
+        "src-tauri/src/sessions.rs",
+        "src-tauri/src/situation.rs",
+        "src-tauri/src/usage.rs",
+        "src-tauri/src/plan.rs",
+        "src-tauri/src/voice.rs",
+        "src/store/acpStream.ts",
+        "src/acp.ts",
+        "src/components/Stream.tsx",
+        "src/components/AskPanel.tsx",
+        "src/components/SessionPicker.tsx",
+        "src/components/Consumption.tsx",
+        "src/windows/Conversations.tsx"
+      ]
+    },
+    {
+      "id": "navigateur",
+      "name": "Navigateur",
+      "note": "L'aperçu : onglets, favoris, annotation vocale posée sur la page, photos. Le harnais de validation (charte §7).",
+      "paths": [
+        "src-tauri/src/preview.rs",
+        "src-tauri/src/bookmarks.rs",
+        "src-tauri/src/shots.rs",
+        "src-tauri/scripts/annotate.js",
+        "src/windows/Preview.tsx",
+        "src/components/PreviewHome.tsx",
+        "src/components/PreviewTabs.tsx",
+        "src/store/previewTabs.ts",
+        "src/store/bookmarks.ts"
+      ]
+    },
+    {
+      "id": "atelier",
+      "name": "Atelier",
+      "note": "Le travail lui-même : tâches, captures, notes, domaines. L'écran qui dit ce qui attend l'humain.",
+      "paths": [
+        "src-tauri/src/tasks.rs",
+        "src-tauri/src/captures.rs",
+        "src-tauri/src/notes.rs",
+        "src-tauri/src/domains.rs",
+        "src-tauri/src/attachments.rs",
+        "src/windows/Workspace.tsx",
+        "src/components/TaskCard.tsx",
+        "src/components/TaskDetail.tsx",
+        "src/components/Captures.tsx",
+        "src/components/Notes.tsx",
+        "src/tasks.ts"
+      ]
+    },
+    {
+      "id": "postes",
+      "name": "Postes",
+      "note": "Ce qui s'exécute et ce qui se livre : services, verrous, git, mise à jour. Ce qu'on regarde quand « ça ne démarre pas » ou « ça ne part pas ».",
+      "paths": [
+        "src-tauri/src/services.rs",
+        "src-tauri/src/git.rs",
+        "src-tauri/src/jobs.rs",
+        "src-tauri/src/secrets.rs",
+        "src/components/Services.tsx",
+        "src/components/ServiceWidget.tsx",
+        "src/components/Git.tsx",
+        "src/components/GitHistory.tsx",
+        "src/components/PushConfirm.tsx",
+        "src/components/CommitConfirm.tsx",
+        "src/components/UpdateToast.tsx",
+        "scripts/release.ps1",
+        "scripts/vendor-agent.mjs"
+      ]
+    },
+    {
+      "id": "coquille",
+      "name": "Coquille",
+      "note": "La maison : fenêtres, projets, lanceur, réglages, thème. Tout ce qui existe avant qu'on ait ouvert quoi que ce soit.",
+      "paths": [
+        "src-tauri/src/windows.rs",
+        "src-tauri/src/projects.rs",
+        "src-tauri/src/icon.rs",
+        "src-tauri/src/settings.rs",
+        "src-tauri/src/conversations.rs",
+        "src-tauri/src/lib.rs",
+        "src/windows/Launcher.tsx",
+        "src/App.tsx",
+        "src/components/TitleBar.tsx",
+        "src/components/ProjectSettings.tsx",
+        "src/styles"
+      ]
+    }
+  ],
+  "ignore": [
+    "dist",
+    "node_modules",
+    "src-tauri/target",
+    "src-tauri/vendor"
+  ]
+}

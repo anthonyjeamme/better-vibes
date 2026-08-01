@@ -86,6 +86,25 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         }
     }
 
+    // --- domaines
+    //
+    // Le vocabulaire avant ce qui s'en sert : sans cette liste, `task_create`
+    // demande de choisir dans un ensemble que l'agent ne connaît pas, et un
+    // domaine inventé est de toute façon jeté à l'écriture.
+    if let Ok(domains) = crate::domains::domains_read(store.clone(), project_id.to_string()) {
+        if !domains.is_empty() {
+            state.push_str("\nZones de ce projet, à donner en `domain` quand tu crées une tâche :\n");
+            for d in &domains {
+                let note: String = d.note.chars().take(90).collect();
+                state.push_str(&format!("  {:<12} {}\n", d.id, note));
+            }
+            state.push_str(
+                "Plusieurs sont normaux, et n'est pas une raison de scinder la tâche.\n\
+                 Aucun si tu ne sais pas — mieux vaut vide que faux.\n",
+            );
+        }
+    }
+
     // --- services
     if let Ok(services) = crate::services::services_read(store.clone(), project_id.to_string()) {
         if !services.is_empty() {
@@ -95,20 +114,35 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
                 .iter()
                 .zip(status.iter())
                 .map(|(s, st)| {
-                    let state = if !st.running {
-                        "arrêté".to_string()
-                    } else if st.ready == Some(false) {
-                        "démarrage".to_string()
-                    } else {
-                        match s.port.or(st.detected_port) {
-                            Some(p) => format!("prêt :{p}"),
-                            None => "lancé".to_string(),
+                    // Une tâche ne se décrit pas comme un serveur : elle n'est
+                    // pas « arrêtée », elle a fini — et son code dit si c'est
+                    // bien fini ou mal fini.
+                    let task = s.kind.finishes();
+                    let state = if st.running {
+                        if task {
+                            "en cours".to_string()
+                        } else if st.ready == Some(false) {
+                            "démarrage".to_string()
+                        } else {
+                            match st.detected_port.or(s.port) {
+                                Some(p) => format!("prêt :{p}"),
+                                None => "lancé".to_string(),
+                            }
                         }
+                    } else if task {
+                        match st.last_exit {
+                            Some(0) => "réussie".to_string(),
+                            Some(c) => format!("échouée ({c})"),
+                            None => "jamais lancée".to_string(),
+                        }
+                    } else {
+                        "arrêté".to_string()
                     };
                     // L'identifiant est là parce que c'est lui qui sert à
                     // appeler `service_start` : sans, l'agent doit relister
                     // pour le retrouver.
-                    format!("{} [{}] {}", s.name, s.id, state)
+                    let what = if task { "tâche" } else { "service" };
+                    format!("{} [{}] {what} {state}", s.name, s.id)
                 })
                 .collect();
             state.push_str(&format!("Services : {}\n", line.join(" · ")));

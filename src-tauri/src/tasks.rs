@@ -136,6 +136,17 @@ pub struct Task {
     /// est ici parce qu'il est **connu au moment où on l'écrit**.
     #[serde(default)]
     pub shot: String,
+    /// Les zones du produit que cette tâche touche (`domains.json`).
+    ///
+    /// **Plusieurs, et c'est le point.** Une même retouche ajoute souvent dans
+    /// deux endroits à la fois ; un domaine unique obligerait à scinder la
+    /// tâche pour satisfaire la comptabilité, alors que la tâche est l'unité
+    /// d'**intention**, pas d'empreinte. Voir `docs/ordonnanceur.md`.
+    ///
+    /// Vide est l'état normal : un projet sans domaines déclarés marche, et une
+    /// tâche née avant qu'ils existent reste lisible.
+    #[serde(default)]
+    pub domain: Vec<String>,
 }
 
 // ------------------------------------------------------------------ fichier
@@ -166,6 +177,9 @@ fn render(task: &Task) -> String {
     }
     if !task.capture.is_empty() {
         out.push_str(&format!("capture: {}\n", task.capture));
+    }
+    if !task.domain.is_empty() {
+        out.push_str(&format!("domain: {}\n", task.domain.join(", ")));
     }
     out.push_str("---\n\n");
 
@@ -209,6 +223,7 @@ fn parse(raw: &str) -> Option<Task> {
     let mut parent = String::new();
     let mut capture = String::new();
     let mut shot = String::new();
+    let mut domain: Vec<String> = Vec::new();
 
     for line in head.lines() {
         let Some((k, v)) = line.split_once(": ") else {
@@ -225,6 +240,14 @@ fn parse(raw: &str) -> Option<Task> {
             "parent" => parent = v,
             "capture" => capture = v,
             "shot" => shot = v,
+            "domain" => {
+                domain = v
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            }
             _ => {}
         }
     }
@@ -271,6 +294,7 @@ fn parse(raw: &str) -> Option<Task> {
         commit,
         parent,
         capture,
+        domain,
     })
 }
 
@@ -461,6 +485,9 @@ pub fn task_create(
         parent: parent.unwrap_or_default(),
         capture: capture.clone().unwrap_or_default(),
         shot: shot.unwrap_or_default(),
+        // Créée depuis l'interface, sans agent dans la boucle : elle attend sa
+        // qualification. Voir `docs/ordonnanceur.md`.
+        domain: Vec::new(),
     };
     save(&store, &project_id, &task)?;
     notify(&app);
@@ -591,6 +618,7 @@ pub async fn captures_resolve(
         parent: String::new(),
         capture: String::new(),
         shot: String::new(),
+        domain: Vec::new(),
     };
     save(&store, &project_id, &parent)?;
 
@@ -613,6 +641,9 @@ pub async fn captures_resolve(
             parent: parent.id.clone(),
             shot: shots.get(&capture).cloned().unwrap_or_default(),
             capture,
+            // Une remarque dictée sur une page n'a pas d'agent sous la main au
+            // moment où elle est dite : elle attend. Voir `docs/ordonnanceur.md`.
+            domain: Vec::new(),
         };
         save(&store, &project_id, &child)?;
         out.push(child);
@@ -675,11 +706,24 @@ pub fn create_of(
     title: &str,
     request: Option<String>,
     parent: Option<String>,
+    domain: Vec<String>,
 ) -> Result<Task, String> {
     let title = title.trim();
     if title.is_empty() {
         return Err("task with no title".into());
     }
+
+    // **On ne garde que ce qui est déclaré.** L'agent choisit dans le
+    // vocabulaire du projet ; un domaine inventé serait une étiquette que
+    // personne ne peut relier à quoi que ce soit, et une empreinte fausse le
+    // jour où elle servira à ordonnancer. Le filtre est ici plutôt que dans
+    // l'appelant : c'est la seule porte par laquelle une tâche naît.
+    let declared = crate::domains::ids(store, project_id);
+    let domain: Vec<String> = domain
+        .into_iter()
+        .map(|d| d.trim().to_string())
+        .filter(|d| declared.iter().any(|k| k == d))
+        .collect();
     let stamp = now_stamp();
     let task = Task {
         id: new_id(),
@@ -697,6 +741,7 @@ pub fn create_of(
         parent: parent.unwrap_or_default(),
         capture: String::new(),
         shot: String::new(),
+        domain,
     };
     save(store, project_id, &task)?;
     notify(app);

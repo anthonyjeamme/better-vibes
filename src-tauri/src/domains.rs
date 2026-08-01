@@ -61,6 +61,22 @@ fn dir(store: &SharedStore, project_id: &str) -> Option<PathBuf> {
     )
 }
 
+/// Les identifiants déclarés, et rien d'autre.
+///
+/// Sert à **fermer le vocabulaire** : ce qui n'est pas là-dedans n'est pas un
+/// domaine. Renvoie une liste vide quand le projet n'en déclare aucun — ce
+/// n'est pas une configuration manquante, c'est l'état par défaut.
+pub fn ids(store: &SharedStore, project_id: &str) -> Vec<String> {
+    let Some(dir) = dir(store, project_id) else {
+        return Vec::new();
+    };
+    std::fs::read_to_string(dir.join("domains.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<DomainsFile>(&raw).ok())
+        .map(|f| f.domains.into_iter().map(|d| d.id).collect())
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 pub fn domains_read(
     store: tauri::State<'_, SharedStore>,

@@ -33,6 +33,13 @@ export interface Task {
   capture: string;
   /** Chemin relatif de la photo de l'endroit, recopié depuis la capture. */
   shot: string;
+  /**
+   * Les zones du produit que la tâche touche. Vide est l'état normal.
+   *
+   * Plusieurs, volontairement : une retouche en touche souvent deux, et ce
+   * n'est pas une raison de la scinder. Voir `docs/ordonnanceur.md`.
+   */
+  domain: string[];
 }
 
 const newId = () => stampId();

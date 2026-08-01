@@ -130,6 +130,21 @@ pub fn start(app: AppHandle) -> Result<McpServer, String> {
     })
 }
 
+/// « depuis 2 min ». Une durée, pas un horodatage : ce qu'on veut savoir d'une
+/// ressource prise, c'est depuis combien de temps elle l'est.
+fn since_ms(stamp: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let s = ((now - stamp) / 1000).max(0);
+    if s < 90 {
+        format!("{s} s")
+    } else {
+        format!("{} min", s / 60)
+    }
+}
+
 fn serve(app: &AppHandle, mut request: tiny_http::Request) {
         {
             // L'agent ouvre aussi un flux GET pour les messages sortants du
@@ -206,12 +221,12 @@ fn tools() -> Value {
         },
         {
             "name": "service_start",
-            "description": "Lance un service déclaré, par son identifiant. Ne jamais lancer un serveur par un shell : cette commande est la seule qui sache ce qui tourne déjà. Avec `wait: true` (recommandé), rend la main sur un VERDICT — ready, failed, timeout ou unverifiable — plutôt que tout de suite : inutile de sonder services_list en boucle, et un service mort au boot se distingue d'un service lent.",
+            "description": "Lance une chose déclarée, par son identifiant — un SERVICE (tourne jusqu'à ce qu'on l'arrête) ou une TÂCHE (build, test, installation : elle finit, et son code de sortie est le résultat). C'est aussi ainsi qu'on demande un build. Ne jamais lancer ça par un shell : cette commande est la seule qui sache ce qui tourne déjà et quelles ressources sont prises. Elle peut répondre qu'une autre chose retient un verrou — alors RIEN n'a été lancé, et il faut attendre ou arrêter ce qui bloque. Avec `wait: true`, rend la main sur un VERDICT plutôt que tout de suite ; c'est le défaut pour une tâche, dont le résultat est tout l'intérêt.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "identifiant du service" },
-                    "wait": { "type": "boolean", "description": "attendre le verdict au lieu de rendre la main aussitôt" },
+                    "wait": { "type": "boolean", "description": "attendre le verdict au lieu de rendre la main aussitôt ; vrai par défaut pour une tâche, faux pour un service" },
                     "timeoutMs": { "type": "number", "description": "délai maximum d'attente, 60000 par défaut" }
                 },
                 "required": ["id"], "additionalProperties": false
@@ -287,7 +302,12 @@ fn tools() -> Value {
                 "properties": {
                     "title": { "type": "string", "description": "résumé court, une ligne" },
                     "request": { "type": "string", "description": "la demande complète, telle quelle" },
-                    "parent": { "type": "string", "description": "id de la tâche parente, pour une sous-tâche" }
+                    "parent": { "type": "string", "description": "id de la tâche parente, pour une sous-tâche" },
+                    "domain": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "les zones du produit que la tâche touche. Choisis UNIQUEMENT parmi les identifiants listés dans la situation ; n'en invente aucun, un domaine inconnu est ignoré. Plusieurs sont normaux — une retouche touche souvent deux zones, et ce n'est pas une raison de scinder la tâche. Omets si tu ne sais pas."
+                    }
                 },
                 "required": ["title"], "additionalProperties": false
             }
@@ -394,6 +414,12 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                         "dir": s.dir,
                         "port": s.port,
                         "command": s.command,
+                        // `service` tourne, `task` finit — et leur succès ne se
+                        // lit pas au même endroit.
+                        "kind": s.kind,
+                        // Les ressources exclusives : deux choses qui partagent
+                        // un nom ne tourneront jamais ensemble.
+                        "locks": s.locks,
                         "running": st.running,
                         // null = indéterminable, aucun port déclaré
                         "ready": st.ready,
@@ -410,9 +436,35 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
 
         "service_start" => {
             let service = find(&id_arg()?)?;
-            services::start_of(app, &store, &sup, &project_id, service.clone())?;
+            match services::start_of(app, &store, &sup, &project_id, service.clone())? {
+                services::Start::AlreadyRunning => {
+                    return Ok(text_result(format!(
+                        "« {} » tourne déjà. Rien n'a été relancé — utilise service_restart si c'est ce que tu veux.",
+                        service.name
+                    )))
+                }
+                // Ce n'est pas un échec, c'est une file d'attente d'une place.
+                // On dit qui bloque et depuis quand, pour que l'agent puisse
+                // choisir entre attendre et arrêter l'autre.
+                services::Start::Blocked { lock, by_name, since, .. } => {
+                    return Ok(text_result(format!(
+                        "« {} » n'a PAS été lancé : « {} » retient la ressource « {} » depuis {}. \
+                         Attends qu'elle se libère, ou arrête « {} » d'abord.",
+                        service.name, by_name, lock, since_ms(since), by_name
+                    )))
+                }
+                services::Start::Started => {}
+            }
 
-            if !args.get("wait").and_then(Value::as_bool).unwrap_or(false) {
+            // Une tâche qu'on ne suit pas ne rend rien : demander un build sans
+            // en connaître le résultat n'a pas d'objet. Le défaut suit donc la
+            // nature de la chose plutôt qu'une valeur fixe.
+            let wait = args
+                .get("wait")
+                .and_then(Value::as_bool)
+                .unwrap_or(service.kind.finishes());
+
+            if !wait {
                 return Ok(text_result(format!(
                     "« {} » lancé. Le port peut mettre du temps à répondre : vérifie avec                      services_list, ou rappelle avec wait: true pour un verdict.",
                     service.name
@@ -436,6 +488,16 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
             let url = services::url_of(&service, status[0].detected_port);
 
             Ok(text_result(match verdict {
+                // Une tâche qui se termine n'est pas une panne : son code de
+                // sortie EST son résultat.
+                services::Ready::Done(0) => {
+                    format!("« {} » a réussi (code 0).", service.name)
+                }
+                services::Ready::Done(code) => format!(
+                    "« {} » a échoué (code {code}).\n\nDernières lignes :\n{}",
+                    service.name,
+                    tail()
+                ),
                 services::Ready::Ready => format!(
                     "« {} » est prêt.{}",
                     service.name,
@@ -474,8 +536,21 @@ Dernières lignes :
         "service_restart" => {
             let service = find(&id_arg()?)?;
             services::stop_of(app, &sup, &project_id, &service.id)?;
-            services::start_of(app, &store, &sup, &project_id, service.clone())?;
-            Ok(text_result(format!("« {} » relancé.", service.name)))
+            match services::start_of(app, &store, &sup, &project_id, service.clone())? {
+                services::Start::Started => {
+                    Ok(text_result(format!("« {} » relancé.", service.name)))
+                }
+                // L'arrêt a bien eu lieu : le dire, sinon l'agent croit que
+                // rien n'a bougé alors que le service n'est plus là.
+                services::Start::Blocked { lock, by_name, since, .. } => Ok(text_result(format!(
+                    "« {} » a été arrêté mais PAS relancé : « {} » retient « {} » depuis {}.",
+                    service.name, by_name, lock, since_ms(since)
+                ))),
+                services::Start::AlreadyRunning => Ok(text_result(format!(
+                    "« {} » tournait encore au moment de relancer — rien n'a changé.",
+                    service.name
+                ))),
+            }
         }
 
         "service_logs" => {
@@ -584,6 +659,15 @@ Dernières lignes :
                 title,
                 args.get("request").and_then(Value::as_str).map(str::to_string),
                 args.get("parent").and_then(Value::as_str).map(str::to_string),
+                args.get("domain")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             )?;
             Ok(text_result(format!(
                 "Tâche créée : {} — « {} », en_attente.",

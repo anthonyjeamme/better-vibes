@@ -61,6 +61,30 @@
   }
 }
 
+// Les zones que la tâche touche. Discrètes : elles se reconnaissent à leur
+// teinte, on ne vient pas sur cet écran pour lire des étiquettes.
+.domains {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.domain {
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 10px;
+  line-height: 1.5;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+
+  // Le compte des zones qu'on ne montre pas : neutre, il ne désigne rien.
+  &.more {
+    color: var(--text-faint);
+    border-color: var(--border);
+  }
+}
+
 .title {
   line-height: 1.4;
   color: var(--text);

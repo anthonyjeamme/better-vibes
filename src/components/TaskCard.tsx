@@ -21,6 +21,28 @@ const LABEL: Record<TaskState, string> = {
   bloquee: "to discuss",
 };
 
+/**
+ * Une couleur stable par domaine, tirée de son nom.
+ *
+ * Une étiquette de plus à **lire** ne vaut pas grand-chose ; une couleur qu'on
+ * reconnaît **sans** lire rend douze cartes déchiffrables d'un coup d'œil
+ * (charte §7). Dérivée du nom plutôt que déclarée : rien à configurer, rien à
+ * tenir à jour, et le même domaine porte la même teinte partout — y compris
+ * dans un projet dont on n'a jamais vu le `domains.json`.
+ *
+ * Teinte seule : la saturation et la clarté restent basses et fixes, pour que
+ * cinq étiquettes côte à côte n'aient pas l'air d'un jeu de cartes.
+ */
+function tint(id: string) {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return {
+    color: `hsl(${h} 42% 72%)`,
+    background: `hsl(${h} 30% 18%)`,
+    borderColor: `hsl(${h} 28% 30%)`,
+  };
+}
+
 function StateIcon({ state }: { state: TaskState }) {
   const size = 13;
   const w = 1.75;
@@ -84,6 +106,25 @@ export default function TaskCard({
           </button>
         )}
       </div>
+
+      {/* `?? []` et pas par excès de prudence : une tâche écrite avant ce
+          champ, ou un binaire pas encore recompilé, ne l'envoient pas — et une
+          carte qui plante emporterait tout l'écran. */}
+      {(task.domain ?? []).length > 0 && (
+        <div {...cn("domains")}>
+          {/* Au-delà de deux, la ligne ne se lit plus — et c'est de toute
+              façon le signe d'une tâche à scinder, pour de bonnes raisons
+              cette fois. On montre les deux premières et un compte. */}
+          {task.domain.slice(0, 2).map((d) => (
+            <span key={d} {...cn("domain")} style={tint(d)}>
+              {d}
+            </span>
+          ))}
+          {task.domain.length > 2 && (
+            <span {...cn("domain", "more")}>+{task.domain.length - 2}</span>
+          )}
+        </div>
+      )}
 
       <div {...cn("title")}>{task.title}</div>
 
