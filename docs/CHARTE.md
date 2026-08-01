@@ -795,6 +795,26 @@ dans le code des deux côtés.
 Corollaire côté Rust : une commande qui bloque son fil est une micro-attente en
 puissance. Voir §10.
 
+### Une attente ne se cache jamais dans une autre fenêtre
+
+L'inverse exact de la micro-attente, et pire : l'attente qu'on ne voit pas.
+Zed, une fenêtre qui ne répond plus, dix minutes perdues — la cause était un
+sélecteur de fichiers ouvert **dans une autre fenêtre Zed**, hors du champ de
+vision. Rien n'était cassé, rien ne le disait.
+
+Nos sélecteurs natifs sont hors de cause : ils tournent hors du fil principal et
+sans fenêtre parente, donc ils ne bloquent personne. Mais la forme du piège nous
+guette ailleurs, car nous avons exactement ce qu'il faut pour le reproduire :
+**une fenêtre par projet**, et des choses qui attendent une réponse humaine —
+une permission d'agent, une modale de poussée, un `ask`.
+
+La règle est donc : **ce qui attend une réponse doit être visible depuis
+l'endroit où l'on constate le blocage.** Deux façons de la tenir, dans cet
+ordre : ne pas bloquer (c'est presque toujours possible — §7, un résultat
+asynchrone ne confisque jamais l'écran) ; et à défaut, dire *où* est l'attente,
+depuis la fenêtre qui la subit. Un logiciel figé sans explication est le seul
+état qu'on ne s'autorise pas.
+
 ---
 
 ## 8. Renoncements

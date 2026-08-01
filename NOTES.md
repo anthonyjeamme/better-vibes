@@ -68,3 +68,5 @@ quand les conversations se chargent --> on reste en haut !!! ca va pas.
 nouvel onglet --> voir les favoris du projet !
 
 sur mac boutons a gauche ?
+
+piege zed : appli figée 10 min, en fait un picker de fichier ouvert dans UNE AUTRE FENETRE. nos pickers sont ok (async, pas de parent). mais on a une fenetre par projet + des trucs qui attendent une réponse (permission, push, ask) --> ce qui attend doit se voir depuis la fenetre qui est bloquée. charte §7
