@@ -3,12 +3,15 @@ import {
   CircleCheck,
   CircleDot,
   Clock,
+  Copy,
   MessageCircleQuestion,
   Play,
   Sparkles,
+  Trash2,
   TriangleAlert,
   Wrench,
 } from "lucide-react";
+import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import getClassName from "../lib/classname";
 import type { Task, TaskState } from "../tasks";
 import styles from "./TaskCard.module.scss";
@@ -45,6 +48,10 @@ function tint(id: string) {
     borderColor: `hsl(${h} 28% 30%)`,
   };
 }
+
+/** Le vocabulaire fermé, en un seul endroit. Doit rester aligné sur `NATURES`
+ *  côté Rust — c'est lui qui filtre, celui-ci ne fait que proposer. */
+const NATURES = ["bug", "feature", "chore"] as const;
 
 /**
  * La nature, en icône seule.
@@ -91,6 +98,8 @@ export default function TaskCard({
   subtasks = [],
   onOpen,
   onRun,
+  onNature,
+  onDelete,
   busy,
   progress,
 }: {
@@ -107,6 +116,10 @@ export default function TaskCard({
   subtasks?: Task[];
   onOpen: () => void;
   onRun: () => void;
+  /** Corriger la nature : l'agent devine, l'humain tranche. */
+  onNature: (nature: string) => void;
+  /** Retirer la tâche. Absent = pas proposé (une tâche en cours). */
+  onDelete?: () => void;
   /** Une tâche tourne déjà : on ne propose pas d'en lancer une autre. */
   busy: boolean;
   /**
@@ -117,7 +130,45 @@ export default function TaskCard({
 }) {
   const remaining = task.checks.filter((c) => !c.done).length;
 
+  /**
+   * Le menu de la carte : ce qu'on fait **sans ouvrir la fiche**.
+   *
+   * La nature d'abord, parce que c'est le geste le plus fréquent — l'agent la
+   * devine à la création et on la corrige d'un clic. Cocher la nature déjà
+   * posée l'enlève : c'est la seule façon de revenir à « pas classé » sans
+   * inventer une entrée « aucune ».
+   *
+   * Le domaine n'y est pas : N zones ne tiennent pas dans un menu plat, sa
+   * place est la fiche.
+   */
+  const menu: ContextMenuItem[] = [
+    ...NATURES.map((n) => ({
+      label: task.nature === n ? `Not ${n}` : `Mark as ${n}`,
+      icon: <NatureIcon nature={n} />,
+      onSelect: () => onNature(task.nature === n ? "" : n),
+    })),
+    "separator" as const,
+    {
+      label: "Copy id",
+      icon: <Copy size={12} strokeWidth={1.75} />,
+      // C'est par cet identifiant qu'on désigne une tâche à l'agent.
+      onSelect: () => void navigator.clipboard.writeText(task.id).catch(() => {}),
+    },
+    ...(onDelete
+      ? ([
+          "separator",
+          {
+            label: "Delete",
+            icon: <Trash2 size={12} strokeWidth={1.75} />,
+            danger: true,
+            onSelect: onDelete,
+          },
+        ] as ContextMenuItem[])
+      : []),
+  ];
+
   return (
+    <ContextMenu options={menu}>
     <article {...cn("TaskCard", { state: task.state })} onClick={onOpen}>
       <div {...cn("head")}>
         <span {...cn("state", { state: task.state })}>
@@ -197,5 +248,6 @@ export default function TaskCard({
         </div>
       )}
     </article>
+    </ContextMenu>
   );
 }

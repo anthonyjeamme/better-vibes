@@ -94,6 +94,14 @@ export const tasks = {
   setCommit: (projectId: string, id: string, commit: string) =>
     invoke<Task>("task_set_commit", { projectId, id, commit, stamp: stamp() }),
 
+  /** Corrige la nature. Une valeur hors vocabulaire déclasse. */
+  setNature: (projectId: string, id: string, nature: string) =>
+    invoke<Task>("task_set_nature", { projectId, id, nature }),
+
+  /** Retire la tâche et ses sous-tâches. Refusé si elle est en cours. */
+  remove: (projectId: string, id: string) =>
+    invoke<void>("task_delete", { projectId, id }),
+
   toggleCheck: (projectId: string, id: string, index: number, done: boolean) =>
     invoke<Task>("task_toggle_check", {
       projectId,

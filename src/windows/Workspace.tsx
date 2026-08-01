@@ -319,6 +319,27 @@ export default function Workspace({
                     progress={progress(t.id)}
                     onOpen={() => setOpenId(t.id)}
                     onRun={() => void run(t)}
+                    onNature={(n) => {
+                      // L'écran d'abord : corriger une étiquette ne peut pas
+                      // être refusé.
+                      setList((l) =>
+                        l.map((x) => (x.id === t.id ? { ...x, nature: n } : x))
+                      );
+                      void api.setNature(projectId, t.id, n).catch(() => {});
+                    }}
+                    onDelete={
+                      // Pas sous les pieds d'un agent qui écrit dedans.
+                      t.state === "en_cours"
+                        ? undefined
+                        : () => {
+                            const gone = new Set([
+                              t.id,
+                              ...list.filter((k) => k.parent === t.id).map((k) => k.id),
+                            ]);
+                            setList((l) => l.filter((x) => !gone.has(x.id)));
+                            void api.remove(projectId, t.id).catch(() => void reload());
+                          }
+                    }
                   />
                 ))}
               </div>

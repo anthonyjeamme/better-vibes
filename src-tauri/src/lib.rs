@@ -9,6 +9,7 @@ mod git;
 mod jobs;
 mod mcp;
 mod notes;
+mod plan;
 mod preview;
 mod projects;
 mod secrets;
@@ -112,6 +113,7 @@ pub fn run() {
             domains::domains_read,
             situation::situation,
             usage::usage_read,
+            plan::plan_read,
             mcp::ask_answer,
             attachments::file_thumb,
             icon::project_icon,
@@ -123,6 +125,8 @@ pub fn run() {
             tasks::task_set_result,
             tasks::task_toggle_check,
             tasks::task_set_commit,
+            tasks::task_set_nature,
+            tasks::task_delete,
             git::git_repos,
             git::git_repos_cached,
             git::git_commit,

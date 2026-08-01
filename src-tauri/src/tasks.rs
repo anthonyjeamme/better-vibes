@@ -679,6 +679,71 @@ pub async fn captures_resolve(
     Ok(out)
 }
 
+/// Corrige la nature. L'agent devine, l'humain tranche.
+///
+/// Hors vocabulaire, on **déclasse** au lieu de refuser : passer une valeur
+/// inconnue est la façon la plus simple d'effacer une étiquette fausse.
+#[tauri::command]
+pub fn task_set_nature(
+    app: tauri::AppHandle,
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    id: String,
+    nature: String,
+) -> Result<Task, String> {
+    let mut task = load(&store, &project_id, &id)?;
+    let nature = nature.trim().to_lowercase();
+    task.nature = if NATURES.contains(&nature.as_str()) {
+        nature
+    } else {
+        String::new()
+    };
+    save(&store, &project_id, &task)?;
+    notify(&app);
+    Ok(task)
+}
+
+/// Retire une tâche, et ses sous-tâches avec elle.
+///
+/// **Supprimer plutôt qu'un état « annulée ».** Le vocabulaire d'états est
+/// fermé et court exprès ; une valeur de plus allongerait toutes les listes
+/// pour toujours au profit d'un cas rare. Et le fichier est dans le dépôt :
+/// supprimer n'est pas détruire, `git log` l'a encore. Si c'est la *décision*
+/// qui compte — « on a dit non, parce que » —, la bonne forme existe déjà :
+/// clore en `terminee` avec un rendu qui l'explique.
+///
+/// Les sous-tâches partent avec la parente : orphelines, elles ne seraient plus
+/// des cartes (le tableau ne montre que le premier rang) et deviendraient des
+/// fichiers que plus rien n'affiche.
+#[tauri::command]
+pub fn task_delete(
+    app: tauri::AppHandle,
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    id: String,
+) -> Result<(), String> {
+    let task = load(&store, &project_id, &id)?;
+    // On ne retire pas un fichier sous les pieds d'un agent qui écrit dedans :
+    // son `task_set_result` échouerait en silence, et le tour serait perdu.
+    if task.state == TaskState::EnCours {
+        return Err("a running task cannot be deleted".into());
+    }
+
+    let dir = dir(&store, &project_id)?;
+    let doomed: Vec<String> = list_of(&store, &project_id)
+        .into_iter()
+        .filter(|t| t.parent == id)
+        .map(|t| t.id)
+        .chain(std::iter::once(id.clone()))
+        .collect();
+
+    for d in doomed {
+        let _ = std::fs::remove_file(dir.join(format!("{d}.md")));
+    }
+    notify(&app);
+    Ok(())
+}
+
 /// Attache le commit qui a clos la tâche. Les deux se retrouvent dans les deux
 /// sens : le fichier porte le hash, le message de commit porte l'identifiant.
 #[tauri::command]
