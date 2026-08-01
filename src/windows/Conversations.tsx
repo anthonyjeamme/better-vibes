@@ -113,35 +113,68 @@ function Thread({
   /**
    * Où l'on se tient dans le déroulé.
    *
-   * Deux règles, et la première manquait : **on atterrit en bas.** Un déroulé
-   * repris commence en haut, et la règle de suivi ne s'accroche que si l'on y
-   * est déjà — on regardait donc le fil se remplir depuis son début, à des mois
-   * de ce qui vient d'être dit.
+   * Une seule règle : **on est au bas, jusqu'à ce qu'on le quitte.** On ouvre
+   * une conversation au bas, on y reste pendant que l'agent écrit, et le
+   * moment où l'on remonte est le seul qui interrompe tout ça.
    *
-   * Ensuite seulement, on suit le bas *tant qu'on y est* : lire plus haut ne
-   * doit pas être interrompu par ce qui arrive.
+   * La sauter en réaction au rendu de React ne marche pas, et ça a été essayé :
+   * quand le composant a fini de rendre, la hauteur définitive n'est pas encore
+   * connue. Les polices ne sont pas chargées, les images pas décodées, les
+   * blocs de code pas mesurés. On sautait donc au bas d'un déroulé qui
+   * grandissait encore juste après, et on se retrouvait au milieu.
    *
-   * `useLayoutEffect` et non `useEffect` : le saut a lieu avant l'affichage,
-   * donc il ne se voit pas. Avec l'autre, on verrait le haut une image durant.
+   * D'où l'inversion : ce n'est pas React qui dit quand se replacer, c'est le
+   * **navigateur**, quand la hauteur change — pour n'importe quelle raison, y
+   * compris celles qu'on n'a pas prévues. Un `ResizeObserver` n'a besoin de
+   * rien savoir de la cause, et c'est exactement pour ça qu'il est le bon
+   * outil ici.
    */
-  const landed = useRef(false);
+  const stick = useRef(true);
+  const stack = useRef<HTMLDivElement>(null);
+
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el || !visible) return;
+    const content = stack.current;
+    if (!el || !content) return;
 
-    // Tant que le contenu tient dans le cadre, il n'y a nulle part où aller —
-    // et le rendu du markdown s'étale sur plusieurs passes. On garde donc la
-    // main jusqu'à ce qu'il y ait vraiment de quoi défiler.
-    if (!landed.current) {
-      if (el.scrollHeight <= el.clientHeight) return;
-      landed.current = true;
+    const pin = () => {
+      if (!stick.current) return;
       el.scrollTop = el.scrollHeight;
-      return;
-    }
+    };
 
-    const stuck = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    if (stuck) el.scrollTop = el.scrollHeight;
-  }, [s.entries, visible]);
+    // Le contenu pour ce qu'il devient, le cadre pour la fenêtre qu'on
+    // redimensionne. Écrire `scrollTop` ne change aucune géométrie : pas de
+    // boucle possible entre les deux.
+    const ro = new ResizeObserver(pin);
+    ro.observe(content);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  /** Remonter, c'est reprendre la main — et on ne la rend qu'en redescendant. */
+  const kept = useRef(0);
+  const follow = () => {
+    const el = box.current;
+    if (!el) return;
+    // « En bas » à quatre-vingts pixels près : au pixel, la règle se décroche
+    // sur une ligne de trop et ne se raccroche jamais.
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    kept.current = el.scrollTop;
+  };
+
+  /**
+   * Un onglet caché est un `display: none`, et le navigateur y détruit la boîte
+   * de défilement : on revenait donc en haut d'un fil qu'on avait laissé au
+   * milieu. La position est retenue au fil du défilement — la lire au moment où
+   * l'onglet disparaît serait trop tard, elle vaut déjà zéro.
+   *
+   * Ne concerne que celui qui a repris la main : les autres sont rendus au bas
+   * par la règle générale, ce qui est bien ce qu'on veut.
+   */
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && visible && !stick.current) el.scrollTop = kept.current;
+  }, [visible]);
 
   /**
    * Joindre, c'est **référencer**. L'agent lit le disque : un chemin lui
@@ -396,24 +429,28 @@ function Thread({
         </div>
       )}
 
-      <div {...cn("body")} ref={box}>
-        {/* On le dit plutôt que de le cacher : un déroulé qui commence au
-            milieu d'une phrase, sans explication, se lit comme un bug. */}
-        {s.trimmed && (
-          <p {...cn("trimmed")}>
-            Older messages are no longer shown — the whole conversation
-            stays in its session.
-          </p>
-        )}
-        {s.status === "starting" && s.entries.length === 0 && (
-          <p {...cn("waiting")}>Opening the session…</p>
-        )}
-        {s.status === "dead" && (
-          <p {...cn("waiting")}>
-            {s.error ?? "session interrompue"} — écris pour la rouvrir.
-          </p>
-        )}
-        <Stream entries={s.entries} projectId={projectId} />
+      <div {...cn("body")} ref={box} onScroll={follow}>
+        {/* Tout le déroulé dans un seul élément : c'est lui dont on observe la
+            hauteur. Sans ce niveau, il faudrait observer chaque message. */}
+        <div {...cn("stack")} ref={stack}>
+          {/* On le dit plutôt que de le cacher : un déroulé qui commence au
+              milieu d'une phrase, sans explication, se lit comme un bug. */}
+          {s.trimmed && (
+            <p {...cn("trimmed")}>
+              Older messages are no longer shown — the whole conversation
+              stays in its session.
+            </p>
+          )}
+          {s.status === "starting" && s.entries.length === 0 && (
+            <p {...cn("waiting")}>Opening the session…</p>
+          )}
+          {s.status === "dead" && (
+            <p {...cn("waiting")}>
+              {s.error ?? "session interrompue"} — écris pour la rouvrir.
+            </p>
+          )}
+          <Stream entries={s.entries} projectId={projectId} />
+        </div>
       </div>
 
       {suggestions.length > 0 && (

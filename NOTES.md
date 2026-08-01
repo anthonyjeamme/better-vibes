@@ -66,3 +66,5 @@ quand on ferme une séance -> si rien dedans supprimer la tache
 quand les conversations se chargent --> on reste en haut !!! ca va pas.
 
 nouvel onglet --> voir les favoris du projet !
+
+sur mac boutons a gauche ?

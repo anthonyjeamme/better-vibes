@@ -403,9 +403,6 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
   padding: 10px;
 
   // On lit ce déroulé pour en tirer quelque chose — un chemin, un message
@@ -414,6 +411,16 @@
   // sélectionner est l'usage normal.
   user-select: text;
   cursor: auto;
+}
+
+// La mise en colonne était sur `.body`. Elle est descendue d'un cran, et ce
+// n'est pas cosmétique : un élément qui enveloppe tout le déroulé est un
+// élément dont on peut observer la hauteur. C'est ce qui permet de se tenir au
+// bas du fil sans rien savoir de ce qui le fait grandir.
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 // Les commandes se proposent au-dessus du champ, pas dans une modale : on est
