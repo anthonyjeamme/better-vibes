@@ -323,12 +323,90 @@ pub fn open_external(app: AppHandle, url: String) {
     }
 }
 
+/// Ce que `.better-vibes/` ne doit **pas** emporter dans le dépôt.
+///
+/// Le reste du dossier est du travail et part avec le projet : les notes, les
+/// tâches, les remarques et leurs photos, la façon de lancer le projet, ses
+/// adresses. C'est tout l'intérêt du §6 — celui qui clone trouve l'état, et
+/// l'agent lit exactement ce que l'humain lit.
+///
+/// Ces trois-là n'en sont pas, chacun pour une raison différente, et la raison
+/// est écrite dans le fichier : elle sert à trancher les cas suivants sans
+/// rejouer le débat.
+const IGNORE: &[(&str, &str)] = &[
+    (
+        "logs/",
+        "Sortie d'exécution, et les transcriptions de conversation avec elle.\n\
+         Ça se régénère et ça ne se relit pas.",
+    ),
+    (
+        "conversations.json",
+        "L'état de mon poste : quels fils sont ouverts, dans quel cadre, de\n\
+         # quelle couleur. Personne d'autre n'en veut, et les identifiants de\n\
+         # session qu'il désigne vivent hors du dépôt — cloné, il ne rouvrirait\n\
+         # rien. Il change aussi à chaque onglet ouvert ou fermé : versionné, il\n\
+         # salit `git status` toute la journée.",
+    ),
+    (
+        "attachments/",
+        "Les images collées dans une conversation. Une conversation est\n\
+         # éphémère ; une tâche ne l'est pas, et ses photos à elle sont dans\n\
+         # captures/.",
+    ),
+];
+
+/// Complète `.better-vibes/.gitignore` — sans jamais écraser ce qui s'y trouve.
+///
+/// **Compléter et non réécrire**, parce que le fichier existe déjà dans les
+/// projets ouverts avant que cette liste ne s'allonge : le tester puis ne rien
+/// faire, comme on le faisait, les condamnait à la version d'origine. Et parce
+/// qu'on ne s'autorise pas à jeter une ligne qu'un humain aurait ajoutée.
+pub fn ensure_ignore(root: &Path) {
+    let dir = root.join(".better-vibes");
+    // Le dossier est créé ici plutôt qu'attendu : **la règle doit précéder le
+    // fichier qu'elle ignore.** Écrite après, elle arrive trop tard pour
+    // quelqu'un qui commite dans la foulée de sa première conversation.
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join(".gitignore");
+    let current = std::fs::read_to_string(&path).unwrap_or_default();
+
+    let missing: Vec<&(&str, &str)> = IGNORE
+        .iter()
+        .filter(|(rule, _)| !current.lines().any(|l| l.trim() == *rule))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+
+    let mut out = current;
+    if out.is_empty() {
+        out.push_str("# Écrit par better-vibes.\n");
+    } else if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    for (rule, why) in missing {
+        out.push_str(&format!("\n# {why}\n{rule}\n"));
+    }
+    let _ = std::fs::write(&path, out);
+}
+
 /// Horodate l'ouverture. Appelé par la couche fenêtres.
 pub fn touch_opened(store: &SharedStore, id: &str) {
     let mut store = store.lock().unwrap();
+    let mut root = None;
     if let Some(p) = store.find_mut(id) {
         p.last_opened_at = Some(now_ms());
         p.status = ProjectStatus::Active;
+        root = Some(p.path.clone());
     }
     store.save();
+    drop(store);
+
+    // Ouvrir un projet, c'est le seul moment où l'on est sûr de passer avant
+    // tout ce que l'application y écrira ensuite.
+    if let Some(root) = root {
+        ensure_ignore(&root);
+    }
 }

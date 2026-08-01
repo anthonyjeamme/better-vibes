@@ -660,12 +660,7 @@ fn pipe_into(
 fn prepare_log_file(root: &Path, service_id: &str) -> Option<Arc<Mutex<std::fs::File>>> {
     let dir = root.join(DIR).join("logs");
     std::fs::create_dir_all(&dir).ok()?;
-
-    // On ne versionne jamais des logs.
-    let ignore = root.join(DIR).join(".gitignore");
-    if !ignore.exists() {
-        let _ = std::fs::write(&ignore, "logs/\n");
-    }
+    crate::projects::ensure_ignore(root);
 
     let path = dir.join(format!("{service_id}.log"));
     // Un lancement écrase le précédent, mais on garde le run d'avant : c'est
