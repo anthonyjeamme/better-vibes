@@ -59,7 +59,17 @@ if ($Bump) {
     $next = "$mj.$mn.$pt"
     # Remplacement ciblé sur la première occurrence : le fichier contient
     # d'autres numéros, et une réécriture JSON complète réordonnerait tout.
-    $raw = $raw -replace '"version": "\d+\.\d+\.\d+"', """version"": ""$next""", 1
+    #
+    # `[regex]::Replace` et non l'opérateur `-replace` : ce dernier n'accepte
+    # pas de compte, et le lui passer quand même est une erreur d'analyse — pas
+    # une occurrence de trop. `-Bump` n'avait donc jamais fonctionné, ce qui ne
+    # se voyait pas puisque la première publication n'en avait pas eu besoin.
+    $raw = [regex]::Replace(
+        $raw,
+        '"version": "\d+\.\d+\.\d+"',
+        """version"": ""$next""",
+        1
+    )
     [IO.File]::WriteAllText($ConfPath, $raw, (New-Object Text.UTF8Encoding $false))
     Write-Host "Version -> $next" -ForegroundColor Cyan
 }
