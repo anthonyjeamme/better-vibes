@@ -60,11 +60,15 @@ quand on ferme une séance -> si rien dedans supprimer la tache
 
 --> ferme tous les onglets -> ferme tout le cadre --> quand ya plus rien on met un bouton "Nouvelle conversation"
 
-
-quand les conversations se chargent --> on reste en haut !!! ca va pas.
-
-nouvel onglet --> voir les favoris du projet !
-
 sur mac boutons a gauche ?
 
+PLUGINS ! s'aménager son atelier --> ff design en plugin. forme retenue + raisons dans docs/plugins.md. reste a explorer les usecase !
+
 piege zed : appli figée 10 min, en fait un picker de fichier ouvert dans UNE AUTRE FENETRE. nos pickers sont ok (async, pas de parent). mais on a une fenetre par projet + des trucs qui attendent une réponse (permission, push, ask) --> ce qui attend doit se voir depuis la fenetre qui est bloquée. charte §7
+
+
+service --> build ? -> dire "le service est en cours de build" attention pour les autres agents ? avec une raison ? tissu collaboratif
+
+auto refresh de la consommation
+
+plugin FF Design ?
