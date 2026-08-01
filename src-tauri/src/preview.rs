@@ -281,9 +281,7 @@ fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -
     let me = id.to_string();
 
     let (w, h) = logical_size(&window);
-    window
-        .add_child(
-            WebviewBuilder::new(id, WebviewUrl::External(target))
+    let mut builder = WebviewBuilder::new(id, WebviewUrl::External(target))
                 .initialization_script(&script)
                 .on_navigation(move |u| {
                     let mut reg = registry().lock().unwrap();
@@ -295,12 +293,45 @@ fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -
                     drop(reg);
                     announce(&notify, &win);
                     true
-                }),
+                });
+
+    // **Un pot de cookies par projet.**
+    //
+    // Sans ça il n'y en a qu'un pour toute l'application, et deux projets
+    // servis sur le même port — `localhost:3000` est la norme, pas
+    // l'exception — partagent leurs sessions. On se connecte en admin sur le
+    // staging de l'un, on ouvre l'autre, et on y est « déjà connecté ». Rien ne
+    // casse, rien ne le dit : le pire genre de piège (charte §7).
+    //
+    // Tauri indexe ses contextes web par ce chemin : les onglets d'un même
+    // projet le partagent, ceux d'un autre projet en ont un neuf. Le prix est
+    // un arbre de processus navigateur par projet ouvert, ce qui va avec le
+    // principe d'une fenêtre par projet.
+    //
+    // Ces dossiers ne sont jamais nettoyés — ils tiennent aussi le cache, qui
+    // n'est pas petit. À surveiller le jour où l'on aura vingt projets.
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        builder = builder.data_directory(dir.join("browser").join(slug(project_id)));
+    }
+
+    window
+        .add_child(
+            builder,
             LogicalPosition::new(0.0, CHROME_H),
             LogicalSize::new(w, (h - CHROME_H).max(1.0)),
         )
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Un identifiant de projet réduit à ce qui fait un nom de dossier ou
+/// d'étiquette de fenêtre. Le même des deux côtés, pour qu'on puisse relier une
+/// fenêtre à son pot de cookies en les regardant.
+fn slug(project_id: &str) -> String {
+    project_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
 }
 
 /// Ouvre un onglet dans une fenêtre existante et le rend actif.
@@ -348,13 +379,7 @@ pub async fn open_preview(
 
     // Une fenêtre d'aperçu **par projet**, pas par adresse : c'est ce qui donne
     // un navigateur du projet plutôt qu'une fenêtre de plus à chaque page.
-    let label = format!(
-        "preview-{}",
-        project_id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect::<String>()
-    );
+    let label = format!("preview-{}", slug(&project_id));
 
     if let Some(w) = app.get_window(&label) {
         let _ = w.unminimize();
