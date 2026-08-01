@@ -9,15 +9,22 @@ import styles from "./PreviewTabs.module.scss";
 const cn = getClassName(styles);
 
 /**
- * Ce qu'on lit sur un onglet, par ordre d'autorité.
+ * Ce qu'on lit sur un onglet — du plus précis au plus général.
  *
- * **Le nom qu'on a donné passe avant celui de la page.** C'est tout l'intérêt
- * de pouvoir renommer : `Ultima | Dashboard | v2.3.1 | staging` devient
- * « Admin — commandes », et le reste une bonne fois. À défaut, le `<title>` de
- * la page ; à défaut encore, son adresse.
+ *   1. **le nom de cet onglet-ci**, s'il en a un. Deux onglets peuvent tenir la
+ *      même page pour éprouver deux choses ; c'est le seul niveau capable de
+ *      les distinguer, donc c'est lui qui gagne ;
+ *   2. **le nom du favori**, qui vaut pour l'adresse, dans tous les onglets et
+ *      les jours suivants ;
+ *   3. le `<title>` que la page revendique ;
+ *   4. son adresse, faute de mieux.
+ *
+ * Chaque niveau parle de quelque chose de plus étroit que le suivant. C'est ce
+ * qui rend l'ordre évident plutôt qu'arbitraire.
  */
-function label(url: string, title: string, mine: string) {
-  if (mine.trim()) return mine.trim();
+function label(url: string, title: string, tab: string, mark: string) {
+  if (tab.trim()) return tab.trim();
+  if (mark.trim()) return mark.trim();
   if (title.trim()) return title.trim();
   if (!url) return "New tab";
   try {
@@ -63,6 +70,7 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
         label: label(
           t.url,
           t.title,
+          t.name,
           marks.find((b) => sameUrl(b.url, t.url))?.title ?? ""
         ),
         title: t.url,
@@ -71,14 +79,11 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
       onSelect={(id) => void previewTabs.select(id)}
       onClose={(id) => void previewTabs.close(id)}
       onReorder={(id, to) => void previewTabs.move(id, to)}
-      // Renommer un onglet, c'est nommer **la page**, pas la fenêtre où elle
-      // est ouverte. Le nom rejoint donc les favoris : il survit à la
-      // fermeture, il revient si on rouvre l'adresse demain, et il s'affiche
-      // sur l'accueil. Un onglet neuf n'a pas d'adresse à nommer.
-      onRename={(id, name) => {
-        const url = tabs.find((t) => t.id === id)?.url;
-        if (url) bookmarks.rename(projectId, url, name);
-      }}
+      // Renommer ici nomme **cet onglet-ci**, et rien d'autre. Deux onglets sur
+      // la même page pour deux essais différents doivent pouvoir porter deux
+      // noms — un nom rangé sur l'adresse leur donnerait le même. Le nom du
+      // lieu, lui, se donne sur l'accueil : l'autre geste, l'autre objet.
+      onRename={(id, name) => void previewTabs.rename(id, name)}
       onCreate={open}
     >
       <button {...cn("add")} aria-label="New tab" onClick={open}>

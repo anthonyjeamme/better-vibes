@@ -24,12 +24,26 @@ interface Slice extends Bucket {
 interface Usage {
   total: Bucket;
   byModel: Slice[];
-  byOrigin: Slice[];
-  byKind: Slice[];
+  bySource: Slice[];
+  byTool: Slice[];
   sessions: number;
   sidechains: number;
   unpriced: string[];
 }
+
+/**
+ * Ce que chaque provenance veut dire.
+ *
+ * Sans ça, « exécution » et « outil » se ressemblent alors qu'ils ne sont pas
+ * du tout la même dépense : l'une est du travail qu'on a demandé, l'autre est
+ * ce que l'outil consomme pour se tenir debout.
+ */
+const SOURCES: Record<string, string> = {
+  terminal: "hors de cet outil, en ligne de commande",
+  conversation: "un échange — quelqu'un est en face",
+  exécution: "résolution de tâche, séance, question sur un log",
+  outil: "agents jetables : découpe, titrage, analyses",
+};
 
 /**
  * Les tokens se lisent par ordre de grandeur, jamais au chiffre près.
@@ -60,9 +74,9 @@ const pct = (part: number, whole: number) =>
  * La barre n'est pas un ornement : c'est ce qui rend une liste de six lignes
  * comparable d'un coup d'œil, sans lire un seul nombre.
  */
-function Row({ s, of }: { s: Slice; of: number }) {
+function Row({ s, of, note }: { s: Slice; of: number; note?: string }) {
   return (
-    <div {...cn("row")}>
+    <div {...cn("row")} title={note}>
       <span {...cn("label")}>{s.name}</span>
       <span {...cn("bar")}>
         <span

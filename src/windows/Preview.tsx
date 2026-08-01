@@ -1010,6 +1010,7 @@ export default function Preview({
             <PreviewHome
               bookmarks={marks}
               onOpen={(url) => go(url)}
+              onRename={(url, title) => bookmarks.rename(projectId, url, title)}
               onRemove={(url) => bookmarks.remove(projectId, url)}
             />
           )}

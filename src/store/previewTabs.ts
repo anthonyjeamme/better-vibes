@@ -7,6 +7,8 @@ export interface Tab {
   id: string;
   url: string;
   title: string;
+  /** Le nom donné à cet onglet-ci. Volatile : il meurt avec lui. */
+  name: string;
   /** Onglet neuf : pas de page, c'est notre accueil qui occupe le cadre. */
   home: boolean;
 }
@@ -64,6 +66,12 @@ export const previewTabs = {
 
   move: (id: string, to: number) =>
     invoke("preview_tab_move", { label: previewLabel(), id, to }).catch(
+      () => {}
+    ),
+
+  /** Nomme **cet onglet-ci**. Vide = on le rend à ce que la page dit. */
+  rename: (id: string, name: string) =>
+    invoke("preview_tab_rename", { label: previewLabel(), id, name }).catch(
       () => {}
     ),
 

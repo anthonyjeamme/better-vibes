@@ -141,6 +141,7 @@ pub fn run() {
             preview::preview_tab_select,
             preview::preview_tab_close,
             preview::preview_tab_title,
+            preview::preview_tab_rename,
             preview::preview_tab_move,
             preview::preview_bounds,
             preview::preview_navigate,

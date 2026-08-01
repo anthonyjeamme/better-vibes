@@ -303,6 +303,7 @@ pub async fn services_analyze(
         crate::acp::oneshot(
             &handle,
             &cwd,
+            "services",
             ANALYZE_PROMPT,
             Some(ANALYZE_MODEL),
             std::time::Duration::from_secs(300),

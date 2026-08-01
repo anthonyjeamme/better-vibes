@@ -1,4 +1,5 @@
-import { Star, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Pencil, Star, Trash2 } from "lucide-react";
 import ContextMenu from "./ContextMenu";
 import getClassName from "../lib/classname";
 import type { Bookmark } from "../store/bookmarks";
@@ -26,16 +27,37 @@ function shown(url: string) {
  * Ce ne sont pas des marque-pages de navigateur : ils sont dans le repo, donc
  * ils appartiennent au projet et non à la machine. Celui qui l'ouvre trouve le
  * staging et l'admin sans avoir à les demander.
+ *
+ * C'est aussi ici qu'on **nomme un lieu**, durablement — à distinguer du nom
+ * qu'on donne à un onglet, qui ne vaut que pour lui et ne lui survit pas.
  */
 export default function PreviewHome({
   bookmarks,
   onOpen,
+  onRename,
   onRemove,
 }: {
   bookmarks: Bookmark[];
   onOpen: (url: string) => void;
+  onRename: (url: string, title: string) => void;
   onRemove: (url: string) => void;
 }) {
+  /** L'adresse en cours d'édition. Une à la fois : on nomme, on ne remplit pas
+   *  un formulaire. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editing) field.current?.select();
+  }, [editing]);
+
+  const commit = () => {
+    if (editing === null) return;
+    onRename(editing, draft);
+    setEditing(null);
+  };
+
   return (
     <div {...cn("PreviewHome")}>
       <div {...cn("inner")}>
@@ -53,10 +75,42 @@ export default function PreviewHome({
           <div {...cn("grid")}>
             {bookmarks.map((b) => {
               const s = shown(b.url);
+
+              if (editing === b.url) {
+                return (
+                  <div key={b.url} {...cn("card", "editing")}>
+                    <span {...cn("mark")}>
+                      {(draft || s.host).charAt(0).toUpperCase()}
+                    </span>
+                    <input
+                      {...cn("field")}
+                      ref={field}
+                      value={draft}
+                      spellCheck={false}
+                      placeholder={s.host}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onBlur={commit}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commit();
+                        if (e.key === "Escape") setEditing(null);
+                      }}
+                    />
+                  </div>
+                );
+              }
+
               return (
                 <ContextMenu
                   key={b.url}
                   options={[
+                    {
+                      label: "Rename",
+                      icon: <Pencil size={12} strokeWidth={1.75} />,
+                      onSelect: () => {
+                        setDraft(b.title);
+                        setEditing(b.url);
+                      },
+                    },
                     {
                       label: "Remove",
                       icon: <Trash2 size={12} strokeWidth={1.75} />,
@@ -69,6 +123,13 @@ export default function PreviewHome({
                     {...cn("card")}
                     title={b.url}
                     onClick={() => onOpen(b.url)}
+                    // Le même geste que dans la rangée d'onglets, sur l'objet
+                    // d'à côté : on n'apprend à renommer qu'une fois.
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      setDraft(b.title);
+                      setEditing(b.url);
+                    }}
                   >
                     {/* Une initiale plutôt qu'une favicon : la chercher
                         demanderait d'aller sur le réseau pour une page qu'on

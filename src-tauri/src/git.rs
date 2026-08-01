@@ -675,6 +675,7 @@ pub async fn git_pending_analysis(
         crate::acp::oneshot(
             &handle,
             &cwd_str,
+            "commits",
             &prompt,
             Some("sonnet"),
             std::time::Duration::from_secs(180),

@@ -369,6 +369,7 @@ pub async fn tasks_decompose(
         crate::acp::oneshot(
             &handle,
             &cwd,
+            "découpe",
             &prompt,
             Some("sonnet"),
             std::time::Duration::from_secs(240),
@@ -531,6 +532,7 @@ pub async fn captures_resolve(
         crate::acp::oneshot(
             &handle,
             &cwd,
+            "captures",
             &prompt,
             Some("haiku"),
             std::time::Duration::from_secs(45),

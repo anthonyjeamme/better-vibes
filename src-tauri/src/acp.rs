@@ -478,9 +478,16 @@ fn handle_agent_request(
 /// Lecture de fichiers accordée, rien d'autre : une analyse n'a aucune raison
 /// d'écrire ni d'exécuter. Toute demande d'autorisation est refusée et
 /// journalisée plutôt que silencieusement accordée.
+///
+/// `label` dit **à quoi sert** cet agent — « découpe », « titre »,
+/// « services »… Il n'a pas d'interlocuteur et son fichier de session est
+/// effacé en partant : sans ce mot, sa dépense serait à la fois invisible et
+/// anonyme. C'est la seule chose que l'appelant sait et que nous ne pouvons
+/// pas deviner. Voir `usage`.
 pub fn oneshot(
     app: &AppHandle,
     cwd: &str,
+    label: &str,
     prompt_text: &str,
     model: Option<&str>,
     timeout: Duration,
@@ -654,6 +661,10 @@ pub fn oneshot(
                 .join("projects")
                 .join(crate::sessions::encode(Path::new(cwd)))
                 .join(format!("{id}.jsonl"));
+            // **On relève avant d'effacer.** Sinon on supprime la preuve d'une
+            // dépense que personne n'a vue passer — c'est le seul travail dont
+            // le coût n'a aucun témoin.
+            crate::usage::harvest(Path::new(cwd), label, &file);
             let _ = std::fs::remove_file(file);
         }
     }

@@ -9,10 +9,40 @@
 //! est une affirmation vérifiable, que le §9 demande de **mesurer plutôt que de
 //! supposer**.
 //!
-//! La source est le stockage de Claude Code, comme pour `sessions` : on le lit,
-//! on n'y écrit jamais. Chaque ligne d'agent porte son `usage` et son modèle —
-//! il n'y a donc rien à instrumenter, tout est déjà sur le disque, y compris
-//! pour les sessions tenues au terminal avant que cet outil existe.
+//! La source principale est le stockage de Claude Code, comme pour `sessions` :
+//! on le lit, on n'y écrit jamais. Chaque ligne d'agent porte son `usage` et son
+//! modèle — il n'y a donc rien à instrumenter, tout est déjà sur le disque, y
+//! compris pour les sessions tenues au terminal avant que cet outil existe.
+//!
+//! ## Les quatre provenances
+//!
+//! Un token n'a pas le même sens selon qui l'a demandé, et la distinction ne se
+//! lit pas au même endroit pour chacune :
+//!
+//! | provenance | ce que c'est | comment on la reconnaît |
+//! |---|---|---|
+//! | `terminal` | Claude Code en ligne de commande, hors de cet outil | `entrypoint` de la **ligne** |
+//! | `conversation` | une colonne — un échange avec un humain en face | `entrypoint` + registre des sessions |
+//! | `exécution` | le fil `MAIN` — résolution de tâche, séance, question posée sur un log ; personne n'y répond | idem, `kind: work` |
+//! | `outil` | les agents jetables : découpe, titrage, analyse de services, regroupement de commits, résolution de captures | **notre propre registre** (voir plus bas) |
+//!
+//! **La provenance se lit ligne par ligne, jamais fichier par fichier.** Un fil
+//! adopté depuis le sélecteur de reprise contient les deux : trois mille
+//! réponses tapées au terminal, puis les nôtres à la suite. Attribuer tout le
+//! fichier à son propriétaire actuel faisait porter à `conversation` un millier
+//! de dollars de travail qui ne venait pas d'elle.
+//!
+//! ## Pourquoi les agents jetables ont besoin d'un registre à eux
+//!
+//! `acp::oneshot` **efface son fichier de session** en partant, pour qu'une
+//! analyse ponctuelle ne vienne pas polluer la liste de ce qu'on propose de
+//! reprendre. C'est juste, et ça rendait leur coût définitivement invisible :
+//! on supprimait la preuve. Or ce sont précisément les dépenses qu'on ne voit
+//! jamais passer, puisqu'elles n'ont pas d'interlocuteur.
+//!
+//! On récolte donc **avant** d'effacer, dans `.better-vibes/usage.jsonl` — un
+//! fichier du dépôt, comme tout le reste de l'état de travail (§6). En ajout
+//! seul, une ligne par agent jetable, avec ce à quoi il a servi.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -113,14 +143,14 @@ pub struct Slice {
 pub struct Usage {
     pub total: Bucket,
     pub by_model: Vec<Slice>,
-    /// `terminal` (Claude Code en ligne de commande) ou `better-vibes` (ce que
-    /// nous lançons par l'adaptateur ACP). C'est la matière de la comparaison
-    /// à venir ; aujourd'hui c'est juste un fait.
-    pub by_origin: Vec<Slice>,
-    /// À quoi le fil a servi, quand nous le savons : une conversation, une
-    /// exécution. Les fils du terminal ne sont pas les nôtres — on ne présume
-    /// pas de ce qu'ils étaient.
-    pub by_kind: Vec<Slice>,
+    /// Qui a demandé ces tokens : `terminal`, `conversation`, `exécution`,
+    /// `outil`. Une seule ventilation plutôt que deux qui se recoupent — la
+    /// provenance et l'usage sont la même question posée deux fois.
+    pub by_source: Vec<Slice>,
+    /// À quoi ont servi les agents jetables, fonction par fonction. C'est la
+    /// seule dépense qu'on ne voit jamais passer : elle n'a pas
+    /// d'interlocuteur et rien ne l'annonce.
+    pub by_tool: Vec<Slice>,
     pub sessions: u64,
     /// Messages produits par des sous-agents.
     pub sidechains: u64,
@@ -202,10 +232,11 @@ fn extend(path: &Path, scan: &mut Scan) {
             .to_string();
 
         // Même règle que la liste des sessions : `sdk` est ce que nous
-        // lançons, tout le reste vient du terminal.
+        // lançons, tout le reste vient du terminal. **Par ligne** : un fil
+        // adopté porte les deux, et le fichier ne tranche pas.
         let origin = match v.get("entrypoint").and_then(serde_json::Value::as_str) {
-            Some(e) if e.starts_with("sdk") => "better-vibes",
-            _ => "terminal",
+            Some(e) if e.starts_with("sdk") => "sdk",
+            _ => "cli",
         }
         .to_string();
 
@@ -270,6 +301,105 @@ fn bucket(by_model: &HashMap<String, Raw>) -> Bucket {
     b
 }
 
+const DIR: &str = ".better-vibes";
+const LEDGER: &str = "usage.jsonl";
+
+/// Une ligne du registre des agents jetables.
+#[derive(serde::Deserialize, Serialize)]
+struct Entry {
+    at: String,
+    /// À quoi il a servi — « découpe », « titre »… Le mot est écrit par
+    /// l'appelant, qui est le seul à le savoir.
+    label: String,
+    model: String,
+    messages: u64,
+    input: u64,
+    write_5m: u64,
+    write_1h: u64,
+    read: u64,
+    output: u64,
+}
+
+/// Relève la consommation d'une session jetable **avant** qu'elle soit
+/// effacée, et l'ajoute au registre du projet.
+///
+/// Appelé par `acp::oneshot`, qui est le seul à savoir qu'un fichier est sur le
+/// point de disparaître. Tout échec est silencieux : perdre une ligne de
+/// comptabilité est un désagrément, empêcher une découpe de tâche serait une
+/// panne.
+pub fn harvest(cwd: &Path, label: &str, session: &Path) {
+    let mut scan = Scan::default();
+    extend(session, &mut scan);
+    if scan.rows.is_empty() {
+        return;
+    }
+
+    // Le compte est par modèle : une session jetable n'en change pas en cours
+    // de route, mais rien ne nous oblige à le supposer.
+    let mut by_model: HashMap<String, Raw> = HashMap::new();
+    for (key, r) in &scan.rows {
+        by_model.entry(key.model.clone()).or_default().add(r);
+    }
+
+    let dir = cwd.join(DIR);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(LEDGER))
+    else {
+        return;
+    };
+
+    use std::io::Write;
+    let at = crate::tasks::now_stamp();
+    for (model, r) in by_model {
+        let line = Entry {
+            at: at.clone(),
+            label: label.to_string(),
+            model,
+            messages: r.messages,
+            input: r.input,
+            write_5m: r.write_5m,
+            write_1h: r.write_1h,
+            read: r.read,
+            output: r.output,
+        };
+        if let Ok(json) = serde_json::to_string(&line) {
+            let _ = writeln!(file, "{json}");
+        }
+    }
+}
+
+/// Le registre, relu. Rendu par étiquette : c'est ce qui répond à « laquelle de
+/// nos fonctions internes coûte le plus ».
+fn ledger(cwd: &Path) -> HashMap<String, HashMap<String, Raw>> {
+    let mut out: HashMap<String, HashMap<String, Raw>> = HashMap::new();
+    let Ok(raw) = std::fs::read_to_string(cwd.join(DIR).join(LEDGER)) else {
+        return out;
+    };
+    for line in raw.lines() {
+        let Ok(e) = serde_json::from_str::<Entry>(line) else {
+            continue;
+        };
+        out.entry(e.label)
+            .or_default()
+            .entry(e.model)
+            .or_default()
+            .add(&Raw {
+                messages: e.messages,
+                input: e.input,
+                write_5m: e.write_5m,
+                write_1h: e.write_1h,
+                read: e.read,
+                output: e.output,
+            });
+    }
+    out
+}
+
 type Sliced = HashMap<String, HashMap<String, Raw>>;
 
 fn push(into: &mut Sliced, name: &str, model: &str, r: &Raw) {
@@ -326,8 +456,7 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
         .collect();
 
     let mut total: HashMap<String, Raw> = HashMap::new();
-    let (mut models, mut origins, mut usages) =
-        (Sliced::new(), Sliced::new(), Sliced::new());
+    let (mut models, mut sources) = (Sliced::new(), Sliced::new());
     let mut unpriced: Vec<String> = Vec::new();
 
     // Le verrou est tenu pendant tout le parcours, ce que le §10 interdit
@@ -351,31 +480,46 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
         out.sessions += 1;
         out.sidechains += scan.sidechains;
 
-        // Le fil est-il l'un des nôtres, et à quoi servait-il ? On ne le sait
-        // que pour ceux que nous avons ouverts.
+        // À quoi servait **notre** part de ce fil. Le registre ne connaît que
+        // les sessions que nous avons ouvertes ; par défaut c'est un échange,
+        // parce que l'ancienne forme d'entrée ne disait pas encore son usage.
         let id = path.file_stem().map(|s| s.to_string_lossy().to_string());
-        let usage = match id.as_deref().and_then(|i| kinds.get(i)).map(String::as_str) {
+        let ours = match id.as_deref().and_then(|i| kinds.get(i)).map(String::as_str) {
             Some("work") => "exécution",
-            Some(_) => "conversation",
-            None => "hors better-vibes",
+            _ => "conversation",
         };
 
         for (key, r) in &scan.rows {
             if price_of(&key.model).is_none() && !unpriced.contains(&key.model) {
                 unpriced.push(key.model.clone());
             }
+            // Le fichier ne tranche pas : la ligne, si. Un fil adopté attribue
+            // ses lignes de terminal au terminal, et les nôtres à nous.
+            let source = if key.origin == "sdk" { ours } else { "terminal" };
             total.entry(key.model.clone()).or_default().add(r);
             push(&mut models, &key.model, &key.model, r);
-            push(&mut origins, &key.origin, &key.model, r);
-            push(&mut usages, usage, &key.model, r);
+            push(&mut sources, source, &key.model, r);
         }
     }
     drop(cache);
 
+    // Les agents jetables, dont les fichiers de session n'existent plus.
+    let tools = ledger(root);
+    for models_of in tools.values() {
+        for (model, r) in models_of {
+            if price_of(model).is_none() && !unpriced.contains(model) {
+                unpriced.push(model.clone());
+            }
+            total.entry(model.clone()).or_default().add(r);
+            push(&mut models, model, model, r);
+            push(&mut sources, "outil", model, r);
+        }
+    }
+
     out.total = bucket(&total);
     out.by_model = slices(models);
-    out.by_origin = slices(origins);
-    out.by_kind = slices(usages);
+    out.by_source = slices(sources);
+    out.by_tool = slices(tools);
     unpriced.sort();
     out.unpriced = unpriced;
     out

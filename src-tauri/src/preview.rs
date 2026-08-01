@@ -55,6 +55,17 @@ pub struct Tab {
     /// Le `<title>` de la page, remonté par le script injecté. Seule la page le
     /// connaît.
     pub title: String,
+    /// Le nom donné à **cet onglet-ci**, et qui meurt avec lui.
+    ///
+    /// Volontairement volatile, et volontairement distinct du nom d'un favori.
+    /// Deux onglets peuvent tenir la même page pour éprouver deux choses — un
+    /// panier vide et un panier plein — et c'est justement là qu'on a besoin de
+    /// les distinguer du regard. Un nom rangé sur l'adresse leur donnerait à
+    /// tous les deux le même, ce qui est l'inverse du service rendu.
+    ///
+    /// Il n'est écrit nulle part : ce qui ne survit pas à l'onglet n'a rien à
+    /// faire dans le projet.
+    pub name: String,
     /// Onglet neuf : **il n'a pas de webview**.
     ///
     /// C'est ce qui permet à notre accueil de s'afficher sans rien de plus :
@@ -227,6 +238,7 @@ fn open_home(app: &AppHandle, label: &str, project_id: &str) -> Result<String, S
             id: id.clone(),
             url: String::new(),
             title: String::new(),
+            name: String::new(),
             home: true,
         });
         tabs.active = tabs.list.len() - 1;
@@ -312,6 +324,7 @@ fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Resul
             id: id.clone(),
             url: url.to_string(),
             title: String::new(),
+            name: String::new(),
             home: false,
         });
         tabs.active = tabs.list.len() - 1;
@@ -519,6 +532,24 @@ pub fn preview_tab_move(app: AppHandle, label: String, id: String, to: usize) ->
     }
     announce(&app, &label);
     Ok(())
+}
+
+/// Le nom qu'on donne à un onglet. Vide = on le rend à ce que la page dit.
+///
+/// Il ne va nulle part sur le disque : c'est **cet onglet-ci** qu'on nomme, et
+/// il n'existera plus demain. Nommer un lieu durablement, c'est renommer un
+/// favori — l'autre geste, l'autre objet.
+#[tauri::command]
+pub fn preview_tab_rename(app: AppHandle, label: String, id: String, name: String) {
+    {
+        let mut reg = registry().lock().unwrap();
+        if let Some(tabs) = reg.get_mut(&label) {
+            if let Some(t) = tabs.list.iter_mut().find(|t| t.id == id) {
+                t.name = name.trim().to_string();
+            }
+        }
+    }
+    announce(&app, &label);
 }
 
 /// Le titre, remonté par la page : elle seule connaît son `<title>`.

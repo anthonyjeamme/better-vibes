@@ -249,6 +249,7 @@ pub async fn conversation_suggest_title(
         crate::acp::oneshot(
             &handle,
             &cwd,
+            "titre",
             &prompt,
             Some("haiku"),
             std::time::Duration::from_secs(45),
