@@ -1,0 +1,58 @@
+.Notes {
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+  flex: 1 1 auto;
+}
+
+.state {
+  margin-left: auto;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  color: var(--text-faint);
+
+  &.state-saved {
+    color: var(--ok);
+  }
+  &.state-error {
+    color: var(--danger);
+  }
+}
+
+.area {
+  flex: 1;
+  min-height: 150px;
+  resize: none;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  padding: 8px 9px;
+  outline: none;
+  user-select: text;
+
+  &:focus {
+    border-color: var(--n-600);
+  }
+  &::placeholder {
+    color: var(--text-faint);
+  }
+}
+
+.error {
+  margin-top: 7px;
+  font-size: 11px;
+  color: var(--danger);
+  font-family: var(--mono);
+  white-space: pre-wrap;
+}
+
+.where code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}

@@ -1,0 +1,309 @@
+// La page vit dans une webview native posée par-dessus le trou. Tout ce qui
+// est ici l'entoure — jamais dessus, ce ne serait pas visible.
+.Preview {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.addressbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+.url {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 5px 8px;
+  outline: none;
+  user-select: text;
+
+  &:focus {
+    border-color: var(--n-600);
+  }
+}
+
+// Un état, pas une phrase : le mode d'emploi vit dans l'infobulle.
+.mic {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-left: 2px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-faint);
+  transition:
+    background 120ms,
+    color 120ms;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text-muted);
+  }
+
+  &.on {
+    background: color-mix(in srgb, var(--ok) 14%, transparent);
+    border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+    color: var(--ok);
+  }
+
+  // Enregistrement ou transcription : l'état passe devant l'activation.
+  &.live {
+    background: color-mix(in srgb, var(--danger) 16%, transparent);
+    border-color: color-mix(in srgb, var(--danger) 50%, transparent);
+    color: var(--danger);
+  }
+}
+
+// Le compteur se pose sur le bouton : il faut donc un repère de position ici,
+// plutôt que de toucher à la primitive partagée.
+.pinBtn {
+  position: relative;
+}
+
+.badge {
+  position: absolute;
+  right: 0;
+  top: 0;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 2px;
+  border-radius: 6px;
+  background: var(--warn);
+  color: var(--n-900);
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 12px;
+  text-align: center;
+}
+
+// La page et le panneau se partagent la largeur. Réduire le trou suffit à
+// déplacer la webview : c'est le `ResizeObserver` qui fait le reste.
+.middle {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.hole {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface-0);
+}
+
+.sidebar {
+  flex: 0 0 auto;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+.sidehead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.empty {
+  margin: 6px 4px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+
+.item {
+  padding: 7px 8px;
+  border-radius: 7px;
+
+  & + & {
+    border-top: 1px solid var(--border);
+  }
+  &:hover {
+    background: var(--surface-2);
+  }
+  // Un repère cliqué sur la page désigne sa ligne ici.
+  &.focus {
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
+  }
+}
+
+.itemHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+// Le même numéro que le repère posé sur la page : c'est ce qui relie les deux
+// listes sans avoir à les décrire.
+.rank {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50% 50% 50% 2px;
+  background: var(--warn);
+  color: var(--n-900);
+  font-size: 9px;
+  font-weight: 600;
+
+  // Les mêmes couleurs que sur la page : c'est le même objet, vu de deux
+  // endroits. Rien à expliquer.
+  &.state-en_cours {
+    background: #e0b877;
+  }
+  &.state-a_valider,
+  &.state-terminee {
+    background: var(--ok);
+  }
+  &.state-echouee {
+    background: var(--danger);
+  }
+}
+
+.resolve {
+  margin: 7px 6px 3px;
+  justify-content: center;
+}
+
+.stamp {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-faint);
+}
+
+.goto {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  opacity: 0;
+
+  .item:hover & {
+    opacity: 1;
+  }
+  &:hover {
+    background: var(--surface-3);
+    color: var(--n-100);
+  }
+}
+
+// L'endroit, tel qu'il était. Le contour foncé la détache du panneau sans
+// prétendre l'encadrer.
+.thumb {
+  display: block;
+  width: 100%;
+  margin: 5px 0 2px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-0);
+}
+
+.text {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--n-200);
+  user-select: text;
+}
+
+.context {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--text-faint);
+  word-break: break-word;
+}
+
+.strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-1);
+  font-size: 11.5px;
+  color: var(--ok);
+
+  &.bad {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 10%, var(--surface-1));
+  }
+
+  // Le jaune de « ton tour » : l'agent s'est arrêté, il attend un arbitrage.
+  &.talk {
+    color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 10%, var(--surface-1));
+  }
+}
+
+.last {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.count {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.dismiss {
+  margin-left: auto;
+  flex: 0 0 auto;
+  background: transparent;
+  border: 0;
+  color: var(--text-faint);
+  font-size: 11px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+
+  &:hover {
+    color: var(--n-100);
+  }
+}

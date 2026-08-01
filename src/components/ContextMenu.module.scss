@@ -1,0 +1,66 @@
+// L'enveloppe ne doit rien imposer : elle porte l'écoute du clic droit et
+// s'efface de la mise en page de l'appelant.
+.Anchor {
+  display: contents;
+}
+
+.Menu {
+  position: fixed;
+  z-index: 400;
+  // Posé au coin et invisible le temps d'être mesuré, puis recalé.
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  min-width: 132px;
+  overflow-y: auto;
+  padding: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 60%);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: nowrap;
+
+  &:hover {
+    background: var(--surface-3);
+  }
+  &:disabled {
+    color: var(--text-faint);
+    background: transparent;
+  }
+
+  &.danger {
+    color: var(--danger);
+
+    &:hover {
+      background: color-mix(in srgb, var(--danger) 16%, transparent);
+    }
+  }
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: currentColor;
+}
+
+.separator {
+  height: 1px;
+  margin: 3px 2px;
+  background: var(--border);
+}

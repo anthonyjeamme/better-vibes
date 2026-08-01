@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>better-vibes</title>
+    <style>
+      /* Peint avant le chargement de la feuille de styles : sans ça le premier
+         rendu est blanc et la fenêtre clignote. Doit rester égal à
+         --surface-0. */
+      html,
+      body {
+        background: #0e0e0e;
+      }
+    </style>
+    <script>
+      // Filet de sécurité de développement : une erreur au chargement des
+      // modules donne sinon une page blanche muette. On l'affiche à l'écran.
+      // (Charte, invariant 7 : ne jamais laisser l'information importante
+      // enfouie — ici, elle serait carrément invisible.)
+      (function () {
+        function show(kind, detail) {
+          var el = document.getElementById("boot-error");
+          if (el) {
+            el.style.display = "block";
+            el.textContent = kind + "\n\n" + detail;
+          }
+          // Et on la fait remonter côté Rust : une page blanche muette n'est
+          // diagnosticable par personne.
+          try {
+            var i = window.__TAURI_INTERNALS__;
+            i.invoke("report_boot_error", {
+              label: (i.metadata && i.metadata.currentWindow.label) || "?",
+              message: kind + " :: " + detail,
+            });
+          } catch (_) {}
+        }
+        window.addEventListener("error", function (e) {
+          show(
+            "Erreur au chargement",
+            (e.message || "?") +
+              "\n" +
+              (e.filename || "") +
+              ":" +
+              (e.lineno || "?")
+          );
+        });
+        window.addEventListener("unhandledrejection", function (e) {
+          var r = e.reason;
+          show("Promesse rejetée", (r && (r.stack || r.message)) || String(r));
+        });
+      })();
+    </script>
+  </head>
+  <body>
+    <pre
+      id="boot-error"
+      style="
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        margin: 0;
+        padding: 24px;
+        background: #1b1113;
+        color: #ffb4b4;
+        font: 12px/1.5 ui-monospace, Consolas, monospace;
+        white-space: pre-wrap;
+        overflow: auto;
+      "
+    ></pre>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

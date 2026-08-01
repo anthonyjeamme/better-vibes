@@ -1,0 +1,200 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  Check,
+  Globe,
+  KeyRound,
+  Languages,
+  TriangleAlert,
+} from "lucide-react";
+import getClassName from "../lib/classname";
+import Modal from "./Modal";
+import styles from "./ProjectSettings.module.scss";
+
+const cn = getClassName(styles);
+
+/**
+ * Ce qui n'a pas sa place dans le dépôt.
+ *
+ * Le §6 dit que le travail vit dans des fichiers versionnés. Un secret n'est
+ * pas du travail : le versionner reviendrait à le publier. Il va donc dans le
+ * coffre du système, et **il n'en ressort jamais** — cet écran sait seulement
+ * s'il y en a un.
+ */
+export default function ProjectSettings({
+  projectId,
+  onClose,
+}: {
+  projectId: string;
+  onClose: () => void;
+}) {
+  const [present, setPresent] = useState<boolean | null>(null);
+  const [value, setValue] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [lang, setLang] = useState("");
+  const [browser, setBrowser] = useState("internal");
+
+  useEffect(() => {
+    void invoke<Record<string, string>>("settings_read", { projectId })
+      .then((s) => {
+        setLang(s.voiceLanguage ?? "");
+        setBrowser(s.browser === "external" ? "external" : "internal");
+      })
+      .catch(() => {});
+  }, [projectId]);
+
+  const setSetting = (key: string, value: string) =>
+    void invoke("settings_write", { projectId, key, value }).catch((e) =>
+      setError(String(e))
+    );
+
+  const check = () =>
+    void invoke<boolean>("secret_present", { projectId, name: "deepinfra" })
+      .then(setPresent)
+      .catch(() => setPresent(false));
+
+  useEffect(check, [projectId]);
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await invoke("secret_set", {
+        projectId,
+        name: "deepinfra",
+        value,
+      });
+      setValue("");
+      check();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const clear = async () => {
+    setError(null);
+    try {
+      await invoke("secret_clear", { projectId, name: "deepinfra" });
+      check();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  return (
+    <Modal
+      title="Project settings"
+      subtitle="What can't live in the repository."
+      onClose={onClose}
+    >
+      <div {...cn("ProjectSettings")}>
+        <section>
+          <h3 {...cn("section")}>
+            <KeyRound size={12} strokeWidth={1.75} />
+            DeepInfra
+          </h3>
+          <p {...cn("hint")}>
+            Sert à transcrire les notes vocales prises dans l'aperçu. La clé va
+            dans le coffre du système, jamais dans un fichier du projet — et
+            elle n'est plus jamais relue par l'interface.
+          </p>
+
+          {present && (
+            <div {...cn("stored")}>
+              <Check size={13} strokeWidth={2.5} />
+              A key is stored for this project.
+              <button {...cn("clear")} onClick={() => void clear()}>
+                retirer
+              </button>
+            </div>
+          )}
+
+          <div {...cn("field")}>
+            <input
+              type="password"
+              spellCheck={false}
+              autoComplete="off"
+              placeholder={present ? "replace the key…" : "DeepInfra API key"}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && value.trim()) void save();
+              }}
+            />
+            <button
+              {...cn(":btn", ":sm", ":primary")}
+              disabled={!value.trim() || saving}
+              onClick={() => void save()}
+            >
+              {saving ? "…" : "Enregistrer"}
+            </button>
+          </div>
+
+          {error && (
+            <div {...cn("error")}>
+              <TriangleAlert size={13} strokeWidth={1.75} />
+              <span>{error}</span>
+            </div>
+          )}
+        </section>
+
+        <section>
+          <h3 {...cn("section")}>
+            <Globe size={12} strokeWidth={1.75} />
+            Opening a service
+          </h3>
+          <p {...cn("hint")}>
+            Ce que fait un double-clic sur un service. L'aperçu interne permet
+            d'annoter la page à la voix ; le navigateur du système garde tes
+            extensions, tes sessions et tes outils de développement.
+          </p>
+          <div {...cn("choices")}>
+            {[
+              { id: "internal", label: "Built-in preview" },
+              { id: "external", label: "System browser" },
+            ].map((o) => (
+              <button
+                key={o.id}
+                {...cn("choice", { on: browser === o.id })}
+                onClick={() => {
+                  setBrowser(o.id);
+                  setSetting("browser", o.id);
+                }}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section>
+          <h3 {...cn("section")}>
+            <Languages size={12} strokeWidth={1.75} />
+            Spoken language
+          </h3>
+          <p {...cn("hint")}>
+            Two-letter code — <code>fr</code>, <code>en</code>,{" "}
+            <code>pt</code>… Laisser vide pour laisser détecter. La fixer évite
+            que la reconnaissance bascule au milieu d'une phrase truffée de
+            termes techniques anglais, ce qui arrive quelle que soit la langue
+            qu'on parle.
+          </p>
+          <div {...cn("field")}>
+            <input
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="auto-detect"
+              maxLength={5}
+              value={lang}
+              onChange={(e) => setLang(e.target.value)}
+              onBlur={() => setSetting("voiceLanguage", lang.trim().toLowerCase())}
+            />
+          </div>
+        </section>
+      </div>
+    </Modal>
+  );
+}

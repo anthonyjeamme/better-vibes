@@ -1,0 +1,156 @@
+.Captures {
+  flex: 0 0 auto;
+}
+
+.count {
+  margin-left: auto;
+  background: var(--surface-3);
+  border-radius: 20px;
+  padding: 0 6px;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.empty {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.error {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  color: var(--danger);
+  font-size: 11px;
+  font-family: var(--mono);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  margin-bottom: 8px;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.pending {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  margin-bottom: 9px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+
+  &:hover {
+    background: color-mix(in srgb, var(--warn) 20%, transparent);
+  }
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.capture {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 4px 8px 0;
+  border-bottom: 1px solid var(--border);
+
+  &:last-child {
+    border-bottom: 0;
+  }
+  &:hover .icon {
+    opacity: 1;
+  }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+
+  > button {
+    margin-left: auto;
+  }
+}
+
+.stamp {
+  font-size: 10px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+}
+
+.text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.hint {
+  font-size: 11px;
+  color: var(--warn);
+}
+
+// -------------------------------------------------------------- modale
+
+.decomposition {
+  display: flex;
+  flex-direction: column;
+}
+
+.proposal {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 8px;
+  border-radius: 6px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+  }
+
+  input {
+    margin-top: 4px;
+    flex: 0 0 auto;
+  }
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title {
+  line-height: 1.4;
+}
+
+.desc {
+  font-size: 12px;
+  color: var(--text-faint);
+  line-height: 1.45;
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+}

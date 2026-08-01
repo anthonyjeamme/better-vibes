@@ -1,0 +1,6 @@
+// Point d'entrée des styles globaux.
+// Tout le reste vit dans des modules, à côté de son composant.
+
+@use "./theme.scss";
+@use "./base.scss";
+@use "./primitives.scss";

@@ -1,0 +1,281 @@
+.Services {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.empty {
+  color: var(--text-faint);
+  font-size: 12px;
+
+  p {
+    margin: 0 0 8px;
+  }
+}
+
+.hint {
+  color: var(--text-faint);
+  font-size: 11px;
+  margin: 0 0 8px;
+}
+
+.error {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  color: var(--danger);
+  font-size: 11px;
+  font-family: var(--mono);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  margin-bottom: 8px;
+  max-height: 140px;
+  overflow: auto;
+}
+
+// Un service est un bloc, pas une ligne dans une liste. Chacun a son cadre, sa
+// marge d'état et son bouton — on en distingue trois d'un coup d'œil.
+.service {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  border-radius: 8px;
+  overflow: hidden;
+  transition: border-color 120ms;
+
+  &:hover {
+    border-color: var(--border-strong);
+
+    .actions {
+      opacity: 1;
+    }
+  }
+
+  &.live {
+    border-color: color-mix(in srgb, var(--ok) 32%, var(--border));
+  }
+}
+
+// L'état à gauche du bloc : il qualifie le tout, plus seulement le nom.
+//
+// **Toute la colonne est le bouton.** La pastille et l'icône partagent la même
+// case : au repos on lit l'état, au survol l'action le remplace. Pas de cadre
+// dans le cadre — la cible est la bande entière, donc large et sans bordure.
+.gutter {
+  flex: 0 0 auto;
+  width: 34px;
+  display: grid;
+  grid-template-areas: "stack";
+  place-content: center;
+  place-items: center;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface-0);
+  color: var(--text-muted);
+  transition: background 120ms;
+
+  > * {
+    grid-area: stack;
+    display: grid;
+    place-items: center;
+    transition: opacity 100ms;
+  }
+
+  &.on {
+    color: var(--ok);
+  }
+}
+
+.dot {
+  opacity: 1;
+}
+
+.power {
+  opacity: 0;
+}
+
+// Un cran au-dessus du fond sombre, pas un bond : la bande reste sombre, elle
+// s'éclaire juste assez pour dire qu'elle est cliquable.
+.service:hover .gutter {
+  background: var(--surface-2);
+
+  .dot {
+    opacity: 0;
+  }
+  .power {
+    opacity: 1;
+  }
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 10px;
+}
+
+// Le double-clic ouvre le service : sélectionner un mot au passage n'aurait
+// aucun sens. La sortie, elle, reste sélectionnable — c'est du texte à copier.
+.name,
+.meta {
+  user-select: none;
+}
+
+.name {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  font-size: 12.5px;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+// Colonne de droite, calée en haut : elles accompagnent le nom, elles ne
+// flottent pas au milieu quand la sortie est dépliée.
+.actions {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  display: flex;
+  gap: 1px;
+  padding: 4px 4px 0 0;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+
+.install {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--warn);
+  font-size: 11px;
+
+  span:first-of-type {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  > button {
+    margin-left: auto;
+  }
+}
+
+.askLogs {
+  margin: 6px 0 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.logsBig {
+  max-height: 300px;
+}
+
+.logs {
+  margin: 6px 0 2px;
+  padding: 8px 9px;
+  max-height: 180px;
+  overflow: auto;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+// Signal d'attente : un résultat asynchrone ne confisque jamais l'écran.
+// Le jaune est la couleur de « ton tour ».
+.pending {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  margin-bottom: 9px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+
+  &:hover {
+    background: color-mix(in srgb, var(--warn) 20%, transparent);
+  }
+}
+
+// La machine propose, l'humain promeut.
+.proposals {
+  display: flex;
+  flex-direction: column;
+}
+
+.proposal {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px;
+  border-radius: 6px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+  }
+
+  input {
+    margin-top: 4px;
+    flex: 0 0 auto;
+  }
+}
+
+.proposalBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.proposalName {
+  font-size: 13px;
+}
+
+.proposalCmd {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proposalDesc {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-top: 2px;
+  line-height: 1.45;
+}
+
+.proposalsActions {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+}

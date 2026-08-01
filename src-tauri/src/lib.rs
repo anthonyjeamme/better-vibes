@@ -1,0 +1,178 @@
+mod acp;
+mod attachments;
+mod captures;
+mod conversations;
+mod domains;
+mod icon;
+mod git;
+mod jobs;
+mod mcp;
+mod notes;
+mod preview;
+mod projects;
+mod secrets;
+mod services;
+mod sessions;
+mod settings;
+mod shots;
+mod situation;
+mod tasks;
+mod voice;
+mod windows;
+
+use std::sync::Mutex;
+use tauri::Manager;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        // Position et taille mémorisées par label de fenêtre — donc par projet.
+        // Surtout PAS le drapeau VISIBLE : si le process est tué pendant que la
+        // fenêtre se ferme, l'état « masquée » est sauvegardé et la fenêtre
+        // revient invisible au lancement suivant. On l'a vécu.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                )
+                .build(),
+        )
+        .plugin(tauri_plugin_dialog::init())
+        // La mise à jour : un endroit à connaître, un manifeste signé. Sans
+        // elle, chaque correction demande de renvoyer un installateur à la main.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            if cfg!(debug_assertions) {
+                app.handle().plugin(
+                    tauri_plugin_log::Builder::default()
+                        .level(log::LevelFilter::Info)
+                        .build(),
+                )?;
+            }
+
+            let store = projects::Store::load(app.handle())?;
+            app.manage(Mutex::new(store));
+            app.manage(windows::WindowMap::default());
+            app.manage(acp::AcpState::default());
+            app.manage(services::Supervisor::default());
+            app.manage(mcp::start(app.handle().clone())?);
+
+            windows::open_launcher_window(app.handle(), windows::LAUNCHER)?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            projects::list_projects,
+            projects::get_project,
+            projects::pick_project,
+            projects::set_project_status,
+            projects::rename_project,
+            projects::set_project_group,
+            projects::rename_project_group,
+            projects::forget_project,
+            projects::reveal_in_explorer,
+            projects::open_external,
+            attachments::attachment_write,
+            attachments::pick_files,
+            captures::capture_create,
+            captures::captures_list,
+            captures::capture_shot,
+            captures::capture_delete,
+            conversations::conversations_list,
+            conversations::conversation_create,
+            conversations::conversation_rename,
+            conversations::conversation_color,
+            conversations::conversation_move,
+            conversations::conversation_ready,
+            conversations::conversation_delete,
+            conversations::conversation_suggest_title,
+            settings::settings_read,
+            settings::settings_write,
+            secrets::secret_set,
+            secrets::secret_clear,
+            secrets::secret_present,
+            voice::voice_transcribe,
+            tasks::tasks_decompose,
+            tasks::captures_resolve,
+            notes::read_notes,
+            notes::write_notes,
+            services::services_read,
+            services::services_write,
+            services::services_analyze,
+            services::services_status,
+            services::service_install_plan,
+            services::service_start,
+            services::service_stop,
+            services::service_logs,
+            domains::domains_read,
+            situation::situation,
+            mcp::ask_answer,
+            attachments::file_thumb,
+            icon::project_icon,
+            icon::project_pick_icon,
+            icon::project_clear_icon,
+            tasks::tasks_list,
+            tasks::task_create,
+            tasks::task_set_state,
+            tasks::task_set_result,
+            tasks::task_toggle_check,
+            tasks::task_set_commit,
+            git::git_repos,
+            git::git_repos_cached,
+            git::git_commit,
+            git::git_push,
+            git::git_log,
+            git::git_show,
+            git::git_pending,
+            git::git_pending_analysis,
+            windows::open_project,
+            windows::release_project,
+            windows::open_project_in_new_window,
+            windows::new_window,
+            preview::open_preview,
+            preview::preview_tabs,
+            preview::preview_tab_open,
+            preview::preview_tab_select,
+            preview::preview_tab_close,
+            preview::preview_tab_title,
+            preview::preview_tab_move,
+            preview::preview_bounds,
+            preview::preview_navigate,
+            preview::preview_history,
+            preview::preview_annotate,
+            preview::preview_focus,
+            preview::preview_reveal,
+            preview::preview_pins,
+            preview::preview_shot,
+            preview::preview_level,
+            windows::report_boot_error,
+            acp::acp_start,
+            acp::transcript_read,
+            acp::transcript_write,
+            acp::acp_prompt,
+            acp::acp_respond_permission,
+            acp::acp_cancel,
+            acp::acp_stop,
+            acp::acp_reset,
+            acp::acp_adopt,
+            sessions::sessions_list,
+            sessions::session_tail,
+            sessions::session_delete,
+        ])
+        .build(tauri::generate_context!())
+        .expect("erreur au lancement de better-vibes")
+        .run(|handle, event| {
+            // Un agent ne doit jamais survivre à l'application.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = handle.try_state::<acp::AcpState>() {
+                    acp::shutdown(&state);
+                }
+                if let Some(sup) = handle.try_state::<services::Supervisor>() {
+                    services::shutdown(&sup);
+                }
+            }
+        });
+}

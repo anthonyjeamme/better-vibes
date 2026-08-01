@@ -1,0 +1,10 @@
+.Shell {
+  height: 100%;
+  display: grid;
+  grid-template-rows: var(--tb-height) 1fr;
+}
+
+.body {
+  min-height: 0;
+  overflow: hidden;
+}

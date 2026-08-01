@@ -1,0 +1,78 @@
+.GitHistory {
+  display: flex;
+  flex-direction: column;
+}
+
+.error {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  margin-bottom: 10px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.commit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  text-align: left;
+
+  &:hover {
+    background: var(--surface-2);
+  }
+}
+
+.subject {
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.meta {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin: 0;
+}
+
+.back {
+  align-self: flex-start;
+  margin-bottom: 10px;
+}
+
+.diff {
+  margin: 0;
+  padding: 12px;
+  max-height: 340px;
+  overflow: auto;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  white-space: pre;
+  user-select: text;
+}

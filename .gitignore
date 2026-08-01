@@ -1,0 +1,18 @@
+# Dépendances et sorties de build
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# État de travail : ce qui est versionné et ce qui ne l'est pas.
+# Les notes, captures et services sont du travail → ils partent avec le projet.
+# Les logs sont de la sortie d'exécution → jamais.
+.better-vibes/logs/
+
+*.log
+.DS_Store
+Thumbs.db
+
+# Copie à plat de l'adaptateur ACP, refaite à chaque publication.
+src-tauri/vendor/
+dist-release/

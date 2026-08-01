@@ -1,0 +1,71 @@
+// Réinitialisation et règles de document. Volontairement minimal.
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--surface-0);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+// Les navigateurs appliquent un remplissage par défaut aux boutons : il
+// décentre systématiquement une icône. On remet à zéro ici, et `.btn` réclame
+// explicitement le sien.
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  outline: 0;
+}
+
+/* Le changement d'état des petits éléments, partout et à la même vitesse.
+ *
+ * Posé sur les balises plutôt que sur chaque classe : un module qui déclare sa
+ * propre transition l'emporte — la spécificité d'une classe passe devant celle
+ * d'un élément — donc c'est un plancher, pas une contrainte.
+ *
+ * Seulement le fond, la bordure et la couleur : ce sont les trois qui changent
+ * au survol et au focus. Animer autre chose par défaut ferait glisser des
+ * choses qui devraient sauter. */
+button,
+input,
+textarea,
+select,
+summary {
+  transition:
+    background-color var(--t),
+    border-color var(--t),
+    color var(--t);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--n-750);
+  border-radius: 6px;
+  border: 2px solid var(--surface-0);
+
+  &:hover {
+    background: var(--n-600);
+  }
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

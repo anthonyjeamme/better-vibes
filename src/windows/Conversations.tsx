@@ -1,0 +1,1008 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { Columns2, Mic, Paperclip, Plus, Send, Square, X } from "lucide-react";
+import SessionPicker, { type PastSession } from "../components/SessionPicker";
+import Stream from "../components/Stream";
+import TabStrip from "../components/TabStrip";
+import getClassName from "../lib/classname";
+import { streamOf, useAcpStream, type Entry } from "../store/acpStream";
+import styles from "./Conversations.module.scss";
+
+const cn = getClassName(styles);
+
+interface Conversation {
+  id: string;
+  title: string;
+  /** Le cadre auquel elle appartient : même `pane` = onglets du même cadre. */
+  pane: string;
+  /** Onglet neuf : il attend qu'on choisisse quelle session ouvrir. */
+  pending: boolean;
+  color: string;
+}
+
+/**
+ * Une palette courte, désaturée, dans le ton du reste.
+ *
+ * Sept choix : assez pour distinguer, trop peu pour hésiter. Le premier est le
+ * neutre — une conversation n'a pas à être classée pour exister.
+ */
+const PALETTE = [
+  { name: "", hex: "#6b6b6b" },
+  { name: "vert", hex: "#7fa383" },
+  { name: "ambre", hex: "#b8935c" },
+  { name: "rouge", hex: "#b86b6b" },
+  { name: "bleu", hex: "#6b86b8" },
+  { name: "violet", hex: "#9b7fb0" },
+  { name: "turquoise", hex: "#6ba8a0" },
+];
+
+const hexOf = (name: string) =>
+  PALETTE.find((p) => p.name === name)?.hex ?? PALETTE[0].hex;
+
+/**
+ * Nos commandes à nous.
+ *
+ * Elles ne partent **jamais** à l'agent : l'adaptateur ACP ne les interprète
+ * pas, il les prend pour du texte et répond à côté. On l'a appris en tapant
+ * `/clear`. Tout le reste de la liste vient de ce que l'agent **annonce**
+ * savoir faire — on ne propose que ce qui existe vraiment.
+ */
+const LOCAL = [
+  { name: "/clear", hint: "start over — new session" },
+  { name: "/rename", hint: "rename this conversation" },
+];
+
+/**
+ * Le fil d'une conversation : son déroulé et son champ.
+ *
+ * **Il reste monté même quand son onglet n'est pas au premier plan.** Même
+ * choix que pour les onglets du navigateur : on revient dessus et le brouillon,
+ * le défilement et l'agent sont intacts.
+ */
+function Thread({
+  projectId,
+  conv,
+  visible,
+  pending,
+  onRename,
+  onChoose,
+}: {
+  projectId: string;
+  conv: Conversation;
+  visible: boolean;
+  /** Onglet neuf : il attend de savoir quelle session ouvrir. */
+  pending: boolean;
+  onRename: (title: string) => void;
+  onChoose: (resume?: PastSession) => void;
+}) {
+  const s = useAcpStream(conv.id);
+  const api = streamOf(conv.id);
+  const [draft, setDraft] = useState("");
+  const [pick, setPick] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [micError, setMicError] = useState<string | null>(null);
+  const [over, setOver] = useState(false);
+  /** Ce qu'on a joint, et sa vignette quand c'en est une image. */
+  const [attached, setAttached] = useState<string[]>([]);
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+
+  const root = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const mic = useRef<MediaStream | null>(null);
+  const rec = useRef<MediaRecorder | null>(null);
+
+  // Tant qu'on n'a pas choisi, on ne démarre rien : lancer un agent créerait
+  // une session neuve, et reprendre n'aurait plus de sens.
+  useEffect(() => {
+    if (pending) return;
+    void api.start(projectId).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, conv.id, pending]);
+
+  /**
+   * Où l'on se tient dans le déroulé.
+   *
+   * Deux règles, et la première manquait : **on atterrit en bas.** Un déroulé
+   * repris commence en haut, et la règle de suivi ne s'accroche que si l'on y
+   * est déjà — on regardait donc le fil se remplir depuis son début, à des mois
+   * de ce qui vient d'être dit.
+   *
+   * Ensuite seulement, on suit le bas *tant qu'on y est* : lire plus haut ne
+   * doit pas être interrompu par ce qui arrive.
+   *
+   * `useLayoutEffect` et non `useEffect` : le saut a lieu avant l'affichage,
+   * donc il ne se voit pas. Avec l'autre, on verrait le haut une image durant.
+   */
+  const landed = useRef(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !visible) return;
+
+    // Tant que le contenu tient dans le cadre, il n'y a nulle part où aller —
+    // et le rendu du markdown s'étale sur plusieurs passes. On garde donc la
+    // main jusqu'à ce qu'il y ait vraiment de quoi défiler.
+    if (!landed.current) {
+      if (el.scrollHeight <= el.clientHeight) return;
+      landed.current = true;
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+
+    const stuck = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (stuck) el.scrollTop = el.scrollHeight;
+  }, [s.entries, visible]);
+
+  /**
+   * Joindre, c'est **référencer**. L'agent lit le disque : un chemin lui
+   * suffit. Un fichier qui existe déjà n'est jamais copié — seul le
+   * presse-papiers, qui ne vient de nulle part, est écrit.
+   */
+  const attach = useCallback((paths: string[]) => {
+    if (paths.length === 0) return;
+    // Les chemins ne vont **pas** dans le champ : un chemin Windows fait
+    // quatre-vingts signes, trois fichiers noyaient le message qu'on écrivait.
+    // Ils vivent à côté, en vignettes, et rejoignent le texte au départ.
+    setAttached((a) => [...new Set([...a, ...paths])]);
+    field.current?.focus();
+  }, []);
+
+  const onPaste = async (e: React.ClipboardEvent) => {
+    const files = Array.from(e.clipboardData.files);
+    if (files.length === 0) return;
+    e.preventDefault();
+    const paths: string[] = [];
+    for (const f of files) {
+      const bytes = Array.from(new Uint8Array(await f.arrayBuffer()));
+      const path = await invoke<string>("attachment_write", {
+        projectId,
+        name: f.name || "collage.png",
+        bytes,
+      }).catch(() => "");
+      if (path) paths.push(path);
+    }
+    attach(paths);
+  };
+
+  // Le glisser-déposer passe par la fenêtre, pas par le DOM : c'est le seul
+  // chemin qui donne les **chemins** plutôt que le contenu.
+  //
+  // Mais l'évènement est celui de la **fenêtre entière** : toutes les colonnes
+  // affichées le reçoivent. Sans arbitrage, un dépôt atterrissait dans les
+  // trois à la fois. On compare donc la position du curseur au cadre de cette
+  // colonne — une seule le contient.
+  useEffect(() => {
+    if (!visible) return;
+    const inside = (p?: { x: number; y: number }) => {
+      const r = root.current?.getBoundingClientRect();
+      if (!r || !p) return false;
+      // La position est en pixels physiques, le cadre en pixels CSS.
+      const x = p.x / window.devicePixelRatio;
+      const y = p.y / window.devicePixelRatio;
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    };
+
+    let stop: (() => void) | undefined;
+    let dropped = false;
+    void getCurrentWebview()
+      .onDragDropEvent((e) => {
+        const here = inside(
+          (e.payload as { position?: { x: number; y: number } }).position
+        );
+        if (e.payload.type === "over") setOver(here);
+        else if (e.payload.type === "leave") setOver(false);
+        else if (e.payload.type === "drop") {
+          setOver(false);
+          if (here) attach(e.payload.paths ?? []);
+        }
+      })
+      // Sans ce garde, un démontage survenu **avant** la résolution laissait
+      // l'écouteur en place : chaque re-rendu en ajoutait un, et un seul dépôt
+      // finissait recopié quatre fois.
+      .then((fn) => (dropped ? fn() : (stop = fn)));
+    return () => {
+      dropped = true;
+      stop?.();
+    };
+  }, [attach, visible]);
+
+  useEffect(() => {
+    for (const p of attached) {
+      if (p in thumbs) continue;
+      // Une entrée vide marque « pas d'image » : sans elle on redemanderait la
+      // vignette à chaque rendu pour un fichier qui n'en aura jamais.
+      setThumbs((t) => ({ ...t, [p]: "" }));
+      void invoke<string>("file_thumb", { path: p })
+        .then((src) => setThumbs((t) => ({ ...t, [p]: src })))
+        .catch(() => {});
+    }
+  }, [attached, thumbs]);
+
+  const dictate = async () => {
+    if (listening) return rec.current?.stop();
+    setMicError(null);
+    try {
+      if (!mic.current) {
+        mic.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+      const parts: BlobPart[] = [];
+      const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg"].find(
+        (m) => MediaRecorder.isTypeSupported(m)
+      );
+      const mr = new MediaRecorder(mic.current, mime ? { mimeType: mime } : {});
+      mr.ondataavailable = (ev) => ev.data.size && parts.push(ev.data);
+      mr.onstop = () => {
+        setListening(false);
+        void (async () => {
+          try {
+            const blob = new Blob(parts, { type: mr.mimeType || mime });
+            if (blob.size === 0) throw new Error("nothing was recorded");
+            const audio = Array.from(new Uint8Array(await blob.arrayBuffer()));
+            const text = await invoke<string>("voice_transcribe", {
+              projectId,
+              audio,
+              mime: mr.mimeType || mime || "audio/webm",
+            });
+            // On dicte **dans le champ**, on n'envoie pas : la transcription
+            // est imparfaite, on doit pouvoir la relire avant.
+            if (text) setDraft((d) => (d ? `${d} ` : "") + text);
+            field.current?.focus();
+          } catch (e) {
+            setMicError(String(e));
+          }
+        })();
+      };
+      rec.current = mr;
+      mr.start();
+      setListening(true);
+    } catch (e) {
+      setListening(false);
+      setMicError(`micro indisponible — ${String(e)}`);
+    }
+  };
+
+  const send = () => {
+    // Les pièces jointes rejoignent le message ici, à la fin : l'agent lit le
+    // disque, un chemin lui suffit. Elles n'ont donc pas à encombrer le champ
+    // pendant qu'on écrit.
+    const text = [draft.trim(), ...attached].filter(Boolean).join("\n");
+    if (!text) return;
+
+    // Les commandes d'abord : `/rename Debug` doit nommer « Debug », pas
+    // déclencher une proposition de titre sur le texte de la commande — c'est
+    // comme ça qu'on s'est retrouvé avec « Renommer Debug ».
+    if (text.startsWith("/rename")) {
+      const title = text.slice("/rename".length).trim();
+      setDraft("");
+      if (title) onRename(title);
+      return;
+    }
+    if (text === "/clear") {
+      setDraft("");
+      void api.clear();
+      return;
+    }
+
+    // Le premier vrai message donne son nom à l'onglet. Proposé, pas imposé.
+    if (!conv.title.trim() || conv.title === "Untitled") {
+      void invoke<string>("conversation_suggest_title", { projectId, text })
+        .then(onRename)
+        .catch(() => {});
+    }
+
+    setDraft("");
+    setAttached([]);
+    setThumbs({});
+    // Une question ouverte attend : le texte lui répond, et ne devient pas un
+    // tour de plus. Sinon l'agent resterait bloqué pendant qu'on lui parle.
+    if (s.ask) {
+      api.answerAsk(text);
+      return;
+    }
+    // Pas de `steering` : pendant un tour, le store met en file. Un message
+    // inséré au milieu du texte en cours rendait le déroulé illisible.
+    void api.prompt(text).catch(() => {});
+  };
+
+  const suggestions =
+    !dismissed && draft.startsWith("/") && !draft.includes(" ")
+      ? [
+          ...LOCAL,
+          ...s.commands
+            .map((c) => ({
+              name: `/${c.name.replace(/^\//, "")}`,
+              hint: c.description ?? "",
+            }))
+            .filter((c) => !LOCAL.some((l) => l.name === c.name)),
+        ].filter((c) => c.name.startsWith(draft))
+      : [];
+
+  // La ligne surlignée reste visible : avec quarante commandes, naviguer à
+  // l'aveugle sous le bord de la liste ne sert à rien.
+  useEffect(() => {
+    menu.current?.children[pick]?.scrollIntoView({ block: "nearest" });
+  }, [pick, suggestions.length]);
+
+  if (pending) {
+    return (
+      <div {...cn("thread", { hidden: !visible })} ref={root}>
+        <SessionPicker
+          projectId={projectId}
+          onFresh={() => onChoose()}
+          onResume={(session) => onChoose(session)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div {...cn("thread", { hidden: !visible })} ref={root}>
+      {s.permission && (
+        <div {...cn("permission")}>
+          <div {...cn("what")}>
+            {s.permission.params.toolCall?.title ?? "Permission requested"}
+          </div>
+          <div {...cn("options")}>
+            {(s.permission.params.options ?? []).map((o) => (
+              <button
+                key={o.optionId}
+                {...cn(":btn", ":sm")}
+                onClick={() => api.answerPermission(o.optionId)}
+              >
+                {o.name}
+              </button>
+            ))}
+            <button
+              {...cn(":btn", ":sm", ":ghost")}
+              onClick={() => api.answerPermission(null)}
+            >
+              Deny
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Un refus ACP ne transporte aucun texte : sans cette ligne, l'humain
+          voit une commande échouer sans savoir pourquoi. */}
+      {s.redirect && (
+        <div {...cn("redirect")}>
+          <span>
+            Direct start refused — “{s.redirect.serviceName}” starts
+            from the services panel.
+          </span>
+          <button
+            {...cn(":btn", ":sm")}
+            onClick={() => {
+              const id = s.redirect?.serviceId;
+              api.dismissRedirect();
+              if (id) void invoke("service_start", { projectId, id });
+            }}
+          >
+            Start
+          </button>
+          <button {...cn(":btn", ":sm", ":ghost")} onClick={api.dismissRedirect}>
+            Ignorer
+          </button>
+        </div>
+      )}
+
+      <div {...cn("body")} ref={box}>
+        {/* On le dit plutôt que de le cacher : un déroulé qui commence au
+            milieu d'une phrase, sans explication, se lit comme un bug. */}
+        {s.trimmed && (
+          <p {...cn("trimmed")}>
+            Older messages are no longer shown — the whole conversation
+            stays in its session.
+          </p>
+        )}
+        {s.status === "starting" && s.entries.length === 0 && (
+          <p {...cn("waiting")}>Opening the session…</p>
+        )}
+        {s.status === "dead" && (
+          <p {...cn("waiting")}>
+            {s.error ?? "session interrompue"} — écris pour la rouvrir.
+          </p>
+        )}
+        <Stream entries={s.entries} projectId={projectId} />
+      </div>
+
+      {suggestions.length > 0 && (
+        <div {...cn("commands")} ref={menu}>
+          {suggestions.map((c, i) => (
+            <button
+              key={c.name}
+              {...cn("command", { on: i === pick })}
+              onMouseMove={() => setPick(i)}
+              onClick={() => setDraft(`${c.name} `)}
+            >
+              <span {...cn("cname")}>{c.name}</span>
+              <span {...cn("chint")}>{c.hint}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {micError && (
+        <p {...cn("micError")} onClick={() => setMicError(null)}>
+          {micError}
+        </p>
+      )}
+
+      {/* La question de l'agent. Il attend vraiment — son fil est bloqué —
+          donc elle passe devant tout le reste. */}
+      {s.ask && (
+        <div {...cn("ask")}>
+          <div {...cn("question")}>{s.ask.question}</div>
+          <div {...cn("choices")}>
+            {s.ask.options.map((o, i) => (
+              <button
+                key={o.label}
+                {...cn("choice")}
+                title={o.hint}
+                onClick={() => api.answerAsk(o.label, i)}
+              >
+                <span {...cn("clabel")}>{o.label}</span>
+                {o.hint && <span {...cn("chint")}>{o.hint}</span>}
+              </button>
+            ))}
+          </div>
+          {/* Aucune liste d'options n'épuise ce qu'on peut vouloir répondre :
+              écrire dans le champ répond aussi, et c'est le texte qui part. */}
+          <div {...cn("orelse")}>…or write your own answer below.</div>
+        </div>
+      )}
+
+      {/* Ce que l'agent compte faire, avant de l'avoir fait. */}
+      {s.plan.length > 0 && s.inFlight > 0 && (
+        <div {...cn("plan")}>
+          {s.plan.map((p, i) => (
+            <div key={i} {...cn("step", { [p.status]: true })}>
+              <span {...cn("bullet")} />
+              {p.text}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Ce qui partira à la fin du tour. Visible, retirable — sinon on ne sait
+          pas si le message est parti, ni ce que l'agent a lu. */}
+      {s.queued.length > 0 && (
+        <div {...cn("queued")}>
+          {s.queued.map((q, i) => (
+            <button
+              key={i}
+              {...cn("qitem")}
+              title="Remove from queue"
+              onClick={() => api.unqueue(i)}
+            >
+              <span {...cn("qtext")}>{q}</span>
+              <X size={12} strokeWidth={2} />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Ce qu'on s'apprête à joindre. Au-dessus du champ et en image quand
+          c'en est une : un chemin ne dit pas si on a pris la bonne capture. */}
+      {attached.length > 0 && (
+        <div {...cn("attached")}>
+          {attached.map((p) => (
+            <button
+              key={p}
+              {...cn("att", { shot: !!thumbs[p] })}
+              title={`${p}\n\nClick to remove`}
+              onClick={() => setAttached((a) => a.filter((x) => x !== p))}
+            >
+              {thumbs[p] ? (
+                <img src={thumbs[p]} alt="" />
+              ) : (
+                <span {...cn("attName")}>
+                  {p.split(/[\/]/).pop() || p}
+                </span>
+              )}
+              <span {...cn("attX")}>
+                <X size={11} strokeWidth={2.5} />
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div {...cn("compose", { over })}>
+        {/* Dans le champ, pas à côté : dicter et écrire sont le même geste,
+            au même endroit. Le champ lui réserve sa place à droite. */}
+        <div {...cn("field")}>
+          <button
+            {...cn("mic", { listening })}
+            title={listening ? "Stop and transcribe" : "Dictate"}
+            onClick={() => void dictate()}
+          >
+            <Mic size={13} strokeWidth={1.75} />
+          </button>
+          <textarea
+            ref={field}
+            rows={1}
+            onPaste={(e) => void onPaste(e)}
+            value={draft}
+            placeholder="Write…"
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setDismissed(false);
+              setPick(0);
+            }}
+            onKeyDown={(e) => {
+              // Tant que la liste est ouverte, elle capte la navigation :
+              // Entrée choisit, elle n'envoie pas.
+              if (suggestions.length > 0) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  return setPick((p) => (p + 1) % suggestions.length);
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  return setPick(
+                    (p) => (p - 1 + suggestions.length) % suggestions.length
+                  );
+                }
+                if (e.key === "Enter" || e.key === "Tab") {
+                  e.preventDefault();
+                  return setDraft(`${suggestions[pick]?.name ?? ""} `);
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  return setDismissed(true);
+                }
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+          />
+        </div>
+        {s.inFlight > 0 && (
+          <button
+            {...cn(":icon")}
+            title="Stop"
+            onClick={() => void api.cancel()}
+          >
+            <Square size={11} strokeWidth={2.5} />
+          </button>
+        )}
+        <button
+          {...cn(":icon")}
+          title="Attach files"
+          onClick={() =>
+            void invoke<string[]>("pick_files")
+              .then(attach)
+              .catch(() => {})
+          }
+        >
+          <Paperclip size={13} strokeWidth={1.75} />
+        </button>
+        <button
+          {...cn(":icon")}
+          title="Send — Enter"
+          disabled={!draft.trim() && attached.length === 0}
+          onClick={send}
+        >
+          <Send size={13} strokeWidth={1.75} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * La pastille de couleur d'un onglet, et sa palette.
+ *
+ * Elle vit dans le `lead` de l'onglet : c'est à la fois ce qu'on lit et ce sur
+ * quoi on clique, et ça évite un bouton de plus.
+ */
+function ColorDot({
+  conv,
+  onColor,
+}: {
+  conv: Conversation;
+  onColor: (c: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+
+  // Une palette se ferme quand on clique ailleurs, pas quand la souris
+  // s'écarte : viser une pastille fait sortir du cadre juste avant le clic.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", away, true);
+    document.addEventListener("keydown", esc, true);
+    return () => {
+      document.removeEventListener("mousedown", away, true);
+      document.removeEventListener("keydown", esc, true);
+    };
+  }, [open]);
+
+  return (
+    <div {...cn("dotWrap")} ref={wrap}>
+      <button
+        {...cn("dot")}
+        style={{ background: hexOf(conv.color) }}
+        title="Colour"
+        onClick={() => setOpen((v) => !v)}
+      />
+      {open && (
+        <div {...cn("palette")}>
+          {PALETTE.map((p) => (
+            <button
+              key={p.name || "neutre"}
+              {...cn("swatch", { on: p.name === conv.color })}
+              style={{ background: p.hex }}
+              title={p.name || "neutre"}
+              onClick={() => {
+                setOpen(false);
+                onColor(p.name);
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Le mode conversations : des cadres, chacun pouvant tenir plusieurs onglets.
+ *
+ * Deux gestes distincts, et la distinction est le tout : **scinder** ouvre un
+ * cadre à côté — pour voir deux fils en même temps ; **ajouter un onglet** range
+ * un fil de plus au même endroit — pour en avoir plusieurs sans occuper
+ * l'écran. Les deux répondent à des besoins opposés.
+ */
+export default function Conversations({ projectId }: { projectId: string }) {
+  const [list, setList] = useState<Conversation[]>([]);
+  const [active, setActive] = useState<Record<string, string>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("conv:active") ?? "{}");
+    } catch {
+      return {};
+    }
+  });
+
+  /**
+   * Poids des cadres **qu'on a réglés à la main**, en parts et non en pixels.
+   *
+   * Une largeur fixe ne survit pas à un redimensionnement de fenêtre. Un poids
+   * reste juste à toute taille — c'est `flex-grow` qui fait le calcul. Un cadre
+   * absent de cette carte pèse 1 : l'équilibre est l'état naturel.
+   */
+  const [weights, setWeights] = useState<Record<string, number>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("conv:weights") ?? "{}");
+    } catch {
+      return {};
+    }
+  });
+  const drag = useRef<{
+    a: string;
+    b: string;
+    x: number;
+    fromA: number;
+    fromB: number;
+    scale: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      const d = drag.current;
+      if (!d) return;
+      // La somme des deux voisins est **invariante** : ce qu'on prend à l'un va
+      // à l'autre, et le reste de la rangée ne bouge pas d'un pixel.
+      const total = d.fromA + d.fromB;
+      const floor = 0.2;
+      const a = Math.min(
+        total - floor,
+        Math.max(floor, d.fromA + (e.clientX - d.x) / d.scale)
+      );
+      setWeights((w) => ({ ...w, [d.a]: a, [d.b]: total - a }));
+    };
+    const up = () => {
+      if (!drag.current) return;
+      drag.current = null;
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      setWeights((w) => {
+        localStorage.setItem("conv:weights", JSON.stringify(w));
+        return w;
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+  }, []);
+
+  /**
+   * L'onglet est créé **tout de suite** — il existe, il est sélectionné, et
+   * c'est dans son cadre qu'on choisit. Rien n'est bloqué pendant que la liste
+   * des sessions se lit, ce qui compte : elle peut prendre du temps.
+   *
+   * L'attente est écrite dans le fichier, pas seulement à l'écran : fermer
+   * l'application avant d'avoir choisi ne doit pas transformer le choix en
+   * session neuve décidée à ta place.
+   */
+  const create = useCallback(
+    async (opts: { after?: string; pane?: string; ask?: boolean }) => {
+      const id = `c${Date.now().toString(36)}`;
+      const next = await invoke<Conversation[]>("conversation_create", {
+        projectId,
+        id,
+        title: "Untitled",
+        after: opts.after ?? null,
+        pane: opts.pane ?? null,
+        pending: opts.ask ?? false,
+      });
+      setList(next);
+      const pane = next.find((c) => c.id === id)?.pane;
+      if (pane) setActive((a) => ({ ...a, [pane]: id }));
+    },
+    [projectId]
+  );
+
+  /** Le choix est fait : on adopte la session, ou on repart de zéro. */
+  const choose = useCallback(
+    async (id: string, resume?: PastSession) => {
+      if (resume) {
+        // L'adoption précède le premier démarrage, sinon l'agent ouvrirait une
+        // session neuve et on aurait repris pour rien.
+        await invoke("acp_adopt", {
+          projectId,
+          conversation: id,
+          sessionId: resume.id,
+        }).catch(() => {});
+
+        // La fin du fil, lue par la fin du fichier : on affiche ce dont
+        // l'agent se souvient au lieu d'un cadre vide.
+        const tail = await invoke<Entry[]>("session_tail", {
+          projectId,
+          sessionId: resume.id,
+          limit: 60,
+        }).catch(() => [] as Entry[]);
+        streamOf(id).seed(tail);
+        const title = (resume.title || resume.preview).slice(0, 60);
+        await invoke("conversation_rename", { projectId, id, title }).catch(
+          () => {}
+        );
+      }
+      setList(
+        await invoke<Conversation[]>("conversation_ready", { projectId, id })
+      );
+    },
+    [projectId]
+  );
+
+  // Un mode qui s'ouvre sur du vide demande un geste avant de servir : il y a
+  // toujours au moins une conversation.
+  useEffect(() => {
+    void invoke<Conversation[]>("conversations_list", { projectId })
+      .then((l) => (l.length > 0 ? setList(l) : create({})))
+      .catch(() => {});
+  }, [projectId, create]);
+
+  useEffect(() => {
+    localStorage.setItem("conv:active", JSON.stringify(active));
+  }, [active]);
+
+  /** Les cadres, dans l'ordre du fichier. */
+  const panes = useMemo(() => {
+    const out: { id: string; tabs: Conversation[] }[] = [];
+    for (const c of list) {
+      const key = c.pane || c.id;
+      const found = out.find((p) => p.id === key);
+      if (found) found.tabs.push(c);
+      else out.push({ id: key, tabs: [c] });
+    }
+    return out;
+  }, [list]);
+
+  // Fermer le dernier onglet ferme le cadre — un cadre n'existe que par ses
+  // onglets. Quand il n'en reste aucun, l'écran n'a plus rien à montrer : il
+  // propose de recommencer plutôt que de rester noir.
+  if (panes.length === 0) {
+    return (
+      <div {...cn("Conversations", { empty: true })}>
+        <button {...cn("startOver")} onClick={() => void create({ ask: true })}>
+          <Plus size={15} strokeWidth={1.75} />
+          New conversation
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div {...cn("Conversations")}>
+      {panes.map((pane, i) => {
+        const current =
+          pane.tabs.find((t) => t.id === active[pane.id]) ?? pane.tabs[0];
+
+        const rename = async (id: string, title: string) =>
+          setList(
+            await invoke<Conversation[]>("conversation_rename", {
+              projectId,
+              id,
+              title,
+            })
+          );
+
+        const recolor = async (id: string, color: string) =>
+          setList(
+            await invoke<Conversation[]>("conversation_color", {
+              projectId,
+              id,
+              color,
+            })
+          );
+
+        const reorder = async (id: string, to: number) =>
+          setList(
+            await invoke<Conversation[]>("conversation_move", {
+              projectId,
+              id,
+              to,
+            })
+          );
+
+        const closePane = async (tabs: Conversation[]) => {
+          let next = list;
+          for (const t of tabs) {
+            void streamOf(t.id).stop();
+            next = await invoke<Conversation[]>("conversation_delete", {
+              projectId,
+              id: t.id,
+            });
+          }
+          setList(next);
+        };
+
+        const remove = async (id: string) => {
+          // Le processus n'a plus lieu d'être, et il n'y a rien à y perdre.
+          void streamOf(id).stop();
+          setList(
+            await invoke<Conversation[]>("conversation_delete", {
+              projectId,
+              id,
+            })
+          );
+        };
+
+        return (
+          <div
+            key={pane.id}
+            {...cn("slot")}
+            style={{ flexGrow: weights[pane.id] ?? 1 }}
+          >
+            <section {...cn("pane")}>
+              <TabStrip
+                items={pane.tabs.map((t) => ({
+                  id: t.id,
+                  label: t.title || "sans titre",
+                  title: t.title,
+                  lead: (
+                    <ColorDot
+                      conv={t}
+                      onColor={(color) => void recolor(t.id, color)}
+                    />
+                  ),
+                }))}
+                active={current.id}
+                closable={list.length > 1}
+                onSelect={(id) => setActive((a) => ({ ...a, [pane.id]: id }))}
+                onClose={(id) => void remove(id)}
+                onReorder={(id, to) => void reorder(id, to)}
+                onCreate={() =>
+                  void create({ after: current.id, pane: pane.id, ask: true })
+                }
+                className={styles.paneTabs}
+              >
+                <button
+                  {...cn(":icon")}
+                  title="New tab in this frame"
+                  onClick={() =>
+                    void create({ after: current.id, pane: pane.id, ask: true })
+                  }
+                >
+                  <Plus size={13} strokeWidth={1.75} />
+                </button>
+                <button
+                  {...cn(":icon")}
+                  title="Split — a frame beside"
+                  onClick={() =>
+                    void create({
+                      after: pane.tabs[pane.tabs.length - 1].id,
+                      ask: true,
+                    })
+                  }
+                >
+                  <Columns2 size={13} strokeWidth={1.75} />
+                </button>
+                {/* Fermer le cadre, c'est fermer ses onglets. Sans ce bouton,
+                    un cadre de six conversations se ferme six fois. */}
+                <button
+                  {...cn(":icon")}
+                  title="Close this frame"
+                  onClick={() => void closePane(pane.tabs)}
+                >
+                  <X size={13} strokeWidth={1.75} />
+                </button>
+              </TabStrip>
+
+              {/* Tous les fils restent montés : on revient sur un onglet et le
+                  brouillon, le défilement et l'agent sont intacts. */}
+              {pane.tabs.map((t) => (
+                <Thread
+                  key={t.id}
+                  projectId={projectId}
+                  conv={t}
+                  visible={t.id === current.id}
+                  pending={t.pending}
+                  onRename={(title) => void rename(t.id, title)}
+                  onChoose={(resume) => void choose(t.id, resume)}
+                />
+              ))}
+            </section>
+
+            {i < panes.length - 1 && (
+              <div
+                {...cn("grip")}
+                role="separator"
+                aria-orientation="vertical"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  const slot = e.currentTarget.parentElement;
+                  const fromA = weights[pane.id] ?? 1;
+                  const px = slot?.getBoundingClientRect().width ?? 1;
+                  drag.current = {
+                    a: pane.id,
+                    b: panes[i + 1].id,
+                    x: e.clientX,
+                    fromA,
+                    fromB: weights[panes[i + 1].id] ?? 1,
+                    scale: Math.max(1, px / fromA),
+                  };
+                  document.body.style.cursor = "col-resize";
+                  document.body.style.userSelect = "none";
+                }}
+                onDoubleClick={() =>
+                  setWeights((w) => {
+                    const total = (w[pane.id] ?? 1) + (w[panes[i + 1].id] ?? 1);
+                    const next = {
+                      ...w,
+                      [pane.id]: total / 2,
+                      [panes[i + 1].id]: total / 2,
+                    };
+                    localStorage.setItem("conv:weights", JSON.stringify(next));
+                    return next;
+                  })
+                }
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

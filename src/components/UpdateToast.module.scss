@@ -1,0 +1,59 @@
+// En bas à droite, au-dessus de tout — mais jamais par-dessus la barre de
+// fenêtre, qui est à nous et doit rester cliquable.
+.toast {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 50%);
+  font-size: 12px;
+  color: var(--text-soft);
+  user-select: none;
+}
+
+.icon {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.label {
+  white-space: nowrap;
+}
+
+.install {
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-3);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--n-750);
+    border-color: var(--n-600);
+  }
+}
+
+.dismiss {
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text);
+  }
+}

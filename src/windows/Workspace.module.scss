@@ -1,0 +1,201 @@
+.Workspace {
+  height: 100%;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  min-height: 0;
+}
+
+// Surface d'attente : occupe la place sans rien montrer.
+.booting {
+  height: 100%;
+  background: var(--surface-0);
+}
+
+// Trois colonnes qui se lisent comme un flux :
+// ce qui arrive · ce qui se fait · l'environnement.
+.body {
+  display: grid;
+  grid-template-columns: 280px 1fr 300px;
+  gap: 14px;
+  padding: 14px 16px;
+  overflow: hidden;
+  min-height: 0;
+
+  // Sous 1200px, la colonne d'entrée passe derrière : on garde le travail et
+  // l'environnement.
+  @media (max-width: 1200px) {
+    grid-template-columns: 1fr 300px;
+
+    .inbox {
+      display: none;
+    }
+  }
+}
+
+.inbox {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+// Une grille simple. Pas de colonnes : l'état d'une tâche se lit sur sa carte,
+// il n'a pas besoin d'une colonne pour exister. L'ordre suffit — ce qui attend
+// l'humain remonte en premier.
+.tasks {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+// Signal d'attente : le jaune est la couleur de « ton tour ».
+.pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+
+  &:hover {
+    background: color-mix(in srgb, var(--warn) 20%, transparent);
+  }
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+  align-content: start;
+}
+
+.empty {
+  color: var(--text-faint);
+  padding: 48px 8px;
+  text-align: center;
+
+  p {
+    margin: 0 0 12px;
+  }
+
+  kbd {
+    margin-left: 4px;
+  }
+}
+
+.draft {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  background: var(--surface-0);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  line-height: 1.55;
+  padding: 10px 12px;
+  outline: none;
+  user-select: text;
+
+  &:focus {
+    border-color: var(--n-600);
+  }
+  &::placeholder {
+    color: var(--text-faint);
+  }
+}
+
+.draftActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.hint {
+  font-size: 11px;
+  color: var(--warn);
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+// Même contenu que `.side`, mais dans un panneau dont la largeur est tenue par
+// le séparateur plutôt que par la grille.
+.sidePane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  overflow-y: auto;
+  border-left: 0;
+}
+
+.foot.hidden {
+  display: none;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+
+  > *:last-child {
+    margin-left: auto;
+  }
+}
+
+// Capture rapide depuis l'atelier : un champ, rien d'autre.
+.capture {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+
+  textarea {
+    flex: 1;
+    // Assez grand pour inviter à coller une liste entière : un champ de trois
+    // lignes pousse à aller écrire ailleurs.
+    min-height: 120px;
+    max-height: 300px;
+    resize: none;
+    background: var(--surface-1);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    color: var(--text);
+    font: inherit;
+    line-height: 1.5;
+    padding: 8px 10px;
+    outline: none;
+    user-select: text;
+
+    &:focus {
+      border-color: var(--n-600);
+    }
+    &::placeholder {
+      color: var(--text-faint);
+    }
+  }
+}
+
+.saved {
+  font-size: 11px;
+  color: var(--ok);
+}

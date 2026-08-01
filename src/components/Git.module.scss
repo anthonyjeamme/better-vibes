@@ -1,0 +1,67 @@
+.Git {
+  flex: 0 0 auto;
+}
+
+.error {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.repo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+
+  &:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+
+  &.clickable {
+    background: transparent;
+    border: 0;
+    padding: 2px 4px;
+    margin: -2px -4px;
+    border-radius: 5px;
+    color: var(--text-faint);
+    text-align: left;
+
+    &:hover {
+      background: var(--surface-2);
+      color: var(--text-muted);
+    }
+  }
+}
+
+.name {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.line > button {
+  margin-left: auto;
+}

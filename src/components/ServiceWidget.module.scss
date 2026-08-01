@@ -1,0 +1,33 @@
+.ServiceWidget {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.name {
+  color: var(--text);
+}
+
+.state {
+  color: var(--text-faint);
+  font-size: 11px;
+
+  &.status-wait {
+    color: var(--warn);
+  }
+  &.status-on {
+    color: var(--ok);
+  }
+  &.status-err {
+    color: var(--danger);
+  }
+}
+
+.ServiceWidget > :nth-last-child(1) {
+  margin-left: auto;
+}

@@ -1,0 +1,75 @@
+// La barre de titre reste au-dessus : elle porte les contrôles système et la
+// zone de glissement de la fenêtre. Une modale qui les recouvre empêche de
+// déplacer, réduire ou fermer — l'arbitrage met en mono-tâche l'application,
+// pas le système d'exploitation.
+.Backdrop {
+  position: fixed;
+  inset: var(--tb-height) 0 0 0;
+  z-index: 200;
+  background: rgb(0 0 0 / 55%);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.Modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: 0 24px 60px rgb(0 0 0 / 60%);
+  outline: none;
+  overflow: hidden;
+
+  &.wide {
+    max-width: 900px;
+  }
+
+  // Hauteur figée. Une surface dont la taille change quand on déplie une
+  // section fait sauter tout ce qu'on était en train de lire.
+  &.fill {
+    height: min(680px, 100%);
+  }
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 14px 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.titles {
+  flex: 1;
+  min-width: 0;
+
+  h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  p {
+    margin: 3px 0 0;
+    font-size: 12px;
+    color: var(--text-faint);
+    line-height: 1.45;
+  }
+}
+
+.body {
+  padding: 12px 16px 16px;
+  overflow-y: auto;
+
+  // Le corps ne défile plus : chaque zone défile chez elle.
+  &.fill {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+}

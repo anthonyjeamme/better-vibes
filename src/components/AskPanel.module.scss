@@ -1,0 +1,55 @@
+.AskPanel {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 260px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+  padding: 10px;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  user-select: text;
+}
+
+.field {
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
+
+  textarea {
+    flex: 1;
+    resize: none;
+    min-height: 38px;
+    max-height: 140px;
+    background: var(--surface-0);
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    line-height: 1.45;
+    padding: 8px 10px;
+    outline: none;
+    user-select: text;
+
+    &:focus {
+      border-color: var(--n-600);
+    }
+    &::placeholder {
+      color: var(--text-faint);
+    }
+  }
+}
+
+.icon {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  margin-bottom: 10px;
+}

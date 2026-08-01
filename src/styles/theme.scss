@@ -1,0 +1,74 @@
+@use "sass:list";
+
+// Jetons de thème.
+// Rampe strictement neutre : aucune teinte bleutée. Tout passe par des
+// variables sémantiques — le thème clair n'aura qu'à redéfinir ce bloc.
+
+:root {
+  // rampe neutre
+  --n-1000: #090909;
+  --n-950: #0e0e0e;
+  --n-900: #141414;
+  --n-850: #1a1a1a;
+  --n-800: #212121;
+  --n-750: #282828;
+  --n-700: #303030;
+  --n-600: #3d3d3d;
+  --n-500: #6b6b6b;
+  --n-400: #8c8c8c;
+  --n-300: #a8a8a8;
+  --n-200: #cfcfcf;
+  --n-100: #e8e8e8;
+
+  // couches sémantiques
+  --surface-0: var(--n-950);
+  --surface-1: var(--n-900);
+  --surface-2: var(--n-850);
+  --surface-3: var(--n-800);
+  --border: var(--n-800);
+  --border-strong: var(--n-700);
+
+  --text: var(--n-100);
+  --text-muted: var(--n-400);
+  --text-faint: var(--n-500);
+
+  // accent neutre : c'est le contraste qui signale, pas la couleur
+  --accent: var(--n-100);
+  --accent-fg: var(--n-1000);
+  --accent-soft: var(--n-600);
+
+  // états — désaturés pour rester dans un ensemble gris
+  --warn: #b8935c;
+  --danger: #b86b6b;
+  --ok: #7fa383;
+
+  --radius: 8px;
+
+  /* La durée d'un changement d'état sur un petit élément — bouton, champ,
+     ligne survolée. Une seule valeur, partout : deux voisins qui réagissent à
+     des vitesses différentes se remarquent plus que l'animation elle-même.
+     150 ms est le seuil où le changement se voit sans qu'on l'attende. */
+  --t: 150ms;
+  --tb-height: 34px;
+  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", ui-monospace, Consolas, monospace;
+
+  color-scheme: dark;
+}
+
+// Le thème clair viendra ici — redéfinir uniquement les couches sémantiques.
+// :root[data-theme="light"] { --surface-0: …; --text: …; }
+
+// Identité des projets et domaines : 12 teintes stables, volontairement
+// désaturées pour ne pas casser l'ensemble gris. Ce n'est pas de la décoration
+// — c'est ce qui rend douze éléments reconnaissables d'un coup d'œil (§7).
+$accents: #8a9bb0, #7fa79b, #b8935c, #9b8fae, #b86b6b, #7fa383, #6f9aa8,
+  #b58794, #a3a366, #8e88b5, #6fa397, #b58a6a;
+
+@each $c in $accents {
+  $i: list.index($accents, $c) - 1;
+
+  [data-accent="#{$i}"] {
+    --c: #{$c};
+  }
+}

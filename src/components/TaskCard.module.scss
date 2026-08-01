@@ -1,0 +1,80 @@
+.TaskCard {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 120ms;
+
+  &:hover {
+    border-color: var(--border-strong);
+  }
+
+  // « Ton tour » : le seul état qui a le droit d'attirer l'œil.
+  &.state-a_valider {
+    border-color: color-mix(in srgb, var(--warn) 50%, transparent);
+    background: color-mix(in srgb, var(--warn) 6%, var(--surface-1));
+  }
+  &.state-terminee {
+    opacity: 0.6;
+  }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+
+  > button {
+    margin-left: auto;
+  }
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--text-faint);
+
+  &.state-en_cours {
+    color: var(--text-muted);
+  }
+  &.state-a_valider {
+    color: var(--warn);
+  }
+  &.state-terminee {
+    color: var(--ok);
+  }
+  &.state-echouee {
+    color: var(--danger);
+  }
+  // Une question posée, pas une panne : le jaune de « ton tour ».
+  &.state-bloquee {
+    color: var(--warn);
+  }
+}
+
+.title {
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.checks {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+// « 3 sur 7 » décrit l'état du travail, pas une performance.
+.progress {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+}

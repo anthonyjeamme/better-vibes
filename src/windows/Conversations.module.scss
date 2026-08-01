@@ -1,0 +1,607 @@
+// Des colonnes, tout bêtement. C'est déjà la façon dont on travaille — on
+// enlève juste le fait d'avoir à retrouver ses fils chaque matin.
+.Conversations {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 12px;
+  overflow-x: auto;
+}
+
+// Une colonne et son séparateur. La dernière s'étire pour ne pas laisser de
+// vide à droite.
+.slot {
+  flex: 1 1 0;
+  // Un plancher, sinon une colonne peut être réduite à rien et devenir
+  // impossible à rattraper à la souris.
+  min-width: 220px;
+  display: flex;
+}
+
+// L'espace entre deux cadres **est** la poignée. Rien à viser de plus fin que
+// la respiration qu'on voulait de toute façon.
+.grip {
+  flex: 0 0 auto;
+  position: relative;
+  width: 12px;
+  cursor: col-resize;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 8px 5px;
+    border-radius: 2px;
+    background: transparent;
+    transition: background 120ms;
+  }
+  &:hover::after {
+    background: var(--n-700);
+  }
+  &:active::after {
+    background: var(--accent-soft);
+  }
+}
+
+// Un cadre, pas une colonne collée à sa voisine : chacun se lit pour lui-même.
+.pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+// La rangée d'onglets d'un cadre : même composant que le navigateur, posé sur
+// le fond sombre pour que l'onglet actif se relie au fil en dessous.
+.paneTabs {
+  background: var(--surface-0);
+  border-bottom: 1px solid var(--border);
+}
+
+// Un fil masqué reste monté : il garde son brouillon et son défilement.
+.thread {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+
+  &.hidden {
+    display: none;
+  }
+}
+
+// La rangée d'onglets est fournie par `TabStrip` ; il ne reste ici que ce qui
+// lui est propre — la pastille de couleur et sa palette.
+.dotWrap {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  opacity: 0.85;
+
+  &:hover {
+    opacity: 1;
+    box-shadow: 0 0 0 3px var(--surface-3);
+  }
+}
+
+.palette {
+  position: absolute;
+  z-index: 20;
+  top: 18px;
+  left: -8px;
+  display: flex;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 28px rgb(0 0 0 / 55%);
+}
+
+// Assez grandes pour être visées sans soin : on choisit une couleur, on ne
+// fait pas de la dentelle.
+.swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgb(0 0 0 / 35%);
+  padding: 0;
+  transition: transform 100ms;
+
+  &:hover {
+    transform: scale(1.12);
+  }
+  &.on {
+    box-shadow:
+      0 0 0 2px var(--surface-2),
+      0 0 0 4px var(--n-100);
+  }
+}
+
+
+// Le jaune de « ton tour ». Chaque colonne arbitre pour elle-même.
+.permission {
+  flex: 0 0 auto;
+  margin: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+
+// Ce n'est pas un avertissement : la règle a fonctionné. Ton neutre, et une
+// sortie immédiate — le service est à un clic.
+// La question passe devant : l'agent est arrêté tant qu'on n'a pas répondu.
+.ask {
+  flex: 0 0 auto;
+  margin: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--n-600) 60%, transparent);
+  background: var(--surface-1);
+}
+
+.question {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-0);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--n-600);
+    background: var(--surface-2);
+  }
+}
+
+.clabel {
+  line-height: 1.35;
+}
+
+.chint {
+  font-size: 11px;
+  color: var(--text-faint);
+  line-height: 1.4;
+}
+
+.orelse {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+// Le plan, pendant qu'il travaille. Il disparaît quand le tour finit : ce qui
+// reste, c'est ce qui a été fait, et ça c'est le déroulé.
+.plan {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0 10px 6px;
+  padding: 7px 9px;
+  border-left: 2px solid var(--border);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.step {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  color: var(--text-faint);
+
+  .bullet {
+    flex: 0 0 auto;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    border: 1px solid currentColor;
+  }
+
+  &.in_progress {
+    color: var(--text);
+    .bullet {
+      background: currentColor;
+    }
+  }
+
+  &.completed {
+    color: var(--text-soft);
+    text-decoration: line-through;
+    .bullet {
+      background: currentColor;
+      opacity: 0.5;
+    }
+  }
+}
+
+// Les pièces jointes, avant le départ. En ligne et défilantes : elles ne
+// doivent pas repousser le champ quand il y en a cinq.
+.attached {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  // Le trait et le remplissage du haut appartiennent à cette zone quand elle
+  // est là : les vignettes font partie du message qu'on écrit, pas du déroulé
+  // au-dessus. Sans eux, elles flottaient au-dessus du séparateur du champ.
+  padding: 8px 10px 6px;
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+// …et le champ ne le redouble pas : le bloc de composition n'a qu'un bord.
+.attached + .compose {
+  border-top: 0;
+}
+
+.att {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  max-width: 200px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-1);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--n-600);
+
+    .attX {
+      opacity: 1;
+    }
+  }
+
+  // Une image se montre : le cadre disparaît au profit du contenu.
+  &.shot {
+    padding: 0;
+    overflow: hidden;
+
+    img {
+      display: block;
+      height: 58px;
+      width: auto;
+      max-width: 200px;
+      object-fit: cover;
+    }
+  }
+}
+
+.attName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// La croix ne s'affiche qu'au survol : la pastille entière est déjà cliquable,
+// elle sert à dire ce que fait le clic.
+.attX {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--surface-0) 85%, transparent);
+  color: var(--text);
+  opacity: 0;
+}
+
+// La file d'attente, juste au-dessus du champ : c'est là qu'on regarde en
+// écrivant, et c'est de là que le message partira.
+.queued {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 10px 6px;
+}
+
+.qitem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--n-600);
+    color: var(--text-soft);
+  }
+}
+
+// Une ligne, quoi qu'on ait écrit : la file est un rappel, pas une relecture.
+.qtext {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redirect {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-soft);
+
+  span {
+    flex: 1;
+  }
+}
+
+.what {
+  font-size: 12px;
+  color: var(--warn);
+  margin-bottom: 7px;
+  line-height: 1.45;
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+
+  // On lit ce déroulé pour en tirer quelque chose — un chemin, un message
+  // d'erreur, un bout de code à recoller ailleurs. Le `user-select: none`
+  // global protège les surfaces qu'on manipule ; ici c'est du texte, et le
+  // sélectionner est l'usage normal.
+  user-select: text;
+  cursor: auto;
+}
+
+// Les commandes se proposent au-dessus du champ, pas dans une modale : on est
+// en train d'écrire, on ne doit pas changer de lieu pour choisir.
+// Discret et non cliquable : c'est un constat, pas une invitation à remonter.
+.trimmed {
+  margin: 0 0 4px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-faint);
+  text-align: center;
+}
+
+.waiting {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+
+// Une quarantaine de commandes annoncées : sans plafond, la liste chasse la
+// conversation hors de l'écran. Elle se plafonne et défile chez elle.
+.commands {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.micError {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--danger);
+  cursor: pointer;
+}
+
+.listening {
+  color: var(--danger);
+}
+
+.command {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 5px 10px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  // Une ligne par commande, toujours : un nom qui passe à la ligne casse
+  // l'alignement de toute la liste et la rend illisible.
+  white-space: nowrap;
+
+  &:hover,
+  &.on {
+    background: var(--surface-2);
+  }
+}
+
+.cname {
+  flex: 0 0 auto;
+  min-width: 116px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compose {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+
+  &.over {
+    background: color-mix(in srgb, var(--accent-soft) 14%, transparent);
+  }
+
+  // Le champ et son micro : c'est le bloc qui s'étire, pas le textarea seul.
+  .field {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+  }
+
+  textarea {
+    flex: 1;
+    min-width: 0;
+    // Une ligne au repos, et rien à tirer : un champ qu'on redimensionne à la
+    // main dans une colonne déjà redimensionnable est une poignée de trop.
+    min-height: 0;
+    max-height: 160px;
+    resize: none;
+    field-sizing: content;
+    background: var(--surface-0);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    line-height: 1.45;
+    // La place du micro est réservée dans le champ : sans elle le texte
+    // passerait dessous dès la première ligne un peu longue.
+    padding: 7px 32px 7px 9px;
+    outline: none;
+    user-select: text;
+
+    &:focus {
+      border-color: var(--n-600);
+    }
+    &::placeholder {
+      color: var(--text-faint);
+    }
+  }
+
+  // Collé en bas à droite : quand le champ grandit, le bouton reste sur la
+  // dernière ligne, là où est le curseur.
+  .mic {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text-faint);
+    cursor: pointer;
+
+    &:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    // En écoute : la couleur suffit, on n'ajoute pas de mouvement dans un
+    // champ où l'on est en train d'écrire.
+    &.listening {
+      color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 16%, transparent);
+    }
+  }
+}
+
+
+// Plus aucun cadre : l'écran ne reste pas noir, il propose de recommencer.
+.Conversations.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.startOver {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+    border-color: var(--n-600);
+  }
+}

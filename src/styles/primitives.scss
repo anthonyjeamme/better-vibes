@@ -1,0 +1,144 @@
+// Primitives de l'interface : boutons, étiquettes, touches.
+//
+// Volontairement **globales** plutôt que dans un module : ce sont les briques
+// partagées par tous les composants, pas le style d'un composant. On les
+// appelle depuis les modules avec le préfixe `:` de la lib — `className(':btn')`.
+
+.btn {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-3);
+  border-radius: var(--radius);
+  padding: 6px 12px;
+  transition:
+    background var(--t),
+    border-color var(--t),
+    color var(--t);
+  white-space: nowrap;
+
+  &:hover {
+    background: var(--n-750);
+    border-color: var(--n-600);
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  &.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+
+    &:hover {
+      background: #fff;
+      border-color: #fff;
+    }
+  }
+  &.ghost {
+    background: transparent;
+  }
+  &.sm {
+    padding: 3px 9px;
+    font-size: 12px;
+  }
+
+  // Un bouton qui porte une icône et du texte les aligne toujours.
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+// Bouton ne contenant qu'une icône : dimensions fixes, contenu centré,
+// aucun remplissage.
+.icon {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  line-height: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text-faint);
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  transition:
+    background var(--t),
+    border-color var(--t),
+    color var(--t);
+
+  > svg {
+    display: block;
+  }
+  &:hover {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+  &.danger:hover {
+    color: var(--danger);
+  }
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+    background: transparent;
+    color: var(--text-faint);
+  }
+}
+
+.pill {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1.6;
+  color: var(--text-faint);
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 5px;
+  white-space: nowrap;
+
+  &.port {
+    color: var(--text-muted);
+  }
+}
+
+kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.dim {
+  color: var(--text-faint);
+}
+
+// Surface encadrée du panneau latéral, partagée par Services et Notes.
+.panel {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+  margin-bottom: 8px;
+}
+
+.panel-note {
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.4;
+  margin: 9px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}

@@ -1,0 +1,117 @@
+// Une rangée d'onglets, partout la même. Elle défile plutôt que de comprimer :
+// quatre onglets illisibles ne valent pas mieux qu'aucun.
+.TabStrip {
+  // `flex: 0 0 auto` **et** `align-self: stretch` : dans une rangée (la barre
+  // de titre) ça donne la hauteur pleine, dans une colonne (un cadre) ça donne
+  // la largeur pleine sans jamais manger la hauteur du contenu. Un
+  // `height: 100%` marchait dans un cas et détruisait l'autre.
+  flex: 0 0 auto;
+  align-self: stretch;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  padding: 4px 8px 0 4px;
+  overflow: hidden;
+}
+
+// `flex: 1` fait tout le travail, et il n'y a **rien à conditionner** : dans
+// une rangée la barre est dimensionnée par son contenu, donc les actions
+// suivent les onglets ; dans un cadre elle prend toute la largeur, donc elles
+// filent à droite. Le même CSS, juste dans deux contextes.
+.list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  overflow-x: auto;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 190px;
+  // De l'air des deux côtés du libellé, y compris quand il n'y a pas de croix
+  // à droite — un onglet unique n'a pas à coller son texte au bord.
+  padding: 0 10px 0 9px;
+  border-radius: 7px 7px 0 0;
+  background: transparent;
+  color: var(--text-faint);
+  transition:
+    background 120ms,
+    color 120ms;
+
+  &:hover {
+    background: var(--surface-0);
+    color: var(--text-muted);
+  }
+
+  // L'actif prend la couleur de ce qu'il y a dessous : les deux ne font qu'une
+  // surface, et c'est ce qui le relie à son contenu.
+  &.on {
+    background: var(--surface-1);
+    color: var(--text);
+  }
+
+  &.dragging {
+    z-index: 2;
+    opacity: 0.9;
+  }
+}
+
+.slotLead,
+.slotTrail {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.pick {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 2px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.close {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  // Elle se rapproche du bord pour ne pas doubler le rembourrage de l'onglet.
+  margin-right: -4px;
+  width: 17px;
+  height: 17px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-faint);
+  opacity: 0;
+
+  .tab:hover &,
+  .tab.on & {
+    opacity: 1;
+  }
+  &:hover {
+    background: var(--surface-3);
+    color: var(--n-100);
+  }
+}
+
+// Les actions ne touchent pas le dernier onglet : ce sont deux choses de
+// nature différente, et un espace suffit à le dire.
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding: 0 2px 0 10px;
+}

@@ -1,0 +1,28 @@
+.StatusDot {
+  border-radius: 50%;
+  flex-grow: 0;
+  flex-shrink: 0;
+  background: var(--n-700);
+
+  &.status-on {
+    background: var(--ok);
+  }
+  &.status-err {
+    background: var(--danger);
+  }
+  // Vivant mais pas encore prêt : le port ne répond pas.
+  &.status-wait {
+    background: var(--warn);
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}

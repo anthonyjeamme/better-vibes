@@ -1,0 +1,124 @@
+.TaskDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.section {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+
+.body {
+  margin: 0;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--n-200);
+  user-select: text;
+}
+
+.checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  line-height: 1.5;
+
+  &:hover {
+    background: var(--surface-2);
+  }
+  &.done > span {
+    color: var(--text-faint);
+    text-decoration: line-through;
+  }
+
+  input {
+    margin-top: 3px;
+    flex: 0 0 auto;
+  }
+}
+
+// Le déroulé en direct, dans la tâche : la conversation n'est pas un passage
+// obligé pour savoir ce qui se passe.
+.live {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 10px;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  user-select: text;
+}
+
+.waiting {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.steer {
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
+  margin-top: 8px;
+
+  textarea {
+    flex: 1;
+    resize: none;
+    min-height: 40px;
+    max-height: 140px;
+    background: var(--surface-0);
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    line-height: 1.45;
+    padding: 7px 9px;
+    outline: none;
+    user-select: text;
+
+    &:focus {
+      border-color: var(--n-600);
+    }
+    &::placeholder {
+      color: var(--text-faint);
+    }
+  }
+}
+
+.commit {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--text-faint);
+
+  code {
+    font-family: var(--mono);
+    color: var(--ok);
+  }
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}

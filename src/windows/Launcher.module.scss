@@ -1,0 +1,351 @@
+.Launcher {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  outline: none;
+}
+
+// Même colonne que la liste, et pas de trait : la barre traversait tout
+// l'écran au-dessus d'un contenu centré, les deux ne se répondaient plus. Sans
+// séparateur, l'en-tête et les projets forment un seul bloc.
+.head {
+  padding: 28px 16px 16px;
+}
+
+// Le plafond porte sur le contenu, pas sur l'en-tête : le corps met déjà son
+// remplissage à l'extérieur de la colonne, et les deux ne tombaient pas au
+// même endroit — d'où le décalage entre le champ et les projets.
+.brand,
+.tools {
+  max-width: 800px;
+  margin-inline: auto;
+}
+
+// L'identité au-dessus, les outils en dessous : on sait où on est avant de
+// chercher. Le logo peut respirer parce qu'il n'a plus à tenir dans une ligne.
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 20px;
+}
+
+// Presque collé au logo et très espacé : les deux forment une seule marque, où le
+// signe porte et le mot se lit en dessous.
+.wordmark {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  // Le décalage compense l'espace que la dernière lettre traîne derrière elle :
+  // sans ça, le mot paraît glissé vers la gauche sous le logo.
+  letter-spacing: 5px;
+  text-indent: 5px;
+  color: var(--text-soft);
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.logo {
+  width: 40px;
+  height: 40px;
+  display: block;
+}
+
+.search {
+  flex: 1;
+  // La même hauteur que le bouton à côté : deux voisins de tailles proches mais
+  // pas égales se voient tout de suite.
+  height: 34px;
+  background: var(--surface-0);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  padding: 0 11px;
+  font: inherit;
+  outline: none;
+  user-select: text;
+
+  &:focus {
+    border-color: var(--n-500);
+  }
+  &::placeholder {
+    color: var(--text-faint);
+  }
+}
+
+// Ouvrir un dossier n'est pas ce qu'on vient faire ici : on vient rouvrir un
+// projet. Le bouton reste lisible mais ne réclame plus l'attention — sans fond,
+// il ne se pose que sous le curseur.
+// Carré, à la hauteur du champ : sans libellé, un bouton large ferait un trou.
+.open {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  // Le même contour que le champ : les deux forment une ligne, pas un champ
+  // suivi d'une icône posée à côté.
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--surface-1);
+    border-color: var(--n-500);
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+
+// Une colonne centrée plutôt que toute la largeur : sur un écran large, des
+// lignes de mille pixels pour un nom et un chemin, c'est du vide qu'on
+// traverse des yeux pour rien.
+.body {
+  overflow-y: auto;
+  padding: 14px 16px 24px;
+
+  > * {
+    max-width: 800px;
+    margin-inline: auto;
+  }
+}
+
+.suggestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--n-600);
+  border-radius: var(--radius);
+  padding: 8px 10px 8px 12px;
+  margin-bottom: 10px;
+  background: var(--surface-1);
+  color: var(--text-muted);
+
+  &.tone-warn {
+    border-left-color: var(--warn);
+  }
+}
+
+.section {
+  margin-top: 16px;
+}
+
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+  margin: 0 0 6px 2px;
+
+  &.clickable {
+    cursor: pointer;
+
+    &:hover {
+      color: var(--text-muted);
+    }
+  }
+}
+
+.caret {
+  font-size: 9px;
+}
+
+.count {
+  background: var(--surface-3);
+  border-radius: 20px;
+  padding: 0 6px;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+// Deux colonnes : la liste tient sur un écran au lieu de défiler.
+.rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  // Large entre les colonnes, serré entre les lignes : c'est l'écart
+  // horizontal qui sépare deux projets voisins, le vertical suffit déjà.
+  column-gap: 22px;
+  row-gap: 2px;
+}
+
+// Le nom devient le champ, à sa place et à sa taille : la pastille reste, la
+// ligne garde sa hauteur, rien ne saute.
+// Le champ occupe la place du nom **sans en prendre plus** : son cadre est
+// tiré vers l'extérieur par des marges négatives qui compensent exactement sa
+// bordure et son remplissage. La ligne ne gagne pas un pixel, rien ne saute.
+.renameName {
+  width: 100%;
+  margin: -3px -7px;
+  padding: 2px 6px;
+  background: var(--surface-0);
+  border: 1px solid var(--n-600);
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  outline: none;
+}
+
+// Le titre devient le champ : mêmes dimensions, même place, seule la bordure
+// apparaît. La liste ne bouge pas d'un pixel pendant qu'on écrit.
+.rename {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  // Même compensation que pour le nom : le cadre déborde au lieu de pousser.
+  margin: -3px -7px 3px;
+  padding: 2px 6px;
+  background: var(--surface-0);
+  border: 1px solid var(--n-600);
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  outline: none;
+}
+
+// L'enveloppe du menu contextuel : elle doit remplir sa case de grille sans
+// rien imposer d'autre à la ligne qu'elle contient.
+.cell {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border: 0;
+  background: none;
+  border-radius: var(--radius);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-1);
+  }
+  &.missing {
+    opacity: 0.55;
+  }
+}
+
+.chip {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--c, var(--text-muted));
+  background: color-mix(in srgb, var(--c, var(--n-500)) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c, var(--n-500)) 30%, transparent);
+  overflow: hidden;
+
+  // Quand le projet a sa propre image, la teinte s'efface : deux identités
+  // visuelles dans trente pixels se battent au lieu de s'aider.
+  &.image {
+    background: none;
+    border-color: transparent;
+  }
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 500;
+}
+
+.path {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+}
+
+.date {
+  color: var(--text-faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.tag {
+  font-size: 10px;
+  border-radius: 4px;
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-faint);
+
+  &.warn {
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  }
+}
+
+.empty {
+  text-align: center;
+  padding: 64px 24px;
+
+  p:first-child {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 0 0 6px;
+  }
+}
+
+.emptyText {
+  color: var(--text-faint);
+  max-width: 400px;
+  margin: 0 auto 18px;
+}

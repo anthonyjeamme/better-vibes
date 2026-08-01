@@ -1,0 +1,111 @@
+.ProjectSettings {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+
+.hint {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  line-height: 1.5;
+}
+
+.stored {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent);
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  color: var(--ok);
+  font-size: 12px;
+}
+
+.clear {
+  margin-left: auto;
+  background: transparent;
+  border: 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+
+  &:hover {
+    color: var(--n-100);
+  }
+}
+
+.field {
+  display: flex;
+  gap: 8px;
+
+  input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 9px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-0);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+
+    &:focus {
+      outline: none;
+      border-color: var(--n-600);
+    }
+  }
+}
+
+.error {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  margin-top: 10px;
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+// Deux choix exclusifs : des boutons, pas une liste déroulante. On voit les
+// deux possibilités et celle qui est retenue, sans rien ouvrir.
+.choices {
+  display: flex;
+  gap: 6px;
+}
+
+.choice {
+  padding: 6px 11px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-0);
+  color: var(--text-muted);
+  font-size: 12px;
+
+  &:hover {
+    border-color: var(--n-600);
+    color: var(--text);
+  }
+  &.on {
+    background: var(--surface-3);
+    border-color: var(--n-500);
+    color: var(--text);
+  }
+}

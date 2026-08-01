@@ -1,0 +1,142 @@
+.Technique {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+
+.hint {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  line-height: 1.45;
+}
+
+.situation {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--n-200);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.domain {
+  margin-bottom: 10px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 4px 0;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  color: var(--text);
+}
+
+.chevron {
+  transition: transform 120ms;
+  flex: 0 0 auto;
+  color: var(--text-faint);
+
+  &.open {
+    transform: rotate(90deg);
+  }
+}
+
+.name {
+  font-size: 12.5px;
+}
+
+.usage {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+
+  &.over {
+    color: var(--warn);
+  }
+}
+
+.gauge {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  background: var(--n-500);
+
+  &.over {
+    background: var(--warn);
+  }
+}
+
+.paths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.memory {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  > div {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    font-size: 12px;
+
+    > span:first-child {
+      color: var(--text-faint);
+      min-width: 130px;
+    }
+    > span:last-child {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+  }
+}
