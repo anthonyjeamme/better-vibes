@@ -1,10 +1,13 @@
 import {
+  Bug,
   CircleCheck,
   CircleDot,
   Clock,
   MessageCircleQuestion,
   Play,
+  Sparkles,
   TriangleAlert,
+  Wrench,
 } from "lucide-react";
 import getClassName from "../lib/classname";
 import type { Task, TaskState } from "../tasks";
@@ -43,6 +46,27 @@ function tint(id: string) {
   };
 }
 
+/**
+ * La nature, en icône seule.
+ *
+ * Muette exprès : la carte porte déjà un état, des zones et un titre, et une
+ * quatrième chose à **lire** la rendrait illisible. L'icône se reconnaît sans
+ * mot, et le survol donne le nom pour qui hésite.
+ */
+function NatureIcon({ nature }: { nature: string }) {
+  const p = { size: 12, strokeWidth: 1.75 };
+  switch (nature) {
+    case "bug":
+      return <Bug {...p} />;
+    case "feature":
+      return <Sparkles {...p} />;
+    case "chore":
+      return <Wrench {...p} />;
+    default:
+      return null;
+  }
+}
+
 function StateIcon({ state }: { state: TaskState }) {
   const size = 13;
   const w = 1.75;
@@ -64,12 +88,23 @@ function StateIcon({ state }: { state: TaskState }) {
 
 export default function TaskCard({
   task,
+  subtasks = [],
   onOpen,
   onRun,
   busy,
   progress,
 }: {
   task: Task;
+  /**
+   * Ses sous-tâches, s'il y en a.
+   *
+   * Elles ne sont **pas** des cartes — un lot de six retouches deviendrait sept
+   * lignes à suivre, c'est-à-dire le déversement de plan qu'on s'interdit. Mais
+   * un compte seul (« 3 sur 7 ») ne dit pas *laquelle* coince, et c'est
+   * justement ce qu'on vient chercher. Elles vivent donc **dans** la carte, une
+   * ligne chacune, en petit.
+   */
+  subtasks?: Task[];
   onOpen: () => void;
   onRun: () => void;
   /** Une tâche tourne déjà : on ne propose pas d'en lancer une autre. */
@@ -89,6 +124,12 @@ export default function TaskCard({
           <StateIcon state={task.state} />
           {LABEL[task.state]}
         </span>
+
+        {task.nature && (
+          <span {...cn("nature")} title={task.nature}>
+            <NatureIcon nature={task.nature} />
+          </span>
+        )}
 
         {progress && <span {...cn("progress")}>{progress}</span>}
 
@@ -127,6 +168,26 @@ export default function TaskCard({
       )}
 
       <div {...cn("title")}>{task.title}</div>
+
+      {subtasks.length > 0 && (
+        <div {...cn("kids")}>
+          {/* Six suffisent à voir où ça bloque ; au-delà, la carte devient la
+              liste qu'elle était censée résumer. */}
+          {subtasks.slice(0, 6).map((k) => (
+            <div key={k.id} {...cn("kid", { state: k.state })}>
+              <span {...cn("kidIcon")}>
+                <StateIcon state={k.state} />
+              </span>
+              <span {...cn("kidTitle")}>{k.title}</span>
+            </div>
+          ))}
+          {subtasks.length > 6 && (
+            <div {...cn("kid", "kidMore")}>
+              +{subtasks.length - 6} de plus
+            </div>
+          )}
+        </div>
+      )}
 
       {task.state === "a_valider" && task.checks.length > 0 && (
         <div {...cn("checks")}>

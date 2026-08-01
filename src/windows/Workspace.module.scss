@@ -69,6 +69,49 @@
   }
 }
 
+// La lentille. Discrète et au-dessus : c'est un réglage du regard, pas une
+// navigation — on doit pouvoir l'oublier quand on ne s'en sert pas.
+.lens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background 150ms,
+    border-color 150ms,
+    color 150ms;
+
+  &:hover {
+    color: var(--text);
+    border-color: var(--n-600);
+  }
+
+  &.on {
+    color: var(--text);
+    background: var(--surface-2);
+    border-color: var(--n-600);
+  }
+}
+
+.chipCount {
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));

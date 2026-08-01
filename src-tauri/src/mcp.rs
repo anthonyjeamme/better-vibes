@@ -307,6 +307,11 @@ fn tools() -> Value {
                         "type": "array",
                         "items": { "type": "string" },
                         "description": "les zones du produit que la tâche touche. Choisis UNIQUEMENT parmi les identifiants listés dans la situation ; n'en invente aucun, un domaine inconnu est ignoré. Plusieurs sont normaux — une retouche touche souvent deux zones, et ce n'est pas une raison de scinder la tâche. Omets si tu ne sais pas."
+                    },
+                    "nature": {
+                        "type": "string",
+                        "enum": ["bug", "feature", "chore"],
+                        "description": "ce que la tâche est. `bug` : quelque chose marchait ou devrait marcher et ne marche pas. `feature` : quelque chose de neuf. `chore` : remaniement, nettoyage, mise à jour — rien ne doit changer à l'écran. Omets si aucune ne va : mieux vaut pas classé que mal classé."
                     }
                 },
                 "required": ["title"], "additionalProperties": false
@@ -668,6 +673,7 @@ Dernières lignes :
                             .collect()
                     })
                     .unwrap_or_default(),
+                args.get("nature").and_then(Value::as_str).map(str::to_string),
             )?;
             Ok(text_result(format!(
                 "Tâche créée : {} — « {} », en_attente.",

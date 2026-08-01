@@ -147,7 +147,24 @@ pub struct Task {
     /// tâche née avant qu'ils existent reste lisible.
     #[serde(default)]
     pub domain: Vec<String>,
+    /// Ce que la tâche **est** : `bug`, `feature`, `chore`. Vide = pas classé.
+    ///
+    /// Un second axe, et surtout **pas un domaine** : la charte (§3) écarte
+    /// explicitement « bugs / features / dette » comme découpage, parce que ça
+    /// ne correspond à aucune zone de fichiers et ne peut donc pas servir
+    /// d'empreinte. Ça ne doit jamais nourrir l'ordonnanceur. Le domaine dit
+    /// *où*, la nature dit *quoi*.
+    ///
+    /// Le vocabulaire est **fermé et dans le code**, pas configurable : trois
+    /// valeurs se lisent d'un coup d'œil, dix redeviennent la taxonomie
+    /// auto-entretenue qu'on s'interdit. Et l'absence tient lieu de « autre » —
+    /// une case « divers » se remplit toujours de tout.
+    #[serde(default)]
+    pub nature: String,
 }
+
+/// Les seules natures admises. Tout le reste est jeté à l'écriture.
+pub const NATURES: [&str; 3] = ["bug", "feature", "chore"];
 
 // ------------------------------------------------------------------ fichier
 
@@ -180,6 +197,9 @@ fn render(task: &Task) -> String {
     }
     if !task.domain.is_empty() {
         out.push_str(&format!("domain: {}\n", task.domain.join(", ")));
+    }
+    if !task.nature.is_empty() {
+        out.push_str(&format!("nature: {}\n", task.nature));
     }
     out.push_str("---\n\n");
 
@@ -224,6 +244,7 @@ fn parse(raw: &str) -> Option<Task> {
     let mut capture = String::new();
     let mut shot = String::new();
     let mut domain: Vec<String> = Vec::new();
+    let mut nature = String::new();
 
     for line in head.lines() {
         let Some((k, v)) = line.split_once(": ") else {
@@ -240,6 +261,7 @@ fn parse(raw: &str) -> Option<Task> {
             "parent" => parent = v,
             "capture" => capture = v,
             "shot" => shot = v,
+            "nature" => nature = v,
             "domain" => {
                 domain = v
                     .split(',')
@@ -295,6 +317,7 @@ fn parse(raw: &str) -> Option<Task> {
         parent,
         capture,
         domain,
+        nature,
     })
 }
 
@@ -488,6 +511,7 @@ pub fn task_create(
         // Créée depuis l'interface, sans agent dans la boucle : elle attend sa
         // qualification. Voir `docs/ordonnanceur.md`.
         domain: Vec::new(),
+        nature: String::new(),
     };
     save(&store, &project_id, &task)?;
     notify(&app);
@@ -619,6 +643,7 @@ pub async fn captures_resolve(
         capture: String::new(),
         shot: String::new(),
         domain: Vec::new(),
+        nature: String::new(),
     };
     save(&store, &project_id, &parent)?;
 
@@ -644,6 +669,7 @@ pub async fn captures_resolve(
             // Une remarque dictée sur une page n'a pas d'agent sous la main au
             // moment où elle est dite : elle attend. Voir `docs/ordonnanceur.md`.
             domain: Vec::new(),
+            nature: String::new(),
         };
         save(&store, &project_id, &child)?;
         out.push(child);
@@ -707,6 +733,7 @@ pub fn create_of(
     request: Option<String>,
     parent: Option<String>,
     domain: Vec<String>,
+    nature: Option<String>,
 ) -> Result<Task, String> {
     let title = title.trim();
     if title.is_empty() {
@@ -724,6 +751,14 @@ pub fn create_of(
         .map(|d| d.trim().to_string())
         .filter(|d| declared.iter().any(|k| k == d))
         .collect();
+
+    // Même règle pour la nature, sur un vocabulaire fixé dans le code : hors
+    // liste, on ne classe pas. Une valeur qu'on garderait « au cas où » finit
+    // par créer une catégorie que personne n'a décidée.
+    let nature = nature
+        .map(|n| n.trim().to_lowercase())
+        .filter(|n| NATURES.contains(&n.as_str()))
+        .unwrap_or_default();
     let stamp = now_stamp();
     let task = Task {
         id: new_id(),
@@ -742,6 +777,7 @@ pub fn create_of(
         capture: String::new(),
         shot: String::new(),
         domain,
+        nature,
     };
     save(store, project_id, &task)?;
     notify(app);

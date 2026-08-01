@@ -40,6 +40,15 @@ export interface Task {
    * n'est pas une raison de la scinder. Voir `docs/ordonnanceur.md`.
    */
   domain: string[];
+  /**
+   * Ce que la tâche est : `bug`, `feature`, `chore`. Vide = pas classé.
+   *
+   * Un axe distinct du domaine, et qui ne doit jamais servir d'empreinte : la
+   * charte (§3) écarte « bugs / features / dette » comme découpage parce que ça
+   * ne correspond à aucune zone de fichiers. Le domaine dit *où*, la nature dit
+   * *quoi*.
+   */
+  nature: string;
 }
 
 const newId = () => stampId();

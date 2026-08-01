@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -21,6 +21,7 @@ import Conversations from "./Conversations";
 import Captures from "../components/Captures";
 import Modal from "../components/Modal";
 import Notes from "../components/Notes";
+import Quota from "../components/Quota";
 import Services from "../components/Services";
 import SplitPane from "../components/SplitPane";
 import TaskCard from "../components/TaskCard";
@@ -71,6 +72,35 @@ export default function Workspace({
   const [capturing, setCapturing] = useState(false);
   const [note, setNote] = useState("");
   const [saved, setSaved] = useState(false);
+
+  /**
+   * La lentille : voir tout, ou ne voir qu'une zone (charte §3).
+   *
+   * Les puces sont **dérivées des tâches**, pas de `domains.json` : une zone
+   * déclarée mais vide n'a rien à proposer, et la liste ne peut pas mentir sur
+   * ce qu'elle contient. Même principe que partout ailleurs ici — les
+   * collections viennent de leurs membres.
+   *
+   * **Ici, et pas plus bas.** Ce composant a un `return` anticipé tant que le
+   * projet n'est pas lu : un hook déclaré après lui serait sauté à ce
+   * rendu-là, et l'ordre des hooks changerait. Aucun compilateur ne le dit.
+   */
+  const [lens, setLens] = useState<string | null>(null);
+  const zones = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const t of list) {
+      if (t.parent) continue;
+      for (const d of t.domain ?? []) seen.set(d, (seen.get(d) ?? 0) + 1);
+    }
+    return [...seen.entries()].sort((a, b) =>
+      a[0].localeCompare(b[0])
+    ) as [string, number][];
+  }, [list]);
+
+  // Une zone qui se vide ne doit pas laisser un écran vide sans explication.
+  useEffect(() => {
+    if (lens && !zones.some(([id]) => id === lens)) setLens(null);
+  }, [zones, lens]);
 
   const reload = useCallback(async () => {
     const next = await api.list(projectId);
@@ -196,6 +226,7 @@ export default function Workspace({
   // sept lignes à suivre — exactement le déversement de plan qu'on s'interdit.
   const sorted = [...list]
     .filter((t) => !t.parent)
+    .filter((t) => !lens || (t.domain ?? []).includes(lens))
     .sort(
       (a, b) =>
         ORDER[a.state] - ORDER[b.state] || b.updated.localeCompare(a.updated)
@@ -223,6 +254,7 @@ export default function Workspace({
             <Services projectId={projectId} />
             <Git projectId={projectId} refreshKey={gitKey} />
             <Notes projectId={projectId} />
+            <Quota />
           </div>
         </SplitPane>
       ) : view === "conversation" && project ? (
@@ -246,9 +278,30 @@ export default function Workspace({
               </button>
             )}
 
+            {zones.length > 0 && (
+              <div {...cn("lens")}>
+                <button
+                  {...cn("chip", { on: lens === null })}
+                  onClick={() => setLens(null)}
+                >
+                  All
+                </button>
+                {zones.map(([id, n]) => (
+                  <button
+                    key={id}
+                    {...cn("chip", { on: lens === id })}
+                    onClick={() => setLens(lens === id ? null : id)}
+                  >
+                    {id}
+                    <span {...cn("chipCount")}>{n}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             {sorted.length === 0 ? (
               <div {...cn("empty")}>
-                <p>No tasks.</p>
+                <p>{lens ? `Nothing in ${lens}.` : "No tasks."}</p>
                 <button {...cn(":btn")} onClick={() => setPrompting(true)}>
                   <Plus size={14} strokeWidth={1.75} />
                   New task
@@ -261,6 +314,7 @@ export default function Workspace({
                   <TaskCard
                     key={t.id}
                     task={t}
+                    subtasks={list.filter((k) => k.parent === t.id)}
                     busy={running !== null}
                     progress={progress(t.id)}
                     onOpen={() => setOpenId(t.id)}
@@ -275,6 +329,7 @@ export default function Workspace({
             <Services projectId={projectId} />
             <Git projectId={projectId} refreshKey={gitKey} />
             <Notes projectId={projectId} />
+            <Quota />
           </aside>
         </main>
       )}
