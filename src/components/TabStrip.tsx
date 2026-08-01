@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -39,15 +39,53 @@ function Tab({
   closable,
   onSelect,
   onClose,
+  onRename,
 }: {
   item: TabItem;
   on: boolean;
   closable: boolean;
   onSelect: () => void;
   onClose: () => void;
+  onRename?: (label: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: item.id });
+
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editing) field.current?.select();
+  }, [editing]);
+
+  const commit = () => {
+    if (!editing) return;
+    setEditing(false);
+    onRename?.(draft);
+  };
+
+  // Le champ remplace le libellé sur place, à la largeur de l'onglet : la
+  // rangée ne se réorganise pas sous les doigts au moment où on écrit.
+  if (editing) {
+    return (
+      <div ref={setNodeRef} {...cn("tab", { on })}>
+        <input
+          {...cn("rename")}
+          ref={field}
+          value={draft}
+          spellCheck={false}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") commit();
+            if (e.key === "Escape") setEditing(false);
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -74,7 +112,21 @@ function Tab({
         </span>
       )}
 
-      <button {...cn("pick")} onClick={onSelect}>
+      {/* Double-clic pour nommer : le geste de tous les gestionnaires de
+          fichiers, donc rien à apprendre. */}
+      <button
+        {...cn("pick")}
+        onClick={onSelect}
+        onDoubleClick={
+          onRename
+            ? (e) => {
+                e.stopPropagation();
+                setDraft(item.label);
+                setEditing(true);
+              }
+            : undefined
+        }
+      >
         {item.label}
       </button>
 
@@ -116,6 +168,7 @@ export default function TabStrip({
   onSelect,
   onClose,
   onReorder,
+  onRename,
   onCreate,
   children,
   className,
@@ -126,6 +179,8 @@ export default function TabStrip({
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
   onReorder: (id: string, to: number) => void;
+  /** Absent = pas de renommage : le double-clic ne fait alors rien. */
+  onRename?: (id: string, label: string) => void;
   /** Double-clic dans le vide de la rangée : le réflexe de tout navigateur. */
   onCreate?: () => void;
   /** Les actions du bout de rangée : nouvel onglet, scinder… */
@@ -177,6 +232,9 @@ export default function TabStrip({
                 closable={closable}
                 onSelect={() => onSelect(t.id)}
                 onClose={() => onClose(t.id)}
+                onRename={
+                  onRename ? (label) => onRename(t.id, label) : undefined
+                }
               />
             ))}
           </SortableContext>

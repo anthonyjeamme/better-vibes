@@ -4,6 +4,7 @@ import {
   AppWindow,
   ArrowLeft,
   Copy,
+  Gauge,
   Menu as MenuIcon,
   Minus,
   Settings,
@@ -26,6 +27,7 @@ export default function TitleBar({
   waiting = 0,
   onHome,
   onTechnique,
+  onUsage,
   onSettings,
   minimal = false,
   center,
@@ -41,6 +43,14 @@ export default function TitleBar({
   onHome?: () => void;
   /** Ouvre le panneau technique — mémoires et situation. */
   onTechnique?: () => void;
+  /**
+   * Ouvre la consommation — ce que l'outil a dépensé.
+   *
+   * Dans le menu et nulle part ailleurs : un coût affiché en permanence
+   * deviendrait un score qu'on regarde monter, et la charte §4 s'y oppose. On
+   * y va quand on veut savoir, pas quand ça nous interpelle.
+   */
+  onUsage?: () => void;
   /** Ouvre les paramètres du projet — ce qui ne vit pas dans le dépôt. */
   onSettings?: () => void;
   /** Fenêtre secondaire (aperçu) : pas de menu, juste titre et contrôles. */
@@ -119,6 +129,19 @@ export default function TitleBar({
               </button>
             )}
 
+            {onUsage && (
+              <button
+                {...cn("item")}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onUsage();
+                }}
+              >
+                <Gauge size={14} strokeWidth={1.75} />
+                Consommation
+              </button>
+            )}
+
             {onSettings && (
               <button
                 {...cn("item")}
@@ -136,7 +159,7 @@ export default function TitleBar({
                 cran, là où une grille disait seulement « une liste ».
                 Pas de trait sur l'accueil : il n'y a rien au-dessus, et un
                 séparateur qui ne sépare rien se lit comme un manque. */}
-            {(onTechnique || onSettings) && <div {...cn("split")} />}
+            {(onTechnique || onUsage || onSettings) && <div {...cn("split")} />}
 
             {onHome && (
               <button

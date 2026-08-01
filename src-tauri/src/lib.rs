@@ -18,6 +18,7 @@ mod settings;
 mod shots;
 mod situation;
 mod tasks;
+mod usage;
 mod voice;
 mod windows;
 
@@ -110,6 +111,7 @@ pub fn run() {
             services::service_logs,
             domains::domains_read,
             situation::situation,
+            usage::usage_read,
             mcp::ask_answer,
             attachments::file_thumb,
             icon::project_icon,
@@ -151,6 +153,7 @@ pub fn run() {
             preview::preview_level,
             bookmarks::bookmarks_list,
             bookmarks::bookmark_add,
+            bookmarks::bookmark_rename,
             bookmarks::bookmark_remove,
             windows::report_boot_error,
             acp::acp_start,

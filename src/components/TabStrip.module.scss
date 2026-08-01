@@ -82,6 +82,22 @@
   text-overflow: ellipsis;
 }
 
+// Le champ prend exactement la place du libellé : nommer un onglet ne doit
+// pas faire bouger ses voisins.
+.rename {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 2px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--accent);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+  user-select: text;
+}
+
 .close {
   flex: 0 0 auto;
   display: grid;

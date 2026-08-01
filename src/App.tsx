@@ -7,6 +7,7 @@ import ModeSwitch, { type Mode } from "./components/ModeSwitch";
 import PreviewTabs from "./components/PreviewTabs";
 import ProjectSettings from "./components/ProjectSettings";
 import UpdateToast from "./components/UpdateToast";
+import Consumption from "./components/Consumption";
 import Technique from "./components/Technique";
 import TitleBar from "./components/TitleBar";
 import Launcher from "./windows/Launcher";
@@ -26,6 +27,7 @@ export default function App() {
   // jamais l'activité, seulement ce qui demande un arbitrage.
   const [waiting, setWaiting] = useState(0);
   const [technique, setTechnique] = useState(false);
+  const [usage, setUsage] = useState(false);
   const [settings, setSettings] = useState(false);
   /**
    * Le mode est un point de vue, pas une navigation : on le retrouve tel qu'on
@@ -116,6 +118,7 @@ export default function App() {
         onTechnique={
           route.kind === "project" ? () => setTechnique(true) : undefined
         }
+        onUsage={route.kind === "project" ? () => setUsage(true) : undefined}
         onSettings={
           route.kind === "project" ? () => setSettings(true) : undefined
         }
@@ -140,6 +143,12 @@ export default function App() {
         <Technique
           projectId={route.projectId}
           onClose={() => setTechnique(false)}
+        />
+      )}
+      {usage && route.kind === "project" && (
+        <Consumption
+          projectId={route.projectId}
+          onClose={() => setUsage(false)}
         />
       )}
       {settings && route.kind === "project" && (

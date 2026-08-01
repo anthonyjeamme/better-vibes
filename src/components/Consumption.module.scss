@@ -1,0 +1,117 @@
+.Consumption {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+// Les deux chiffres côte à côte, jamais l'un sous l'autre : c'est leur écart
+// qui porte l'information, et un écart se lit d'un seul coup d'œil.
+.head {
+  display: flex;
+  gap: 10px;
+}
+
+.figure {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+
+  // Le contrefactuel n'a pas été payé : il ne doit pas se lire comme une
+  // dépense. Même place, moins de présence.
+  &.muted {
+    background: transparent;
+    border-style: dashed;
+
+    .cost {
+      color: var(--text-faint);
+      text-decoration: line-through;
+      text-decoration-thickness: 1px;
+    }
+  }
+}
+
+.cost {
+  font-family: var(--mono);
+  font-size: 21px;
+  line-height: 1.1;
+  color: var(--text);
+  user-select: text;
+}
+
+.since {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.section {
+  margin: 0 0 8px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+
+.hint {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  line-height: 1.45;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.label {
+  flex: 0 0 auto;
+  min-width: 118px;
+  color: var(--text-muted);
+}
+
+// La barre prend ce qui reste : les nombres gardent leur place quelle que soit
+// la largeur de la modale, donc la colonne des coûts reste alignée.
+.bar {
+  flex: 1;
+  min-width: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  background: var(--n-500);
+}
+
+.num {
+  flex: 0 0 auto;
+  min-width: 62px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-muted);
+
+  &.faint {
+    color: var(--text-faint);
+  }
+  &.strong {
+    color: var(--text);
+  }
+}

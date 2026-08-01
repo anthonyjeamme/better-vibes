@@ -21,7 +21,8 @@ import {
   Waves,
 } from "lucide-react";
 import ContextMenu from "../components/ContextMenu";
-import PreviewHome, { type Bookmark } from "../components/PreviewHome";
+import PreviewHome from "../components/PreviewHome";
+import { bookmarks, sameUrl, useBookmarks } from "../store/bookmarks";
 import getClassName from "../lib/classname";
 import { subscribe } from "../lib/subscribe";
 import { stream } from "../store/acpStream";
@@ -276,22 +277,19 @@ export default function Preview({
   /**
    * Les favoris du projet.
    *
-   * Un seul état pour l'étoile de la barre et pour l'accueil : ils parlent de
-   * la même liste, et deux copies auraient fini par se contredire — l'étoile
-   * pleine sur une page absente de la grille.
+   * Une seule liste pour l'étoile de la barre, l'accueil, et le nom des
+   * onglets — qui vit dans une autre webview. Deux copies auraient fini par se
+   * contredire : l'étoile pleine sur une page absente de la grille.
    */
-  const [marks, setMarks] = useState<Bookmark[]>([]);
+  const marks = useBookmarks();
   useEffect(() => {
-    void invoke<Bookmark[]>("bookmarks_list", { projectId })
-      .then(setMarks)
-      .catch(() => {});
+    void bookmarks.load(projectId);
   }, [projectId]);
 
-  /** L'ancre désigne un endroit dans une page, pas une page. Comme côté Rust. */
-  const marked = useMemo(() => {
-    const cut = (u: string) => u.split("#")[0].replace(/\/$/, "");
-    return marks.some((b) => cut(b.url) === cut(current));
-  }, [marks, current]);
+  const marked = useMemo(
+    () => marks.some((b) => sameUrl(b.url, current)),
+    [marks, current]
+  );
 
   /**
    * Un onglet neuf donne le clavier à la barre d'adresse.
@@ -663,20 +661,8 @@ export default function Preview({
   /** Mettre de côté, ou retirer. Le même bouton dit lequel des deux il fera. */
   const toggleMark = () => {
     if (!current) return;
-    const cmd = marked ? "bookmark_remove" : "bookmark_add";
-    void invoke<Bookmark[]>(cmd, {
-      projectId,
-      url: current,
-      title: tabs[active]?.title ?? "",
-    })
-      .then(setMarks)
-      .catch((e) => setError(String(e)));
-  };
-
-  const unmark = (url: string) => {
-    // L'écran d'abord : retirer un favori ne peut pas être refusé.
-    setMarks((l) => l.filter((b) => b.url !== url));
-    void invoke("bookmark_remove", { projectId, url }).catch(() => {});
+    if (marked) bookmarks.remove(projectId, current);
+    else void bookmarks.add(projectId, current, tabs[active]?.title ?? "");
   };
 
   /**
@@ -1024,7 +1010,7 @@ export default function Preview({
             <PreviewHome
               bookmarks={marks}
               onOpen={(url) => go(url)}
-              onRemove={unmark}
+              onRemove={(url) => bookmarks.remove(projectId, url)}
             />
           )}
         </div>

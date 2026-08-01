@@ -1,14 +1,10 @@
 import { Star, Trash2 } from "lucide-react";
 import ContextMenu from "./ContextMenu";
 import getClassName from "../lib/classname";
+import type { Bookmark } from "../store/bookmarks";
 import styles from "./PreviewHome.module.scss";
 
 const cn = getClassName(styles);
-
-export interface Bookmark {
-  url: string;
-  title: string;
-}
 
 /** L'adresse telle qu'on la reconnaît d'un coup d'œil : l'hôte, puis le chemin. */
 function shown(url: string) {

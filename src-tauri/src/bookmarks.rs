@@ -98,6 +98,39 @@ pub fn bookmark_add(
     Ok(list)
 }
 
+/// Donne son nom à une page — et la met de côté par la même occasion.
+///
+/// Nommer et mettre en favori sont **le même geste**, et c'est délibéré. Un nom
+/// qu'on perdrait en fermant l'onglet aurait été écrit pour rien ; et la seule
+/// chose à laquelle un nom peut appartenir durablement, dans ce projet, c'est
+/// l'adresse. Renommer crée donc le favori s'il n'existait pas.
+///
+/// Un nom vide n'efface pas le favori : il rend la page à son propre titre.
+/// Retirer et renommer sont deux gestes distincts, et les confondre ferait
+/// disparaître un favori sur une frappe malheureuse.
+#[tauri::command]
+pub fn bookmark_rename(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    url: String,
+    title: String,
+) -> Result<Vec<Bookmark>, String> {
+    let mut list = load(&store, &project_id);
+    let title = title.trim().to_string();
+    match list.iter_mut().find(|b| same(&b.url, &url)) {
+        Some(b) => b.title = title,
+        None => list.insert(
+            0,
+            Bookmark {
+                url: url.trim().to_string(),
+                title,
+            },
+        ),
+    }
+    save(&store, &project_id, &list)?;
+    Ok(list)
+}
+
 #[tauri::command]
 pub fn bookmark_remove(
     store: tauri::State<'_, SharedStore>,
