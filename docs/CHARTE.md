@@ -767,6 +767,34 @@ projet : on rouvre et on est physiquement là où on s'était arrêté. Les huma
 naviguent par lieu. Et des noms et couleurs stables par tâche, parce que c'est ce
 qui rend douze choses reconnaissables d'un coup d'œil.
 
+### Aucun geste n'attend le disque
+
+Un demi-quart de seconde entre un clic et son effet ne se lit pas comme une
+lenteur : ça se lit comme un doute. On regarde si le clic a été pris, on
+recommence parfois, et pendant ce temps on a lâché ce qu'on était en train de
+penser. C'est le même vol d'attention que la fenêtre qui s'ouvre toute seule,
+en plus insidieux parce qu'il est trop court pour qu'on sache le nommer. Toute
+la thèse de cet outil est de protéger l'attention ; la micro-attente la ronge
+là où on ne la surveille pas.
+
+Donc : **l'écran change au geste, le disque suit après.** On écrit l'état
+localement, on lance l'appel sans l'attendre, et on ne se sert pas de ce qu'il
+renvoie.
+
+Ça ne vaut que pour les gestes **qui ne peuvent pas être refusés** — fermer,
+renommer, colorer, réordonner, ouvrir un onglet : au bout il n'y a qu'une
+écriture de fichier, pas un arbitrage. Un geste qui peut échouer d'une façon
+qui nous regarde — pousser sur un dépôt, démarrer un service, lire une session
+qu'on n'a pas encore — garde son attente, et cette attente-là se montre.
+
+Le prix est explicite : le client doit connaître la règle que le serveur
+applique, puisqu'il en affiche le résultat avant de l'avoir demandé. Une règle
+en deux exemplaires est une dette ; on la paie ici volontiers, et on la marque
+dans le code des deux côtés.
+
+Corollaire côté Rust : une commande qui bloque son fil est une micro-attente en
+puissance. Voir §10.
+
 ---
 
 ## 8. Renoncements
@@ -856,6 +884,19 @@ du repo, et les caches de build survivent d'une tâche à l'autre.
 sinon les process fantômes seront le bug numéro 1 du superviseur. Et exclure le
 dossier des worktrees de Defender — trois copies de `target/` analysées à chaque
 écriture, ça se voit énormément sur des builds Rust.
+
+**Le fil principal de Tauri.** Une commande `#[tauri::command]` déclarée sans
+`async` s'exécute sur le fil principal, qui est la boucle d'événements de la
+fenêtre : tout ce qu'elle attend, la fenêtre entière l'attend avec elle. Le
+piège n'est pas théorique, il a été payé deux fois. La deuxième : `kill_tree`
+lance `taskkill /T /F` et l'attend — une demi-seconde — dans `acp_stop`, non
+`async` ; fermer un onglet gelait donc toute l'application. Personne n'attend un
+cadavre : on retire l'agent de la carte et on détache la mise à mort.
+
+Corollaire moins visible : ne jamais tenir un verrou partagé pendant une
+opération longue. Le `Mutex` de la carte des agents est celui de *toutes* les
+conversations ; tuer un process en le tenant fait attendre les autres pour
+quelqu'un qui n'existe déjà plus.
 
 **ACP.** JSON-RPC 2.0 en line-delimited JSON sur stdio, le client spawn l'agent
 en sous-processus ; le client fournit FS, terminal, diffs et permissions. Claude

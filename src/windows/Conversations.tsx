@@ -664,6 +664,41 @@ function ColorDot({
 }
 
 /**
+ * Déplace un onglet à la position `to` **parmi ceux de son cadre**.
+ *
+ * C'est la copie exacte de `conversation_move` côté Rust. Une copie, oui : le
+ * geste doit se voir avant que le disque soit écrit, et pour ça il faut savoir
+ * ici ce que le fichier vaudra là-bas. Le prix d'une réponse immédiate est de
+ * connaître la règle des deux côtés — si l'une des deux change, l'autre suit.
+ */
+/**
+ * Un identifiant d'onglet, tiré ici.
+ *
+ * L'horloge seule ne suffit pas : deux onglets ouverts dans la même
+ * milliseconde porteraient le même nom, et comme c'est nous qui les posons
+ * dans la liste sans attendre le disque, la collision se verrait tout de suite
+ * — deux entrées, une seule clé. Le compteur lève le doute.
+ */
+let seq = 0;
+const freshId = () => `c${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+function moveWithin(list: Conversation[], id: string, to: number) {
+  const from = list.findIndex((c) => c.id === id);
+  if (from < 0) return list;
+  const pane = list[from].pane || list[from].id;
+  const slots = list.reduce<number[]>(
+    (acc, c, i) => ((c.pane || c.id) === pane ? [...acc, i] : acc),
+    []
+  );
+  const target = slots[Math.min(to, slots.length - 1)];
+  if (target === undefined || target === from) return list;
+  const next = list.slice();
+  const [moved] = next.splice(from, 1);
+  next.splice(Math.min(target, next.length), 0, moved);
+  return next;
+}
+
+/**
  * Le mode conversations : des cadres, chacun pouvant tenir plusieurs onglets.
  *
  * Deux gestes distincts, et la distinction est le tout : **scinder** ouvre un
@@ -746,19 +781,32 @@ export default function Conversations({ projectId }: { projectId: string }) {
    * session neuve décidée à ta place.
    */
   const create = useCallback(
-    async (opts: { after?: string; pane?: string; ask?: boolean }) => {
-      const id = `c${Date.now().toString(36)}`;
-      const next = await invoke<Conversation[]>("conversation_create", {
-        projectId,
+    (opts: { after?: string; pane?: string; ask?: boolean }) => {
+      const id = freshId();
+      const fresh: Conversation = {
         id,
         title: "Untitled",
+        pane: opts.pane ?? id,
+        pending: opts.ask ?? false,
+        color: "",
+      };
+      // L'onglet paraît au moment du clic. C'est nous qui tirons son
+      // identifiant, donc rien ne se joue au retour de l'appel : le fichier ne
+      // fera que confirmer ce qui est déjà à l'écran.
+      setList((l) => {
+        const at = opts.after ? l.findIndex((c) => c.id === opts.after) : -1;
+        if (at < 0) return [...l, fresh];
+        return [...l.slice(0, at + 1), fresh, ...l.slice(at + 1)];
+      });
+      setActive((a) => ({ ...a, [fresh.pane]: id }));
+      void invoke("conversation_create", {
+        projectId,
+        id,
+        title: fresh.title,
         after: opts.after ?? null,
         pane: opts.pane ?? null,
         pending: opts.ask ?? false,
-      });
-      setList(next);
-      const pane = next.find((c) => c.id === id)?.pane;
-      if (pane) setActive((a) => ({ ...a, [pane]: id }));
+      }).catch(() => {});
     },
     [projectId]
   );
@@ -784,13 +832,17 @@ export default function Conversations({ projectId }: { projectId: string }) {
         }).catch(() => [] as Entry[]);
         streamOf(id).seed(tail);
         const title = (resume.title || resume.preview).slice(0, 60);
-        await invoke("conversation_rename", { projectId, id, title }).catch(
+        setList((l) => l.map((c) => (c.id === id ? { ...c, title } : c)));
+        void invoke("conversation_rename", { projectId, id, title }).catch(
           () => {}
         );
       }
-      setList(
-        await invoke<Conversation[]>("conversation_ready", { projectId, id })
-      );
+      // Lever l'attente est le geste qui démarre l'agent : il doit se voir
+      // tout de suite. Reprendre une session garde son temps de lecture — on
+      // ne peut pas montrer un fil qu'on n'a pas encore lu — mais partir de
+      // zéro n'attend plus rien du tout.
+      setList((l) => l.map((c) => (c.id === id ? { ...c, pending: false } : c)));
+      void invoke("conversation_ready", { projectId, id }).catch(() => {});
     },
     [projectId]
   );
@@ -839,54 +891,49 @@ export default function Conversations({ projectId }: { projectId: string }) {
         const current =
           pane.tabs.find((t) => t.id === active[pane.id]) ?? pane.tabs[0];
 
-        const rename = async (id: string, title: string) =>
-          setList(
-            await invoke<Conversation[]>("conversation_rename", {
-              projectId,
-              id,
-              title,
-            })
+        // Tous ces gestes suivent la même règle : **l'écran change d'abord, le
+        // disque suit.** Aucun d'eux ne peut échouer d'une façon qui nous
+        // regarde — on renomme, on colore, on ferme ; il n'y a pas de refus
+        // possible au bout, seulement une écriture de fichier. Attendre cette
+        // écriture pour afficher le résultat, c'est offrir une hésitation en
+        // échange de rien.
+        const rename = (id: string, title: string) => {
+          const clean = title.trim();
+          setList((l) => l.map((c) => (c.id === id ? { ...c, title: clean } : c)));
+          void invoke("conversation_rename", { projectId, id, title }).catch(
+            () => {}
           );
-
-        const recolor = async (id: string, color: string) =>
-          setList(
-            await invoke<Conversation[]>("conversation_color", {
-              projectId,
-              id,
-              color,
-            })
-          );
-
-        const reorder = async (id: string, to: number) =>
-          setList(
-            await invoke<Conversation[]>("conversation_move", {
-              projectId,
-              id,
-              to,
-            })
-          );
-
-        const closePane = async (tabs: Conversation[]) => {
-          let next = list;
-          for (const t of tabs) {
-            void streamOf(t.id).stop();
-            next = await invoke<Conversation[]>("conversation_delete", {
-              projectId,
-              id: t.id,
-            });
-          }
-          setList(next);
         };
 
-        const remove = async (id: string) => {
+        const recolor = (id: string, color: string) => {
+          const clean = color.trim();
+          setList((l) => l.map((c) => (c.id === id ? { ...c, color: clean } : c)));
+          void invoke("conversation_color", { projectId, id, color }).catch(
+            () => {}
+          );
+        };
+
+        const reorder = (id: string, to: number) => {
+          setList((l) => moveWithin(l, id, to));
+          void invoke("conversation_move", { projectId, id, to }).catch(() => {});
+        };
+
+        const closePane = (tabs: Conversation[]) => {
+          const ids = new Set(tabs.map((t) => t.id));
+          setList((l) => l.filter((c) => !ids.has(c.id)));
+          for (const t of tabs) {
+            void streamOf(t.id).stop();
+            void invoke("conversation_delete", { projectId, id: t.id }).catch(
+              () => {}
+            );
+          }
+        };
+
+        const remove = (id: string) => {
+          setList((l) => l.filter((c) => c.id !== id));
           // Le processus n'a plus lieu d'être, et il n'y a rien à y perdre.
           void streamOf(id).stop();
-          setList(
-            await invoke<Conversation[]>("conversation_delete", {
-              projectId,
-              id,
-            })
-          );
+          void invoke("conversation_delete", { projectId, id }).catch(() => {});
         };
 
         return (

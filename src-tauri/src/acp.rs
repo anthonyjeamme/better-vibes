@@ -703,8 +703,11 @@ pub async fn acp_start(
         if alive && agent.cwd == cwd {
             return Ok(agent.info.clone());
         }
-        kill_tree(&mut agent.child);
-        guard.remove(&key);
+        // Retirer d'abord, tuer ensuite : la mise à mort dure une demi-seconde
+        // et le verrou est celui de *toutes* les conversations. Le tenir
+        // pendant ce temps ferait attendre les autres pour un agent périmé.
+        let stale = guard.remove(&key).unwrap();
+        kill_tree_detached(stale.child);
     }
 
     let script = agent_script(&app).ok_or_else(|| {
@@ -1001,8 +1004,8 @@ pub fn acp_cancel(
 #[tauri::command]
 pub fn acp_stop(state: tauri::State<'_, AcpState>, project_id: String, conversation: String) {
     let key = format!("{project_id}/{conversation}");
-    if let Some(mut agent) = state.0.lock().unwrap().remove(&key) {
-        kill_tree(&mut agent.child);
+    if let Some(agent) = state.0.lock().unwrap().remove(&key) {
+        kill_tree_detached(agent.child);
     }
 }
 
@@ -1022,8 +1025,8 @@ pub fn acp_adopt(
     let key = format!("{project_id}/{conversation}");
     // Un agent déjà lancé tiendrait l'ancienne session : on le coupe, il
     // renaîtra sur la bonne.
-    if let Some(mut agent) = state.0.lock().unwrap().remove(&key) {
-        kill_tree(&mut agent.child);
+    if let Some(agent) = state.0.lock().unwrap().remove(&key) {
+        kill_tree_detached(agent.child);
     }
     // On n'adopte que depuis le sélecteur de reprise, qui ne montre que des
     // conversations : c'en est donc une.
@@ -1044,8 +1047,8 @@ pub fn acp_reset(
     conversation: String,
 ) {
     let key = format!("{project_id}/{conversation}");
-    if let Some(mut agent) = state.0.lock().unwrap().remove(&key) {
-        kill_tree(&mut agent.child);
+    if let Some(agent) = state.0.lock().unwrap().remove(&key) {
+        kill_tree_detached(agent.child);
     }
     forget_session(&app, &key);
 }
@@ -1060,6 +1063,18 @@ pub fn shutdown(state: &AcpState) {
 /// Tuer le processus ne suffit pas : sur Windows les enfants survivent au
 /// parent. L'agent Node lance lui-même des sous-processus — sans ça on
 /// accumule les orphelins (on en a compté neuf).
+/// La même chose, mais **sans faire attendre l'appelant**.
+///
+/// `taskkill` est un processus qu'on lance et qu'on attend : un demi-quart de
+/// seconde, parfois plus. Une commande Tauri non-`async` tourne sur le fil
+/// principal, c'est-à-dire la boucle d'événements de la fenêtre — cette
+/// attente-là gelait donc *toute* l'application, et fermer un onglet donnait
+/// l'impression d'un logiciel qui réfléchit. Personne n'attend le cadavre :
+/// l'agent est déjà retiré de la carte, il n'existe plus pour nous.
+fn kill_tree_detached(mut child: Child) {
+    std::thread::spawn(move || kill_tree(&mut child));
+}
+
 fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     {
