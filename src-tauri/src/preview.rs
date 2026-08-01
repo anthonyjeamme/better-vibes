@@ -385,7 +385,7 @@ pub fn preview_tab_select(app: AppHandle, label: String, id: String) -> Result<(
 
 #[tauri::command]
 pub fn preview_tab_close(app: AppHandle, label: String, id: String) -> Result<(), String> {
-    let closed = {
+    let emptied = {
         let mut reg = registry().lock().unwrap();
         let tabs = reg
             .get_mut(&label)
@@ -393,25 +393,32 @@ pub fn preview_tab_close(app: AppHandle, label: String, id: String) -> Result<()
         let Some(n) = tabs.list.iter().position(|t| t.id == id) else {
             return Ok(());
         };
-        // Le dernier onglet ne se ferme pas : on fermerait la fenêtre sans
-        // l'avoir demandé.
-        if tabs.list.len() == 1 {
-            return Ok(());
-        }
         tabs.list.remove(n);
         if tabs.active >= n && tabs.active > 0 {
             tabs.active -= 1;
         }
-        true
+        tabs.list.is_empty()
     };
 
-    if closed {
-        if let Some(wv) = app.get_webview(&id) {
-            let _ = wv.close();
+    // Le dernier onglet emporte la fenêtre, comme dans un navigateur. Le geste
+    // n'a rien d'ambigu : fermer la dernière page, c'est avoir fini de
+    // regarder. Refuser la fermeture, comme on le faisait, laissait une fenêtre
+    // qu'on ne pouvait plus vider et dont on ne comprenait pas la résistance.
+    //
+    // Fermer la fenêtre emporte ses webviews : rien à fermer une par une, et
+    // `Destroyed` vide le registre au passage.
+    if emptied {
+        if let Some(w) = app.get_window(&label) {
+            let _ = w.close();
         }
-        relayout(&app, &label);
-        announce(&app, &label);
+        return Ok(());
     }
+
+    if let Some(wv) = app.get_webview(&id) {
+        let _ = wv.close();
+    }
+    relayout(&app, &label);
+    announce(&app, &label);
     Ok(())
 }
 
