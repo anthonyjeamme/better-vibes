@@ -1,0 +1,90 @@
+.ServiceEdit {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+// Libellé au-dessus du champ, pas à côté : les valeurs sont longues — une
+// commande, un chemin — et une colonne d'étiquettes leur volerait la largeur
+// dont elles ont besoin.
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  > span {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-faint);
+  }
+
+  input {
+    width: 100%;
+    padding: 7px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--surface-0);
+    color: var(--text);
+    font-size: 12px;
+    font-family: var(--mono);
+
+    &::placeholder {
+      color: var(--text-faint);
+      font-family: inherit;
+    }
+    &:focus {
+      outline: none;
+      border-color: var(--border-strong);
+    }
+  }
+}
+
+// La même bande que dans la colonne : la nature se choisit ici comme elle se
+// lit là-bas.
+.kinds {
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+}
+
+.kind {
+  flex: 1;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 11px;
+  transition:
+    background 120ms,
+    color 120ms;
+
+  &:hover {
+    color: var(--text-muted);
+  }
+  &.on {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+}
+
+// L'explication suit le champ qu'elle explique, et se rattache à lui par une
+// marge négative : c'est une note, pas une ligne de plus.
+.hint {
+  margin: -6px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-faint);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}

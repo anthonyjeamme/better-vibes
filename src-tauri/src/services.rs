@@ -24,6 +24,50 @@ const DIR: &str = ".better-vibes";
 const FILE: &str = "services.json";
 const LOG_CAP: usize = 400;
 
+/// Ce qu'une chose lançable **est**, et donc ce que « réussir » veut dire pour
+/// elle.
+///
+/// Une seule forme servait aux trois, et ça produisait une information fausse :
+/// un build qui se termine bien est un processus qui meurt, donc il était
+/// rapporté comme mort avant d'être prêt.
+///
+/// Trois natures, et la troisième n'est pas un raffinement de la deuxième.
+///
+/// `Build` et `Check` partagent la même mécanique — elles finissent, leur code
+/// de sortie est leur résultat — mais elles ne sont pas la même chose :
+///
+/// - un **build produit un artefact** qu'on utilise ensuite. On le lance parce
+///   qu'on veut ce qu'il fabrique ;
+/// - une **vérification ne produit qu'un verdict**. On la lance pour savoir,
+///   pas pour obtenir.
+///
+/// D'où leur place très différente dans une journée : on regarde ses serveurs
+/// en permanence, ses builds de temps en temps, et ses vérifications presque
+/// jamais — ce sont les agents qui les font tourner. Une seule liste à plat
+/// mettait au même niveau ce qu'on ouvre vingt fois par jour et ce qu'on ne
+/// regarde qu'en cas de doute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Tourne jusqu'à ce qu'on l'arrête. Sa réussite est **un port qui
+    /// répond** ; sa mort est un échec.
+    #[default]
+    Service,
+    /// Finit, et **laisse quelque chose derrière elle** : un exécutable, un
+    /// dossier `dist`, des dépendances installées.
+    Build,
+    /// Finit, et ne laisse **qu'une réponse** : tests, typecheck, lint.
+    Check,
+}
+
+impl Kind {
+    /// Est-ce que ça se termine tout seul ? C'est la seule question que la
+    /// mécanique pose — le reste est une affaire d'attention.
+    pub fn finishes(self) -> bool {
+        !matches!(self, Kind::Service)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Service {
@@ -37,6 +81,21 @@ pub struct Service {
     pub port: Option<u16>,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub kind: Kind,
+    /// Les ressources exclusives que ce lancement retient, nommées à la main.
+    ///
+    /// C'est la réponse déclarative à « qu'est-ce qui peut tourner en même
+    /// temps ». Deux choses qui partagent un nom se sérialisent ; deux choses
+    /// qui n'en partagent aucun tournent en parallèle sans qu'on y pense. Les
+    /// noms sont libres et n'ont de sens que dans le projet : `target` pour le
+    /// verrou de cargo, `node_modules:app` pour un dossier d'installation.
+    ///
+    /// **On ne les devine pas.** Le §10 dit quels sont les vrais conflits sur
+    /// ce projet-ci ; un autre projet en aura d'autres. Deviner produirait des
+    /// sérialisations fantômes qu'on ne pourrait pas expliquer.
+    #[serde(default)]
+    pub locks: Vec<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -70,9 +129,11 @@ pub struct ServiceStatus {
 /// veut transmettre à l'humain ou passer à un navigateur : la deviner n'est pas
 /// acceptable pour ça.
 pub fn url_of(service: &Service, detected: Option<u16>) -> Option<String> {
-    service
-        .port
-        .or(detected)
+    // Même ordre que pour le sondage, et pour la même raison : l'adresse qu'on
+    // transmet doit être celle où le service écoute vraiment, pas celle où on
+    // avait prévu qu'il écoute.
+    detected
+        .or(service.port)
         .map(|p| format!("http://localhost:{p}"))
 }
 
@@ -83,10 +144,13 @@ pub fn url_of(service: &Service, detected: Option<u16>) -> Option<String> {
 /// trois issues — prêt, mort au boot, trop lent — sont indiscernables sans
 /// verdict, donc un échec ressemble à de la lenteur jusqu'au bout du délai.
 pub enum Ready {
-    /// Le port répond.
+    /// Service : le port répond.
     Ready,
-    /// Le processus est mort avant d'être prêt.
+    /// Service : le processus est mort avant d'être prêt.
     Failed(Option<i32>),
+    /// **Tâche** : elle est allée au bout. `0` est une réussite — c'est tout
+    /// l'objet de la distinction, une tâche qui se termine n'est pas une panne.
+    Done(i32),
     /// Toujours vivant, toujours muet, délai écoulé.
     Timeout,
     /// Lancé, mais aucun port à sonder : on ne prétend pas savoir.
@@ -109,6 +173,20 @@ pub fn wait_ready(
     loop {
         let mut st = status_of(sup, project_id, vec![service.clone()]);
         let st = st.remove(0);
+
+        // Une tâche ne se juge que sur sa fin. Passer par le test de port lui
+        // ferait rendre « mort avant d'être prêt » pour un build réussi — le
+        // défaut qu'on répare ici.
+        if service.kind.finishes() {
+            if !st.running {
+                return Ready::Done(st.last_exit.unwrap_or(-1));
+            }
+            if start.elapsed() >= timeout {
+                return Ready::Timeout;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        }
 
         if !st.running {
             return Ready::Failed(st.last_exit);
@@ -138,6 +216,66 @@ fn port_answers(port: u16) -> bool {
 struct Running {
     child: Child,
     started_at: i64,
+    /// Ce que ce lancement retient, et son nom pour pouvoir le dire.
+    ///
+    /// **Les verrous vivent ici et nulle part ailleurs.** Un registre séparé
+    /// se désynchronise dès qu'un processus meurt d'une façon qu'on n'a pas
+    /// prévue ; porté par l'entrée, un verrou est relâché exactement quand
+    /// elle disparaît — arrêt demandé, mort constatée, fermeture de l'app.
+    /// Il ne peut pas fuir.
+    locks: Vec<String>,
+    name: String,
+}
+
+/// Qui retient quoi. `None` si la ressource est libre.
+fn holder<'a>(
+    running: &'a HashMap<String, Running>,
+    project_id: &str,
+    lock: &str,
+    except: &str,
+) -> Option<(&'a str, &'a Running)> {
+    running.iter().find_map(|(k, r)| {
+        let (owner, id) = k.split_once(':')?;
+        (owner == project_id && k != except && r.locks.iter().any(|l| l == lock))
+            .then_some((id, r))
+    })
+}
+
+/// Ce qu'un départ a donné. **Un refus n'est pas une erreur** : « ça tourne
+/// déjà » et « la ressource est prise » sont des états du monde, que l'appelant
+/// doit pouvoir montrer plutôt que traiter comme une panne.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase", tag = "outcome")]
+pub enum Start {
+    Started,
+    /// Cette chose-là tourne déjà.
+    AlreadyRunning,
+    /// Une autre tient une ressource dont celle-ci a besoin.
+    Blocked {
+        lock: String,
+        by_id: String,
+        by_name: String,
+        /// Depuis quand, pour pouvoir dire « depuis deux minutes ».
+        since: i64,
+    },
+}
+
+/// Constate les morts et libère ce qu'elles retenaient.
+///
+/// Appelé avant toute décision : un verrou tenu par un processus déjà mort
+/// bloquerait tout le monde jusqu'au prochain sondage de l'interface.
+fn reap(running: &mut HashMap<String, Running>, exits: &mut HashMap<String, i32>) {
+    let dead: Vec<(String, i32)> = running
+        .iter_mut()
+        .filter_map(|(k, r)| match r.child.try_wait() {
+            Ok(Some(status)) => Some((k.clone(), status.code().unwrap_or(-1))),
+            _ => None,
+        })
+        .collect();
+    for (k, code) in dead {
+        running.remove(&k);
+        exits.insert(k, code);
+    }
 }
 
 #[derive(Default)]
@@ -243,7 +381,13 @@ pub fn services_write(
 /// montre pas, alors qu'une proposition en trop coûte un clic.
 const ANALYZE_MODEL: &str = "sonnet";
 
-const ANALYZE_PROMPT: &str = r#"Analyse ce projet et identifie TOUS les services lançables en développement : serveurs, applications, sites, workers.
+const ANALYZE_PROMPT: &str = r#"Analyse ce projet et identifie TOUT ce qui est lançable, de deux natures :
+
+- `kind: "service"` — ça TOURNE jusqu'à ce qu'on l'arrête : serveurs de développement, applications, sites, workers. Sa réussite est un port qui répond.
+- `kind: "build"` — ça FINIT en laissant quelque chose derrière : compilation, bundle, `dist`, exécutable, migration appliquée. On le lance parce qu'on veut ce qu'il fabrique.
+- `kind: "check"` — ça FINIT en ne laissant qu'une réponse : tests, typecheck, lint, audit. On le lance pour savoir, pas pour obtenir.
+
+`build` et `check` n'ont jamais de port. Dans le doute entre les deux, demande-toi si la commande **produit un fichier qu'on utilisera ensuite** : oui → `build`, non → `check`.
 
 Méthode, dans cet ordre :
 1. liste RÉCURSIVEMENT les fichiers de configuration du dépôt — `package.json`, `Cargo.toml`, `Makefile`, `docker-compose*`, `*.csproj`, `pyproject.toml` — sans t'arrêter à la racine, et en ignorant `node_modules`, `target`, `dist`, `build`, `.git` ;
@@ -255,13 +399,22 @@ Règles :
 - n'invente aucune commande : si tu n'es pas certain, n'inclus pas le service ;
 - mais n'omets pas un sous-projet parce qu'il est imbriqué : un oubli est invisible pour l'utilisateur ;
 - `dir` est le chemin RELATIF à la racine du projet depuis lequel la commande doit être lancée (chaîne vide pour la racine) ;
-- `port` uniquement si tu le lis quelque part, sinon null ;
+- `port` uniquement si tu le lis quelque part, sinon null ; toujours null pour un `build` ou un `check` ;
 - `id` en kebab-case, court et stable.
+
+`locks` déclare les ressources EXCLUSIVES qu'un lancement retient : deux choses qui partagent un nom ne tourneront jamais en même temps. N'en mets que si le conflit est RÉEL et vérifiable dans les fichiers :
+- `"target"` pour tout ce qui appelle cargo dans la même racine Rust — cargo pose un verrou sur `target/` ;
+- `"port:3000"` quand deux commandes déclarent le même port ;
+- laisse `[]` si tu n'es sûr de rien. Un verrou inventé sérialise du travail qui pouvait aller en parallèle, et personne ne comprendra pourquoi.
 
 Réponds UNIQUEMENT avec un bloc ```json, sans aucun texte avant ni après :
 
 ```json
-{"services":[{"id":"website","name":"Site vitrine","dir":"website","command":"pnpm dev","port":3000,"description":"une phrase"}]}
+{"services":[
+  {"id":"website","name":"Site vitrine","dir":"website","command":"pnpm dev","port":3000,"kind":"service","locks":[],"description":"une phrase"},
+  {"id":"build-rust","name":"Build Rust","dir":"src-tauri","command":"cargo build","port":null,"kind":"build","locks":["target"],"description":"une phrase"},
+  {"id":"typecheck","name":"Typecheck","dir":"app","command":"tsc --noEmit","port":null,"kind":"check","locks":[],"description":"une phrase"}
+]}
 ```"#;
 
 /// Extrait le premier objet JSON d'une réponse, avec ou sans clôture markdown.
@@ -348,24 +501,15 @@ pub fn status_of(
     let mut running = sup.running.lock().unwrap();
     let mut exits = sup.exits.lock().unwrap();
 
+    // Un processus peut être mort sans qu'on l'ait demandé : on le constate ici
+    // plutôt que de maintenir un fil de surveillance.
+    reap(&mut running, &mut exits);
+
     services
         .into_iter()
         .map(|service| {
             let id = service.id;
             let k = key(project_id, &id);
-
-            // Un processus peut être mort sans qu'on l'ait demandé : on le
-            // constate ici plutôt que de maintenir un fil de surveillance.
-            let mut finished: Option<i32> = None;
-            if let Some(r) = running.get_mut(&k) {
-                if let Ok(Some(status)) = r.child.try_wait() {
-                    finished = Some(status.code().unwrap_or(-1));
-                }
-            }
-            if let Some(code) = finished {
-                running.remove(&k);
-                exits.insert(k.clone(), code);
-            }
 
             let detected = sup
                 .detected
@@ -373,9 +517,12 @@ pub fn status_of(
                 .unwrap()
                 .get(&k)
                 .and_then(|cell| *cell.lock().unwrap());
-            // Le port déclaré prime : c'est une intention. Le port observé sert
-            // quand il n'y en a pas.
-            let effective = service.port.or(detected);
+            // **Le port observé prime sur le port déclaré**, et l'inverse était
+            // un défaut. Le déclaré est une intention, l'observé est un fait :
+            // quand Vite ou Next se rabat sur 3001 parce que 3000 est pris,
+            // sonder 3000 fait répondre *quelqu'un d'autre* — on annonçait
+            // « prêt » et on donnait l'adresse du voisin.
+            let effective = detected.or(service.port);
 
             match running.get(&k) {
                 Some(r) => ServiceStatus {
@@ -436,13 +583,29 @@ pub fn service_install_plan(
         "npm install"
     };
 
+    // **L'installation appartient au dossier, pas au service.** Trois services
+    // dans `app/` partagent un seul `node_modules` : les nommer d'après leur
+    // appelant en fabriquait trois, donc trois installations concurrentes — et
+    // le §10 dit qu'elles se corrompent l'une l'autre. Une seule identité par
+    // dossier, et le verrou pour ce que l'identité ne couvre pas.
+    let dir = service.dir.trim().trim_matches(['/', '\\']).to_string();
+    let slug: String = if dir.is_empty() {
+        "racine".into()
+    } else {
+        dir.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect()
+    };
+
     Ok(Some(Service {
-        id: format!("{}--install", service.id),
-        name: format!("Dependencies · {}", service.name),
-        dir: service.dir,
+        id: format!("install--{slug}"),
+        name: format!("Dépendances · {}", if dir.is_empty() { "racine" } else { &dir }),
         command: command.to_string(),
         port: None,
         description: String::new(),
+        kind: Kind::Build,
+        locks: vec![format!("node_modules:{slug}")],
+        dir,
     }))
 }
 
@@ -453,7 +616,7 @@ pub async fn service_start(
     app: AppHandle,
     project_id: String,
     service: Service,
-) -> Result<(), String> {
+) -> Result<Start, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let store = app.state::<SharedStore>();
         let sup = app.state::<Supervisor>();
@@ -469,16 +632,38 @@ pub fn start_of(
     sup: &Supervisor,
     project_id: &str,
     service: Service,
-) -> Result<(), String> {
+) -> Result<Start, String> {
     let k = key(&project_id, &service.id);
 
+    /// Ce qui interdit de partir, s'il y a quelque chose. Sous verrou tenu par
+    /// l'appelant : le constat et la réservation doivent être indivisibles.
+    fn refusal(
+        running: &HashMap<String, Running>,
+        project_id: &str,
+        k: &str,
+        locks: &[String],
+    ) -> Option<Start> {
+        if running.contains_key(k) {
+            return Some(Start::AlreadyRunning);
+        }
+        locks.iter().find_map(|lock| {
+            holder(running, project_id, lock, k).map(|(by_id, r)| Start::Blocked {
+                lock: lock.clone(),
+                by_id: by_id.to_string(),
+                by_name: r.name.clone(),
+                since: r.started_at,
+            })
+        })
+    }
+
+    // Premier examen, avant de lancer quoi que ce soit : dans le cas courant il
+    // évite un processus créé pour rien. Il ne suffit pas — voir plus bas.
     {
         let mut running = sup.running.lock().unwrap();
-        if let Some(r) = running.get_mut(&k) {
-            if matches!(r.child.try_wait(), Ok(None)) {
-                return Err(format!("“{}” is already running", service.name));
-            }
-            running.remove(&k);
+        let mut exits = sup.exits.lock().unwrap();
+        reap(&mut running, &mut exits);
+        if let Some(state) = refusal(&running, project_id, &k, &service.locks) {
+            return Ok(state);
         }
     }
 
@@ -503,13 +688,60 @@ pub fn start_of(
         .map_err(|e| format!("lancement impossible : {e}"))?;
     crate::jobs::adopt(&child);
 
+    // Les tuyaux sont détachés **avant** la réservation : l'enfant part ensuite
+    // dans la carte, et on ne peut plus rien lui prendre. Le noyau tamponne ce
+    // qu'il écrit entre-temps, donc rien ne se perd.
+    let out = child.stdout.take();
+    let err = child.stderr.take();
+
+    // Deuxième examen, et c'est lui qui compte : le constat et l'inscription
+    // ont lieu sous le **même** verrou, donc rien ne peut s'intercaler entre
+    // « la ressource est libre » et « je la retiens ». Sans ça, deux départs
+    // simultanés passaient tous les deux.
+    //
+    // Le prix est un processus lancé puis tué, dans le cas rare où l'on perd la
+    // course. C'est sans conséquence : on le tue avant qu'il ait rien fait, et
+    // cargo comme pnpm prennent de toute façon leur propre verrou.
+    // En cas de perte, l'enfant nous est **rendu** plutôt que laissé dans la
+    // carte : aller l'y rechercher par sa clé tuerait celui qui tient déjà la
+    // place, pas le nôtre.
+    let lost: Option<(Start, Child)> = {
+        let mut running = sup.running.lock().unwrap();
+        let mut exits = sup.exits.lock().unwrap();
+        reap(&mut running, &mut exits);
+
+        match refusal(&running, project_id, &k, &service.locks) {
+            Some(state) => Some((state, child)),
+            None => {
+                exits.remove(&k);
+                running.insert(
+                    k.clone(),
+                    Running {
+                        child,
+                        started_at: now_ms(),
+                        locks: service.locks.clone(),
+                        name: service.name.clone(),
+                    },
+                );
+                None
+            }
+        }
+    };
+
+    // Hors du verrou : `kill_tree` attend `taskkill`, et le §10 interdit de
+    // tenir un verrou partagé pendant une opération longue.
+    if let Some((state, mut child)) = lost {
+        kill_tree(&mut child);
+        return Ok(state);
+    }
+
     let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let file = prepare_log_file(&root_for_logs, &service.id);
     let detected: Arc<Mutex<Option<u16>>> = Arc::new(Mutex::new(None));
 
     // Les logs sont une source de preuve (charte §3) : en mémoire pour
     // l'affichage immédiat, sur disque pour tout le reste.
-    if let Some(out) = child.stdout.take() {
+    if let Some(out) = out {
         pipe_into(
             BufReader::new(out),
             logs.clone(),
@@ -519,7 +751,7 @@ pub fn start_of(
             k.clone(),
         );
     }
-    if let Some(err) = child.stderr.take() {
+    if let Some(err) = err {
         pipe_into(
             BufReader::new(err),
             logs.clone(),
@@ -531,19 +763,10 @@ pub fn start_of(
     }
 
     sup.detected.lock().unwrap().insert(k.clone(), detected);
-
-    sup.logs.lock().unwrap().insert(k.clone(), logs);
-    sup.exits.lock().unwrap().remove(&k);
-    sup.running.lock().unwrap().insert(
-        k,
-        Running {
-            child,
-            started_at: now_ms(),
-        },
-    );
+    sup.logs.lock().unwrap().insert(k, logs);
 
     let _ = app.emit("service://changed", &project_id);
-    Ok(())
+    Ok(Start::Started)
 }
 
 /// **`async` obligatoire.** L'arrêt passe par `taskkill /T`, donc un

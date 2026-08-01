@@ -7,9 +7,15 @@
   overflow-y: auto;
 }
 
-// Le choix neuf est en premier et en pleine largeur : c'est le cas le plus
-// fréquent, il ne doit pas se chercher dans une liste.
+// Les deux façons d'ouvrir un onglet, côte à côte. La conversation prend la
+// plus grande part : c'est le cas fréquent, il ne doit pas se chercher.
+.choices {
+  display: flex;
+  gap: 8px;
+}
+
 .fresh {
+  flex: 2;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -23,6 +29,22 @@
   &:hover {
     background: var(--n-750);
     border-color: var(--n-600);
+  }
+
+  // Les notes ne sont pas un fil : elles se distinguent par la sobriété, pas
+  // par une couleur — ce n'est pas une action de moindre valeur, c'est une
+  // action d'une autre nature.
+  &.notes {
+    flex: 1;
+    background: var(--surface-0);
+    border-color: var(--border);
+    color: var(--text-muted);
+    white-space: nowrap;
+
+    &:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
   }
 }
 

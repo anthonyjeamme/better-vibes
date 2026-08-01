@@ -20,6 +20,94 @@
   margin: 0 0 8px;
 }
 
+// Un titre de colonne, pas un panneau : aucun fond, aucune bordure. Il nomme
+// ce qu'on regarde et porte l'action qui va avec, rien de plus. Les marges
+// négatives du bouton l'empêchent d'épaissir la ligne.
+.head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+
+// Une bande segmentée, comme le sélecteur de mode : c'est un changement de
+// point de vue sur la même colonne, pas une navigation. Même forme, donc, pour
+// que le geste s'apprenne une seule fois.
+.tabs {
+  display: flex;
+  gap: 1px;
+  margin-bottom: 8px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+}
+
+.tab {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  transition:
+    background 120ms,
+    color 120ms;
+
+  &:hover:not(:disabled) {
+    color: var(--text-muted);
+  }
+
+  &.on {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+
+  // Une nature vide reste **visible** : sa place ne bouge pas, et son zéro dit
+  // quelque chose — « ce projet n'a pas de vérifications déclarées ». La
+  // désactiver évite seulement d'ouvrir une colonne sans contenu.
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+// Les actions du titre : posées dedans, pas au-dessus. Les marges négatives
+// annulent la hauteur qu'un bouton ajouterait à la ligne.
+.tool {
+  margin: -6px 0;
+  width: 22px;
+  height: 22px;
+
+  // La première pousse le groupe à droite ; les suivantes la suivent.
+  //
+  // Aucune marge négative à droite : la colonne est en `overflow-y: auto`, ce
+  // qui la fait rogner **horizontalement** aussi. Le bouton en débordait donc
+  // d'un liseré, et son survol apparaissait coupé.
+  &:first-of-type {
+    margin-left: auto;
+  }
+}
+
+.spin.analyzing {
+  animation: scan 1100ms linear infinite;
+}
+
+@keyframes scan {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .error {
   display: flex;
   gap: 7px;
@@ -139,6 +227,29 @@
   align-items: center;
   gap: 4px;
   flex-wrap: wrap;
+}
+
+// Le jaune de « ton tour » : quelque chose attend une décision. Ce n'est pas
+// une panne — rien n'est cassé, une ressource est simplement prise — donc
+// surtout pas la couleur d'erreur.
+.blocked {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--warn);
+}
+
+// Le résultat d'une tâche est ce qu'elle avait à produire : il se lit, il ne
+// se déduit pas d'une pastille.
+.verdict {
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+
+  &.bad {
+    color: var(--danger);
+  }
 }
 
 // Colonne de droite, calée en haut : elles accompagnent le nom, elles ne

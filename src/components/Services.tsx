@@ -3,21 +3,28 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   Check,
+  Copy,
+  CopyPlus,
   Globe,
   Inbox,
   MessageCircleQuestion,
   PackageOpen,
+  Pencil,
   Play,
+  Plus,
   RotateCw,
   ScanSearch,
   ScrollText,
   Square,
+  Trash2,
   TriangleAlert,
 } from "lucide-react";
 import getClassName from "../lib/classname";
 import { subscribe } from "../lib/subscribe";
 import AskPanel from "./AskPanel";
+import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import Modal from "./Modal";
+import ServiceEdit from "./ServiceEdit";
 import StatusDot, { type Status } from "./StatusDot";
 import styles from "./Services.module.scss";
 
@@ -30,7 +37,26 @@ export interface Service {
   command: string;
   port: number | null;
   description: string;
+  /**
+   * `service` tourne jusqu'à ce qu'on l'arrête et réussit quand son port
+   * répond. Les deux autres finissent, et réussissent avec un code de sortie
+   * nul — mais un `build` **laisse quelque chose derrière lui** qu'on utilise
+   * ensuite, là où un `check` ne laisse qu'une réponse.
+   */
+  kind: "service" | "build" | "check";
+  /** Ressources exclusives : deux choses qui en partagent une se sérialisent. */
+  locks: string[];
 }
+
+/**
+ * Ce qu'un départ a donné. **Un refus n'est pas une erreur** : « ça tourne
+ * déjà » et « la ressource est prise » sont des états qu'on montre, pas des
+ * pannes qu'on jette dans un bandeau rouge.
+ */
+type Start =
+  | { outcome: "started" }
+  | { outcome: "alreadyRunning" }
+  | { outcome: "blocked"; lock: string; byId: string; byName: string; since: number };
 
 interface StatusRow {
   id: string;
@@ -149,10 +175,25 @@ export default function Services({ projectId }: { projectId: string }) {
     }
   };
 
+  /**
+   * Ce qui empêche un départ, par identifiant. Ça vit à côté du service
+   * concerné et non dans le bandeau d'erreur : « le build tient `target` »
+   * n'est pas une panne, c'est une file d'attente d'une place — et ça doit se
+   * lire là où on vient de cliquer.
+   */
+  const [blocked, setBlocked] = useState<Record<string, Start | null>>({});
+
   const start = async (s: Service) => {
     setError(null);
+    setBlocked((b) => ({ ...b, [s.id]: null }));
     try {
-      await invoke("service_start", { projectId, service: s });
+      const out = await invoke<Start>("service_start", {
+        projectId,
+        service: s,
+      });
+      if (out.outcome !== "started") {
+        setBlocked((b) => ({ ...b, [s.id]: out }));
+      }
     } catch (e) {
       setError(String(e));
     }
@@ -215,99 +256,189 @@ export default function Services({ projectId }: { projectId: string }) {
     setLogs(await invoke<string[]>("service_logs", { projectId, serviceId: id }));
   };
 
-  return (
-    // Plus de bloc « Services » qui contient des lignes : **un service est un
-    // bloc**. On lit d'abord des objets distincts, pas une liste dans un cadre.
-    <div {...cn("Services")}>
-      {services.length === 0 && !proposals && (
-        <div {...cn("empty")}>
-          <p>Nothing declared for this project.</p>
-          <button {...cn(":btn", ":sm")} onClick={analyze} disabled={analyzing}>
-            <ScanSearch size={13} strokeWidth={1.75} />
-            {analyzing ? "Scanning…" : "Scan the project"}
-          </button>
-        </div>
-      )}
+  const of = (k: Service["kind"]) => services.filter((s) => s.kind === k);
 
-      {analyzing && services.length > 0 && (
-        <p {...cn("hint")}>Scanning…</p>
-      )}
+  /**
+   * On ne regarde qu'une nature à la fois.
+   *
+   * Empilées, les trois se noyaient : on ouvre ses serveurs vingt fois par
+   * jour, ses builds de temps en temps, et ses vérifications presque jamais —
+   * ce sont les agents qui les lancent. Une bande de trois boutons met la plus
+   * fréquente sous la main et laisse les autres **à un clic**, au même endroit,
+   * toujours.
+   *
+   * **Filtrer n'est pas cacher.** La charte interdit de raccourcir une liste à
+   * la place de l'humain (§4) ; ce qui est interdit, c'est de retirer l'accès.
+   * Ici les trois natures sont visibles en permanence et c'est l'humain qui
+   * choisit ce qu'il regarde. Le choix se retient par projet : on rouvre là où
+   * on s'était arrêté (§7).
+   *
+   * Pas de compteur sur les boutons : un nombre qui ne change presque jamais
+   * n'apprend rien et se relit à chaque coup d'œil. Une nature vide se voit
+   * déjà — son bouton est éteint.
+   */
+  const TABS = [
+    ["service", "Dev"],
+    ["build", "Build"],
+    ["check", "Check"],
+  ] as const;
 
-      {error && (
-        <div {...cn("error")}>
-          <TriangleAlert size={13} strokeWidth={1.75} />
-          <span>{error}</span>
-        </div>
-      )}
+  const [tab, setTab] = useState<Service["kind"]>(
+    () =>
+      (localStorage.getItem(`services:tab:${projectId}`) as Service["kind"]) ??
+      "service"
+  );
+  const choose = (k: Service["kind"]) => {
+    setTab(k);
+    localStorage.setItem(`services:tab:${projectId}`, k);
+  };
 
-      {/* Le résultat ne s'impose pas : il attend, en jaune, que tu l'ouvres. */}
-      {proposals && !modalOpen && (
-        <button {...cn("pending")} onClick={() => setModalOpen(true)}>
-          <Inbox size={13} strokeWidth={1.75} />
-          {proposals.length > 0
-            ? `${proposals.length} service${proposals.length > 1 ? "s" : ""} to sort`
-            : "Scan finished"}
-        </button>
-      )}
+  // Le choix retenu peut désigner une nature qui n'existe plus — un build
+  // supprimé, un projet qui n'a jamais eu de vérifications. On retombe sur les
+  // serveurs plutôt que d'afficher une colonne vide sans raison visible.
+  const shown = of(tab).length > 0 || services.length === 0 ? tab : "service";
 
-      {asking && (
-        <Modal
-          title={`Sortie de ${asking.name}`}
-          subtitle="The question goes out with the last lines of the log."
-          onClose={() => setAsking(null)}
-        >
-          <pre {...cn("logs", "logsBig")}>{logs.join("\n")}</pre>
-          <AskPanel
-            projectId={projectId}
-            what={`sortie du service ${asking.name}`}
-            context={logs.slice(-200).join("\n")}
-            placeholder="Why this error? What's missing?"
-          />
-        </Modal>
-      )}
+  /** Ce qu'on peut faire d'un service, réuni au même endroit. */
+  const [editing, setEditing] = useState<Service | null>(null);
 
-      {proposals && modalOpen && (
-        <Modal
-          title="Detected services"
-          subtitle="Tick what you keep. Nothing is saved until you confirm."
-          onClose={() => setModalOpen(false)}
-        >
-          <Proposals
-            items={proposals}
-            foundNothing={foundNothing}
-            onCancel={() => {
-              setModalOpen(false);
-              setProposals(null);
-            }}
-            onAccept={async (accepted) => {
-              setModalOpen(false);
-              setProposals(null);
-              await persist([...services, ...accepted]);
-            }}
-          />
-        </Modal>
-      )}
+  const upsert = (s: Service) =>
+    void persist(
+      services.some((x) => x.id === s.id)
+        ? services.map((x) => (x.id === s.id ? s : x))
+        : [...services, s]
+    );
 
-      {services.map((s) => {
+  /**
+   * Supprimer arrête d'abord.
+   *
+   * Retirer la définition d'une chose qui tourne laisserait un processus vivant
+   * que plus rien ne nomme : ni l'interface ni le superviseur ne sauraient plus
+   * l'arrêter, et il squatterait son port jusqu'à la fermeture de
+   * l'application. C'est le genre d'orphelin qu'on a déjà payé trois fois.
+   */
+  const remove = async (s: Service) => {
+    if (status[s.id]?.running) await stop(s.id);
+    void persist(services.filter((x) => x.id !== s.id));
+  };
+
+  const menuFor = (
+    s: Service,
+    running: boolean,
+    port: number | null
+  ): ContextMenuItem[] => {
+    const task = s.kind !== "service";
+    const items: ContextMenuItem[] = [
+      running
+        ? {
+            label: task ? "Interrompre" : "Arrêter",
+            icon: <Square size={13} strokeWidth={2} />,
+            onSelect: () => void stop(s.id),
+          }
+        : {
+            label: task ? "Lancer" : "Démarrer",
+            icon: <Play size={13} strokeWidth={2} />,
+            onSelect: () => void start(s),
+          },
+    ];
+
+    // Relancer n'existait que pour l'agent, par MCP. Un service qu'on vient de
+    // reconfigurer se relance pourtant tout le temps.
+    if (running && !task) {
+      items.push({
+        label: "Relancer",
+        icon: <RotateCw size={13} strokeWidth={1.75} />,
+        onSelect: async () => {
+          await stop(s.id);
+          await start(s);
+        },
+      });
+    }
+
+    items.push({
+      label: logsOf === s.id ? "Masquer la sortie" : "Voir la sortie",
+      icon: <ScrollText size={13} strokeWidth={1.75} />,
+      onSelect: () => void openLogs(s.id),
+    });
+
+    if (port && running) {
+      items.push({
+        label: `Ouvrir localhost:${port}`,
+        icon: <Globe size={13} strokeWidth={1.75} />,
+        onSelect: () =>
+          void invoke("open_preview", {
+            url: `http://localhost:${port}`,
+            title: s.name,
+            projectId,
+          }),
+      });
+    }
+
+    items.push("separator");
+    items.push({
+      // Ce qu'on ne saura jamais faire à sa place : la coller dans un terminal.
+      label: "Copier la commande",
+      icon: <Copy size={13} strokeWidth={1.75} />,
+      onSelect: () => void navigator.clipboard.writeText(s.command),
+    });
+    items.push({
+      // Une variante — `cargo build --release` à côté de `cargo build` — se
+      // déclare vite quand on n'a pas à ressaisir nature, dossier et verrous.
+      label: "Dupliquer",
+      icon: <CopyPlus size={13} strokeWidth={1.75} />,
+      onSelect: () => setEditing({ ...s, id: "", name: `${s.name} (copie)` }),
+    });
+    items.push({
+      label: "Éditer",
+      icon: <Pencil size={13} strokeWidth={1.75} />,
+      onSelect: () => setEditing(s),
+    });
+
+    items.push("separator");
+    items.push({
+      label: "Supprimer",
+      icon: <Trash2 size={13} strokeWidth={1.75} />,
+      danger: true,
+      onSelect: () => void remove(s),
+    });
+
+    return items;
+  };
+
+  /**
+   * Le bloc d'un service. Extrait de la boucle parce qu'il y a désormais
+   * trois listes à rendre — les redire trois fois les ferait diverger au
+   * premier changement.
+   */
+  const card = (s: Service) => {
           const st = status[s.id];
           const running = st?.running ?? false;
+          // Seule question que la mécanique pose : est-ce que ça finit ?
+          const task = s.kind !== "service";
           // Vivant ≠ prêt : un processus lancé ne sert à rien tant que son port
-          // ne répond pas.
-          const starting = running && st?.ready === false;
-          const ready = running && st?.ready !== false;
-          const state: Status = starting
-            ? "wait"
-            : ready
+          // ne répond pas. Une tâche, elle, n'a pas de « prêt » — elle court
+          // puis elle finit.
+          const starting = !task && running && st?.ready === false;
+          // **Une tâche finie n'est pas un service arrêté.** Son code de sortie
+          // est son résultat : 0 se lit comme une réussite, pas comme un repos.
+          // `lastExit` peut valoir 0, qui est faux en JS — d'où les tests
+          // explicites plutôt qu'un raccourci de véracité.
+          const state: Status = running
+            ? task || starting
+              ? "wait"
+              : "on"
+            : task && st?.lastExit === 0
               ? "on"
-              : st?.lastExit
+              : st?.lastExit != null && st.lastExit !== 0
                 ? "err"
                 : "off";
-          // Le declared port est une intention, le port observé est un fait.
-          // Tout ce qui suit doit marcher avec l'un comme avec l'autre.
-          const port = s.port ?? st?.detectedPort ?? null;
+          // Le port observé est un fait, le déclaré n'est qu'une intention :
+          // même ordre qu'au sondage, sinon on affiche une adresse fausse.
+          const port = task ? null : (st?.detectedPort ?? s.port ?? null);
+          const stuck = blocked[s.id];
 
           return (
-            <div key={s.id} {...cn("service", { live: running })}>
+            <ContextMenu key={s.id} options={menuFor(s, running, port)}>
+            <div {...cn("service", { live: running })}>
               {/* L'état quitte le voisinage du titre pour la marge : il
                   qualifie le bloc entier, pas son nom.
                   Et l'action occupe exactement la place de l'état : au repos on
@@ -315,7 +446,15 @@ export default function Services({ projectId }: { projectId: string }) {
                   endroit à regarder, un seul endroit où cliquer. */}
               <button
                 {...cn("gutter", { on: running })}
-                title={running ? "Stop" : "Start"}
+                title={
+                  running
+                    ? task
+                      ? "Interrompre"
+                      : "Stop"
+                    : task
+                      ? "Lancer"
+                      : "Start"
+                }
                 onClick={() => (running ? void stop(s.id) : void start(s))}
               >
                 <span {...cn("dot")}>
@@ -338,14 +477,49 @@ export default function Services({ projectId }: { projectId: string }) {
                     déjà, et deux fois la même information n'en fait pas une. */}
                 <span {...cn("name")}>{s.name}</span>
 
+                {/* Ce qui empêche de partir, dit là où on a cliqué. En jaune :
+                    c'est « ton tour », pas une panne — quelque chose attend une
+                    décision, il n'y a rien de cassé. */}
+                {stuck && (
+                  <span {...cn("blocked")}>
+                    {stuck.outcome === "alreadyRunning"
+                      ? "Tourne déjà."
+                      : stuck.outcome === "blocked"
+                        ? `En attente : « ${stuck.byName} » retient ${stuck.lock}.`
+                        : ""}
+                  </span>
+                )}
+
+                {/* Une tâche finie porte son résultat : c'est tout ce qu'elle
+                    avait à produire. */}
+                {task && !running && st?.lastExit != null && (
+                  <span {...cn("verdict", { bad: st.lastExit !== 0 })}>
+                    {st.lastExit === 0
+                      ? "Réussie"
+                      : `Échouée · code ${st.lastExit}`}
+                  </span>
+                )}
+
                 {/* Le port observé dans la sortie vaut le declared port. */}
-                {(s.dir || port) && (
+                {(s.dir || port || s.locks.length > 0) && (
                   <span {...cn("meta")}>
                     {s.dir && (
                       <span {...cn(":pill")}>
                         {s.dir.replace(/[\\/]+$/, "")}/
                       </span>
                     )}
+                    {/* Les verrous se voient : c'est ce qui explique pourquoi
+                        deux choses ne partent pas ensemble. Sans ça, la
+                        sérialisation ressemble à une panne. */}
+                    {s.locks.map((l) => (
+                      <span
+                        key={l}
+                        {...cn(":pill")}
+                        title="Ressource exclusive : rien d'autre qui la retient ne tournera en même temps"
+                      >
+                        ⛓ {l}
+                      </span>
+                    ))}
                     {port && (
                       <span
                         {...cn(":pill", ":port")}
@@ -436,8 +610,153 @@ export default function Services({ projectId }: { projectId: string }) {
                 )}
               </div>
             </div>
+            </ContextMenu>
           );
-        })}
+  };
+
+  return (
+    // Plus de bloc « Services » qui contient des lignes : **un service est un
+    // bloc**. On lit d'abord des objets distincts, pas une liste dans un cadre.
+    <div {...cn("Services")}>
+      {services.length === 0 && !proposals && (
+        <div {...cn("empty")}>
+          <p>Nothing declared for this project.</p>
+          <button {...cn(":btn", ":sm")} onClick={analyze} disabled={analyzing}>
+            <ScanSearch size={13} strokeWidth={1.75} />
+            {analyzing ? "Scanning…" : "Scan the project"}
+          </button>
+        </div>
+      )}
+
+      {/* Un titre, pas un cadre. Le bloc « Services » qui contenait des lignes
+          avait disparu pour une bonne raison — un service est un bloc, on lit
+          des objets distincts et non une liste dans une boîte. Ce qui manquait
+          n'était pas le cadre, c'était **le nom de la colonne et l'endroit où
+          poser son action** : sans lui, re-scanner n'existait que dans l'état
+          vide, donc plus du tout dès qu'un service était déclaré. */}
+      {services.length > 0 && (
+        <div {...cn("head")}>
+          Services
+          <button
+            {...cn(":icon", "tool")}
+            title="Déclarer à la main"
+            aria-label="Déclarer à la main"
+            onClick={() =>
+              setEditing({
+                id: "",
+                name: "",
+                dir: "",
+                command: "",
+                port: null,
+                description: "",
+                kind: "service",
+                locks: [],
+              })
+            }
+          >
+            <Plus size={13} strokeWidth={2} />
+          </button>
+          <button
+            {...cn(":icon", "tool")}
+            title="Re-scanner le projet"
+            aria-label="Re-scanner le projet"
+            disabled={analyzing}
+            onClick={() => void analyze()}
+          >
+            <RotateCw size={12} strokeWidth={1.75} {...cn("spin", { analyzing })} />
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div {...cn("error")}>
+          <TriangleAlert size={13} strokeWidth={1.75} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Le résultat ne s'impose pas : il attend, en jaune, que tu l'ouvres. */}
+      {proposals && !modalOpen && (
+        <button {...cn("pending")} onClick={() => setModalOpen(true)}>
+          <Inbox size={13} strokeWidth={1.75} />
+          {proposals.length > 0
+            ? `${proposals.length} service${proposals.length > 1 ? "s" : ""} to sort`
+            : "Scan finished"}
+        </button>
+      )}
+
+      {asking && (
+        <Modal
+          title={`Sortie de ${asking.name}`}
+          subtitle="The question goes out with the last lines of the log."
+          onClose={() => setAsking(null)}
+        >
+          <pre {...cn("logs", "logsBig")}>{logs.join("\n")}</pre>
+          <AskPanel
+            projectId={projectId}
+            what={`sortie du service ${asking.name}`}
+            context={logs.slice(-200).join("\n")}
+            placeholder="Why this error? What's missing?"
+          />
+        </Modal>
+      )}
+
+      {proposals && modalOpen && (
+        <Modal
+          title="Detected services"
+          subtitle="Tick what you keep. Nothing is saved until you confirm."
+          onClose={() => setModalOpen(false)}
+        >
+          <Proposals
+            items={proposals}
+            foundNothing={foundNothing}
+            onCancel={() => {
+              setModalOpen(false);
+              setProposals(null);
+            }}
+            onAccept={async (accepted) => {
+              setModalOpen(false);
+              setProposals(null);
+              await persist([...services, ...accepted]);
+            }}
+          />
+        </Modal>
+      )}
+
+      {/* Les trois natures, toujours au même endroit et toujours avec leur
+          compte : on choisit ce qu'on regarde sans jamais perdre de vue ce
+          qu'on ne regarde pas. */}
+      {services.length > 0 && (
+        <div {...cn("tabs")}>
+          {TABS.map(([k, label]) => {
+            const n = of(k).length;
+            return (
+              <button
+                key={k}
+                {...cn("tab", { on: shown === k })}
+                disabled={n === 0}
+                onClick={() => choose(k)}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {of(shown).map(card)}
+
+      {/* Le formulaire ne s'ouvre que sur un geste, et n'écrit qu'à
+          l'enregistrement : l'analyse propose, l'humain promeut — corriger fait
+          partie de promouvoir. */}
+      {editing && (
+        <ServiceEdit
+          service={editing}
+          taken={services.map((x) => x.id)}
+          onSave={upsert}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </div>
   );
 }

@@ -611,3 +611,15 @@
     border-color: var(--n-600);
   }
 }
+
+// Le bloc-notes occupe tout l'onglet : c'est une surface d'écriture, pas un
+// panneau posé dans un coin. Le composant gère son propre cadre, on ne lui
+// ajoute qu'un retrait et de la hauteur.
+.notesTab {
+  padding: 10px;
+
+  > * {
+    flex: 1;
+    min-height: 0;
+  }
+}

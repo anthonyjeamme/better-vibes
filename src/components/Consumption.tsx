@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import getClassName from "../lib/classname";
+import { limitName, until, usePlan, type Plan } from "../store/plan";
 import Modal from "./Modal";
+import SessionList, { type Cost } from "./SessionList";
 import styles from "./Consumption.module.scss";
 
 const cn = getClassName(styles);
@@ -26,6 +28,7 @@ interface Usage {
   byModel: Slice[];
   bySource: Slice[];
   byTool: Slice[];
+  bySession: Slice[];
   sessions: number;
   sidechains: number;
   unpriced: string[];
@@ -94,6 +97,56 @@ function Row({ s, of, note }: { s: Slice; of: number; note?: string }) {
 }
 
 /**
+ * Ce qu'il reste du forfait.
+ *
+ * **Ce n'est pas la même chose que le reste de cette modale**, et c'est pour ça
+ * qu'un trait les sépare : en dessous on mesure ce que *ce projet* a coûté, ici
+ * on regarde ce qu'il reste avant de ne plus pouvoir travailler — sur le compte
+ * entier, tous projets confondus, terminal compris.
+ *
+ * En cas de doute on n'affiche rien, et on dit pourquoi. Un quota faux est pire
+ * qu'un quota absent : il répond « oui » à « est-ce que je peux continuer ? ».
+ */
+function PlanSection({ plan }: { plan: Plan | null }) {
+  if (!plan) return <p {...cn("hint")}>Lecture du forfait…</p>;
+
+  const groups = [...new Set(plan.limits.map((l) => l.group))];
+
+  return (
+    <section>
+      <h3 {...cn("section")}>
+        Forfait Claude
+        {plan.tier && <span {...cn("tier")}>{plan.tier}</span>}
+      </h3>
+
+      {plan.unavailable && <p {...cn("hint")}>{plan.unavailable}.</p>}
+
+      {groups.map((g) => (
+        <div key={g} {...cn("rows")}>
+          {plan.limits
+            .filter((l) => l.group === g)
+            .map((l) => (
+              <div key={l.kind + (l.scope ?? "")} {...cn("quota")}>
+                <span {...cn("label")}>
+                  {limitName(l)}
+                  <small>{until(l.resetsAt)}</small>
+                </span>
+                <span {...cn("bar")}>
+                  <span
+                    {...cn("fill", { warn: l.severity !== "normal" })}
+                    style={{ width: `${Math.min(100, l.percent)}%` }}
+                  />
+                </span>
+                <span {...cn("num", "strong")}>{l.percent} %</span>
+              </div>
+            ))}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/**
  * Ce que l'outil a dépensé.
  *
  * **On mesure la machine, jamais la personne.** La charte §4 interdit de
@@ -116,6 +169,15 @@ export default function Consumption({
 }) {
   const [u, setUsage] = useState<Usage | null>(null);
   const [error, setError] = useState("");
+  /**
+   * Deux lectures indépendantes, et c'est voulu. La mesure locale est un fait
+   * du disque ; le forfait est une question posée au réseau, qui peut rester
+   * sans réponse. Les enchaîner ferait tomber la première avec la seconde.
+   *
+   * Le forfait vient du magasin partagé — le panneau latéral regarde déjà la
+   * même chose, et une même chose ne se demande qu'une fois.
+   */
+  const plan = usePlan();
 
   useEffect(() => {
     void invoke<Usage>("usage_read", { projectId })
@@ -123,43 +185,52 @@ export default function Consumption({
       .catch((e) => setError(String(e)));
   }, [projectId]);
 
-  if (error) {
-    return (
-      <Modal title="Consommation" onClose={onClose}>
-        <p {...cn("hint")}>{error}</p>
-      </Modal>
-    );
-  }
+  const t = u?.total;
+  const inputAll = t ? t.input + t.cacheWrite + t.cacheRead : 0;
+  const saved = t ? t.costUncached - t.cost : 0;
 
-  if (!u) {
-    return (
-      <Modal title="Consommation" onClose={onClose}>
-        {/* La première lecture parcourt les fichiers de session ; les
-            suivantes reprennent où elles s'étaient arrêtées. */}
-        <p {...cn("hint")}>Lecture des sessions…</p>
-      </Modal>
-    );
-  }
-
-  const t = u.total;
-  const inputAll = t.input + t.cacheWrite + t.cacheRead;
-  const saved = t.costUncached - t.cost;
+  // Le coût par fil, indexé pour que la colonne de droite n'ait qu'à joindre
+  // sur l'identifiant. Elle décrit les fils, nous les chiffrons : deux
+  // lectures, aucune ne refait le travail de l'autre.
+  const costs: Record<string, Cost> = Object.fromEntries(
+    (u?.bySession ?? []).map((s) => [
+      s.name,
+      { cost: s.cost, messages: s.messages },
+    ])
+  );
 
   return (
     <Modal
       title="Consommation"
       subtitle="Ce que l'outil a dépensé sur ce projet. On mesure la machine, jamais la personne."
       onClose={onClose}
+      wide
+      fill
     >
+      <div {...cn("Split")}>
       <div {...cn("Consumption")}>
-        {t.messages === 0 && (
+        <PlanSection plan={plan} />
+
+        {/* Le trait dit que ce qui suit change de nature : au-dessus le
+            compte du forfait, qui vaut pour tout le compte et se demande au
+            réseau ; en dessous ce que ce projet a coûté, qui est un fait du
+            disque. Les confondre serait la pire lecture possible. */}
+        <div {...cn("split")} />
+
+        {error && <p {...cn("hint")}>{error}</p>}
+
+        {/* La première lecture parcourt les fichiers de session ; les
+            suivantes reprennent où elles s'étaient arrêtées. */}
+        {!u && !error && <p {...cn("hint")}>Lecture des sessions…</p>}
+
+        {t && t.messages === 0 && (
           <p {...cn("hint")}>
             Aucune session pour ce projet. Ce n'est pas une panne : rien n'a
             encore été dépensé ici.
           </p>
         )}
 
-        {t.messages > 0 && (
+        {u && t && t.messages > 0 && (
           <>
             {/* Le chiffre pour lequel cet écran existe. Le coût seul ne dit
                 rien — c'est l'écart avec le même travail sans cache qui porte
@@ -276,6 +347,13 @@ export default function Consumption({
             )}
           </>
         )}
+      </div>
+
+      {/* À droite, les fils eux-mêmes. La colonne de gauche dit *combien* et
+          *de quelle nature* ; celle-ci dit **lesquels** — et laisse aller voir.
+          Sans elle, un total ne se vérifie pas : on lit un chiffre sans jamais
+          pouvoir remonter à ce qui l'a produit. */}
+      <SessionList projectId={projectId} costs={costs} />
       </div>
     </Modal>
   );

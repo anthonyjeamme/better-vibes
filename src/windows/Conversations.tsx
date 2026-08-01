@@ -11,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Columns2, Mic, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
+import Notes from "../components/Notes";
 import Stream from "../components/Stream";
 import TabStrip from "../components/TabStrip";
 import getClassName from "../lib/classname";
@@ -28,6 +29,8 @@ interface Conversation {
   /** Onglet neuf : il attend qu'on choisisse quelle session ouvrir. */
   pending: boolean;
   color: string;
+  /** Vide = un fil d'agent. `notes` = le bloc-notes du projet. */
+  kind: string;
 }
 
 /**
@@ -83,7 +86,7 @@ function Thread({
   /** Onglet neuf : il attend de savoir quelle session ouvrir. */
   pending: boolean;
   onRename: (title: string) => void;
-  onChoose: (resume?: PastSession) => void;
+  onChoose: (resume?: PastSession, kind?: string) => void;
 }) {
   const s = useAcpStream(conv.id);
   const api = streamOf(conv.id);
@@ -104,9 +107,11 @@ function Thread({
   const rec = useRef<MediaRecorder | null>(null);
 
   // Tant qu'on n'a pas choisi, on ne démarre rien : lancer un agent créerait
-  // une session neuve, et reprendre n'aurait plus de sens.
+  // une session neuve, et reprendre n'aurait plus de sens. Un onglet de notes
+  // n'en démarre **jamais** — c'est un fichier, pas un interlocuteur, et un
+  // agent lancé là dépenserait un contexte entier pour personne.
   useEffect(() => {
-    if (pending) return;
+    if (pending || conv.kind === "notes") return;
     void api.start(projectId).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, conv.id, pending]);
@@ -380,8 +385,19 @@ function Thread({
         <SessionPicker
           projectId={projectId}
           onFresh={() => onChoose()}
+          onNotes={() => onChoose(undefined, "notes")}
           onResume={(session) => onChoose(session)}
         />
+      </div>
+    );
+  }
+
+  // Un onglet de notes s'arrête là : pas de déroulé, pas de champ, pas
+  // d'agent. Il emprunte le cadre de l'onglet et rien d'autre.
+  if (conv.kind === "notes") {
+    return (
+      <div {...cn("thread", "notesTab", { hidden: !visible })} ref={root}>
+        <Notes projectId={projectId} />
       </div>
     );
   }
@@ -898,6 +914,8 @@ export default function Conversations({ projectId }: { projectId: string }) {
         pane: opts.pane ?? id,
         pending: opts.ask ?? false,
         color: "",
+        // Indéterminée : c'est le choix dans le sélecteur qui la fixe.
+        kind: "",
       };
       // L'onglet paraît au moment du clic. C'est nous qui tirons son
       // identifiant, donc rien ne se joue au retour de l'appel : le fichier ne
@@ -922,7 +940,21 @@ export default function Conversations({ projectId }: { projectId: string }) {
 
   /** Le choix est fait : on adopte la session, ou on repart de zéro. */
   const choose = useCallback(
-    async (id: string, resume?: PastSession) => {
+    async (id: string, resume?: PastSession, kind?: string) => {
+      // Les notes n'ont ni session à reprendre ni titre à deviner : le nom de
+      // l'onglet dit ce qu'il porte, et il le dit tout de suite.
+      if (kind === "notes") {
+        setList((l) =>
+          l.map((c) =>
+            c.id === id ? { ...c, pending: false, kind, title: "Notes" } : c
+          )
+        );
+        void invoke("conversation_rename", { projectId, id, title: "Notes" });
+        void invoke("conversation_ready", { projectId, id, kind }).catch(
+          () => {}
+        );
+        return;
+      }
       if (resume) {
         // L'adoption précède le premier démarrage, sinon l'agent ouvrirait une
         // session neuve et on aurait repris pour rien.

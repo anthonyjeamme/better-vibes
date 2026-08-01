@@ -20,7 +20,7 @@ import Conversation from "./Conversation";
 import Conversations from "./Conversations";
 import Captures from "../components/Captures";
 import Modal from "../components/Modal";
-import Notes from "../components/Notes";
+import NotesDock from "../components/NotesDock";
 import Quota from "../components/Quota";
 import Services from "../components/Services";
 import SplitPane from "../components/SplitPane";
@@ -253,7 +253,6 @@ export default function Workspace({
           <div {...cn("sidePane")}>
             <Services projectId={projectId} />
             <Git projectId={projectId} refreshKey={gitKey} />
-            <Notes projectId={projectId} />
             <Quota />
           </div>
         </SplitPane>
@@ -349,8 +348,10 @@ export default function Workspace({
           <aside {...cn("side")}>
             <Services projectId={projectId} />
             <Git projectId={projectId} refreshKey={gitKey} />
-            <Notes projectId={projectId} />
             <Quota />
+            {/* L'atelier n'a pas d'onglets : les notes s'y appellent depuis le
+                bas de la colonne. En mode conversations elles ont le leur. */}
+            <NotesDock projectId={projectId} />
           </aside>
         </main>
       )}

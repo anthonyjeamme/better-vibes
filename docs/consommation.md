@@ -3,7 +3,15 @@
 Ce que l'outil dépense, et comment on le sait.
 
 Écran : menu en haut à gauche → **Consommation**. Code : `src-tauri/src/usage.rs`,
-`src/components/Consumption.tsx`.
+`src-tauri/src/plan.rs`, `src/components/Consumption.tsx`.
+
+La modale porte **deux choses de nature différente**, séparées par un trait, et
+les confondre serait la pire lecture possible :
+
+- en haut, **ce qu'il reste du forfait Claude** — le compte entier, tous projets
+  et terminal compris, demandé au réseau (§9) ;
+- en dessous, **ce que ce projet a coûté** — un fait local, lu sur le disque,
+  définitif (§2 à §8).
 
 ---
 
@@ -29,6 +37,52 @@ plutôt que de supposer. La frontière opérationnelle :
 Corollaire de forme : **le coût ne s'affiche nulle part ailleurs.** Pas de
 compteur dans la barre de titre, pas de badge, pas de notification. On y va
 quand on veut savoir, jamais parce que ça nous interpelle.
+
+### Le quota est une exception, et voici pourquoi
+
+Le quota du forfait (§9) est affiché **en permanence**, dans le panneau latéral
+sous les notes. Ce n'est pas un accroc à la règle du dessus, c'est qu'il ne
+relève pas de la même catégorie :
+
+> **Le coût est une mesure. Le quota est une situation.**
+
+Le coût dit ce qu'on a *dépensé* — un cumul qui monte, donc un score en
+puissance. Le quota dit ce qu'il *reste avant de ne plus pouvoir travailler* :
+un état du monde, exactement comme « l'API est arrêtée » ou « le port 3000 est
+pris », et la charte §3 place ces faits-là sous les yeux. La question à laquelle
+il répond — *est-ce que je peux continuer ?* — se pose en travaillant, pas
+après coup.
+
+Le test qui sépare les deux : **on ne gagne rien à faire baisser un quota.** On
+ne l'optimise pas, on s'y cogne. Un chiffre qu'on ne peut pas chercher à battre
+n'est pas un score.
+
+Les garde-fous qui vont avec, et qui font que ça reste tenable :
+
+- **aucune couleur tant que le service ne le dit pas.** L'alerte vient de
+  `severity`, jamais d'un seuil qu'on aurait inventé ;
+- **rien ne s'affiche s'il n'y a rien de sûr à dire.** Pas de cadre vide, pas
+  de message d'échec en permanence — le panneau disparaît, l'explication est
+  dans la modale pour qui va la chercher ;
+- **aucun sondage.** Pas de minuterie : on relit quand quelqu'un regarde, avec
+  un cache d'une minute. Un panneau qui s'agite tous les jours apprend à être
+  ignoré (§3).
+
+**Connu, à améliorer : la relecture est manuelle.** Rien ne se rafraîchit tout
+seul — ouvrir la fenêtre, changer de mode, ouvrir la modale, ou le bouton du
+panneau. Une fenêtre laissée ouverte trois heures affiche donc la valeur d'il y
+a trois heures, pendant que les agents consomment. C'est la limite la plus
+gênante du panneau, puisqu'il est affiché en permanence.
+
+Le remède ne sera **pas** une minuterie — *le moment ne se déduit pas de
+l'horloge* (§4). Deux déclencheurs suffisent, et les deux existent déjà :
+
+- **la fin d'un tour d'agent** (`acp.onTurnEnd`) — le seul instant où le quota
+  a réellement bougé ;
+- **le retour du focus sur la fenêtre** — le seuil de reprise, celui où la
+  valeur affichée risque le plus d'être périmée.
+
+Le cache d'une minute reste utile derrière : il absorbe une rafale de tours.
 
 *Ce paragraphe est proposé pour amendement de la charte §4 ; il n'y est pas
 encore intégré.*
@@ -186,3 +240,66 @@ exhaustif :
   fichier), simplement recomptés à part pour information ;
 - **aucune dimension temporelle.** Ni par jour, ni par semaine, ni de tendance —
   c'est un refus, pas un manque : voir §1.
+
+---
+
+## 9. Le forfait Claude
+
+`src-tauri/src/plan.rs`. Ce que Claude Code affiche sous `/usage` : jauge de
+session, jauges hebdomadaires, palier du forfait.
+
+**Ça ne se calcule pas, ça se demande.** Rien de tout ça n'est sur le disque —
+seuls `subscriptionType` et `rateLimitTier` le sont, dans
+`~/.claude/.credentials.json`, d'où le « Max (20x) » qui s'affiche même quand le
+reste échoue. Les pourcentages viennent de :
+
+```
+GET https://api.anthropic.com/api/oauth/usage
+    Authorization: Bearer <claudeAiOauth.accessToken>
+    anthropic-beta: oauth-2025-04-20
+```
+
+C'est exactement l'appel que fait Claude Code, sur le compte de l'utilisateur,
+depuis sa machine. On lit son jeton dans le stockage de Claude Code ; rien ne
+part ailleurs, rien n'est journalisé.
+
+**On ne rafraîchit jamais le jeton.** Le jeton de rafraîchissement est pourtant
+là, à côté. S'en servir voudrait dire réécrire les identifiants de Claude Code,
+et la règle du dépôt est sans exception : *on lit son stockage, on n'y écrit
+jamais*. Périmé, on le dit — « relance Claude Code » — et ça repart.
+
+**L'adresse n'est pas publiée**, donc elle peut changer sans prévenir. D'où la
+règle qui gouverne tout ce fichier :
+
+> **En cas de doute, on n'affiche rien, et on dit pourquoi.**
+
+Un quota faux est pire qu'un quota absent : il répond « oui » à *est-ce que je
+peux continuer à travailler ?*. Chaque échec possible — pas de compte, jeton
+périmé, Anthropic injoignable, réponse d'une forme inattendue — rend un message
+à sa place, jamais un zéro ni une jauge vide.
+
+Deux choix de lecture qui suivent de là :
+
+- **on lit le tableau `limits`**, pas les champs nommés à côté (`five_hour`,
+  `seven_day`…). Il se décrit lui-même — `kind`, `group`, `percent`,
+  `severity`, `scope` — donc une limite qui apparaîtra demain s'affichera sans
+  qu'on touche au code, et un `kind` inconnu se rend sous son nom brut plutôt
+  que de disparaître ;
+- **la couleur d'alerte vient de `severity`**, jamais d'un seuil qu'on
+  inventerait. C'est le service qui sait quand une limite devient une affaire
+  humaine.
+
+Enfin, **deux commandes séparées** : `usage_read` et `plan_read`, deux appels,
+deux sections. Si le réseau tombe, la mesure locale reste entière — et
+réciproquement.
+
+### Deux vues, une source
+
+Le quota est lu à deux endroits — le panneau latéral (`Quota.tsx`) et la modale
+— mais **demandé une seule fois**, par le magasin `src/store/plan.ts` : cache
+d'une minute, appel partagé, abonnés notifiés. Une même chose ne se demande pas
+deux fois parce qu'on l'affiche deux fois.
+
+Le même fait n'a pas la même forme selon l'endroit : « Tous les modèles » dans
+la modale, « Semaine » dans un panneau de trois cents pixels. Les deux libellés
+vivent côte à côte dans `LIMIT_LABELS`, pour qu'ils ne divergent pas.

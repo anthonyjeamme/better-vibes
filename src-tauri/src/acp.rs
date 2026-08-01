@@ -370,16 +370,36 @@ fn declared_service_in(
     let declared = crate::services::services_read(store, project_id.to_string()).ok()?;
     declared.into_iter().find(|s| {
         let want = squash(&s.command);
-        // Sous-chaîne, pour attraper « cd app && pnpm dev » aussi bien que
-        // « pnpm dev ». Une commande déclarée est courte : le risque de la
-        // croiser par hasard est nul.
-        !want.is_empty() && cmd.contains(&want)
+        if want.is_empty() {
+            return false;
+        }
+        match s.kind {
+            // **Un service se reconnaît en sous-chaîne.** Le tort qu'on prévient
+            // est l'occupation du port : `pnpm dev --host` squatte le même 3000
+            // que `pnpm dev`, et doit donc passer par le superviseur lui aussi.
+            // Ça attrape aussi « cd app && pnpm dev ».
+            crate::services::Kind::Service => cmd.contains(&want),
+            // **Une tâche se reconnaît à l'identique.** Il n'y a pas de port à
+            // squatter, et une variante est une autre commande : intercepter
+            // `cargo build --release` pour le rediriger vers `cargo build`
+            // lançait autre chose que ce qui était demandé.
+            _ => bare(&cmd) == want,
+        }
     })
 }
 
 /// Espaces normalisés : `pnpm  dev\n` et `pnpm dev` sont la même commande.
 fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Retire un `cd quelque/part &&` de tête : c'est du positionnement, pas la
+/// commande. Ce qui suit est ce qu'on compare.
+fn bare(cmd: &str) -> &str {
+    match cmd.split_once("&&") {
+        Some((head, tail)) if head.trim_start().starts_with("cd ") => tail.trim(),
+        _ => cmd,
+    }
 }
 
 /// Répondre non, en choisissant l'option de refus que l'agent propose.

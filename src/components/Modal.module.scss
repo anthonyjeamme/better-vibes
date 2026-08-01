@@ -25,14 +25,22 @@
   outline: none;
   overflow: hidden;
 
+  // Les surfaces à deux colonnes — la consommation, le récapitulatif de push —
+  // ont besoin de largeur pour que chaque colonne reste lisible : à neuf cents
+  // pixels, un déroulé de conversation se lisait dans un couloir.
   &.wide {
-    max-width: 900px;
+    max-width: 1080px;
   }
 
-  // Hauteur figée. Une surface dont la taille change quand on déplie une
-  // section fait sauter tout ce qu'on était en train de lire.
+  // Toute la hauteur disponible, moins le retrait du fond. Une hauteur figée
+  // plus courte laissait du vide en bas d'un grand écran tout en tronquant le
+  // contenu — et « fill » ne remplissait rien.
+  //
+  // Figée reste le mot juste : elle ne dépend pas du contenu. Une surface dont
+  // la taille change quand on déplie une section fait sauter tout ce qu'on
+  // était en train de lire.
   &.fill {
-    height: min(680px, 100%);
+    height: 100%;
   }
 }
 

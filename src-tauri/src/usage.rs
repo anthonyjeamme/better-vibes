@@ -151,6 +151,13 @@ pub struct Usage {
     /// seule dépense qu'on ne voit jamais passer : elle n'a pas
     /// d'interlocuteur et rien ne l'annonce.
     pub by_tool: Vec<Slice>,
+    /// Une entrée par fil, `name` portant son identifiant de session. Ce qu'il
+    /// a coûté ne se déduit d'aucune autre ventilation : c'est la seule qui
+    /// répond à « laquelle de mes conversations a coûté ça ».
+    ///
+    /// Les agents jetables n'y sont pas — leurs fichiers n'existent plus, et
+    /// c'est le registre du §4 qui les porte.
+    pub by_session: Vec<Slice>,
     pub sessions: u64,
     /// Messages produits par des sous-agents.
     pub sidechains: u64,
@@ -456,7 +463,8 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
         .collect();
 
     let mut total: HashMap<String, Raw> = HashMap::new();
-    let (mut models, mut sources) = (Sliced::new(), Sliced::new());
+    let (mut models, mut sources, mut fils) =
+        (Sliced::new(), Sliced::new(), Sliced::new());
     let mut unpriced: Vec<String> = Vec::new();
 
     // Le verrou est tenu pendant tout le parcours, ce que le §10 interdit
@@ -499,6 +507,9 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
             total.entry(key.model.clone()).or_default().add(r);
             push(&mut models, &key.model, &key.model, r);
             push(&mut sources, source, &key.model, r);
+            if let Some(id) = id.as_deref() {
+                push(&mut fils, id, &key.model, r);
+            }
         }
     }
     drop(cache);
@@ -520,6 +531,7 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
     out.by_model = slices(models);
     out.by_source = slices(sources);
     out.by_tool = slices(tools);
+    out.by_session = slices(fils);
     unpriced.sort();
     out.unpriced = unpriced;
     out

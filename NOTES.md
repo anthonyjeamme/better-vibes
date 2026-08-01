@@ -72,3 +72,11 @@ service --> build ? -> dire "le service est en cours de build" attention pour le
 auto refresh de la consommation
 
 plugin FF Design ?
+
+changer model/effort ! dans conv
+
+
+
+test demandé --> ouvre le navigateur !
+
+-> faire des "profils d'ui" !!! genre un mode debug graphique !, conversations etc..

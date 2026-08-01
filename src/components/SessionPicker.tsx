@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { MessageSquarePlus, RotateCcw, Trash2 } from "lucide-react";
+import { MessageSquarePlus, NotebookPen, RotateCcw, Trash2 } from "lucide-react";
 import ContextMenu from "./ContextMenu";
 import getClassName from "../lib/classname";
 import styles from "./SessionPicker.module.scss";
@@ -61,10 +61,13 @@ function ago(stamp: string) {
 export default function SessionPicker({
   projectId,
   onFresh,
+  onNotes,
   onResume,
 }: {
   projectId: string;
   onFresh: () => void;
+  /** Cet onglet portera le bloc-notes du projet, pas un agent. */
+  onNotes: () => void;
   onResume: (session: PastSession) => void;
 }) {
   const [past, setPast] = useState<PastSession[] | null>(null);
@@ -95,10 +98,21 @@ export default function SessionPicker({
 
   return (
     <div {...cn("SessionPicker")}>
-      <button {...cn("fresh")} onClick={onFresh}>
-        <MessageSquarePlus size={15} strokeWidth={1.75} />
-        New conversation
-      </button>
+      <div {...cn("choices")}>
+        <button {...cn("fresh")} onClick={onFresh}>
+          <MessageSquarePlus size={15} strokeWidth={1.75} />
+          New conversation
+        </button>
+
+        {/* Les notes ne sont pas une conversation, mais elles s'ouvrent au même
+            endroit : un onglet est un lieu de travail, pas forcément un fil.
+            Elles héritent alors de tout ce que les onglets savent déjà faire —
+            réordonner, scinder, garder leur place au redémarrage. */}
+        <button {...cn("fresh", "notes")} onClick={onNotes}>
+          <NotebookPen size={15} strokeWidth={1.75} />
+          Notes du projet
+        </button>
+      </div>
 
       <h3 {...cn("section")}>
         <RotateCcw size={12} strokeWidth={1.75} />

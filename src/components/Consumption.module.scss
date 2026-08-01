@@ -1,7 +1,140 @@
+// Deux colonnes qui défilent séparément : lire un fil de deux cents entrées ne
+// doit pas faire perdre de vue le total qu'on était en train d'examiner.
+.Split {
+  flex: 1;
+  display: flex;
+  gap: 18px;
+  align-items: stretch;
+  min-height: 0;
+}
+
 .Consumption {
+  flex: 1 1 58%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 22px;
+  // La modale est en hauteur figée et ne défile plus elle-même : chaque
+  // colonne défile chez elle, sinon lire un fil de deux cents entrées
+  // emporterait le total qu'on était en train d'examiner.
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.aside {
+  flex: 1 1 42%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 18px;
+  border-left: 1px solid var(--border);
+}
+
+.asideHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+
+.asideTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.session {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  text-align: left;
+
+  &:hover {
+    background: var(--surface-0);
+  }
+}
+
+.sessionTop {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 10px;
+}
+
+// La nature du fil se lit avant son titre : c'est elle qui dit comment
+// interpréter ce qu'on va ouvrir.
+.kind {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--text-muted);
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+
+  // Ce qui vient de nous se distingue de ce qui vient d'ailleurs, sans
+  // hiérarchie de valeur : ce sont des origines, pas des qualités.
+  &.conversation {
+    color: var(--n-200);
+  }
+  &.terminal,
+  &.inconnu {
+    color: var(--text-faint);
+  }
+}
+
+.date {
+  color: var(--text-faint);
+  font-family: var(--mono);
+}
+
+.sessionCost {
+  margin-left: auto;
+  font-family: var(--mono);
+  color: var(--text-muted);
+}
+
+.sessionName {
+  font-size: 11.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// Le déroulé est en lecture seule : on vient comprendre une dépense, pas
+// reprendre le travail. Reprendre a déjà son geste ailleurs.
+.transcript {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  user-select: text;
+  cursor: auto;
 }
 
 // Les deux chiffres côte à côte, jamais l'un sous l'autre : c'est leur écart
@@ -49,12 +182,59 @@
 }
 
 .section {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   margin: 0 0 8px;
   font-size: 10px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--text-faint);
+}
+
+// Le palier se lit à côté du titre, comme un attribut de la chose et non comme
+// une ligne de plus : « Forfait Claude — Max (20x) » est une seule information.
+.tier {
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+// Ce qui suit change de nature. Sans ce trait, le quota du compte et le coût du
+// projet se liraient comme deux mesures de la même chose.
+.split {
+  height: 1px;
+  background: var(--border);
+}
+
+// Une jauge de quota se lit autrement qu'une part de dépense : elle est plus
+// haute, et sa ligne porte son échéance en dessous du nom.
+.quota {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+
+  .label {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 128px;
+    color: var(--text);
+
+    small {
+      font-size: 10.5px;
+      color: var(--text-faint);
+    }
+  }
+
+  .bar {
+    height: 6px;
+    border-radius: 3px;
+  }
 }
 
 .hint {
@@ -98,6 +278,12 @@
   display: block;
   height: 100%;
   background: var(--n-500);
+
+  // Le jaune de « ton tour » : le service dit lui-même quand une limite
+  // devient une affaire humaine, on ne le décide pas à un seuil inventé.
+  &.warn {
+    background: var(--warn);
+  }
 }
 
 .num {

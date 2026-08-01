@@ -1,0 +1,91 @@
+.Quota {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+// Le palier vit dans le titre du panneau, poussé à droite : c'est un attribut
+// de la chose, pas une ligne de plus à lire.
+.tier {
+  margin-left: auto;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+// Au bout de la ligne, et discret : on ne s'en sert que quand on doute de la
+// valeur affichée. Les marges négatives annulent la hauteur qu'un bouton
+// ajouterait au titre — il se pose dedans, il ne l'épaissit pas.
+.refresh {
+  margin: -6px -4px -6px auto;
+  width: 22px;
+  height: 22px;
+}
+
+// Quand le palier est là, c'est lui qui prend l'espace libre ; le bouton le
+// suit simplement.
+.tier + .refresh {
+  margin-left: 4px;
+}
+
+.spin.busy {
+  animation: turn 700ms linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.label {
+  flex: 0 0 auto;
+  min-width: 58px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.bar {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  background: var(--n-500);
+  transition: width 240ms;
+
+  // Le service dit lui-même quand une limite devient une affaire humaine. On
+  // ne décide pas d'un seuil à sa place, et on emprunte le jaune de « ton
+  // tour » — c'est bien de ça qu'il s'agit.
+  &.warn {
+    background: var(--warn);
+  }
+}
+
+.pct {
+  flex: 0 0 auto;
+  min-width: 30px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+
+  &.warn {
+    color: var(--warn);
+  }
+}

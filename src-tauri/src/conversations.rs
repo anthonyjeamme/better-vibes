@@ -40,6 +40,15 @@ pub struct Conversation {
     /// façon de retrouver un fil du regard, pas une catégorie qu'on lui impose.
     #[serde(default)]
     pub color: String,
+    /// Ce que cet onglet **est**. Vide = un fil d'agent, le cas d'origine ;
+    /// `notes` = le bloc-notes du projet.
+    ///
+    /// Un onglet n'a jamais eu qu'une nature possible, donc il n'avait pas à
+    /// la dire. Les notes s'ouvrent maintenant comme une conversation — même
+    /// cadre, même réordonnancement, même scission — et il faut donc savoir,
+    /// au rechargement, lequel démarre un agent et lequel n'en démarre pas.
+    #[serde(default)]
+    pub kind: String,
 }
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
@@ -99,6 +108,9 @@ pub fn conversation_create(
         pane: pane.unwrap_or_else(|| id.clone()),
         pending: pending.unwrap_or(false),
         color: String::new(),
+        // Indéterminée tant que l'humain n'a pas choisi : un onglet neuf est
+        // en attente, et c'est le choix qui lui donne sa nature.
+        kind: String::new(),
     };
     match after.and_then(|a| list.iter().position(|c| c.id == a)) {
         Some(n) => list.insert(n + 1, fresh),
@@ -161,10 +173,16 @@ pub fn conversation_ready(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     id: String,
+    kind: Option<String>,
 ) -> Result<Vec<Conversation>, String> {
     let mut list = load(&store, &project_id);
     if let Some(c) = list.iter_mut().find(|c| c.id == id) {
         c.pending = false;
+        // La nature se fixe au moment du choix, et une seule fois : c'est ce
+        // choix-là qui décide si un agent démarre.
+        if let Some(k) = kind {
+            c.kind = k;
+        }
     }
     save(&store, &project_id, &list)?;
     Ok(list)
