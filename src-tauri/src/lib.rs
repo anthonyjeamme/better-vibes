@@ -1,5 +1,6 @@
 mod acp;
 mod attachments;
+mod bookmarks;
 mod captures;
 mod conversations;
 mod domains;
@@ -148,6 +149,9 @@ pub fn run() {
             preview::preview_pins,
             preview::preview_shot,
             preview::preview_level,
+            bookmarks::bookmarks_list,
+            bookmarks::bookmark_add,
+            bookmarks::bookmark_remove,
             windows::report_boot_error,
             acp::acp_start,
             acp::transcript_read,

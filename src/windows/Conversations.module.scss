@@ -76,12 +76,6 @@
 
 // La rangée d'onglets est fournie par `TabStrip` ; il ne reste ici que ce qui
 // lui est propre — la pastille de couleur et sa palette.
-.dotWrap {
-  position: relative;
-  flex: 0 0 auto;
-  display: flex;
-}
-
 .dot {
   width: 9px;
   height: 9px;
@@ -96,11 +90,16 @@
   }
 }
 
+// Rendue dans un portail sur `body` : la rangée d'onglets rogne ce qui
+// dépasse, aucun `z-index` n'en sort. Posée au coin et invisible le temps
+// d'être mesurée, puis recalée sous sa pastille — même geste que le menu
+// contextuel, pour la même raison.
 .palette {
-  position: absolute;
-  z-index: 20;
-  top: 18px;
-  left: -8px;
+  position: fixed;
+  z-index: 400;
+  top: 0;
+  left: 0;
+  visibility: hidden;
   display: flex;
   gap: 8px;
   padding: 9px 10px;

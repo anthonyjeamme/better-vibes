@@ -17,6 +17,13 @@
   background: var(--surface-1);
 }
 
+.urlwrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
 .url {
   flex: 1;
   min-width: 0;
@@ -26,12 +33,48 @@
   color: var(--text);
   font-family: var(--mono);
   font-size: 11px;
-  padding: 5px 8px;
+  // À droite, la place de l'étoile — sinon une adresse longue passe dessous.
+  padding: 5px 26px 5px 8px;
   outline: none;
   user-select: text;
 
   &:focus {
     border-color: var(--n-600);
+  }
+
+  &::placeholder {
+    color: var(--text-faint);
+  }
+}
+
+// Posée dans le champ : elle parle de l'adresse, pas de la fenêtre.
+.star {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition:
+    background 150ms,
+    color 150ms;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  &.on {
+    color: var(--warn);
   }
 }
 
@@ -101,6 +144,9 @@
 }
 
 .hole {
+  // `relative` pour que l'accueil s'y pose : lui seul est visible ici, quand
+  // aucune page n'est posée par-dessus.
+  position: relative;
   flex: 1;
   min-width: 0;
   background: var(--surface-0);

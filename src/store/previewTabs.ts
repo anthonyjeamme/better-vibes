@@ -7,6 +7,8 @@ export interface Tab {
   id: string;
   url: string;
   title: string;
+  /** Onglet neuf : pas de page, c'est notre accueil qui occupe le cadre. */
+  home: boolean;
 }
 
 interface State {
@@ -52,6 +54,7 @@ export const previewTabs = {
   close: (id: string) =>
     invoke("preview_tab_close", { label: previewLabel(), id }).catch(() => {}),
 
+  /** Adresse vide = un onglet neuf, qui s'ouvre sur les favoris du projet. */
   open: (url: string, projectId: string) =>
     invoke<string>("preview_tab_open", {
       label: previewLabel(),

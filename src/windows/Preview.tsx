@@ -14,12 +14,14 @@ import {
   PanelRight,
   RotateCw,
   MessageCircleQuestion,
+  Star,
   Trash2,
   TriangleAlert,
   Wand2,
   Waves,
 } from "lucide-react";
 import ContextMenu from "../components/ContextMenu";
+import PreviewHome, { type Bookmark } from "../components/PreviewHome";
 import getClassName from "../lib/classname";
 import { subscribe } from "../lib/subscribe";
 import { stream } from "../store/acpStream";
@@ -226,6 +228,8 @@ export default function Preview({
   // un état local ici pourrait diverger de ce qui est réellement affiché.
   const { tabs, active } = usePreviewTabs();
   const current = tabs[active]?.url ?? target;
+  /** Onglet neuf : pas de page posée, le cadre est à nous. */
+  const home = tabs[active]?.home ?? false;
 
   const [draft, setDraft] = useState(target);
   const [editing, setEditing] = useState(false);
@@ -268,6 +272,38 @@ export default function Preview({
     (c: Capture) => tasks.find((t) => t.capture === c.stamp)?.state ?? null,
     [tasks]
   );
+
+  /**
+   * Les favoris du projet.
+   *
+   * Un seul état pour l'étoile de la barre et pour l'accueil : ils parlent de
+   * la même liste, et deux copies auraient fini par se contredire — l'étoile
+   * pleine sur une page absente de la grille.
+   */
+  const [marks, setMarks] = useState<Bookmark[]>([]);
+  useEffect(() => {
+    void invoke<Bookmark[]>("bookmarks_list", { projectId })
+      .then(setMarks)
+      .catch(() => {});
+  }, [projectId]);
+
+  /** L'ancre désigne un endroit dans une page, pas une page. Comme côté Rust. */
+  const marked = useMemo(() => {
+    const cut = (u: string) => u.split("#")[0].replace(/\/$/, "");
+    return marks.some((b) => cut(b.url) === cut(current));
+  }, [marks, current]);
+
+  /**
+   * Un onglet neuf donne le clavier à la barre d'adresse.
+   *
+   * C'est ce que fait tout navigateur, et pour une raison : on ouvre un onglet
+   * pour aller quelque part. Sans page posée par-dessus, le focus est à nous —
+   * il n'y a personne à qui le prendre.
+   */
+  const bar = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (home) bar.current?.focus();
+  }, [home, tabs[active]?.id]);
 
   const hole = useRef<HTMLDivElement>(null);
   const mic = useRef<MediaStream | null>(null);
@@ -611,6 +647,9 @@ export default function Preview({
   );
 
   const go = (raw: string) => {
+    // Un champ vide n'est pas une adresse. Sans ça, `Entrée` sur un onglet neuf
+    // partait sur `http://` et remontait une erreur d'analyse.
+    if (!raw.trim()) return;
     const next = /^https?:\/\//.test(raw) ? raw : `http://${raw}`;
     setEditing(false);
     void invoke("preview_navigate", { label, url: next }).catch((e) =>
@@ -620,6 +659,25 @@ export default function Preview({
 
   const history = (action: "back" | "forward" | "reload") =>
     void invoke("preview_history", { label, action });
+
+  /** Mettre de côté, ou retirer. Le même bouton dit lequel des deux il fera. */
+  const toggleMark = () => {
+    if (!current) return;
+    const cmd = marked ? "bookmark_remove" : "bookmark_add";
+    void invoke<Bookmark[]>(cmd, {
+      projectId,
+      url: current,
+      title: tabs[active]?.title ?? "",
+    })
+      .then(setMarks)
+      .catch((e) => setError(String(e)));
+  };
+
+  const unmark = (url: string) => {
+    // L'écran d'abord : retirer un favori ne peut pas être refusé.
+    setMarks((l) => l.filter((b) => b.url !== url));
+    void invoke("bookmark_remove", { projectId, url }).catch(() => {});
+  };
 
   /**
    * Le geste central : un lot de remarques devient du travail fait.
@@ -853,21 +911,43 @@ export default function Preview({
           <RotateCw size={13} strokeWidth={1.75} />
         </button>
 
-        <input
-          {...cn("url")}
-          value={draft}
-          spellCheck={false}
-          onFocus={() => setEditing(true)}
-          onBlur={() => setEditing(false)}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") go(draft);
-            if (e.key === "Escape") {
-              setDraft(current);
-              (e.target as HTMLInputElement).blur();
-            }
-          }}
-        />
+        {/* L'étoile est posée **dans** le champ, à droite. C'est la place que
+            tous les navigateurs lui donnent, et elle est juste : mettre une
+            page de côté parle de l'adresse, pas de la fenêtre. */}
+        <div {...cn("urlwrap")}>
+          <input
+            {...cn("url")}
+            ref={bar}
+            value={draft}
+            spellCheck={false}
+            placeholder={home ? "Enter an address" : undefined}
+            onFocus={() => setEditing(true)}
+            onBlur={() => setEditing(false)}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") go(draft);
+              if (e.key === "Escape") {
+                setDraft(current);
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+          />
+          {/* Rien à mettre de côté sur un onglet vide : le bouton disparaît
+              plutôt que de rester là, grisé, à ne rien vouloir dire. */}
+          {!home && (
+            <button
+              {...cn("star", { on: marked })}
+              title={marked ? "Remove from bookmarks" : "Bookmark this page"}
+              onClick={toggleMark}
+            >
+              <Star
+                size={13}
+                strokeWidth={1.75}
+                fill={marked ? "currentColor" : "none"}
+              />
+            </button>
+          )}
+        </div>
 
         <button
           {...cn(":icon")}
@@ -937,9 +1017,17 @@ export default function Preview({
       </div>
 
       <div {...cn("middle")}>
-        {/* Le trou. Rien de ce qu'on y dessinerait ne serait visible : la page
-            est posée par-dessus. */}
-        <div {...cn("hole")} ref={hole} />
+        {/* Le trou. Rien de ce qu'on y dessine n'est visible tant qu'une page
+            est posée par-dessus — sauf sur un onglet neuf, qui n'en a pas. */}
+        <div {...cn("hole")} ref={hole}>
+          {home && (
+            <PreviewHome
+              bookmarks={marks}
+              onOpen={(url) => go(url)}
+              onRemove={unmark}
+            />
+          )}
+        </div>
 
         {sidebar && (
           <aside {...cn("sidebar")}>

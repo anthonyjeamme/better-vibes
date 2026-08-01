@@ -9,6 +9,7 @@ const cn = getClassName(styles);
 /** Ce qu'on lit sur un onglet quand la page n'a pas encore dit son titre. */
 function label(url: string, title: string) {
   if (title.trim()) return title.trim();
+  if (!url) return "New tab";
   try {
     const u = new URL(url);
     return u.pathname === "/" ? u.host : u.pathname;
@@ -29,15 +30,13 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
   const { tabs, active } = usePreviewTabs();
   if (tabs.length === 0) return null;
 
-  // Un onglet neuf part de l'origine courante : un aperçu reste lié au projet,
-  // il ne devient pas un navigateur généraliste.
-  const open = () => {
-    try {
-      void previewTabs.open(new URL(tabs[active]?.url ?? "").origin, projectId);
-    } catch {
-      /* pas d'origine exploitable : ne rien faire plutôt que n'importe quoi */
-    }
-  };
+  // Un onglet neuf s'ouvre sur les favoris du projet.
+  //
+  // Il recopiait l'origine courante, ce qui donnait la page qu'on avait déjà
+  // sous les yeux : un onglet de plus pour rien. Les adresses du projet sont ce
+  // qu'on veut réellement à ce moment-là, et elles sont écrites dans le repo —
+  // donc les mêmes pour qui l'ouvre.
+  const open = () => void previewTabs.open("", projectId);
 
   return (
     <TabStrip

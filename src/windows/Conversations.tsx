@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Columns2, Mic, Paperclip, Plus, Send, Square, X } from "lucide-react";
@@ -643,8 +644,20 @@ function Thread({
 /**
  * La pastille de couleur d'un onglet, et sa palette.
  *
- * Elle vit dans le `lead` de l'onglet : c'est à la fois ce qu'on lit et ce sur
- * quoi on clique, et ça évite un bouton de plus.
+ * La pastille vit dans le `lead` de l'onglet : c'est à la fois ce qu'on lit et
+ * ce sur quoi on clique, et ça évite un bouton de plus.
+ *
+ * La palette, elle, ne peut pas y vivre. Une rangée d'onglets **défile et
+ * rogne** ce qui dépasse — c'est ce qui lui permet d'en porter quinze sans les
+ * comprimer, et ce n'est pas négociable. Un panneau posé sous la pastille en
+ * `absolute` tombait donc hors du cadre : rogné il ne montrait plus rien, et
+ * sa hauteur allongeait la zone défilable de la rangée, d'où le cadre vide
+ * apparu à l'autre bout. Il ne manquait pas un `z-index` : aucune valeur ne
+ * fait sortir un enfant d'un parent qui rogne.
+ *
+ * Elle part donc dans un portail, comme le menu contextuel, et se place à
+ * partir du **rectangle réel** de la pastille. Hors du flux, elle ne sait rien
+ * de ce qui la porte ; c'est précisément ce qu'on veut.
  */
 function ColorDot({
   conv,
@@ -654,49 +667,101 @@ function ColorDot({
   onColor: (c: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
+  const dot = useRef<HTMLButtonElement>(null);
+  const palette = useRef<HTMLDivElement>(null);
 
-  // Une palette se ferme quand on clique ailleurs, pas quand la souris
-  // s'écarte : viser une pastille fait sortir du cadre juste avant le clic.
+  /** Coller à la pastille : mesurée, jamais déduite d'un parent. */
+  const place = useCallback(() => {
+    const anchor = dot.current;
+    const el = palette.current;
+    if (!anchor || !el) return;
+
+    const M = 8;
+    const a = anchor.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+
+    // Centrée sur la pastille, puis ramenée dans le cadre : le premier onglet
+    // d'un cadre est à quelques pixels du bord gauche de la fenêtre.
+    const x = Math.min(
+      Math.max(M, a.left + a.width / 2 - r.width / 2),
+      window.innerWidth - r.width - M
+    );
+    // Dessous, sauf s'il n'y a plus la place — alors dessus.
+    const under = a.bottom + 7;
+    const y =
+      under + r.height > window.innerHeight - M ? a.top - r.height - 7 : under;
+
+    el.style.left = `${Math.max(M, x)}px`;
+    el.style.top = `${Math.max(M, y)}px`;
+    el.style.visibility = "visible";
+  }, []);
+
+  // Mesurée puis recalée, avant peinture : sinon on la verrait sauter du coin.
+  useLayoutEffect(() => {
+    if (open) place();
+  }, [open, place]);
+
   useEffect(() => {
     if (!open) return;
+    const close = () => setOpen(false);
+
+    // Une palette se ferme quand on clique ailleurs, pas quand la souris
+    // s'écarte : viser une pastille fait sortir du cadre juste avant le clic.
+    // Et « ailleurs », c'est maintenant deux endroits, puisque le panneau
+    // n'est plus dans la pastille.
     const away = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!dot.current?.contains(t) && !palette.current?.contains(t)) close();
     };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && close();
+
     document.addEventListener("mousedown", away, true);
     document.addEventListener("keydown", esc, true);
+    // On **suit**, on ne ferme pas. Un menu contextuel n'a pas d'ancre et n'a
+    // donc que la fermeture ; celui-ci en a une, et le fil se défile tout seul
+    // pendant que l'agent écrit — une palette qui se refermerait sur son dos
+    // serait de l'attention volée pour un choix qu'on était en train de faire.
+    document.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    window.addEventListener("blur", close);
     return () => {
       document.removeEventListener("mousedown", away, true);
       document.removeEventListener("keydown", esc, true);
+      document.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("blur", close);
     };
-  }, [open]);
+  }, [open, place]);
 
   return (
-    <div {...cn("dotWrap")} ref={wrap}>
+    <>
       <button
+        ref={dot}
         {...cn("dot")}
         style={{ background: hexOf(conv.color) }}
         title="Colour"
         onClick={() => setOpen((v) => !v)}
       />
-      {open && (
-        <div {...cn("palette")}>
-          {PALETTE.map((p) => (
-            <button
-              key={p.name || "neutre"}
-              {...cn("swatch", { on: p.name === conv.color })}
-              style={{ background: p.hex }}
-              title={p.name || "neutre"}
-              onClick={() => {
-                setOpen(false);
-                onColor(p.name);
-              }}
-            />
-          ))}
-        </div>
-      )}
-    </div>
+
+      {open &&
+        createPortal(
+          <div {...cn("palette")} ref={palette}>
+            {PALETTE.map((p) => (
+              <button
+                key={p.name || "neutre"}
+                {...cn("swatch", { on: p.name === conv.color })}
+                style={{ background: p.hex }}
+                title={p.name || "neutre"}
+                onClick={() => {
+                  setOpen(false);
+                  onColor(p.name);
+                }}
+              />
+            ))}
+          </div>,
+          document.body
+        )}
+    </>
   );
 }
 

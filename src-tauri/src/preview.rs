@@ -55,6 +55,14 @@ pub struct Tab {
     /// Le `<title>` de la page, remonté par le script injecté. Seule la page le
     /// connaît.
     pub title: String,
+    /// Onglet neuf : **il n'a pas de webview**.
+    ///
+    /// C'est ce qui permet à notre accueil de s'afficher sans rien de plus :
+    /// notre chrome occupe déjà toute la fenêtre, les pages sont posées
+    /// par-dessus. Pas de page posée, et le trou qu'on réservait à la page
+    /// devient une surface à nous. Un onglet d'accueil se matérialise à la
+    /// première adresse qu'on lui donne — il ne reste jamais un cas à part.
+    pub home: bool,
 }
 
 #[derive(Default)]
@@ -62,6 +70,10 @@ struct Tabs {
     list: Vec<Tab>,
     active: usize,
     next: usize,
+    /// Une fenêtre d'aperçu appartient à un projet et à un seul. Le retenir ici
+    /// évite de le redemander à l'interface au moment de matérialiser un
+    /// accueil, alors qu'il n'a pas changé depuis l'ouverture.
+    project: String,
 }
 
 fn registry() -> &'static Mutex<HashMap<String, Tabs>> {
@@ -198,18 +210,44 @@ fn q(s: &str) -> String {
         .collect()
 }
 
-/// Ouvre un onglet dans une fenêtre existante et le rend actif.
-fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Result<String, String> {
-    let window = app
-        .get_window(label)
-        .ok_or_else(|| format!("no window {label}"))?;
-
+/// Ouvre un onglet **vide** — notre accueil — et le rend actif.
+///
+/// Rien à construire : un onglet sans webview *est* l'accueil. Tout ce qui suit
+/// (mise en page, sélection, fermeture) le traite comme les autres.
+fn open_home(app: &AppHandle, label: &str, project_id: &str) -> Result<String, String> {
     let id = {
         let mut reg = registry().lock().unwrap();
         let tabs = reg.entry(label.to_string()).or_default();
+        if tabs.project.is_empty() {
+            tabs.project = project_id.to_string();
+        }
         tabs.next += 1;
-        format!("{label}-tab{}", tabs.next)
+        let id = format!("{label}-tab{}", tabs.next);
+        tabs.list.push(Tab {
+            id: id.clone(),
+            url: String::new(),
+            title: String::new(),
+            home: true,
+        });
+        tabs.active = tabs.list.len() - 1;
+        id
     };
+
+    relayout(app, label);
+    announce(app, label);
+    Ok(id)
+}
+
+/// Pose la webview d'un onglet et la branche sur la fenêtre.
+///
+/// Partagé par l'ouverture directe et par la matérialisation d'un accueil : les
+/// deux doivent produire exactement le même onglet, script injecté compris.
+/// Écrire ça deux fois, c'est se garantir qu'un jour l'un des deux n'aura plus
+/// l'annotation.
+fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -> Result<(), String> {
+    let window = app
+        .get_window(label)
+        .ok_or_else(|| format!("no window {label}"))?;
 
     let endpoint = {
         let mcp = app.state::<crate::mcp::McpServer>();
@@ -228,12 +266,12 @@ fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Resul
     // elle est allée, y compris quand c'est un lien qui l'a menée.
     let notify = app.clone();
     let win = label.to_string();
-    let me = id.clone();
+    let me = id.to_string();
 
     let (w, h) = logical_size(&window);
     window
         .add_child(
-            WebviewBuilder::new(&id, WebviewUrl::External(target))
+            WebviewBuilder::new(id, WebviewUrl::External(target))
                 .initialization_script(&script)
                 .on_navigation(move |u| {
                     let mut reg = registry().lock().unwrap();
@@ -250,6 +288,22 @@ fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Resul
             LogicalSize::new(w, (h - CHROME_H).max(1.0)),
         )
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Ouvre un onglet dans une fenêtre existante et le rend actif.
+fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Result<String, String> {
+    let id = {
+        let mut reg = registry().lock().unwrap();
+        let tabs = reg.entry(label.to_string()).or_default();
+        if tabs.project.is_empty() {
+            tabs.project = project_id.to_string();
+        }
+        tabs.next += 1;
+        format!("{label}-tab{}", tabs.next)
+    };
+
+    attach(app, label, &id, url, project_id)?;
 
     {
         let mut reg = registry().lock().unwrap();
@@ -258,6 +312,7 @@ fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Resul
             id: id.clone(),
             url: url.to_string(),
             title: String::new(),
+            home: false,
         });
         tabs.active = tabs.list.len() - 1;
     }
@@ -359,6 +414,13 @@ pub async fn preview_tab_open(
     url: String,
     project_id: String,
 ) -> Result<String, String> {
+    // Une adresse vide n'est pas une erreur : c'est la demande d'un onglet
+    // neuf. Ouvrir sur l'accueil plutôt que de recopier la page courante est ce
+    // qui distingue « un onglet de plus » de « la même chose en double » —
+    // personne n'ouvre un onglet pour relire ce qu'il a déjà sous les yeux.
+    if url.trim().is_empty() {
+        return open_home(&app, &label, &project_id);
+    }
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(format!("address refused: {url}"));
     }
@@ -500,12 +562,49 @@ pub fn preview_bounds(
             );
         }
     }
-    set_rect(&active_of(&app, &label)?, x, y, width, height);
+    // Un accueil n'a pas de page à placer, et ce n'est pas une anomalie : on
+    // retient quand même les marges, elles serviront à la première adresse.
+    if let Ok(wv) = active_of(&app, &label) {
+        set_rect(&wv, x, y, width, height);
+    }
     Ok(())
 }
 
+/// Emmène l'onglet actif à cette adresse.
+///
+/// **`async` obligatoire** depuis qu'un accueil peut avoir à se matérialiser :
+/// cela crée une webview, et le faire depuis une commande synchrone gèle le fil
+/// principal sous Windows (voir `preview_tab_open`).
 #[tauri::command]
-pub fn preview_navigate(app: AppHandle, label: String, url: String) -> Result<(), String> {
+pub async fn preview_navigate(app: AppHandle, label: String, url: String) -> Result<(), String> {
+    // Un accueil n'a pas de page à emmener : il en prend une. Après quoi c'est
+    // un onglet comme les autres, au même rang, avec la même identité — on ne
+    // le voit pas se fermer et se rouvrir.
+    let materialize = {
+        let reg = registry().lock().unwrap();
+        let tabs = reg
+            .get(&label)
+            .ok_or_else(|| format!("no preview named {label}"))?;
+        let tab = tabs.list.get(tabs.active).ok_or("aucun onglet")?;
+        tab.home.then(|| (tab.id.clone(), tabs.project.clone()))
+    };
+
+    if let Some((id, project)) = materialize {
+        attach(&app, &label, &id, &url, &project)?;
+        {
+            let mut reg = registry().lock().unwrap();
+            if let Some(tabs) = reg.get_mut(&label) {
+                if let Some(t) = tabs.list.iter_mut().find(|t| t.id == id) {
+                    t.home = false;
+                    t.url = url.clone();
+                }
+            }
+        }
+        relayout(&app, &label);
+        announce(&app, &label);
+        return Ok(());
+    }
+
     let target = url
         .parse()
         .map_err(|e| format!("adresse illisible : {e}"))?;

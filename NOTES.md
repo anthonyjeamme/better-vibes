@@ -56,8 +56,6 @@ chatphobie ! on evite les chats, on converti en chat quand nécessaire ! par exe
 
 option réorganiser / vérifier sur les notes ?!
 
-browser taaaaaaabbbs !!
-
 quand on ferme une séance -> si rien dedans supprimer la tache
 
 --> ferme tous les onglets -> ferme tout le cadre --> quand ya plus rien on met un bouton "Nouvelle conversation"
