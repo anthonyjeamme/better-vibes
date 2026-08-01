@@ -17,7 +17,8 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { X } from "lucide-react";
+import { Pencil, X } from "lucide-react";
+import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
 import getClassName from "../lib/classname";
 import styles from "./TabStrip.module.scss";
 
@@ -40,6 +41,9 @@ function Tab({
   onSelect,
   onClose,
   onRename,
+  extra = [],
+  onCloseOthers,
+  onCloseRight,
 }: {
   item: TabItem;
   on: boolean;
@@ -47,6 +51,10 @@ function Tab({
   onSelect: () => void;
   onClose: () => void;
   onRename?: (label: string) => void;
+  /** Ce que l'appelant ajoute : dupliquer, mettre en favori… */
+  extra?: ContextMenuItem[];
+  onCloseOthers?: () => void;
+  onCloseRight?: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: item.id });
@@ -65,8 +73,59 @@ function Tab({
     onRename?.(draft);
   };
 
+  const rename = () => {
+    setDraft(item.label);
+    setEditing(true);
+  };
+
+  /**
+   * Le menu de l'onglet, dans l'ordre où on y pense.
+   *
+   * Nommer d'abord — c'est le geste qu'on vient chercher ici. Ce que l'appelant
+   * ajoute ensuite, parce que c'est propre à ce qu'il montre. Et fermer en
+   * dernier, derrière un séparateur : ce sont les seules entrées irréversibles
+   * de la liste, elles ne doivent pas se trouver sous le curseur par hasard.
+   */
+  const menu: ContextMenuItem[] = [
+    ...(onRename
+      ? [
+          {
+            label: "Rename",
+            icon: <Pencil size={12} strokeWidth={1.75} />,
+            onSelect: rename,
+          },
+        ]
+      : []),
+    ...extra,
+    ...(closable
+      ? ([
+          "separator",
+          {
+            label: "Close",
+            icon: <X size={12} strokeWidth={1.75} />,
+            onSelect: onClose,
+          },
+          ...(onCloseOthers
+            ? [{ label: "Close others", onSelect: onCloseOthers }]
+            : []),
+          ...(onCloseRight
+            ? [{ label: "Close tabs to the right", onSelect: onCloseRight }]
+            : []),
+        ] as ContextMenuItem[])
+      : []),
+  ];
+
+  // Le gestionnaire est posé sur l'onglet lui-même, sans élément intercalé :
+  // `@dnd-kit` borne le glissement au rectangle du parent, et un parent en
+  // `display: contents` n'en a pas.
+  const { open: openMenu, portal } = useContextMenu(menu);
+
   // Le champ remplace le libellé sur place, à la largeur de l'onglet : la
   // rangée ne se réorganise pas sous les doigts au moment où on écrit.
+  //
+  // **Après les hooks, jamais avant.** Un retour anticipé placé plus haut
+  // sautait `useContextMenu` le temps du renommage : l'ordre des hooks changeait
+  // d'un rendu à l'autre, ce qu'aucun compilateur ne signale ici.
   if (editing) {
     return (
       <div ref={setNodeRef} {...cn("tab", { on })}>
@@ -93,6 +152,7 @@ function Tab({
       {...cn("tab", { on, dragging: isDragging })}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       title={item.title}
+      onContextMenu={openMenu}
       // Clic molette : ferme l'onglet. Le réflexe est universel et il coûte
       // moins qu'une croix à viser.
       onAuxClick={(e) => {
@@ -121,8 +181,7 @@ function Tab({
           onRename
             ? (e) => {
                 e.stopPropagation();
-                setDraft(item.label);
-                setEditing(true);
+                rename();
               }
             : undefined
         }
@@ -149,6 +208,7 @@ function Tab({
           <X size={11} strokeWidth={2.25} />
         </button>
       )}
+      {portal}
     </div>
   );
 }
@@ -169,6 +229,7 @@ export default function TabStrip({
   onClose,
   onReorder,
   onRename,
+  menuOf,
   onCreate,
   children,
   className,
@@ -181,6 +242,15 @@ export default function TabStrip({
   onReorder: (id: string, to: number) => void;
   /** Absent = pas de renommage : le double-clic ne fait alors rien. */
   onRename?: (id: string, label: string) => void;
+  /**
+   * Ce que l'appelant ajoute au menu d'un onglet.
+   *
+   * La rangée sait fermer et renommer — ça vaut partout. Elle ne sait pas
+   * dupliquer une page ni la mettre en favori : ça ne veut rien dire pour une
+   * conversation. D'où ce point d'extension plutôt qu'un menu qui saurait tout
+   * de tout le monde.
+   */
+  menuOf?: (id: string) => ContextMenuItem[];
   /** Double-clic dans le vide de la rangée : le réflexe de tout navigateur. */
   onCreate?: () => void;
   /** Les actions du bout de rangée : nouvel onglet, scinder… */
@@ -224,7 +294,7 @@ export default function TabStrip({
             items={items.map((t) => t.id)}
             strategy={horizontalListSortingStrategy}
           >
-            {items.map((t) => (
+            {items.map((t, n) => (
               <Tab
                 key={t.id}
                 item={t}
@@ -234,6 +304,23 @@ export default function TabStrip({
                 onClose={() => onClose(t.id)}
                 onRename={
                   onRename ? (label) => onRename(t.id, label) : undefined
+                }
+                extra={menuOf?.(t.id)}
+                // Proposées seulement quand elles ont quelque chose à fermer :
+                // une entrée grisée occupe la même place et ne dit rien de
+                // plus que son absence.
+                onCloseOthers={
+                  items.length > 1
+                    ? () =>
+                        items
+                          .filter((o) => o.id !== t.id)
+                          .forEach((o) => onClose(o.id))
+                    : undefined
+                }
+                onCloseRight={
+                  n < items.length - 1
+                    ? () => items.slice(n + 1).forEach((o) => onClose(o.id))
+                    : undefined
                 }
               />
             ))}

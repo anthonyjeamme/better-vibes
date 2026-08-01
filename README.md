@@ -39,6 +39,7 @@ Prérequis : Node, pnpm, Rust, et WebView2 (fourni avec Windows 11).
 
 ```
 docs/CHARTE.md         le document de référence
+docs/consommation.md   ce que l'outil dépense, et comment on le sait
 docs/hermes.md         ce qu'on retient de Hermes Agent, et ce qu'on écarte
 src/
   windows/Launcher.tsx l'accueil : la liste des projets

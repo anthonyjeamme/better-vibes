@@ -1048,7 +1048,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
               <TabStrip
                 items={pane.tabs.map((t) => ({
                   id: t.id,
-                  label: t.title || "sans titre",
+                  label: t.title || "Untitled",
                   title: t.title,
                   lead: (
                     <ColorDot
@@ -1062,6 +1062,10 @@ export default function Conversations({ projectId }: { projectId: string }) {
                 onSelect={(id) => setActive((a) => ({ ...a, [pane.id]: id }))}
                 onClose={(id) => void remove(id)}
                 onReorder={(id, to) => void reorder(id, to)}
+                // Une conversation n'a qu'un nom, celui du fichier : ici pas de
+                // distinction entre l'onglet et le lieu, puisqu'un fil n'est
+                // ouvert qu'une fois.
+                onRename={(id, title) => rename(id, title)}
                 onCreate={() =>
                   void create({ after: current.id, pane: pane.id, ask: true })
                 }

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { Plus } from "lucide-react";
+import { CopyPlus, Link, Plus, Star, StarOff } from "lucide-react";
+import type { ContextMenuItem } from "./ContextMenu";
 import getClassName from "../lib/classname";
 import { bookmarks, sameUrl, useBookmarks } from "../store/bookmarks";
 import { previewTabs, usePreviewTabs } from "../store/previewTabs";
@@ -63,6 +64,47 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
   // donc les mêmes pour qui l'ouvre.
   const open = () => void previewTabs.open("", projectId);
 
+  /**
+   * Ce que la rangée générique ne peut pas savoir : ce qu'on fait d'une page.
+   *
+   * Un onglet neuf n'a pas d'adresse — donc rien à dupliquer, ranger ni
+   * copier. Il ne reçoit que ce que la rangée sait faire pour tout le monde.
+   */
+  const menuOf = (id: string): ContextMenuItem[] => {
+    const t = tabs.find((x) => x.id === id);
+    if (!t?.url) return [];
+    const kept = marks.some((b) => sameUrl(b.url, t.url));
+
+    return [
+      {
+        // Deux onglets sur la même page pour éprouver deux choses : c'est le
+        // geste qui ouvre le second, et le renommage qui les distingue.
+        label: "Duplicate",
+        icon: <CopyPlus size={12} strokeWidth={1.75} />,
+        onSelect: () => void previewTabs.open(t.url, projectId),
+      },
+      {
+        label: kept ? "Remove bookmark" : "Bookmark this page",
+        icon: kept ? (
+          <StarOff size={12} strokeWidth={1.75} />
+        ) : (
+          <Star size={12} strokeWidth={1.75} />
+        ),
+        // L'étoile de la barre ne vaut que pour l'onglet affiché ; ici on range
+        // n'importe lequel sans avoir à y aller d'abord.
+        onSelect: () =>
+          kept
+            ? bookmarks.remove(projectId, t.url)
+            : void bookmarks.add(projectId, t.url, t.title),
+      },
+      {
+        label: "Copy address",
+        icon: <Link size={12} strokeWidth={1.75} />,
+        onSelect: () => void navigator.clipboard.writeText(t.url).catch(() => {}),
+      },
+    ];
+  };
+
   return (
     <TabStrip
       items={tabs.map((t) => ({
@@ -84,6 +126,7 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
       // noms — un nom rangé sur l'adresse leur donnerait le même. Le nom du
       // lieu, lui, se donne sur l'accueil : l'autre geste, l'autre objet.
       onRename={(id, name) => void previewTabs.rename(id, name)}
+      menuOf={menuOf}
       onCreate={open}
     >
       <button {...cn("add")} aria-label="New tab" onClick={open}>

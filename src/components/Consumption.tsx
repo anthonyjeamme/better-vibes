@@ -214,23 +214,40 @@ export default function Consumption({
               </p>
             </section>
 
+            {/* Qui a demandé ces tokens. La ligne qui compte pour la thèse
+                est `outil` : c'est la seule dépense que personne ne voit
+                passer, puisqu'elle n'a pas d'interlocuteur. */}
             <section>
-              <h3 {...cn("section")}>Provenance</h3>
+              <h3 {...cn("section")}>Qui a demandé</h3>
               <div {...cn("rows")}>
-                {u.byOrigin.map((s) => (
-                  <Row key={s.name} s={s} of={t.cost} />
+                {u.bySource.map((s) => (
+                  <Row
+                    key={s.name}
+                    s={s}
+                    of={t.cost}
+                    note={SOURCES[s.name]}
+                  />
                 ))}
               </div>
+              <p {...cn("hint")}>
+                <b>conversation</b> — un échange, quelqu'un est en face.{" "}
+                <b>exécution</b> — résolution de tâche, séance, question posée
+                sur un log ; personne n'y répond. <b>outil</b> — les agents
+                jetables : découpe, titrage, analyses. <b>terminal</b> — hors
+                de cet outil.
+              </p>
             </section>
 
-            <section>
-              <h3 {...cn("section")}>Usage du fil</h3>
-              <div {...cn("rows")}>
-                {u.byKind.map((s) => (
-                  <Row key={s.name} s={s} of={t.cost} />
-                ))}
-              </div>
-            </section>
+            {u.byTool.length > 0 && (
+              <section>
+                <h3 {...cn("section")}>Tâches de fond</h3>
+                <div {...cn("rows")}>
+                  {u.byTool.map((s) => (
+                    <Row key={s.name} s={s} of={t.cost} />
+                  ))}
+                </div>
+              </section>
+            )}
 
             <section>
               <h3 {...cn("section")}>Modèle</h3>

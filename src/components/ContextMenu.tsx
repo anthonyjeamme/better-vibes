@@ -24,10 +24,13 @@ export interface ContextMenuOption {
 export type ContextMenuItem = ContextMenuOption | "separator";
 
 /**
- * Menu contextuel maison.
+ * Le menu, sans l'enveloppe.
  *
- * On a désactivé le menu natif partout : c'est donc à nous de le remplacer là
- * où il a un sens, et nulle part ailleurs.
+ * Extrait du composant parce que **l'enveloppe est parfois interdite**. Les
+ * onglets sont glissables, et `@dnd-kit` borne le glissement au rectangle de
+ * `parentElement` : intercaler un élément entre la rangée et l'onglet donne un
+ * rectangle nul — celui d'un `display: contents` — et le glissement meurt.
+ * Là-bas il faut donc poser le gestionnaire sur l'élément lui-même.
  *
  * Deux contraintes tenues ici, et la seconde est celle qu'on oublie toujours :
  *
@@ -37,17 +40,10 @@ export type ContextMenuItem = ContextMenuOption | "separator";
  *     mesure une fois rendu, puis on le ramène dans le cadre — un menu ouvert
  *     en bas à droite se déplierait sinon hors de vue.
  */
-export default function ContextMenu({
-  options,
-  children,
-  className,
-  disabled = false,
-}: {
-  options: ContextMenuItem[];
-  children: ReactNode;
-  className?: string;
-  disabled?: boolean;
-}) {
+export function useContextMenu(
+  options: ContextMenuItem[],
+  disabled = false
+): { open: (e: React.MouseEvent) => void; portal: ReactNode } {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const menu = useRef<HTMLDivElement>(null);
 
@@ -111,36 +107,62 @@ export default function ContextMenu({
     };
   }, [at, close]);
 
+  const portal =
+    at &&
+    createPortal(
+      <div {...cn("Menu")} ref={menu} role="menu">
+        {options.map((o, i) =>
+          o === "separator" ? (
+            <div key={i} {...cn("separator")} />
+          ) : (
+            <button
+              key={i}
+              {...cn("item", { danger: o.danger })}
+              disabled={o.disabled}
+              onClick={() => {
+                close();
+                o.onSelect();
+              }}
+            >
+              {o.icon && <span {...cn("icon")}>{o.icon}</span>}
+              {o.label}
+            </button>
+          )
+        )}
+      </div>,
+      document.body
+    );
+
+  return { open, portal };
+}
+
+/**
+ * Menu contextuel maison, dans son enveloppe.
+ *
+ * On a désactivé le menu natif partout : c'est donc à nous de le remplacer là
+ * où il a un sens, et nulle part ailleurs. L'enveloppe est en `display:
+ * contents`, donc invisible à la mise en page — mais pas au DOM, d'où le hook
+ * ci-dessus pour les rares endroits où même ça gêne.
+ */
+export default function ContextMenu({
+  options,
+  children,
+  className,
+  disabled = false,
+}: {
+  options: ContextMenuItem[];
+  children: ReactNode;
+  className?: string;
+  disabled?: boolean;
+}) {
+  const { open, portal } = useContextMenu(options, disabled);
+
   return (
     <>
       <div {...cn("Anchor").merge(className)} onContextMenu={open}>
         {children}
       </div>
-
-      {at &&
-        createPortal(
-          <div {...cn("Menu")} ref={menu} role="menu">
-            {options.map((o, i) =>
-              o === "separator" ? (
-                <div key={i} {...cn("separator")} />
-              ) : (
-                <button
-                  key={i}
-                  {...cn("item", { danger: o.danger })}
-                  disabled={o.disabled}
-                  onClick={() => {
-                    close();
-                    o.onSelect();
-                  }}
-                >
-                  {o.icon && <span {...cn("icon")}>{o.icon}</span>}
-                  {o.label}
-                </button>
-              )
-            )}
-          </div>,
-          document.body
-        )}
+      {portal}
     </>
   );
 }
