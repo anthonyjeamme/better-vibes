@@ -21,6 +21,92 @@
   user-select: text;
 }
 
+// ------------------------------------------------- les trois temps du rendu
+//
+// Ils ne se ressemblent pas, donc ils ne se ressemblent pas à l'écran : l'un
+// raconte, l'autre alerte, le troisième demande un geste. Un filet de couleur
+// à gauche suffit à les distinguer sans ajouter trois cadres — on doit pouvoir
+// dire lequel est lequel avant d'avoir lu un mot.
+.part {
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--border);
+
+  &.done {
+    border-left-color: var(--ok);
+  }
+  &.flag {
+    border-left-color: var(--warn);
+  }
+  &.todo {
+    border-left-color: var(--accent);
+  }
+}
+
+.partHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 7px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+
+  .done & {
+    color: var(--ok);
+  }
+  .flag & {
+    color: var(--warn);
+  }
+  .todo & {
+    color: var(--accent);
+  }
+}
+
+// Le compte de ce qui reste, poussé au bout : on le cherche du regard, on ne
+// le lit pas au fil de la phrase.
+.left {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  color: var(--text-faint);
+}
+
+// Du markdown, pas du texte brut : l'agent écrit des listes, des chemins et du
+// `code`. Rendus tels quels, ils formaient le pavé qu'on voulait éviter.
+.prose {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--n-200);
+  user-select: text;
+
+  p {
+    margin: 0 0 8px;
+  }
+  p:last-child {
+    margin-bottom: 0;
+  }
+
+  ul,
+  ol {
+    margin: 0 0 8px;
+    padding-left: 18px;
+  }
+  li {
+    margin-bottom: 3px;
+  }
+
+  code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--surface-2);
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+}
+
 .checks {
   list-style: none;
   margin: 0;

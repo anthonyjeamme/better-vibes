@@ -151,21 +151,4 @@ Quand tu as terminé, termine ta réponse par un bloc \`\`\`json contenant exact
 - \`checks\` : **ce qu'il reste à vérifier** par l'humain. Une action par ligne, avec le résultat attendu. Liste vide si rien ne se vérifie à la main.${register}`;
 }
 
-/** Extrait le bloc JSON final du texte d'un tour. */
-export function parseTaskResult(
-  text: string
-): { resume: string; notes: string; checks: string[] } | null {
-  const start = text.lastIndexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  try {
-    const parsed = JSON.parse(text.slice(start, end + 1));
-    return {
-      resume: String(parsed.resume ?? ""),
-      notes: String(parsed.notes ?? ""),
-      checks: Array.isArray(parsed.checks) ? parsed.checks.map(String) : [],
-    };
-  } catch {
-    return null;
-  }
-}
+export { parseReport as parseTaskResult } from "./lib/report";

@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, GitCommitHorizontal, Play, Send } from "lucide-react";
+import {
+  Check,
+  Flag,
+  GitCommitHorizontal,
+  ListChecks,
+  Play,
+  Send,
+} from "lucide-react";
 import getClassName from "../lib/classname";
 import { stream, useAcpStream } from "../store/acpStream";
+import { Markdown } from "./Markdown";
 import Modal from "./Modal";
 import Stream from "./Stream";
 import type { Task } from "../tasks";
@@ -95,25 +103,46 @@ export default function TaskDetail({
           </section>
         )}
 
+        {/* Les trois temps du compte rendu, et ils ne se ressemblent pas :
+            l'un dit ce qui s'est passé, l'autre alerte, le troisième demande
+            un geste. Trois natures d'information, trois traitements — un
+            empilement de paragraphes identiques oblige à tout lire pour
+            savoir lequel est lequel. */}
         {task.result && (
-          <section>
-            <h3 {...cn("section")}>Result</h3>
-            <p {...cn("body")}>{task.result}</p>
+          <section {...cn("part", "done")}>
+            <h3 {...cn("partHead")}>
+              <Check size={12} strokeWidth={2.5} />
+              What was done
+            </h3>
+            {/* Markdown : l'agent écrit des listes, des chemins, du `code`.
+                Rendu en texte brut, tout ça devenait un pavé. */}
+            <div {...cn("prose")}>
+              <Markdown>{task.result}</Markdown>
+            </div>
           </section>
         )}
 
-        {/* Entre ce qui a été fait et ce qui reste à vérifier : ce qui a été
-            **vu sans être fait**. C'est le seul endroit où ça survit. */}
         {task.notes && (
-          <section>
-            <h3 {...cn("section")}>Worth flagging</h3>
-            <p {...cn("body")}>{task.notes}</p>
+          <section {...cn("part", "flag")}>
+            <h3 {...cn("partHead")}>
+              <Flag size={12} strokeWidth={2.25} />
+              Seen, not done
+            </h3>
+            <div {...cn("prose")}>
+              <Markdown>{task.notes}</Markdown>
+            </div>
           </section>
         )}
 
         {task.checks.length > 0 && (
-          <section>
-            <h3 {...cn("section")}>To check</h3>
+          <section {...cn("part", "todo")}>
+            <h3 {...cn("partHead")}>
+              <ListChecks size={12} strokeWidth={2} />
+              To check yourself
+              {remaining > 0 && (
+                <span {...cn("left")}>{remaining} left</span>
+              )}
+            </h3>
             <ul {...cn("checks")}>
               {task.checks.map((c, i) => (
                 <li key={i}>
