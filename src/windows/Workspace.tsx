@@ -186,6 +186,19 @@ export default function Workspace({
     })();
   }, [running, s.turnSeq, s.inFlight, s.lastTurnText, projectId, reload]);
 
+  /* A chip clicked in a conversation opens the record here.
+   *
+   * The workshop is the only screen that can: running a task, ticking a check
+   * and closing it are its handlers. The conversation only says which task —
+   * see `store/openTask`.
+   *
+   * **Above the early return, like every hook here.** Placed below it, these
+   * two didn't exist while the project was being read and appeared once it
+   * was: React counts more hooks than in the previous render and refuses to
+   * go on — the whole screen replaced by a stack trace. Nothing in the types
+   * says it. */
+  useOpenTask(useCallback((id: string) => setOpenId(id), []));
+
   if (!ready) return <div {...cn("booting")} />;
 
   // A pending permission would block the task silently: a discreet signal,
@@ -260,13 +273,6 @@ export default function Workspace({
     ).length;
     return `${done} sur ${kids.length}`;
   };
-
-  /* A chip clicked in a conversation opens the record here.
-   *
-   * The workshop is the only screen that can: running a task, ticking a check
-   * and closing it are its handlers. The conversation only says which task —
-   * see `store/openTask`. */
-  useOpenTask(useCallback((id: string) => setOpenId(id), []));
 
   const open = list.find((t) => t.id === openId) ?? null;
 
