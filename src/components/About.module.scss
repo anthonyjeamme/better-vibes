@@ -1,0 +1,139 @@
+.About {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.section {
+  margin: 0 0 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ok {
+  color: var(--ok);
+}
+
+.news {
+  color: var(--text);
+}
+
+.bad {
+  color: var(--warn);
+}
+
+// Un prérequis : trouvé ou non, et où. La grille garde les deux lignes
+// alignées, ce qui rend l'anomalie visible sans la lire.
+.req {
+  display: grid;
+  grid-template-columns: 16px 90px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+
+  & + .req {
+    border-top: 1px solid var(--border);
+  }
+
+  &.bad .mark {
+    color: var(--warn);
+  }
+}
+
+.mark {
+  display: flex;
+  align-items: center;
+  color: var(--ok);
+}
+
+.reqName {
+  color: var(--text);
+}
+
+.reqDetail {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// Ce qu'il faut faire tient sous la ligne, sur toute la largeur : c'est une
+// phrase, pas une valeur, et la tronquer la rendrait inutile.
+.fix {
+  grid-column: 2 / -1;
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--warn);
+}
+
+.release {
+  padding: 8px 0;
+
+  & + .release {
+    border-top: 1px solid var(--border);
+  }
+}
+
+.relHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.relVersion {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.relDate {
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.relNotes {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-soft);
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: color 150ms;
+
+  &:hover {
+    color: var(--text);
+  }
+}

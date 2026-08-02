@@ -71,6 +71,23 @@ if ($Bump) {
         1
     )
     [IO.File]::WriteAllText($ConfPath, $raw, (New-Object Text.UTF8Encoding $false))
+
+    # Les deux autres suivent, et pas par souci de symétrie : `tauri.conf.json`
+    # l'emporte sur `CARGO_PKG_VERSION`, donc l'application était juste — mais
+    # le journal de compilation annonçait « better-vibes v0.1.0 » en produisant
+    # un 0.1.1. Trois vérités pour un seul numéro, c'est une heure perdue le
+    # jour où l'on doute.
+    foreach ($f in @(
+        @{ path = (Join-Path $Root "src-tauri\Cargo.toml"); rx = '(?m)^version = "\d+\.\d+\.\d+"'; to = "version = ""$next""" },
+        @{ path = (Join-Path $Root "package.json");         rx = '"version": "\d+\.\d+\.\d+"'; to = """version"": ""$next""" }
+    )) {
+        if (Test-Path $f.path) {
+            $t = [IO.File]::ReadAllText($f.path)
+            $t = [regex]::Replace($t, $f.rx, $f.to, 1)
+            [IO.File]::WriteAllText($f.path, $t, (New-Object Text.UTF8Encoding $false))
+        }
+    }
+
     Write-Host "Version -> $next" -ForegroundColor Cyan
 }
 
@@ -116,10 +133,11 @@ if (-not (Test-Path $Sig)) { throw "Signature absente — createUpdaterArtifacts
 # C'est tout le « serveur de mise à jour » : un fichier statique. L'application
 # le lit, compare la version, et vérifie la signature avant d'installer quoi que
 # ce soit — c'est ça qui rend sûr un hébergement aussi simple.
+$Stamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 $Manifest = @{
     version   = $Version
     notes     = $Notes
-    pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    pub_date  = $Stamp
     platforms = @{
         "windows-x86_64" = @{
             signature = (Get-Content $Sig -Raw).Trim()
@@ -133,6 +151,39 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 [IO.File]::WriteAllText((Join-Path $Out "latest.json"), $Manifest, (New-Object Text.UTF8Encoding $false))
 Copy-Item $Setup $Out -Force
 
+# ---- le fil des versions -----------------------------------------------------
+# Un changelog qui ne peut pas pourrir, parce qu'il est un **sous-produit de la
+# publication** : ce script exige déjà `-Notes`, écrites au moment de livrer par
+# celui qui livre. Un CHANGELOG.md tenu à la main se dessèche dès que plus
+# personne n'est forcé de l'écrire.
+#
+# On repart de ce qui est **en ligne**, pas d'une copie locale : c'est le seau
+# qui fait foi, et publier depuis une autre machine ne doit pas amputer le fil.
+$History = @()
+try {
+    $existing = Invoke-RestMethod "$BaseUrl/$Prefix/releases/history.json" -ErrorAction Stop
+    if ($existing) { $History = @($existing) }
+} catch {
+    # Premier passage : on amorce avec ce que le manifeste en ligne annonce
+    # encore. Ses notes ont été écrites par la publication précédente — on ne
+    # réinvente donc rien, et le fil ne commence pas amputé de la version que
+    # tout le monde a installée.
+    Write-Host "Pas d'historique en ligne — amorçage depuis le manifeste." -ForegroundColor Yellow
+    try {
+        $prev = Invoke-RestMethod "$BaseUrl/$Prefix/releases/latest.json" -ErrorAction Stop
+        if ($prev.version) {
+            $History = @(@{ version = $prev.version; date = $prev.pub_date; notes = $prev.notes })
+        }
+    } catch { }
+}
+# Republier une version écrase son entrée plutôt que de la doubler.
+$History = @(@{ version = $Version; date = $Stamp; notes = $Notes }) +
+           @($History | Where-Object { $_.version -ne $Version })
+[IO.File]::WriteAllText(
+    (Join-Path $Out "history.json"),
+    ($History | ConvertTo-Json -Depth 4),
+    (New-Object Text.UTF8Encoding $false))
+
 $Size = "{0:N1} Mo" -f ((Get-Item $Setup).Length / 1MB)
 Write-Host "Prêt dans dist-release/ ($Size)" -ForegroundColor Green
 
@@ -140,6 +191,7 @@ if ($NoUpload) {
     Write-Host "Envoi ignoré. Disposition attendue sur R2 :" -ForegroundColor Yellow
     Write-Host "  $Prefix/releases/$Version/$(Split-Path $Setup -Leaf)"
     Write-Host "  $Prefix/releases/latest/${Product}_x64-setup.exe"
+    Write-Host "  $Prefix/releases/history.json"
     Write-Host "  $Prefix/releases/latest.json"
     exit 0
 }
@@ -161,6 +213,12 @@ try {
     # numéro de version qui sera périmé demain.
     npx wrangler r2 object put "$Bucket/$Prefix/releases/latest/${Product}_x64-setup.exe" --file $Setup --remote
     if ($LASTEXITCODE -ne 0) { throw "envoi du lien stable échoué" }
+
+    # Avant le manifeste : le fil des versions est du contenu, pas une annonce.
+    # Publié après, on aurait une version qui s'installe et un « ce qui a
+    # changé » qui ne la connaît pas encore.
+    npx wrangler r2 object put "$Bucket/$Prefix/releases/history.json" --file (Join-Path $Out "history.json") --content-type "application/json" --remote
+    if ($LASTEXITCODE -ne 0) { throw "envoi de l'historique échoué" }
 
     npx wrangler r2 object put "$Bucket/$Prefix/releases/latest.json" --file (Join-Path $Out "latest.json") --content-type "application/json" --remote
     if ($LASTEXITCODE -ne 0) { throw "envoi du manifeste échoué" }

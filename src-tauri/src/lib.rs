@@ -1,3 +1,4 @@
+mod about;
 mod acp;
 mod attachments;
 mod bookmarks;
@@ -114,6 +115,7 @@ pub fn run() {
             situation::situation,
             usage::usage_read,
             plan::plan_read,
+            about::about,
             mcp::ask_answer,
             attachments::file_thumb,
             icon::project_icon,

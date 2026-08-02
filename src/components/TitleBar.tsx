@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Copy,
   Gauge,
+  Info,
   Menu as MenuIcon,
   Minus,
   Settings,
@@ -29,6 +30,7 @@ export default function TitleBar({
   onTechnique,
   onUsage,
   onSettings,
+  onAbout,
   minimal = false,
   center,
   right,
@@ -53,6 +55,8 @@ export default function TitleBar({
   onUsage?: () => void;
   /** Ouvre les paramètres du projet — ce qui ne vit pas dans le dépôt. */
   onSettings?: () => void;
+  /** Version, mise a jour, prerequis. Disponible partout, projet ou non. */
+  onAbout?: () => void;
   /** Fenêtre secondaire (aperçu) : pas de menu, juste titre et contrôles. */
   minimal?: boolean;
   /**
@@ -185,6 +189,21 @@ export default function TitleBar({
               New window
               <kbd {...cn("shortcut")}>Ctrl+Maj+N</kbd>
             </button>
+
+            {/* En dernier, et sans condition de projet : c'est ce qu'on ouvre
+                quand rien ne marche, y compris sur l'accueil. */}
+            {onAbout && (
+              <button
+                {...cn("item")}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onAbout();
+                }}
+              >
+                <Info size={14} strokeWidth={1.75} />
+                About better-vibes
+              </button>
+            )}
           </div>
         )}
 

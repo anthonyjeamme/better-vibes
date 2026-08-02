@@ -7,6 +7,7 @@ import ModeSwitch, { type Mode } from "./components/ModeSwitch";
 import PreviewTabs from "./components/PreviewTabs";
 import ProjectSettings from "./components/ProjectSettings";
 import UpdateToast from "./components/UpdateToast";
+import About from "./components/About";
 import Consumption from "./components/Consumption";
 import Technique from "./components/Technique";
 import TitleBar from "./components/TitleBar";
@@ -27,6 +28,7 @@ export default function App() {
   // jamais l'activité, seulement ce qui demande un arbitrage.
   const [waiting, setWaiting] = useState(0);
   const [technique, setTechnique] = useState(false);
+  const [about, setAbout] = useState(false);
   const [usage, setUsage] = useState(false);
   const [settings, setSettings] = useState(false);
   /**
@@ -122,6 +124,9 @@ export default function App() {
         onSettings={
           route.kind === "project" ? () => setSettings(true) : undefined
         }
+        // Sans condition de projet : c'est ce qu'on ouvre quand rien ne
+        // marche, et sur l'accueil il n'y a justement pas de projet.
+        onAbout={route.kind !== "preview" ? () => setAbout(true) : undefined}
         minimal={route.kind === "preview"}
         center={
           route.kind === "preview" ? (
@@ -138,6 +143,8 @@ export default function App() {
       {/* Jamais dans la fenêtre d'aperçu : elle n'a pas à porter les
           annonces de l'application principale. */}
       {route.kind !== "preview" && <UpdateToast />}
+
+      {about && <About onClose={() => setAbout(false)} />}
 
       {technique && route.kind === "project" && (
         <Technique

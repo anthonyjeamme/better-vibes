@@ -180,7 +180,7 @@ fn agent_script(app: &AppHandle) -> Option<PathBuf> {
 /// Conséquence assumée : better-vibes **exige Claude Code installé**. C'est
 /// honnête — c'est un poste de travail par-dessus lui, pas un remplaçant — et
 /// l'absence se dit clairement plutôt que de se manifester par un plantage.
-fn claude_exe() -> Option<PathBuf> {
+pub(crate) fn claude_exe() -> Option<PathBuf> {
     // Ce que l'utilisateur a décidé passe avant tout ce qu'on pourrait trouver.
     if let Some(set) = std::env::var_os("CLAUDE_CODE_EXECUTABLE") {
         let p = PathBuf::from(set);
