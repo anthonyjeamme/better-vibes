@@ -177,6 +177,7 @@ pub fn run() {
             acp::acp_respond_permission,
             acp::acp_cancel,
             acp::acp_set_config,
+            acp::acp_steer,
             acp::acp_stop,
             acp::acp_reset,
             acp::acp_adopt,

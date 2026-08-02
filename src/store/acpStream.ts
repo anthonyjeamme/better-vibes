@@ -150,6 +150,13 @@ export interface StreamState {
    * le sait, et il repousse la liste entière quand elle bouge.
    */
   config: ConfigOption[];
+  /**
+   * L'agent accepte-t-il qu'on lui glisse un mot dans son tour ?
+   *
+   * Annoncé par lui à l'initialisation. On ne le suppose pas : un adaptateur
+   * plus ancien répondrait « méthode inconnue », et on aurait perdu le message.
+   */
+  canSteer: boolean;
 }
 
 export interface ConfigOption {
@@ -188,6 +195,7 @@ const EMPTY: StreamState = {
   trimmed: false,
   commands: [],
   config: [],
+  canSteer: false,
   commandTurn: null,
 };
 
@@ -457,6 +465,13 @@ export function streamOf(key: string) {
             (info as { session?: { configOptions?: unknown } } | null)?.session
               ?.configOptions
           ),
+          canSteer: Boolean(
+            (
+              info as {
+                initialize?: { _meta?: { steering?: { supported?: boolean } } };
+              } | null
+            )?.initialize?._meta?.steering?.supported
+          ),
         });
       } catch (e) {
         set(key, { status: "dead", error: String(e) });
@@ -547,6 +562,41 @@ export function streamOf(key: string) {
     cancel: () => {
       const projectId = projects.get(key);
       return projectId ? acp.cancel(projectId, key) : Promise.resolve();
+    },
+
+    /**
+     * Glisse un message **dans le tour en cours**.
+     *
+     * Le vrai `_session/steering`, et non un second `session/prompt` : celui-là
+     * empilait un tour derrière l'autre, ce qui n'est pas du tout la même
+     * chose — c'est ce qu'on faisait en croyant faire ceci.
+     *
+     * Deux replis, et ils comptent autant que le chemin nominal. Si l'agent ne
+     * l'annonce pas, ou s'il répond `promptRequired` — le tour s'est terminé
+     * entre notre décision et l'arrivée du message —, on envoie normalement.
+     * Rien ne se perd dans les deux cas.
+     */
+    async steer(text: string) {
+      const projectId = projects.get(key);
+      if (!projectId) return;
+
+      if (stateOf(key).canSteer && stateOf(key).inFlight > 0) {
+        try {
+          const res = await invoke<{ outcome?: string }>("acp_steer", {
+            projectId,
+            conversation: key,
+            text,
+          });
+          if (res?.outcome === "injected") {
+            push(key, { kind: "user", text, steering: true });
+            return;
+          }
+        } catch {
+          // Méthode inconnue, session morte : on retombe sur l'envoi normal.
+        }
+      }
+
+      await this.prompt(text).catch(() => {});
     },
 
     /**

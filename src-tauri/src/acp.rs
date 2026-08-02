@@ -1057,6 +1057,66 @@ pub fn acp_respond_permission(
     )
 }
 
+/// Glisse un message **dans le tour en cours**.
+///
+/// À ne pas confondre avec un second `session/prompt`, qui empile un tour
+/// derrière l'autre — c'est ce qu'on faisait en croyant faire ceci. Le vrai
+/// mécanisme est `_session/steering` : le message est livré en priorité `now`,
+/// donc il s'insère **entre deux appels d'outils** du tour en cours au lieu
+/// d'attendre la fin.
+///
+/// On demande `idleBehavior: promptRequired`, et c'est le point qui rend la
+/// chose sûre : si le tour vient de se terminer entre notre décision et
+/// l'arrivée du message, l'adaptateur **refuse** au lieu de démarrer un tour
+/// détaché dans notre dos. Il nous rend la main, et l'appelant l'envoie
+/// normalement. Sans cette option, on obtiendrait un tour fantôme que personne
+/// n'attend.
+///
+/// Rend `injected` ou `promptRequired` — l'appelant tranche.
+#[tauri::command]
+pub async fn acp_steer(
+    state: tauri::State<'_, AcpState>,
+    project_id: String,
+    conversation: String,
+    text: String,
+) -> Result<Value, String> {
+    let key = format!("{project_id}/{conversation}");
+
+    // Écrire sous le verrou, attendre en dehors : le tenir ferait patienter
+    // toutes les conversations pour une seule.
+    let rx = {
+        let guard = state.0.lock().unwrap();
+        let agent = guard
+            .get(&key)
+            .ok_or("aucune session ouverte pour cette conversation")?;
+
+        let id = agent.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = sync_channel(1);
+        agent.pending.lock().unwrap().insert(id, tx);
+
+        write_msg(
+            &agent.stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "_session/steering",
+                "params": {
+                    "sessionId": agent.session_id,
+                    "prompt": [{ "type": "text", "text": text }],
+                    "_meta": { "steering": { "idleBehavior": "promptRequired" } }
+                }
+            }),
+        )?;
+        rx
+    };
+
+    match rx.recv_timeout(REQUEST_TIMEOUT) {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("l'agent n'a pas répondu".into()),
+    }
+}
+
 /// Change une option de session : le modèle, l'effort, le mode.
 ///
 /// L'adaptateur les expose toutes de la même façon — `configOptions` dans la

@@ -8,6 +8,7 @@ import {
   Send,
 } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import { stream, useAcpStream } from "../store/acpStream";
 import { Markdown } from "./Markdown";
 import Modal from "./Modal";
@@ -41,6 +42,7 @@ export default function TaskDetail({
   onToggle: (index: number, done: boolean) => void;
   onDone: () => void;
 }) {
+  const t = useT();
   const s = useAcpStream();
   const [steer, setSteer] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
@@ -56,7 +58,9 @@ export default function TaskDetail({
     const text = steer.trim();
     if (!text) return;
     setSteer("");
-    void stream.prompt(text, { steering: true }).catch(() => {});
+    // `steer`, pas `prompt` : le champ promettait de rejoindre le tour en
+    // cours, et il empilait en fait un second tour derrière. Voir `acp_steer`.
+    void stream.steer(text).catch(() => {});
   };
 
   return (
@@ -83,7 +87,7 @@ export default function TaskDetail({
             <div {...cn("steer")}>
               <textarea
                 value={steer}
-                placeholder="Steer the agent — your message joins the running turn."
+                placeholder={t("taskDetail.steer")}
                 onChange={(e) => setSteer(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
