@@ -16,6 +16,7 @@ import Notes from "../components/Notes";
 import Stream from "../components/Stream";
 import TabStrip from "../components/TabStrip";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
 import { MIN_MS, micStream, pickMime, wasSilenced } from "../lib/mic";
 import { useQuiet } from "../store/prefs";
@@ -27,20 +28,20 @@ const cn = getClassName(styles);
 interface Conversation {
   id: string;
   title: string;
-  /** Le cadre auquel elle appartient : même `pane` = onglets du même cadre. */
+  /** The frame it belongs to: same `pane` = tabs of the same frame. */
   pane: string;
-  /** Onglet neuf : il attend qu'on choisisse quelle session ouvrir. */
+  /** A fresh tab: it's waiting for someone to choose which session to open. */
   pending: boolean;
   color: string;
-  /** Vide = un fil d'agent. `notes` = le bloc-notes du projet. */
+  /** Empty = an agent thread. `notes` = the project's scratch pad. */
   kind: string;
 }
 
 /**
- * Une palette courte, désaturée, dans le ton du reste.
+ * A short, desaturated palette, in the same key as the rest.
  *
- * Sept choix : assez pour distinguer, trop peu pour hésiter. Le premier est le
- * neutre — une conversation n'a pas à être classée pour exister.
+ * Seven choices: enough to tell things apart, too few to hesitate. The first is
+ * the neutral one — a conversation doesn't have to be classified to exist.
  */
 const PALETTE = [
   { name: "", hex: "#6b6b6b" },
@@ -56,21 +57,21 @@ const hexOf = (name: string) =>
   PALETTE.find((p) => p.name === name)?.hex ?? PALETTE[0].hex;
 
 /**
- * Ce que **cette** surface sait faire elle-même.
+ * What **this** surface knows how to do itself.
  *
- * Elles ne partent jamais à l'agent : l'adaptateur ACP ne les interprète pas,
- * il les prend pour du texte et répond à côté. Tout le reste vient de ce qu'il
- * **annonce** savoir faire — l'aiguillage et les suggestions sont dans
- * `lib/commands`, pour que les deux surfaces ne puissent plus diverger.
+ * They never go to the agent: the ACP adapter doesn't interpret them, it takes
+ * them for text and answers beside the point. Everything else comes from what
+ * it **announces** it can do — routing and suggestions are in `lib/commands`,
+ * so the two surfaces can no longer diverge.
  */
 const LOCAL = [RENAME, CLEAR];
 
 /**
- * Le fil d'une conversation : son déroulé et son champ.
+ * A conversation's thread: its transcript and its field.
  *
- * **Il reste monté même quand son onglet n'est pas au premier plan.** Même
- * choix que pour les onglets du navigateur : on revient dessus et le brouillon,
- * le défilement et l'agent sont intacts.
+ * **It stays mounted even when its tab isn't in front.** Same choice as for
+ * browser tabs: you come back to it and the draft, the scroll position and the
+ * agent are intact.
  */
 function Thread({
   projectId,
@@ -83,11 +84,12 @@ function Thread({
   projectId: string;
   conv: Conversation;
   visible: boolean;
-  /** Onglet neuf : il attend de savoir quelle session ouvrir. */
+  /** A fresh tab: it's waiting to know which session to open. */
   pending: boolean;
   onRename: (title: string) => void;
   onChoose: (resume?: PastSession, kind?: string) => void;
 }) {
+  const t = useT();
   const s = useAcpStream(conv.id);
   const api = streamOf(conv.id);
   const quiet = useQuiet();
@@ -96,10 +98,10 @@ function Thread({
   const [dismissed, setDismissed] = useState(false);
   const [listening, setListening] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
-  /** La commande qu'on a refusé d'envoyer, s'il y en a une. */
+  /** The command we refused to send, if there is one. */
   const [refused, setRefused] = useState<string | null>(null);
   const [over, setOver] = useState(false);
-  /** Ce qu'on a joint, et sa vignette quand c'en est une image. */
+  /** What we attached, and its thumbnail when it is an image. */
   const [attached, setAttached] = useState<string[]>([]);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
 
@@ -109,10 +111,10 @@ function Thread({
   const field = useRef<HTMLTextAreaElement>(null);
   const rec = useRef<MediaRecorder | null>(null);
 
-  // Tant qu'on n'a pas choisi, on ne démarre rien : lancer un agent créerait
-  // une session neuve, et reprendre n'aurait plus de sens. Un onglet de notes
-  // n'en démarre **jamais** — c'est un fichier, pas un interlocuteur, et un
-  // agent lancé là dépenserait un contexte entier pour personne.
+  // Until a choice is made, we start nothing: launching an agent would create a
+  // fresh session, and resuming would no longer make sense. A notes tab
+  // **never** starts one — it's a file, not an interlocutor, and an agent
+  // started there would spend a whole context on nobody.
   useEffect(() => {
     if (pending || conv.kind === "notes") return;
     void api.start(projectId).catch(() => {});
@@ -120,23 +122,22 @@ function Thread({
   }, [projectId, conv.id, pending]);
 
   /**
-   * Où l'on se tient dans le déroulé.
+   * Where you stand in the transcript.
    *
-   * Une seule règle : **on est au bas, jusqu'à ce qu'on le quitte.** On ouvre
-   * une conversation au bas, on y reste pendant que l'agent écrit, et le
-   * moment où l'on remonte est le seul qui interrompe tout ça.
+   * One rule only: **you are at the bottom, until you leave it.** You open a
+   * conversation at the bottom, you stay there while the agent writes, and the
+   * moment you scroll up is the only thing that interrupts all that.
    *
-   * La sauter en réaction au rendu de React ne marche pas, et ça a été essayé :
-   * quand le composant a fini de rendre, la hauteur définitive n'est pas encore
-   * connue. Les polices ne sont pas chargées, les images pas décodées, les
-   * blocs de code pas mesurés. On sautait donc au bas d'un déroulé qui
-   * grandissait encore juste après, et on se retrouvait au milieu.
+   * Jumping in reaction to React's render doesn't work, and it was tried: when
+   * the component has finished rendering, the final height isn't known yet.
+   * Fonts aren't loaded, images aren't decoded, code blocks aren't measured. So
+   * we jumped to the bottom of a transcript that was still growing right after,
+   * and ended up in the middle.
    *
-   * D'où l'inversion : ce n'est pas React qui dit quand se replacer, c'est le
-   * **navigateur**, quand la hauteur change — pour n'importe quelle raison, y
-   * compris celles qu'on n'a pas prévues. Un `ResizeObserver` n'a besoin de
-   * rien savoir de la cause, et c'est exactement pour ça qu'il est le bon
-   * outil ici.
+   * Hence the inversion: it isn't React that says when to reposition, it's the
+   * **browser**, when the height changes — for any reason at all, including the
+   * ones we didn't foresee. A `ResizeObserver` needs to know nothing about the
+   * cause, and that is exactly why it's the right tool here.
    */
   const stick = useRef(true);
   const stack = useRef<HTMLDivElement>(null);
@@ -151,34 +152,34 @@ function Thread({
       el.scrollTop = el.scrollHeight;
     };
 
-    // Le contenu pour ce qu'il devient, le cadre pour la fenêtre qu'on
-    // redimensionne. Écrire `scrollTop` ne change aucune géométrie : pas de
-    // boucle possible entre les deux.
+    // The content for what it becomes, the frame for the window being resized.
+    // Writing `scrollTop` changes no geometry: no loop is possible between the
+    // two.
     const ro = new ResizeObserver(pin);
     ro.observe(content);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
-  /** Remonter, c'est reprendre la main — et on ne la rend qu'en redescendant. */
+  /** Scrolling up means taking over — and you only hand back by coming down. */
   const kept = useRef(0);
   const follow = () => {
     const el = box.current;
     if (!el) return;
-    // « En bas » à quatre-vingts pixels près : au pixel, la règle se décroche
-    // sur une ligne de trop et ne se raccroche jamais.
+    // “At the bottom” to within eighty pixels: to the pixel, the rule comes
+    // loose on one line too many and never latches again.
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     kept.current = el.scrollTop;
   };
 
   /**
-   * Un onglet caché est un `display: none`, et le navigateur y détruit la boîte
-   * de défilement : on revenait donc en haut d'un fil qu'on avait laissé au
-   * milieu. La position est retenue au fil du défilement — la lire au moment où
-   * l'onglet disparaît serait trop tard, elle vaut déjà zéro.
+   * A hidden tab is a `display: none`, and the browser destroys the scroll box
+   * there: so you came back to the top of a thread you had left in the middle.
+   * The position is kept as you scroll — reading it when the tab disappears
+   * would be too late, it already reads zero.
    *
-   * Ne concerne que celui qui a repris la main : les autres sont rendus au bas
-   * par la règle générale, ce qui est bien ce qu'on veut.
+   * Only concerns the one that took over: the others are rendered at the bottom
+   * by the general rule, which is exactly what we want.
    */
   useLayoutEffect(() => {
     const el = box.current;
@@ -186,15 +187,15 @@ function Thread({
   }, [visible]);
 
   /**
-   * Joindre, c'est **référencer**. L'agent lit le disque : un chemin lui
-   * suffit. Un fichier qui existe déjà n'est jamais copié — seul le
-   * presse-papiers, qui ne vient de nulle part, est écrit.
+   * Attaching means **referencing**. The agent reads the disk: a path is enough
+   * for it. A file that already exists is never copied — only the clipboard,
+   * which comes from nowhere, is written.
    */
   const attach = useCallback((paths: string[]) => {
     if (paths.length === 0) return;
-    // Les chemins ne vont **pas** dans le champ : un chemin Windows fait
-    // quatre-vingts signes, trois fichiers noyaient le message qu'on écrivait.
-    // Ils vivent à côté, en vignettes, et rejoignent le texte au départ.
+    // The paths do **not** go into the field: a Windows path is eighty
+    // characters, three files drowned the message you were writing. They live
+    // beside it, as thumbnails, and join the text on the way out.
     setAttached((a) => [...new Set([...a, ...paths])]);
     field.current?.focus();
   }, []);
@@ -216,19 +217,18 @@ function Thread({
     attach(paths);
   };
 
-  // Le glisser-déposer passe par la fenêtre, pas par le DOM : c'est le seul
-  // chemin qui donne les **chemins** plutôt que le contenu.
+  // Drag and drop goes through the window, not through the DOM: it's the only
+  // path that gives the **paths** rather than the content.
   //
-  // Mais l'évènement est celui de la **fenêtre entière** : toutes les colonnes
-  // affichées le reçoivent. Sans arbitrage, un dépôt atterrissait dans les
-  // trois à la fois. On compare donc la position du curseur au cadre de cette
-  // colonne — une seule le contient.
+  // But the event is the **whole window's**: every column on screen receives
+  // it. Without arbitration, a drop landed in all three at once. So we compare
+  // the cursor's position with this column's frame — only one contains it.
   useEffect(() => {
     if (!visible) return;
     const inside = (p?: { x: number; y: number }) => {
       const r = root.current?.getBoundingClientRect();
       if (!r || !p) return false;
-      // La position est en pixels physiques, le cadre en pixels CSS.
+      // The position is in physical pixels, the frame in CSS pixels.
       const x = p.x / window.devicePixelRatio;
       const y = p.y / window.devicePixelRatio;
       return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
@@ -248,9 +248,9 @@ function Thread({
           if (here) attach(e.payload.paths ?? []);
         }
       })
-      // Sans ce garde, un démontage survenu **avant** la résolution laissait
-      // l'écouteur en place : chaque re-rendu en ajoutait un, et un seul dépôt
-      // finissait recopié quatre fois.
+      // Without this guard, an unmount happening **before** the resolution left
+      // the listener in place: every re-render added one, and a single drop
+      // ended up copied four times.
       .then((fn) => (dropped ? fn() : (stop = fn)));
     return () => {
       dropped = true;
@@ -261,8 +261,8 @@ function Thread({
   useEffect(() => {
     for (const p of attached) {
       if (p in thumbs) continue;
-      // Une entrée vide marque « pas d'image » : sans elle on redemanderait la
-      // vignette à chaque rendu pour un fichier qui n'en aura jamais.
+      // An empty entry marks “no image”: without it we'd ask for the thumbnail
+      // again on every render for a file that will never have one.
       setThumbs((t) => ({ ...t, [p]: "" }));
       void invoke<string>("file_thumb", { path: p })
         .then((src) => setThumbs((t) => ({ ...t, [p]: src })))
@@ -274,8 +274,8 @@ function Thread({
     if (listening) return rec.current?.stop();
     setMicError(null);
     try {
-      // Le flux est gardé ouvert entre deux dictées, mais revalidé : une autre
-      // application peut l'avoir pris entre-temps. Voir `lib/mic`.
+      // The stream is kept open between two dictations, but revalidated: another
+      // application may have taken it meanwhile. See `lib/mic`.
       const stream = await micStream();
       const parts: BlobPart[] = [];
       const mime = pickMime();
@@ -284,26 +284,24 @@ function Thread({
       mr.ondataavailable = (ev) => ev.data.size && parts.push(ev.data);
       mr.onstop = () => {
         setListening(false);
-        // Un appui trop bref n'est pas une dictée : rien à dire.
+        // A press too brief isn't a dictation: nothing to say.
         if (Date.now() - since < MIN_MS) return;
         if (wasSilenced(stream)) {
-          setMicError(
-            "the microphone gave nothing — another application may be holding it"
-          );
+          setMicError(t("conversation.micNothing"));
           return;
         }
         void (async () => {
           try {
             const blob = new Blob(parts, { type: mr.mimeType || mime });
-            if (blob.size === 0) throw new Error("nothing was recorded");
+            if (blob.size === 0) throw new Error(t("conversation.nothingRecorded"));
             const audio = Array.from(new Uint8Array(await blob.arrayBuffer()));
             const text = await invoke<string>("voice_transcribe", {
               projectId,
               audio,
               mime: mr.mimeType || mime || "audio/webm",
             });
-            // On dicte **dans le champ**, on n'envoie pas : la transcription
-            // est imparfaite, on doit pouvoir la relire avant.
+            // We dictate **into the field**, we don't send: the transcription is
+            // imperfect, you must be able to re-read it first.
             if (text) setDraft((d) => (d ? `${d} ` : "") + text);
             field.current?.focus();
           } catch (e) {
@@ -316,20 +314,20 @@ function Thread({
       setListening(true);
     } catch (e) {
       setListening(false);
-      setMicError(`micro indisponible — ${String(e)}`);
+      setMicError(t("conversation.micUnavailable", { error: String(e) }));
     }
   };
 
   const send = () => {
-    // Les pièces jointes rejoignent le message ici, à la fin : l'agent lit le
-    // disque, un chemin lui suffit. Elles n'ont donc pas à encombrer le champ
-    // pendant qu'on écrit.
+    // Attachments join the message here, at the end: the agent reads the disk, a
+    // path is enough for it. So they have no business cluttering the field while
+    // you write.
     const text = [draft.trim(), ...attached].filter(Boolean).join("\n");
     if (!text) return;
 
-    // Les commandes d'abord : `/rename Debug` doit nommer « Debug », pas
-    // déclencher une proposition de titre sur le texte de la commande — c'est
-    // comme ça qu'on s'est retrouvé avec « Renommer Debug ».
+    // Commands first: `/rename Debug` must name it “Debug”, not trigger a title
+    // suggestion on the command's text — that's how we ended up with “Rename
+    // Debug”.
     const where = route(text, LOCAL, s.commands);
     if (where.to === "local") {
       setDraft("");
@@ -340,16 +338,16 @@ function Thread({
       }
       return;
     }
-    // Une commande qui n'existe nulle part ne part pas. Envoyée, elle arrivait
-    // à l'agent comme du texte et il répondait à côté — sans que rien ne dise
-    // qu'elle n'existait pas. Le brouillon reste : on corrige, on ne retape pas.
+    // A command that exists nowhere doesn't go out. Sent, it reached the agent
+    // as text and it answered beside the point — with nothing saying the command
+    // didn't exist. The draft stays: you fix it, you don't retype it.
     if (where.to === "nowhere") {
       setRefused(where.name);
       return;
     }
     setRefused(null);
 
-    // Le premier vrai message donne son nom à l'onglet. Proposé, pas imposé.
+    // The first real message gives the tab its name. Suggested, not imposed.
     if (!conv.title.trim() || conv.title === "Untitled") {
       void invoke<string>("conversation_suggest_title", { projectId, text })
         .then(onRename)
@@ -359,23 +357,39 @@ function Thread({
     setDraft("");
     setAttached([]);
     setThumbs({});
-    // Une question ouverte attend : le texte lui répond, et ne devient pas un
-    // tour de plus. Sinon l'agent resterait bloqué pendant qu'on lui parle.
+    // An open question is waiting: the text answers it, and doesn't become one
+    // more turn. Otherwise the agent would stay blocked while you talk to it.
     if (s.ask) {
       api.answerAsk(text);
       return;
     }
-    // Pas de `steering` : pendant un tour, le store met en file. Un message
-    // inséré au milieu du texte en cours rendait le déroulé illisible.
-    void api.prompt(text, { command: where.command }).catch(() => {});
+    // A command owns its whole turn — its answer is *the* answer, and the
+    // transcript marks which command produced it. Slipping one into a running
+    // turn would attach that answer to someone else's work.
+    if (where.command) {
+      void api.prompt(text, { command: where.command }).catch(() => {});
+      return;
+    }
+
+    // Everything else goes in **right away**. A turn isn't a wall: the agent
+    // takes the message at the next point where it comes up for air, typically
+    // between two tool calls. Waiting for the end made you watch it work on
+    // something you'd already corrected.
+    //
+    // What used to make this unreadable — a message landing in the middle of
+    // the text being written — is a rendering problem, and the rendering has
+    // handled it since: the entry is marked `steering` and reads as its own
+    // thing. `steer` falls back to a normal send if the agent doesn't announce
+    // the capability, or if the turn ended in between.
+    void api.steer(text).catch(() => {});
   };
 
-  // La même règle que celle qui autorise l'envoi : proposer une chose et en
-  // refuser une autre serait pire que de ne rien proposer.
+  // The same rule as the one that authorises sending: suggesting one thing and
+  // refusing another would be worse than suggesting nothing.
   const suggestions = dismissed ? [] : suggest(draft, LOCAL, s.commands);
 
-  // La ligne surlignée reste visible : avec quarante commandes, naviguer à
-  // l'aveugle sous le bord de la liste ne sert à rien.
+  // The highlighted row stays visible: with forty commands, navigating blind
+  // below the edge of the list serves no purpose.
   useEffect(() => {
     menu.current?.children[pick]?.scrollIntoView({ block: "nearest" });
   }, [pick, suggestions.length]);
@@ -393,8 +407,8 @@ function Thread({
     );
   }
 
-  // Un onglet de notes s'arrête là : pas de déroulé, pas de champ, pas
-  // d'agent. Il emprunte le cadre de l'onglet et rien d'autre.
+  // A notes tab stops there: no transcript, no field, no agent. It borrows the
+  // tab's frame and nothing else.
   if (conv.kind === "notes") {
     return (
       <div {...cn("thread", "notesTab", { hidden: !visible })} ref={root}>
@@ -408,7 +422,7 @@ function Thread({
       {s.permission && (
         <div {...cn("permission")}>
           <div {...cn("what")}>
-            {s.permission.params.toolCall?.title ?? "Permission requested"}
+            {s.permission.params.toolCall?.title ?? t("conversation.permission")}
           </div>
           <div {...cn("options")}>
             {(s.permission.params.options ?? []).map((o) => (
@@ -430,8 +444,8 @@ function Thread({
         </div>
       )}
 
-      {/* Un refus ACP ne transporte aucun texte : sans cette ligne, l'humain
-          voit une commande échouer sans savoir pourquoi. */}
+      {/* An ACP refusal carries no text: without this line, the human sees a
+          command fail without knowing why. */}
       {s.redirect && (
         <div {...cn("redirect")}>
           <span>
@@ -446,31 +460,31 @@ function Thread({
               if (id) void invoke("service_start", { projectId, id });
             }}
           >
-            Start
+            {t("services.start")}
           </button>
           <button {...cn(":btn", ":sm", ":ghost")} onClick={api.dismissRedirect}>
-            Ignorer
+            {t("common.dismiss")}
           </button>
         </div>
       )}
 
       <div {...cn("body")} ref={box} onScroll={follow}>
-        {/* Tout le déroulé dans un seul élément : c'est lui dont on observe la
-            hauteur. Sans ce niveau, il faudrait observer chaque message. */}
+        {/* The whole transcript in a single element: it's the one whose height
+            we observe. Without that level, we'd have to observe every message. */}
         <div {...cn("stack")} ref={stack}>
-          {/* On le dit plutôt que de le cacher : un déroulé qui commence au
-              milieu d'une phrase, sans explication, se lit comme un bug. */}
+          {/* We say it rather than hide it: a transcript starting mid-sentence,
+              with no explanation, reads as a bug. */}
           {s.trimmed && (
-            <p {...cn("trimmed")}>
-              Older messages are hidden. The session still has them.
-            </p>
+            <p {...cn("trimmed")}>{t("conversation.trimmed")}</p>
           )}
           {s.status === "starting" && s.entries.length === 0 && (
-            <p {...cn("waiting")}>Opening the session…</p>
+            <p {...cn("waiting")}>{t("conversation.opening")}</p>
           )}
           {s.status === "dead" && (
             <p {...cn("waiting")}>
-              {s.error ?? "The session stopped."} Write to reopen it.
+              {t("conversation.interrupted", {
+                error: s.error ?? t("conversation.sessionStopped"),
+              })}
             </p>
           )}
           <Stream
@@ -498,14 +512,16 @@ function Thread({
         </div>
       )}
 
-      {/* Un refus se dit là où on a tapé, et il dit ce qui existe. Sans la
-          liste, on saurait seulement qu'on s'est trompé — pas quoi taper. */}
+      {/* A refusal is said where you typed, and it says what exists. Without the
+          list, you'd only know you got it wrong — not what to type. */}
       {refused && (
         <p {...cn("refused")} onClick={() => setRefused(null)}>
-          <b>{refused}</b> doesn't exist here. Known:{" "}
-          {all(LOCAL, s.commands)
-            .map((c) => c.name)
-            .join(" · ")}
+          {t("conversation.unknownCommand", {
+            name: refused,
+            list: all(LOCAL, s.commands)
+              .map((c) => c.name)
+              .join(" · "),
+          })}
         </p>
       )}
 
@@ -515,8 +531,8 @@ function Thread({
         </p>
       )}
 
-      {/* La question de l'agent. Il attend vraiment — son fil est bloqué —
-          donc elle passe devant tout le reste. */}
+      {/* The agent's question. It really is waiting — its thread is blocked — so
+          it comes before everything else. */}
       {s.ask && (
         <div {...cn("ask")}>
           <div {...cn("question")}>{s.ask.question}</div>
@@ -533,13 +549,13 @@ function Thread({
               </button>
             ))}
           </div>
-          {/* Aucune liste d'options n'épuise ce qu'on peut vouloir répondre :
-              écrire dans le champ répond aussi, et c'est le texte qui part. */}
-          <div {...cn("orelse")}>…or write your own answer below.</div>
+          {/* No list of options exhausts what you might want to answer: writing
+              in the field answers too, and it's the text that goes. */}
+          <div {...cn("orelse")}>{t("conversation.orElse")}</div>
         </div>
       )}
 
-      {/* Ce que l'agent compte faire, avant de l'avoir fait. */}
+      {/* What the agent intends to do, before having done it. */}
       {s.plan.length > 0 && s.inFlight > 0 && (
         <div {...cn("plan")}>
           {s.plan.map((p, i) => (
@@ -551,15 +567,15 @@ function Thread({
         </div>
       )}
 
-      {/* Ce qui partira à la fin du tour. Visible, retirable — sinon on ne sait
-          pas si le message est parti, ni ce que l'agent a lu. */}
+      {/* What will go out at the end of the turn. Visible, removable — or you
+          don't know whether the message went, nor what the agent read. */}
       {s.queued.length > 0 && (
         <div {...cn("queued")}>
           {s.queued.map((q, i) => (
             <button
               key={i}
               {...cn("qitem")}
-              title="Remove from queue"
+              title={t("conversation.removeQueued")}
               onClick={() => api.unqueue(i)}
             >
               <span {...cn("qtext")}>{q}</span>
@@ -569,8 +585,8 @@ function Thread({
         </div>
       )}
 
-      {/* Ce qu'on s'apprête à joindre. Au-dessus du champ et en image quand
-          c'en est une : un chemin ne dit pas si on a pris la bonne capture. */}
+      {/* What we're about to attach. Above the field and as an image when it is
+          one: a path doesn't say whether you picked the right capture. */}
       {attached.length > 0 && (
         <div {...cn("attached")}>
           {attached.map((p) => (
@@ -596,12 +612,13 @@ function Thread({
       )}
 
       <div {...cn("compose", { over })}>
-        {/* Dans le champ, pas à côté : dicter, joindre et écrire sont le même
-            geste, au même endroit. Le champ leur réserve leur place à droite. */}
+        {/* In the field, not beside it: dictating, attaching and writing are the
+            same gesture, in the same place. The field keeps their room on
+            the right. */}
         <div {...cn("field")}>
           <button
             {...cn("mic", "clip")}
-            title="Attach files"
+            title={t("conversation.attach")}
             onClick={() =>
               void invoke<string[]>("pick_files")
                 .then(attach)
@@ -612,7 +629,7 @@ function Thread({
           </button>
           <button
             {...cn("mic", { listening })}
-            title={listening ? "Stop and transcribe" : "Dictate"}
+            title={t(listening ? "conversation.stopDictate" : "conversation.dictate")}
             onClick={() => void dictate()}
           >
             <Mic size={13} strokeWidth={1.75} />
@@ -622,15 +639,15 @@ function Thread({
             rows={1}
             onPaste={(e) => void onPaste(e)}
             value={draft}
-            placeholder="Write…"
+            placeholder={t("conversation.write")}
             onChange={(e) => {
               setDraft(e.target.value);
               setDismissed(false);
               setPick(0);
             }}
             onKeyDown={(e) => {
-              // Tant que la liste est ouverte, elle capte la navigation :
-              // Entrée choisit, elle n'envoie pas.
+              // While the list is open, it captures navigation: Enter chooses,
+              // it doesn't send.
               if (suggestions.length > 0) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
@@ -661,7 +678,7 @@ function Thread({
         {s.inFlight > 0 && (
           <button
             {...cn(":icon")}
-            title="Stop"
+            title={t("conversation.stopTurn")}
             onClick={() => void api.cancel()}
           >
             <Square size={11} strokeWidth={2.5} />
@@ -669,7 +686,7 @@ function Thread({
         )}
         <button
           {...cn(":icon")}
-          title="Send — Enter"
+          title={t("conversation.send")}
           disabled={!draft.trim() && attached.length === 0}
           onClick={send}
         >
@@ -677,9 +694,9 @@ function Thread({
         </button>
       </div>
 
-      {/* Sous le champ, pas dedans : ce sont des réglages du tour à venir, pas
-          des gestes d'envoi. Annoncés par l'agent — on n'affiche que ce qu'il
-          dit savoir régler, donc rien tant qu'il n'a pas répondu. */}
+      {/* Below the field, not inside it: these are settings for the coming turn,
+          not sending gestures. Announced by the agent — we only show what it
+          says it can set, so nothing until it has answered. */}
       {s.config.length > 0 && (
         <div {...cn("knobs")}>
           {s.config
@@ -700,22 +717,22 @@ function Thread({
 }
 
 /**
- * La pastille de couleur d'un onglet, et sa palette.
+ * A tab's colour dot, and its palette.
  *
- * La pastille vit dans le `lead` de l'onglet : c'est à la fois ce qu'on lit et
- * ce sur quoi on clique, et ça évite un bouton de plus.
+ * The dot lives in the tab's `lead`: it is both what you read and what you
+ * click, and it avoids one more button.
  *
- * La palette, elle, ne peut pas y vivre. Une rangée d'onglets **défile et
- * rogne** ce qui dépasse — c'est ce qui lui permet d'en porter quinze sans les
- * comprimer, et ce n'est pas négociable. Un panneau posé sous la pastille en
- * `absolute` tombait donc hors du cadre : rogné il ne montrait plus rien, et
- * sa hauteur allongeait la zone défilable de la rangée, d'où le cadre vide
- * apparu à l'autre bout. Il ne manquait pas un `z-index` : aucune valeur ne
- * fait sortir un enfant d'un parent qui rogne.
+ * The palette, though, can't live there. A tab row **scrolls and clips** what
+ * overflows — that's what lets it carry fifteen without squeezing them, and it
+ * isn't negotiable. A panel placed under the dot in `absolute` therefore fell
+ * outside the frame: clipped it showed nothing, and its height lengthened the
+ * row's scrollable area, hence the empty frame that appeared at the other end.
+ * It wasn't a missing `z-index`: no value gets a child out of a parent that
+ * clips.
  *
- * Elle part donc dans un portail, comme le menu contextuel, et se place à
- * partir du **rectangle réel** de la pastille. Hors du flux, elle ne sait rien
- * de ce qui la porte ; c'est précisément ce qu'on veut.
+ * So it goes into a portal, like the context menu, and places itself from the
+ * dot's **real rectangle**. Outside the flow, it knows nothing of what carries
+ * it; that is precisely what we want.
  */
 function ColorDot({
   conv,
@@ -724,11 +741,12 @@ function ColorDot({
   conv: Conversation;
   onColor: (c: string) => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const dot = useRef<HTMLButtonElement>(null);
   const palette = useRef<HTMLDivElement>(null);
 
-  /** Coller à la pastille : mesurée, jamais déduite d'un parent. */
+  /** Stuck to the dot: measured, never inferred from a parent. */
   const place = useCallback(() => {
     const anchor = dot.current;
     const el = palette.current;
@@ -738,13 +756,13 @@ function ColorDot({
     const a = anchor.getBoundingClientRect();
     const r = el.getBoundingClientRect();
 
-    // Centrée sur la pastille, puis ramenée dans le cadre : le premier onglet
-    // d'un cadre est à quelques pixels du bord gauche de la fenêtre.
+    // Centred on the dot, then brought back into the frame: the first tab of a
+    // frame is a few pixels from the window's left edge.
     const x = Math.min(
       Math.max(M, a.left + a.width / 2 - r.width / 2),
       window.innerWidth - r.width - M
     );
-    // Dessous, sauf s'il n'y a plus la place — alors dessus.
+    // Below, unless there's no room left — then above.
     const under = a.bottom + 7;
     const y =
       under + r.height > window.innerHeight - M ? a.top - r.height - 7 : under;
@@ -754,7 +772,8 @@ function ColorDot({
     el.style.visibility = "visible";
   }, []);
 
-  // Mesurée puis recalée, avant peinture : sinon on la verrait sauter du coin.
+  // Measured then realigned, before paint: otherwise you'd see it jump from
+  // the corner.
   useLayoutEffect(() => {
     if (open) place();
   }, [open, place]);
@@ -763,10 +782,10 @@ function ColorDot({
     if (!open) return;
     const close = () => setOpen(false);
 
-    // Une palette se ferme quand on clique ailleurs, pas quand la souris
-    // s'écarte : viser une pastille fait sortir du cadre juste avant le clic.
-    // Et « ailleurs », c'est maintenant deux endroits, puisque le panneau
-    // n'est plus dans la pastille.
+    // A palette closes when you click elsewhere, not when the mouse moves away:
+    // aiming at a dot takes you out of the frame just before the click. And
+    // “elsewhere” is now two places, since the panel is no longer inside the
+    // dot.
     const away = (e: MouseEvent) => {
       const t = e.target as Node;
       if (!dot.current?.contains(t) && !palette.current?.contains(t)) close();
@@ -775,10 +794,10 @@ function ColorDot({
 
     document.addEventListener("mousedown", away, true);
     document.addEventListener("keydown", esc, true);
-    // On **suit**, on ne ferme pas. Un menu contextuel n'a pas d'ancre et n'a
-    // donc que la fermeture ; celui-ci en a une, et le fil se défile tout seul
-    // pendant que l'agent écrit — une palette qui se refermerait sur son dos
-    // serait de l'attention volée pour un choix qu'on était en train de faire.
+    // We **follow**, we don't close. A context menu has no anchor and therefore
+    // only has closing; this one has one, and the thread scrolls on its own
+    // while the agent writes — a palette closing behind its back would be
+    // stolen attention for a choice you were in the middle of making.
     document.addEventListener("scroll", place, true);
     window.addEventListener("resize", place);
     window.addEventListener("blur", close);
@@ -797,7 +816,7 @@ function ColorDot({
         ref={dot}
         {...cn("dot")}
         style={{ background: hexOf(conv.color) }}
-        title="Colour"
+        title={t("conversation.colour")}
         onClick={() => setOpen((v) => !v)}
       />
 
@@ -824,20 +843,20 @@ function ColorDot({
 }
 
 /**
- * Déplace un onglet à la position `to` **parmi ceux de son cadre**.
+ * Moves a tab to position `to` **among those of its frame**.
  *
- * C'est la copie exacte de `conversation_move` côté Rust. Une copie, oui : le
- * geste doit se voir avant que le disque soit écrit, et pour ça il faut savoir
- * ici ce que le fichier vaudra là-bas. Le prix d'une réponse immédiate est de
- * connaître la règle des deux côtés — si l'une des deux change, l'autre suit.
- */
+ * It's the exact copy of `conversation_move` on the Rust side. A copy, yes:
+ * the gesture must show before the disk is written, and for that you have to
+ * know here what the file will be worth over there. The price of an immediate
+ * answer is knowing the rule on both sides — if one changes, the other
+ * follows.
 /**
- * Un identifiant d'onglet, tiré ici.
+ * A tab identifier, drawn here.
  *
- * L'horloge seule ne suffit pas : deux onglets ouverts dans la même
- * milliseconde porteraient le même nom, et comme c'est nous qui les posons
- * dans la liste sans attendre le disque, la collision se verrait tout de suite
- * — deux entrées, une seule clé. Le compteur lève le doute.
+ * The clock alone isn't enough: two tabs opened in the same millisecond would
+ * carry the same name, and since we're the ones putting them in the list
+ * without waiting for the disk, the collision would show immediately — two
+ * entries, one key. The counter removes the doubt.
  */
 let seq = 0;
 const freshId = () => `c${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -859,14 +878,15 @@ function moveWithin(list: Conversation[], id: string, to: number) {
 }
 
 /**
- * Le mode conversations : des cadres, chacun pouvant tenir plusieurs onglets.
+ * Conversations mode: frames, each able to hold several tabs.
  *
- * Deux gestes distincts, et la distinction est le tout : **scinder** ouvre un
- * cadre à côté — pour voir deux fils en même temps ; **ajouter un onglet** range
- * un fil de plus au même endroit — pour en avoir plusieurs sans occuper
- * l'écran. Les deux répondent à des besoins opposés.
+ * Two distinct gestures, and the distinction is everything: **splitting** opens
+ * a frame beside — to see two threads at once; **adding a tab** files one more
+ * thread in the same place — to have several without taking up the screen. The
+ * two answer opposite needs.
  */
 export default function Conversations({ projectId }: { projectId: string }) {
+  const t = useT();
   const [list, setList] = useState<Conversation[]>([]);
   const [active, setActive] = useState<Record<string, string>>(() => {
     try {
@@ -877,11 +897,11 @@ export default function Conversations({ projectId }: { projectId: string }) {
   });
 
   /**
-   * Poids des cadres **qu'on a réglés à la main**, en parts et non en pixels.
+   * The weights of the frames **we set by hand**, in shares and not in pixels.
    *
-   * Une largeur fixe ne survit pas à un redimensionnement de fenêtre. Un poids
-   * reste juste à toute taille — c'est `flex-grow` qui fait le calcul. Un cadre
-   * absent de cette carte pèse 1 : l'équilibre est l'état naturel.
+   * A fixed width doesn't survive a window resize. A weight stays right at any
+   * size — `flex-grow` does the arithmetic. A frame absent from this map weighs
+   * 1: balance is the natural state.
    */
   const [weights, setWeights] = useState<Record<string, number>>(() => {
     try {
@@ -903,8 +923,8 @@ export default function Conversations({ projectId }: { projectId: string }) {
     const move = (e: PointerEvent) => {
       const d = drag.current;
       if (!d) return;
-      // La somme des deux voisins est **invariante** : ce qu'on prend à l'un va
-      // à l'autre, et le reste de la rangée ne bouge pas d'un pixel.
+      // The sum of the two neighbours is **invariant**: what you take from one
+      // goes to the other, and the rest of the row doesn't move a pixel.
       const total = d.fromA + d.fromB;
       const floor = 0.2;
       const a = Math.min(
@@ -932,13 +952,13 @@ export default function Conversations({ projectId }: { projectId: string }) {
   }, []);
 
   /**
-   * L'onglet est créé **tout de suite** — il existe, il est sélectionné, et
-   * c'est dans son cadre qu'on choisit. Rien n'est bloqué pendant que la liste
-   * des sessions se lit, ce qui compte : elle peut prendre du temps.
+   * The tab is created **straight away** — it exists, it is selected, and the
+   * choice is made inside its frame. Nothing is blocked while the session list
+   * is read, which matters: it can take time.
    *
-   * L'attente est écrite dans le fichier, pas seulement à l'écran : fermer
-   * l'application avant d'avoir choisi ne doit pas transformer le choix en
-   * session neuve décidée à ta place.
+   * The waiting is written into the file, not only on screen: closing the
+   * application before choosing must not turn the choice into a fresh session
+   * decided for you.
    */
   const create = useCallback(
     (opts: { after?: string; pane?: string; ask?: boolean }) => {
@@ -949,12 +969,12 @@ export default function Conversations({ projectId }: { projectId: string }) {
         pane: opts.pane ?? id,
         pending: opts.ask ?? false,
         color: "",
-        // Indéterminée : c'est le choix dans le sélecteur qui la fixe.
+        // Undetermined: it's the choice in the picker that fixes it.
         kind: "",
       };
-      // L'onglet paraît au moment du clic. C'est nous qui tirons son
-      // identifiant, donc rien ne se joue au retour de l'appel : le fichier ne
-      // fera que confirmer ce qui est déjà à l'écran.
+      // The tab appears at the moment of the click. We're the ones drawing its
+      // identifier, so nothing hinges on the call returning: the file will only
+      // confirm what is already on screen.
       setList((l) => {
         const at = opts.after ? l.findIndex((c) => c.id === opts.after) : -1;
         if (at < 0) return [...l, fresh];
@@ -973,11 +993,11 @@ export default function Conversations({ projectId }: { projectId: string }) {
     [projectId]
   );
 
-  /** Le choix est fait : on adopte la session, ou on repart de zéro. */
+  /** The choice is made: we adopt the session, or we start over. */
   const choose = useCallback(
     async (id: string, resume?: PastSession, kind?: string) => {
-      // Les notes n'ont ni session à reprendre ni titre à deviner : le nom de
-      // l'onglet dit ce qu'il porte, et il le dit tout de suite.
+      // Notes have neither a session to resume nor a title to guess: the tab's
+      // name says what it carries, and it says it straight away.
       if (kind === "notes") {
         setList((l) =>
           l.map((c) =>
@@ -991,16 +1011,16 @@ export default function Conversations({ projectId }: { projectId: string }) {
         return;
       }
       if (resume) {
-        // L'adoption précède le premier démarrage, sinon l'agent ouvrirait une
-        // session neuve et on aurait repris pour rien.
+        // Adoption comes before the first start, or the agent would open a fresh
+        // session and we'd have resumed for nothing.
         await invoke("acp_adopt", {
           projectId,
           conversation: id,
           sessionId: resume.id,
         }).catch(() => {});
 
-        // La fin du fil, lue par la fin du fichier : on affiche ce dont
-        // l'agent se souvient au lieu d'un cadre vide.
+        // The end of the thread, read from the end of the file: we show what the
+        // agent remembers instead of an empty frame.
         const tail = await invoke<Entry[]>("session_tail", {
           projectId,
           sessionId: resume.id,
@@ -1013,18 +1033,18 @@ export default function Conversations({ projectId }: { projectId: string }) {
           () => {}
         );
       }
-      // Lever l'attente est le geste qui démarre l'agent : il doit se voir
-      // tout de suite. Reprendre une session garde son temps de lecture — on
-      // ne peut pas montrer un fil qu'on n'a pas encore lu — mais partir de
-      // zéro n'attend plus rien du tout.
+      // Lifting the wait is the gesture that starts the agent: it must show
+      // straight away. Resuming a session keeps its reading time — we can't show
+      // a thread we haven't read yet — but starting from scratch waits for
+      // nothing at all.
       setList((l) => l.map((c) => (c.id === id ? { ...c, pending: false } : c)));
       void invoke("conversation_ready", { projectId, id }).catch(() => {});
     },
     [projectId]
   );
 
-  // Un mode qui s'ouvre sur du vide demande un geste avant de servir : il y a
-  // toujours au moins une conversation.
+  // A mode that opens on emptiness asks for a gesture before it serves: there is
+  // always at least one conversation.
   useEffect(() => {
     void invoke<Conversation[]>("conversations_list", { projectId })
       .then((l) => (l.length > 0 ? setList(l) : create({})))
@@ -1035,7 +1055,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
     localStorage.setItem("conv:active", JSON.stringify(active));
   }, [active]);
 
-  /** Les cadres, dans l'ordre du fichier. */
+  /** The frames, in the file's order. */
   const panes = useMemo(() => {
     const out: { id: string; tabs: Conversation[] }[] = [];
     for (const c of list) {
@@ -1047,15 +1067,15 @@ export default function Conversations({ projectId }: { projectId: string }) {
     return out;
   }, [list]);
 
-  // Fermer le dernier onglet ferme le cadre — un cadre n'existe que par ses
-  // onglets. Quand il n'en reste aucun, l'écran n'a plus rien à montrer : il
-  // propose de recommencer plutôt que de rester noir.
+  // Closing the last tab closes the frame — a frame exists only through its
+  // tabs. When none are left, the screen has nothing to show: it offers to start
+  // again rather than stay black.
   if (panes.length === 0) {
     return (
       <div {...cn("Conversations", { empty: true })}>
         <button {...cn("startOver")} onClick={() => void create({ ask: true })}>
           <Plus size={15} strokeWidth={1.75} />
-          New conversation
+          {t("conversation.fresh")}
         </button>
       </div>
     );
@@ -1067,12 +1087,11 @@ export default function Conversations({ projectId }: { projectId: string }) {
         const current =
           pane.tabs.find((t) => t.id === active[pane.id]) ?? pane.tabs[0];
 
-        // Tous ces gestes suivent la même règle : **l'écran change d'abord, le
-        // disque suit.** Aucun d'eux ne peut échouer d'une façon qui nous
-        // regarde — on renomme, on colore, on ferme ; il n'y a pas de refus
-        // possible au bout, seulement une écriture de fichier. Attendre cette
-        // écriture pour afficher le résultat, c'est offrir une hésitation en
-        // échange de rien.
+        // All these gestures follow the same rule: **the screen changes first,
+        // the disk follows.** None of them can fail in a way that concerns us —
+        // you rename, you colour, you close; there is no possible refusal at the
+        // far end, only a file write. Waiting for that write to show the result
+        // is offering a hesitation in exchange for nothing.
         const rename = (id: string, title: string) => {
           const clean = title.trim();
           setList((l) => l.map((c) => (c.id === id ? { ...c, title: clean } : c)));
@@ -1107,7 +1126,8 @@ export default function Conversations({ projectId }: { projectId: string }) {
 
         const remove = (id: string) => {
           setList((l) => l.filter((c) => c.id !== id));
-          // Le processus n'a plus lieu d'être, et il n'y a rien à y perdre.
+          // The process has no reason to exist any more, and there's
+          // nothing to lose in it.
           void streamOf(id).stop();
           void invoke("conversation_delete", { projectId, id }).catch(() => {});
         };
@@ -1136,9 +1156,9 @@ export default function Conversations({ projectId }: { projectId: string }) {
                 onSelect={(id) => setActive((a) => ({ ...a, [pane.id]: id }))}
                 onClose={(id) => void remove(id)}
                 onReorder={(id, to) => void reorder(id, to)}
-                // Une conversation n'a qu'un nom, celui du fichier : ici pas de
-                // distinction entre l'onglet et le lieu, puisqu'un fil n'est
-                // ouvert qu'une fois.
+                // A conversation has only one name, the file's: here there is no
+                // distinction between the tab and the place, since a thread is
+                // only open once.
                 onRename={(id, title) => rename(id, title)}
                 onCreate={() =>
                   void create({ after: current.id, pane: pane.id, ask: true })
@@ -1147,7 +1167,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
               >
                 <button
                   {...cn(":icon")}
-                  title="New tab in this frame"
+                  title={t("conversation.newTab")}
                   onClick={() =>
                     void create({ after: current.id, pane: pane.id, ask: true })
                   }
@@ -1156,7 +1176,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
                 </button>
                 <button
                   {...cn(":icon")}
-                  title="Split — a frame beside"
+                  title={t("conversation.split")}
                   onClick={() =>
                     void create({
                       after: pane.tabs[pane.tabs.length - 1].id,
@@ -1166,19 +1186,19 @@ export default function Conversations({ projectId }: { projectId: string }) {
                 >
                   <Columns2 size={13} strokeWidth={1.75} />
                 </button>
-                {/* Fermer le cadre, c'est fermer ses onglets. Sans ce bouton,
-                    un cadre de six conversations se ferme six fois. */}
+                {/* Closing the frame means closing its tabs. Without this button,
+                    a frame of six conversations closes six times. */}
                 <button
                   {...cn(":icon")}
-                  title="Close this frame"
+                  title={t("conversation.closeFrame")}
                   onClick={() => void closePane(pane.tabs)}
                 >
                   <X size={13} strokeWidth={1.75} />
                 </button>
               </TabStrip>
 
-              {/* Tous les fils restent montés : on revient sur un onglet et le
-                  brouillon, le défilement et l'agent sont intacts. */}
+              {/* All the threads stay mounted: you come back to a tab and the
+                  draft, the scroll position and the agent are intact. */}
               {pane.tabs.map((t) => (
                 <Thread
                   key={t.id}
