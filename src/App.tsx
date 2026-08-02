@@ -9,6 +9,7 @@ import ProjectSettings from "./components/ProjectSettings";
 import UpdateToast from "./components/UpdateToast";
 import About from "./components/About";
 import Consumption from "./components/Consumption";
+import Preferences from "./components/Preferences";
 import Technique from "./components/Technique";
 import TitleBar from "./components/TitleBar";
 import Launcher from "./windows/Launcher";
@@ -29,17 +30,22 @@ export default function App() {
   const [waiting, setWaiting] = useState(0);
   const [technique, setTechnique] = useState(false);
   const [about, setAbout] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
   const [usage, setUsage] = useState(false);
   const [settings, setSettings] = useState(false);
   /**
    * Le mode est un point de vue, pas une navigation : on le retrouve tel qu'on
    * l'a laissé, projet par projet.
    *
+   * **La conversation par défaut**, parce que c'est celle où l'on travaille. Un
+   * projet qu'on n'a jamais ouvert s'ouvre donc là où il y a quelque chose à
+   * faire, pas sur un tableau qu'il faut d'abord quitter.
+   *
    * **On n'enregistre que sur un choix humain.** Un effet qui écrit à chaque
    * rendu écrasait la valeur sauvegardée avant que la restauration ait pu la
    * lire — on revenait donc toujours sur l'atelier.
    */
-  const [mode, setMode] = useState<Mode>("board");
+  const [mode, setMode] = useState<Mode>("conversations");
 
   const chooseMode = useCallback(
     (m: Mode) => {
@@ -54,7 +60,7 @@ export default function App() {
   const projectKey = route.kind === "project" ? route.projectId : null;
   useEffect(() => {
     if (!projectKey) return;
-    setMode((localStorage.getItem(`mode:${projectKey}`) as Mode) ?? "board");
+    setMode((localStorage.getItem(`mode:${projectKey}`) as Mode) ?? "conversations");
   }, [projectKey]);
 
   const applyTitle = useCallback(
@@ -127,6 +133,7 @@ export default function App() {
         // Sans condition de projet : c'est ce qu'on ouvre quand rien ne
         // marche, et sur l'accueil il n'y a justement pas de projet.
         onAbout={route.kind !== "preview" ? () => setAbout(true) : undefined}
+        onPrefs={route.kind !== "preview" ? () => setPrefsOpen(true) : undefined}
         minimal={route.kind === "preview"}
         center={
           route.kind === "preview" ? (
@@ -145,6 +152,7 @@ export default function App() {
       {route.kind !== "preview" && <UpdateToast />}
 
       {about && <About onClose={() => setAbout(false)} />}
+      {prefsOpen && <Preferences onClose={() => setPrefsOpen(false)} />}
 
       {technique && route.kind === "project" && (
         <Technique

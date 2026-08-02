@@ -4,6 +4,7 @@ import {
   ChevronRight,
   FileDiff,
   Hammer,
+  Terminal,
   TriangleAlert,
   User,
 } from "lucide-react";
@@ -44,16 +45,91 @@ function group(entries: Entry[]): Group[] {
  * Rendu du déroulé de l'agent. Partagé par la conversation et par le détail
  * d'une tâche — le même flux, vu de deux endroits.
  */
+/**
+ * La mécanique d'un tour, réduite à **une ligne vivante**.
+ *
+ * Ce qu'on cherche à voir pendant qu'un agent travaille tient en un fait :
+ * *il se passe quelque chose*. Le détail — les outils, les réflexions
+ * intermédiaires — se lit rarement, et jamais utilement sur le moment ; la
+ * charte va jusqu'à dire que « regarder travailler un agent est précisément ce
+ * qu'on veut arrêter de faire ».
+ *
+ * Rien n'est perdu pour autant : tout reste dans le déroulé, et un clic rouvre
+ * ce qui est replié. C'est un rendu, pas un filtre — la distinction compte le
+ * jour où quelque chose tourne mal.
+ */
+function Working({ items }: { items: ToolEntry[] }) {
+  const [open, setOpen] = useState(false);
+  const last = items[items.length - 1];
+
+  return (
+    <div {...cn("working")}>
+      <button {...cn("workingHead")} onClick={() => setOpen((v) => !v)}>
+        <span {...cn("pulse")} />
+        <span {...cn("workingLast")}>{last?.title ?? "…"}</span>
+        {items.length > 1 && (
+          <span {...cn("toolsCount")}>{items.length}</span>
+        )}
+      </button>
+
+      {open && (
+        <div {...cn("toolsList")}>
+          {items.map((t, i) => (
+            <div key={i} {...cn("toolsItem")}>
+              <span>{t.title}</span>
+              <span {...cn("toolState", { state: t.status })}>{t.status}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Stream({
   entries,
   projectId,
+  quiet = false,
+  live = false,
 }: {
   entries: Entry[];
   projectId: string;
+  /**
+   * Densité réduite : la mécanique disparaît, il reste ce qui se relit — ce
+   * qui a été dit, et ce qui a changé. Réglage **personnel** (`prefs.ts`).
+   */
+  quiet?: boolean;
+  /** Un tour est en vol : c'est ce qui justifie la ligne vivante. */
+  live?: boolean;
 }) {
+  const groups = group(entries);
+
+  if (quiet) {
+    // Les modifications de fichier ne sont pas de la mécanique : la ligne
+    // « page.module.css +12 −3 » est la forme la plus courte de « quelque
+    // chose a changé, et voilà où ». La retirer laisserait sans preuve.
+    const kept = groups.filter(
+      (g) => g.kind !== "tools" && !(g.kind === "entry" && g.e.kind === "thought")
+    );
+    // Un seul groupe d'outils suffit à la ligne vivante : celui de la fin,
+    // c'est-à-dire ce qui se passe maintenant.
+    const tail = groups.filter((g) => g.kind === "tools").pop();
+
+    return (
+      <>
+        {kept.map((g, i) =>
+          g.kind === "entry" ? (
+            <EntryView key={i} e={g.e} projectId={projectId} />
+          ) : null
+        )}
+        {live && tail?.kind === "tools" && <Working items={tail.items} />}
+      </>
+    );
+  }
+
   return (
     <>
-      {group(entries).map((g, i) =>
+      {groups.map((g, i) =>
         g.kind === "tools" ? (
           <ToolGroup key={i} items={g.items} />
         ) : (
@@ -147,6 +223,36 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
         {e.question && <div {...cn("asked")}>{e.question}</div>}
         <div {...cn("text")}>{e.text}</div>
       </div>
+    );
+  }
+
+  /**
+   * Le résultat d'une commande, replié sur une ligne.
+   *
+   * Ce n'est pas une réponse : `/compact` réécrit la conversation, `/context`
+   * en décrit l'état. Rendu comme un message ordinaire, il laissait croire que
+   * l'agent te parlait alors qu'il rendait un compte — et il occupait un écran
+   * entier pour ça.
+   *
+   * Le titre reprend la première ligne de ce qu'il a écrit : c'est lui qui sait
+   * ce qu'il vient de faire, on ne le résume pas à sa place.
+   */
+  if (e.kind === "agent" && e.command) {
+    const head = (e.text.split(/\r?\n/).find((l) => l.trim()) ?? "")
+      .replace(/^#+\s*/, "")
+      .replace(/[*_`]/g, "")
+      .slice(0, 80);
+    return (
+      <details {...cn("command")}>
+        <summary>
+          <Terminal size={12} strokeWidth={1.75} />
+          <b>{e.command}</b>
+          {head && <span>{head}</span>}
+        </summary>
+        <div {...cn("commandBody")}>
+          <Markdown>{e.text}</Markdown>
+        </div>
+      </details>
     );
   }
 

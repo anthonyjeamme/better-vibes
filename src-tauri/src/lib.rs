@@ -11,6 +11,7 @@ mod jobs;
 mod mcp;
 mod notes;
 mod plan;
+mod prefs;
 mod preview;
 mod projects;
 mod secrets;
@@ -95,6 +96,8 @@ pub fn run() {
             conversations::conversation_suggest_title,
             settings::settings_read,
             settings::settings_write,
+            prefs::prefs_read,
+            prefs::prefs_write,
             secrets::secret_set,
             secrets::secret_clear,
             secrets::secret_present,

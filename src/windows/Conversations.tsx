@@ -17,6 +17,7 @@ import TabStrip from "../components/TabStrip";
 import getClassName from "../lib/classname";
 import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
 import { MIN_MS, micStream, pickMime, wasSilenced } from "../lib/mic";
+import { useQuiet } from "../store/prefs";
 import { streamOf, useAcpStream, type Entry } from "../store/acpStream";
 import styles from "./Conversations.module.scss";
 
@@ -88,6 +89,7 @@ function Thread({
 }) {
   const s = useAcpStream(conv.id);
   const api = streamOf(conv.id);
+  const quiet = useQuiet();
   const [draft, setDraft] = useState("");
   const [pick, setPick] = useState(0);
   const [dismissed, setDismissed] = useState(false);
@@ -364,7 +366,7 @@ function Thread({
     }
     // Pas de `steering` : pendant un tour, le store met en file. Un message
     // inséré au milieu du texte en cours rendait le déroulé illisible.
-    void api.prompt(text, { bare: where.bare }).catch(() => {});
+    void api.prompt(text, { command: where.command }).catch(() => {});
   };
 
   // La même règle que celle qui autorise l'envoi : proposer une chose et en
@@ -471,7 +473,12 @@ function Thread({
               {s.error ?? "The session stopped."} Write to reopen it.
             </p>
           )}
-          <Stream entries={s.entries} projectId={projectId} />
+          <Stream
+            entries={s.entries}
+            projectId={projectId}
+            quiet={quiet}
+            live={s.inFlight > 0}
+          />
         </div>
       </div>
 

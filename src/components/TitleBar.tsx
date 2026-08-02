@@ -6,6 +6,7 @@ import {
   Copy,
   Gauge,
   Info,
+  SlidersHorizontal,
   Menu as MenuIcon,
   Minus,
   Settings,
@@ -31,6 +32,7 @@ export default function TitleBar({
   onUsage,
   onSettings,
   onAbout,
+  onPrefs,
   minimal = false,
   center,
   right,
@@ -57,6 +59,8 @@ export default function TitleBar({
   onSettings?: () => void;
   /** Version, mise a jour, prerequis. Disponible partout, projet ou non. */
   onAbout?: () => void;
+  /** Reglages personnels : ils ne voyagent pas avec le projet. */
+  onPrefs?: () => void;
   /** Fenêtre secondaire (aperçu) : pas de menu, juste titre et contrôles. */
   minimal?: boolean;
   /**
@@ -189,6 +193,19 @@ export default function TitleBar({
               New window
               <kbd {...cn("shortcut")}>Ctrl+Maj+N</kbd>
             </button>
+
+            {onPrefs && (
+              <button
+                {...cn("item")}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onPrefs();
+                }}
+              >
+                <SlidersHorizontal size={14} strokeWidth={1.75} />
+                Preferences
+              </button>
+            )}
 
             {/* En dernier, et sans condition de projet : c'est ce qu'on ouvre
                 quand rien ne marche, y compris sur l'accueil. */}
