@@ -37,6 +37,8 @@ export default function ProjectSettings({
   const [arbiter, setArbiter] = useState("");
   /** Le registre des comptes rendus. La forme, elle, ne se regle pas. */
   const [report, setReport] = useState("");
+  /** Les taches sont-elles ouvertes a l agent ? Eteint par defaut. */
+  const [tasks, setTasks] = useState("");
   const [browser, setBrowser] = useState("internal");
 
   useEffect(() => {
@@ -45,6 +47,7 @@ export default function ProjectSettings({
         setLang(s.voiceLanguage ?? "");
         setArbiter(s.arbiter ?? "");
         setReport(s.reportStyle ?? "");
+        setTasks(s.tasks ?? "");
         setBrowser(s.browser === "external" ? "external" : "internal");
       })
       .catch(() => {});
@@ -198,6 +201,37 @@ export default function ProjectSettings({
               onChange={(e) => setLang(e.target.value)}
               onBlur={() => setSetting("voiceLanguage", lang.trim().toLowerCase())}
             />
+          </div>
+        </section>
+
+        {/* Éteint par défaut : une conversation reste une conversation. On
+            ouvre les tâches à l'agent quand on en veut, pas avant. */}
+        <section>
+          <h3 {...cn("section")}>Tasks</h3>
+          <p {...cn("hint")}>
+            Ouvrir les tâches à l'agent : il peut alors en créer, les faire
+            avancer et y déposer ses comptes rendus de lui-même, et il voit
+            celles qui sont ouvertes. Éteint, une conversation reste une
+            conversation — ce qu'il fait reste dans le fil. Lancer une tâche
+            depuis l'atelier ou résoudre des captures depuis l'aperçu marche
+            dans les deux cas : c'est toi qui décides, pas lui.
+          </p>
+          <div {...cn("choices")}>
+            {[
+              { id: "", label: "Conversations only" },
+              { id: "on", label: "Agent can use tasks" },
+            ].map((o) => (
+              <button
+                key={o.id || "off"}
+                {...cn("choice", { on: (tasks === "on") === (o.id === "on") })}
+                onClick={() => {
+                  setTasks(o.id);
+                  setSetting("tasks", o.id);
+                }}
+              >
+                {o.label}
+              </button>
+            ))}
           </div>
         </section>
 

@@ -212,7 +212,49 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
         }
 }
 
-fn tools() -> Value {
+/// Le projet ouvre-t-il ses tâches à l'agent ?
+///
+/// **Éteint par défaut, et c'est une transition douce assumée.** Une
+/// conversation reste une conversation : on parle, l'agent fait, et le résultat
+/// est dans le fil — pas rangé dans un atelier qu'on n'a pas demandé. Les
+/// tâches sont un engagement de plus, on l'active quand on en veut.
+///
+/// Ça ne coupe que ce que l'agent peut entreprendre **de lui-même**. Tout ce
+/// qui part de l'interface — lancer une tâche depuis l'atelier, résoudre des
+/// captures depuis l'aperçu — continue de fonctionner : c'est l'humain qui
+/// décide, et personne n'a besoin d'un outil pour ça.
+pub fn tasks_enabled(app: &AppHandle, project_id: &str) -> bool {
+    let store = app.state::<crate::projects::SharedStore>();
+    crate::settings::settings_read(store, project_id.to_string())
+        .get("tasks")
+        .map(|v| v.trim() == "on")
+        .unwrap_or(false)
+}
+
+fn tools(with_tasks: bool) -> Value {
+    let all = all_tools();
+    let Some(list) = all.as_array() else {
+        return all;
+    };
+    if with_tasks {
+        return json!(list);
+    }
+    // Les cinq outils de tâche portent le même préfixe. Les retirer de la liste
+    // plutôt que de les refuser à l'appel : un outil annoncé puis refusé fait
+    // perdre un tour et de la confiance.
+    json!(list
+        .iter()
+        .filter(|t| {
+            !t.get("name")
+                .and_then(Value::as_str)
+                .map(|n| n.starts_with("task"))
+                .unwrap_or(false)
+        })
+        .cloned()
+        .collect::<Vec<_>>())
+}
+
+fn all_tools() -> Value {
     json!([
         {
             "name": "services_list",
@@ -366,7 +408,16 @@ fn dispatch(app: &AppHandle, token: &str, method: &str, params: Value) -> Result
             "serverInfo": { "name": "better-vibes", "version": env!("CARGO_PKG_VERSION") }
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools() })),
+        "tools/list" => {
+            // La liste dépend du projet : c'est lui qui dit s'il ouvre ses
+            // tâches. Le jeton identifie l'appelant, comme pour `tools/call`.
+            let with_tasks = app
+                .state::<McpServer>()
+                .caller_of(token)
+                .map(|c| tasks_enabled(app, &c.project_id))
+                .unwrap_or(false);
+            Ok(json!({ "tools": tools(with_tasks) }))
+        }
         "tools/call" => {
             let caller = app
                 .state::<McpServer>()

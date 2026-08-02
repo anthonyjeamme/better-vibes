@@ -68,7 +68,10 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         let mut open: Vec<&crate::tasks::Task> = tasks.iter().filter(|t| rank(t) < 9).collect();
         open.sort_by_key(|t| rank(t));
 
-        if !open.is_empty() {
+        // Le projet n'ouvre pas ses tâches : on n'en parle pas. Les annoncer
+        // sans donner les outils serait le pire des deux — l'agent saurait
+        // qu'elles existent et n'aurait aucun moyen d'y toucher.
+        if !open.is_empty() && crate::mcp::tasks_enabled(app, project_id) {
             state.push_str(
                 "Tâches ouvertes — n'écris jamais un fichier de tâche à la main,\n\
                  les outils task_* tiennent le format et le vocabulaire d'états :\n",
@@ -185,14 +188,23 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
     {
         let settings = crate::settings::settings_read(store.clone(), project_id.to_string());
         if let Some(who) = settings.get("arbiter").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            // Le canal dépend de ce qui est ouvert. Demander une tâche à un
+            // agent qui n'a pas l'outil serait une consigne impossible — et
+            // rien n'use plus la confiance qu'un ordre qu'on ne peut pas
+            // suivre.
+            let how = if crate::mcp::tasks_enabled(app, project_id) {
+                "Tu t'arrêtes, et tu ouvres une tâche en `bloquee` avec `task_create` puis\n\
+                 `task_set_state`, contenant ce qui coince et ce que tu ferais. Elle vit\n\
+                 dans le dépôt : c'est par là qu'elle arrivera sous ses yeux."
+            } else {
+                "Tu t'arrêtes, et tu écris ce qui coince et ce que tu ferais, pour que ce\n\
+                 soit transmissible tel quel."
+            };
             state.push_str(&format!(
                 "\nArbitre technique de ce projet : {who}.\n\
                  Les décisions structurelles — architecture, dépendances, schéma de\n\
                  données, choix de bibliothèque, découpage des domaines — ne se prennent\n\
-                 pas dans cette conversation. Tu t'arrêtes, tu écris ce qui coince et ce\n\
-                 que tu ferais, et tu ouvres une tâche en `bloquee` avec `task_create`\n\
-                 puis `task_set_state`. Elle vit dans le dépôt : c'est par là qu'elle\n\
-                 arrivera sous ses yeux.\n\
+                 pas dans cette conversation. {how}\n\
                  Ce n'est pas un échec et ce n'est pas une permission qu'on te retire :\n\
                  c'est la bonne réponse quand la question dépasse ce qu'on t'a demandé.\n"
             ));
