@@ -1,14 +1,14 @@
-//! Client ACP (Agent Client Protocol).
+//! ACP (Agent Client Protocol) client.
 //!
-//! JSON-RPC 2.0 en lignes délimitées sur stdin/stdout, l'agent tourne comme
-//! sous-processus. Trois sens de circulation :
-//!   - client → agent : `initialize`, `session/new`, `session/prompt`…
-//!   - agent → client : `fs/read_text_file`, `session/request_permission`…
-//!   - notifications  : `session/update`, retransmises telles quelles à l'UI.
+//! JSON-RPC 2.0 in delimited lines over stdin/stdout, the agent runs as a
+//! subprocess. Three directions of travel:
+//!   - client → agent: `initialize`, `session/new`, `session/prompt`…
+//!   - agent → client: `fs/read_text_file`, `session/request_permission`…
+//!   - notifications: `session/update`, forwarded to the UI as they come.
 //!
-//! Le tour de prompt n'est **pas** bloquant côté commande : il part dans un
-//! fil et sa fin arrive à l'UI par l'évènement `acp://turn-end`. Sinon la
-//! commande resterait ouverte plusieurs minutes.
+//! The prompt turn is **not** blocking on the command side: it goes off in a
+//! thread and its end reaches the UI through the `acp://turn-end` event.
+//! Otherwise the command would stay open for minutes.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -32,42 +32,41 @@ pub struct Agent {
     next_id: Arc<AtomicI64>,
     pending: Pending,
     pub session_id: String,
-    /// Texte de l'agent accumulé sur le tour en cours.
-    /// Permet de rendre un tour **auto-suffisant** : sa fin transporte ce qui a
-    /// été dit, sans que l'interface ait à le reconstituer.
+    /// The agent's text accumulated over the current turn.
+    /// Lets a turn be **self-sufficient**: its end carries what was said,
+    /// without the interface having to rebuild it.
     turn_text: Arc<Mutex<String>>,
-    /// Dossier de la session, pour savoir si une demande de démarrage porte
-    /// sur la même chose.
+    /// The session's folder, to know whether a start request is about the same
+    /// thing.
     pub cwd: String,
-    /// Le projet dont la session parle.
+    /// The project the session speaks for.
     #[allow(dead_code)]
     pub project_id: String,
-    /// Réponses d'ouverture, rendues telles quelles si on redemande la session.
+    /// Opening replies, returned as they came if the session is asked for again.
     pub info: Value,
 }
 
-/// Un agent **par conversation**.
+/// One agent **per conversation**.
 ///
-/// Une conversation part de plusieurs endroits et reste locale (charte §2) :
-/// elle est donc multi-session par nature. Et comme elle ne détient rien en
-/// exclusivité — la session se recharge par `session/load` —, un processus
-/// agent est un **cache, pas la vérité**. On peut les faire naître à la demande
-/// et mourir sans rien perdre.
+/// A conversation starts from several places and stays local (charter §2): so
+/// it is multi-session by nature. And since it holds nothing exclusively — the
+/// session reloads through `session/load` — an agent process is a **cache, not
+/// the truth**. We can let them be born on demand and die without losing
+/// anything.
 #[derive(Default)]
 pub struct AcpState(pub Mutex<HashMap<String, Agent>>);
 
-/// Identifiants de session, **par conversation**. Vit dans la config de l'app :
-/// ce n'est pas de l'état de travail, c'est un pointeur vers une session de
-/// l'agent. C'est lui qui supprime le `--resume` : une colonne rouvre la
-/// sienne toute seule.
+/// Session ids, **per conversation**. Lives in the app's config: this isn't
+/// work state, it's a pointer to an agent session. It's what removes `--resume`:
+/// a column reopens its own on its own.
 fn sessions_file(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_config_dir().ok()?;
     let _ = std::fs::create_dir_all(&dir);
     Some(dir.join("sessions.json"))
 }
 
-/// Une entrée peut être l'ancienne forme — une simple chaîne — ou la nouvelle,
-/// qui dit aussi **à quoi sert** la session.
+/// An entry may be the old shape — a plain string — or the new one, which also
+/// says **what the session is for**.
 fn entry_id(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
@@ -93,11 +92,11 @@ fn remember_session(app: &AppHandle, key: &str, session_id: &str, kind: &str) {
     let _ = std::fs::write(&path, map.to_string());
 }
 
-/// À quoi sert chaque session qu'on a ouverte, par identifiant.
+/// What each session we opened is for, by id.
 ///
-/// C'est ce qui permet de ne pas proposer un fil d'exécution de tâche comme
-/// s'il s'agissait d'une conversation : il n'a pas d'interlocuteur, on n'y
-/// revient pas, et le voir dans la liste de reprise n'aide personne.
+/// It's what stops us offering a task execution thread as if it were a
+/// conversation: it has no interlocutor, you don't come back to it, and seeing
+/// it in the resume list helps nobody.
 pub fn session_kinds(app: &AppHandle) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let Some(path) = sessions_file(app) else {
@@ -133,16 +132,15 @@ fn forget_session(app: &AppHandle, key: &str) {
     let _ = std::fs::write(&path, map.to_string());
 }
 
-/// Le script de l'adaptateur.
+/// The adapter's script.
 ///
-/// **Les ressources d'abord.** Une application installée n'a pas de
-/// `node_modules` à côté d'elle : l'adaptateur part avec elle, dans ses
-/// ressources. On ne l'a découvert qu'en installant pour de bon — en
-/// développement, la remontée depuis le dossier courant le trouvait toujours,
-/// et l'absence ne se voyait pas.
+/// **Resources first.** An installed application has no `node_modules` beside
+/// it: the adapter ships with it, in its resources. We only discovered that by
+/// installing for real — in development, walking up from the current folder
+/// always found it, and its absence didn't show.
 ///
-/// La remontée reste, en second, parce qu'elle sert en développement : elle
-/// prend ce qui est installé dans le dépôt plutôt qu'une copie figée.
+/// The walk up stays, second, because it serves in development: it takes what
+/// is installed in the repository rather than a frozen copy.
 fn agent_script(app: &AppHandle) -> Option<PathBuf> {
     let rel = Path::new("node_modules")
         .join("@agentclientprotocol")
@@ -169,19 +167,19 @@ fn agent_script(app: &AppHandle) -> Option<PathBuf> {
     }
 }
 
-/// Le moteur : l'exécutable de Claude Code installé sur la machine.
+/// The engine: the Claude Code executable installed on the machine.
 ///
-/// **On ne l'embarque pas.** Le SDK le publie en dépendance optionnelle par
-/// plateforme et il pèse 253 Mo — un quart de gigaoctet dans chaque
-/// installateur, et à chaque mise à jour, pour un binaire que l'utilisateur a
-/// déjà. L'adaptateur accepte qu'on lui en désigne un autre par
-/// `CLAUDE_CODE_EXECUTABLE` : c'est ce qu'on fait.
+/// **We don't bundle it.** The SDK publishes it as an optional per-platform
+/// dependency and it weighs 253 MB — a quarter of a gigabyte in every
+/// installer, and on every update, for a binary the user already has. The
+/// adapter accepts being pointed at another one through
+/// `CLAUDE_CODE_EXECUTABLE`: that's what we do.
 ///
-/// Conséquence assumée : better-vibes **exige Claude Code installé**. C'est
-/// honnête — c'est un poste de travail par-dessus lui, pas un remplaçant — et
-/// l'absence se dit clairement plutôt que de se manifester par un plantage.
+/// Accepted consequence: better-vibes **requires Claude Code installed**. That
+/// is honest — it's a workshop on top of it, not a replacement — and its
+/// absence is stated clearly rather than showing up as a crash.
 pub(crate) fn claude_exe() -> Option<PathBuf> {
-    // Ce que l'utilisateur a décidé passe avant tout ce qu'on pourrait trouver.
+    // What the user decided comes before anything we might find.
     if let Some(set) = std::env::var_os("CLAUDE_CODE_EXECUTABLE") {
         let p = PathBuf::from(set);
         if p.is_file() {
@@ -196,7 +194,7 @@ pub(crate) fn claude_exe() -> Option<PathBuf> {
     let name = if cfg!(windows) { "claude.exe" } else { "claude" };
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(h) = &home {
-        // L'emplacement de l'installateur natif, sur les trois systèmes.
+        // The native installer's location, on all three systems.
         candidates.push(h.join(".local").join("bin").join(name));
         if cfg!(windows) {
             candidates.push(h.join("AppData").join("Local").join("Programs").join("claude").join(name));
@@ -211,31 +209,30 @@ pub(crate) fn claude_exe() -> Option<PathBuf> {
         return Some(found);
     }
 
-    // En dernier, le PATH — mais **le vrai fichier**, pas une passerelle `.cmd`
-    // que le SDK ne saurait pas lancer.
+    // Last, the PATH — but **the real file**, not a `.cmd` shim the SDK
+    // wouldn't know how to launch.
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|d| d.join(name))
         .find(|p| p.is_file())
 }
 
-/// Ce qu'on dit quand il manque. Une phrase, et quoi faire.
+/// What we say when it's missing. One sentence, and what to do.
 const NO_CLAUDE: &str = "Claude Code is not installed on this machine. Install it from claude.com/download, then restart better-vibes.";
 
-/// L'autre prérequis, et le seul dont l'absence ne se disait pas.
+/// The other prerequisite, and the only one whose absence went unsaid.
 ///
-/// L'adaptateur ACP est du JavaScript : il faut Node pour l'exécuter. Sans lui,
-/// tout ce qu'on affichait était « lancement de l'agent impossible : program
-/// not found » — en français dans une interface anglaise, sans nommer ce qui
-/// manque ni ce qu'il faut faire. C'est le premier écran de quelqu'un qui vient
-/// d'installer, et c'est là qu'il abandonne.
+/// The ACP adapter is JavaScript: it needs Node to run. Without it, all we
+/// showed was “cannot start the agent: program not found” — in French inside an
+/// English interface, naming neither what was missing nor what to do. It's the
+/// first screen of someone who has just installed, and it's where they give up.
 const NO_NODE: &str =
     "Node is not installed on this machine. The ACP adapter runs on it. Install it from nodejs.org, then restart better-vibes.";
 
-/// Traduit l'échec de lancement en quelque chose d'actionnable.
+/// Turns a launch failure into something actionable.
 ///
-/// `NotFound` sur `node` ne veut dire qu'une chose, et elle est réparable en
-/// une minute : autant la nommer plutôt que de rendre l'erreur du système.
+/// `NotFound` on `node` means one thing only, and it's fixable in a minute: we
+/// may as well name it rather than return the system's error.
 fn spawn_failed(e: std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::NotFound {
         NO_NODE.to_string()
@@ -283,7 +280,7 @@ impl Agent {
     }
 }
 
-/// Boucle de lecture : un fil dédié, une ligne = un message.
+/// Read loop: a dedicated thread, one line = one message.
 fn spawn_reader(
     app: AppHandle,
     project_id: String,
@@ -309,7 +306,7 @@ fn spawn_reader(
             let method = msg.get("method").and_then(Value::as_str).map(str::to_string);
 
             match (id, method) {
-                // requête de l'agent vers nous
+                // a request from the agent to us
                 (Some(id), Some(method)) => {
                     handle_agent_request(
                         &app,
@@ -321,7 +318,7 @@ fn spawn_reader(
                         msg.get("params"),
                     );
                 }
-                // réponse à l'une de nos requêtes
+                // an answer to one of our requests
                 (Some(id), None) => {
                     if let Some(tx) = pending.lock().unwrap().remove(&id) {
                         let payload = if let Some(err) = msg.get("error") {
@@ -332,7 +329,7 @@ fn spawn_reader(
                         let _ = tx.send(payload);
                     }
                 }
-                // notification
+                // a notification
                 (None, Some(method)) => {
                     let params = msg.get("params").cloned().unwrap_or(Value::Null);
                     if params.pointer("/update/sessionUpdate")
@@ -367,20 +364,20 @@ fn reply_err(stdin: &Arc<Mutex<ChildStdin>>, id: i64, code: i64, message: &str) 
     );
 }
 
-/// Le service déclaré que cette demande essaie de lancer à la main.
+/// The declared service this request is trying to launch by hand.
 ///
-/// On ne devine pas ce qui « ressemble à un serveur » : on compare à ce que
-/// l'utilisateur a lui-même déclaré. La comparaison est donc exacte, et un faux
-/// positif coûterait cher — un agent bloqué sur une commande légitime tourne en
-/// rond sans comprendre pourquoi.
+/// We don't guess what “looks like a server”: we compare against what the user
+/// declared themselves. So the comparison is exact, and a false positive would
+/// be expensive — an agent blocked on a legitimate command goes round in
+/// circles without understanding why.
 fn declared_service_in(
     app: &AppHandle,
     project_id: &str,
     params: &Value,
 ) -> Option<crate::services::Service> {
     let call = params.get("toolCall")?;
-    // `rawInput.command` pour l'outil shell ; le titre sert de repli parce que
-    // certains agents ne remontent pas l'entrée brute.
+    // `rawInput.command` for the shell tool; the title is the fallback because
+    // some agents don't report the raw input.
     let cmd = call
         .get("rawInput")
         .and_then(|r| r.get("command"))
@@ -396,27 +393,27 @@ fn declared_service_in(
             return false;
         }
         match s.kind {
-            // **Un service se reconnaît en sous-chaîne.** Le tort qu'on prévient
-            // est l'occupation du port : `pnpm dev --host` squatte le même 3000
-            // que `pnpm dev`, et doit donc passer par le superviseur lui aussi.
-            // Ça attrape aussi « cd app && pnpm dev ».
+            // **A service is recognised by substring.** The harm we're
+            // preventing is the port being taken: `pnpm dev --host` squats the
+            // same 3000 as `pnpm dev`, so it too must go through the supervisor.
+            // It also catches “cd app && pnpm dev”.
             crate::services::Kind::Service => cmd.contains(&want),
-            // **Une tâche se reconnaît à l'identique.** Il n'y a pas de port à
-            // squatter, et une variante est une autre commande : intercepter
-            // `cargo build --release` pour le rediriger vers `cargo build`
-            // lançait autre chose que ce qui était demandé.
+            // **A task is recognised exactly.** There is no port to squat, and a
+            // variant is another command: intercepting `cargo build --release`
+            // to redirect it to `cargo build` ran something other than what was
+            // asked for.
             _ => bare(&cmd) == want,
         }
     })
 }
 
-/// Espaces normalisés : `pnpm  dev\n` et `pnpm dev` sont la même commande.
+/// Whitespace normalised: `pnpm  dev\n` and `pnpm dev` are the same command.
 fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Retire un `cd quelque/part &&` de tête : c'est du positionnement, pas la
-/// commande. Ce qui suit est ce qu'on compare.
+/// Strips a leading `cd some/where &&`: that's positioning, not the command.
+/// What follows is what we compare.
 fn bare(cmd: &str) -> &str {
     match cmd.split_once("&&") {
         Some((head, tail)) if head.trim_start().starts_with("cd ") => tail.trim(),
@@ -424,11 +421,11 @@ fn bare(cmd: &str) -> &str {
     }
 }
 
-/// Répondre non, en choisissant l'option de refus que l'agent propose.
+/// Saying no, by choosing the refusal option the agent offers.
 ///
-/// Le protocole ne transporte qu'un identifiant d'option : **un refus ne peut
-/// pas porter de message**. C'est pour ça que la règle est écrite dans la
-/// situation — le refus l'applique, il ne l'enseigne pas.
+/// The protocol only carries an option id: **a refusal can't carry a message**.
+/// That's why the rule is written in the situation — the refusal applies it, it
+/// doesn't teach it.
 fn refuse(stdin: &Arc<Mutex<ChildStdin>>, id: i64, params: &Value) {
     let option = params
         .get("options")
@@ -450,8 +447,8 @@ fn refuse(stdin: &Arc<Mutex<ChildStdin>>, id: i64, params: &Value) {
             id,
             json!({ "outcome": { "outcome": "selected", "optionId": option_id } }),
         ),
-        // Aucune option de refus proposée : on annule, ce que le protocole
-        // prévoit toujours.
+        // No refusal option offered: we cancel, which the protocol always
+        // provides for.
         None => reply(stdin, id, json!({ "outcome": { "outcome": "cancelled" } })),
     }
 }
@@ -486,8 +483,8 @@ fn handle_agent_request(
                 Err(e) => reply_err(stdin, id, -32000, &format!("cannot write: {e}")),
             }
         }
-        // On ne décide pas à la place de l'humain — sauf pour une règle qu'il a
-        // déjà posée : un service déclaré ne se lance pas à la main.
+        // We don't decide in the human's place — except for a rule they have
+        // already laid down: a declared service isn't started by hand.
         "session/request_permission" => {
             if let Some(service) = declared_service_in(app, project_id, &params) {
                 refuse(stdin, id, &params);
@@ -507,25 +504,24 @@ fn handle_agent_request(
             );
         }
         other => {
-            log::warn!("[acp] méthode agent non gérée : {other}");
+            log::warn!("[acp] unhandled agent method: {other}");
             reply_err(stdin, id, -32601, "method not handled by this client");
         }
     }
 }
 
-/// Session **jetable** : on lance un agent, on pose une question, on récupère le
-/// texte, on tue. Les analyses ponctuelles n'ont rien à faire dans la
-/// conversation de l'utilisateur — et un agent est fongible (charte §1).
+/// A **throwaway** session: we start an agent, ask a question, take the text,
+/// kill it. One-off analyses have no business in the user's conversation — and
+/// an agent is fungible (charter §1).
 ///
-/// Lecture de fichiers accordée, rien d'autre : une analyse n'a aucune raison
-/// d'écrire ni d'exécuter. Toute demande d'autorisation est refusée et
-/// journalisée plutôt que silencieusement accordée.
+/// File reading granted, nothing else: an analysis has no reason to write or
+/// execute. Every permission request is refused and logged rather than silently
+/// granted.
 ///
-/// `label` dit **à quoi sert** cet agent — « découpe », « titre »,
-/// « services »… Il n'a pas d'interlocuteur et son fichier de session est
-/// effacé en partant : sans ce mot, sa dépense serait à la fois invisible et
-/// anonyme. C'est la seule chose que l'appelant sait et que nous ne pouvons
-/// pas deviner. Voir `usage`.
+/// `label` says **what this agent is for** — “breakdown”, “title”,
+/// “services”… It has no interlocutor and its session file is erased on the way
+/// out: without that word, its spend would be both invisible and anonymous.
+/// It's the only thing the caller knows and we can't guess. See `usage`.
 pub fn oneshot(
     app: &AppHandle,
     cwd: &str,
@@ -633,9 +629,9 @@ pub fn oneshot(
         }
     };
 
-    // La session jetable laisse pourtant un fichier derrière elle, dans le
-    // stockage de Claude Code — et on la retrouvait ensuite dans la liste des
-    // conversations à reprendre. On retient son identifiant pour effacer nos
+    // The throwaway session nevertheless leaves a file behind it, in Claude
+    // Code's storage — and we then found it in the list of conversations to
+    // resume. We keep its id so we can erase our own traces.
     // propres traces.
     let born = Arc::new(Mutex::new(String::new()));
     let noted = born.clone();
@@ -657,9 +653,9 @@ pub fn oneshot(
             .to_string();
         *noted.lock().unwrap() = session_id.clone();
 
-        // Le modèle est une ressource à allouer selon la tâche, pas un réglage
-        // global. Une extraction de commandes dans des fichiers de config n'a
-        // aucune raison de tourner sur le modèle le plus cher.
+        // The model is a resource to allocate per task, not a global setting.
+        // Extracting commands from config files has no reason to run on the most
+        // expensive model.
         if let Some(model) = model {
             let set = call(
                 "session/set_config_option",
@@ -672,8 +668,8 @@ pub fn oneshot(
                 REQUEST_TIMEOUT,
             );
             if let Err(e) = set {
-                // Pas bloquant : on continue sur le modèle par défaut.
-                log::warn!("[acp oneshot] choix du modèle `{model}` refusé : {e}");
+                // Not fatal: we carry on with the default model.
+                log::warn!("[acp oneshot] model `{model}` refused: {e}");
             }
         }
 
@@ -692,8 +688,8 @@ pub fn oneshot(
     let out = run();
     kill_tree(&mut child);
 
-    // Une analyse ponctuelle n'est pas une conversation : elle n'a rien à faire
-    // dans ce qu'on propose de reprendre. On efface ce qu'on a créé, jamais
+    // A one-off analysis isn't a conversation: it has no business in what we
+    // offer to resume. We erase what we created, never anything else.
     // autre chose.
     let id = born.lock().unwrap().clone();
     if !id.is_empty() {
@@ -703,9 +699,9 @@ pub fn oneshot(
                 .join("projects")
                 .join(crate::sessions::encode(Path::new(cwd)))
                 .join(format!("{id}.jsonl"));
-            // **On relève avant d'effacer.** Sinon on supprime la preuve d'une
-            // dépense que personne n'a vue passer — c'est le seul travail dont
-            // le coût n'a aucun témoin.
+            // **We harvest before erasing.** Otherwise we delete the evidence of
+            // a spend nobody watched go by — it's the only work whose cost has
+            // no witness.
             crate::usage::harvest(Path::new(cwd), label, &file);
             let _ = std::fs::remove_file(file);
         }
@@ -714,30 +710,27 @@ pub fn oneshot(
     out
 }
 
-// ------------------------------------------------------------------ commandes
+// ---------------------------------------------------------------- commands
 
-/// Démarre — ou récupère — la session du dossier demandé.
+/// Starts — or retrieves — the session for the requested folder.
 ///
-/// **Idempotent, et c'est indispensable** : en dev, React monte les composants
-/// deux fois. Sans ça on lançait deux agents et le nettoyage du premier
-/// montage tuait celui du second. Le verrou est tenu pendant toute la fonction
-/// pour sérialiser deux démarrages concurrents.
-/// **`async` obligatoire.** Une commande synchrone s'exécute sur le fil
-/// principal : lancer node, initialiser le protocole et recharger la session
-/// prennent plusieurs secondes, et pendant ce temps **toute** l'interface est
-/// gelée. C'est le troisième endroit où ça nous coûte — fenêtre blanche,
-/// onglets, et ici.
+/// **Idempotent, and that's essential**: in dev, React mounts components twice.
+/// Without this we started two agents and the first mount's cleanup killed the
+/// second one's. The lock is held for the whole function to serialise two
+/// concurrent starts.
+/// **`async` is mandatory.** A synchronous command runs on the main thread:
+/// starting node, initialising the protocol and reloading the session take
+/// several seconds, and during that time **the whole** interface is frozen.
+/// That's the third place it has cost us — white window, tabs, and here.
 #[tauri::command]
 pub async fn acp_start(
     app: AppHandle,
-    state: tauri::State<'_, AcpState>,
     store: tauri::State<'_, crate::projects::SharedStore>,
     project_id: String,
     conversation: String,
-    // « conversation » ou « work » : l'appelant sait ce qu'il ouvre.
+    // “conversation” or “work”: the caller knows what it is opening.
     kind: Option<String>,
 ) -> Result<Value, String> {
-    let key = format!("{project_id}/{conversation}");
     let kind = kind.unwrap_or_else(|| "conversation".into());
     let cwd = {
         let guard = store.lock().unwrap();
@@ -749,24 +742,55 @@ pub async fn acp_start(
             .to_string()
     };
 
-    let mut guard = state.0.lock().unwrap();
+    // **`spawn_blocking`, not merely `async`.** The whole body blocks —
+    // spawning node, then waiting on `initialize` and `session/load`. Left on
+    // the async runtime it holds one of its worker threads for the entire boot,
+    // and every other command queues behind it. Four columns reopening a
+    // project starved the runtime the rest of the interface runs on.
+    tauri::async_runtime::spawn_blocking(move || boot(&app, &project_id, &conversation, &kind, cwd))
+        .await
+        .map_err(|e| format!("start interrupted: {e}"))?
+}
 
-    if let Some(agent) = guard.get_mut(&key) {
-        let alive = matches!(agent.child.try_wait(), Ok(None));
-        if alive && agent.cwd == cwd {
-            return Ok(agent.info.clone());
+fn boot(
+    app: &AppHandle,
+    project_id: &str,
+    conversation: &str,
+    kind: &str,
+    cwd: String,
+) -> Result<Value, String> {
+    let state = app.state::<AcpState>();
+    let key = format!("{project_id}/{conversation}");
+
+    // **The lock is taken twice, and never held across the boot.**
+    //
+    // It used to be held from here to the end — through `node`'s launch,
+    // `initialize`, and `session/load`. But it is the lock for *every*
+    // conversation: four columns reopening a project therefore started **in
+    // single file**, each waiting for the previous one to have booted a Node
+    // process and reloaded a whole session. On a long conversation that is tens
+    // of seconds each, and the two minutes we were looking for.
+    //
+    // So: a look under the lock, the boot outside, and the insertion under the
+    // lock again.
+    {
+        let mut guard = state.0.lock().unwrap();
+        if let Some(agent) = guard.get_mut(&key) {
+            let alive = matches!(agent.child.try_wait(), Ok(None));
+            if alive && agent.cwd == cwd {
+                return Ok(agent.info.clone());
+            }
+            // Remove first, kill after: killing takes half a second and the
+            // lock is the one for *every* conversation.
+            let stale = guard.remove(&key).unwrap();
+            kill_tree_detached(stale.child);
         }
-        // Retirer d'abord, tuer ensuite : la mise à mort dure une demi-seconde
-        // et le verrou est celui de *toutes* les conversations. Le tenir
-        // pendant ce temps ferait attendre les autres pour un agent périmé.
-        let stale = guard.remove(&key).unwrap();
-        kill_tree_detached(stale.child);
     }
 
     let script = agent_script(&app).ok_or_else(|| {
-        // Vu pour de vrai après une installation : le message nommait un chemin
-        // de `node_modules`, ce qui ne veut rien dire pour quelqu'un qui vient
-        // d'installer un exécutable. Ce n'est pas à lui de le réparer.
+        // Seen for real after an install: the message named a `node_modules`
+        // path, which means nothing to someone who has just installed an
+        // executable. It isn't theirs to fix.
         "The ACP adapter is missing from this installation. Reinstall better-vibes; if it happens again, report it."
             .to_string()
     })?;
@@ -802,10 +826,10 @@ pub async fn acp_start(
     spawn_reader(
         app.clone(),
         project_id.to_string(),
-        // L'identifiant nu, pas la clé composée : c'est celui que l'interface
-        // écoute. Envoyer la clé faisait atterrir tout le flux dans une case
-        // que personne ne regardait — on écrivait, rien ne répondait.
-        conversation.clone(),
+        // The bare id, not the composite key: that's the one the interface
+        // listens on. Sending the key made the whole stream land in a slot
+        // nobody was watching — you wrote, nothing answered.
+        conversation.to_string(),
         BufReader::new(stdout),
         pending.clone(),
         stdin.clone(),
@@ -826,7 +850,7 @@ pub async fn acp_start(
         session_id: String::new(),
         turn_text,
         cwd: cwd.clone(),
-        project_id: project_id.clone(),
+        project_id: project_id.to_string(),
         info: Value::Null,
     };
 
@@ -841,9 +865,9 @@ pub async fn acp_start(
         }),
     )?;
 
-    // Notre superviseur, branché sur la session : l'agent y voit l'état réel
-    // des services et peut agir dessus, chaque appel passant par une demande
-    // d'autorisation que l'humain tranche.
+    // Our supervisor, wired into the session: the agent sees the real state of
+    // the services there and can act on them, each call going through a
+    // permission request the human settles.
     let mcp_url = app.state::<crate::mcp::McpServer>().url_for(&project_id, &conversation);
     let mcp = json!([{
         "name": "better-vibes",
@@ -852,9 +876,9 @@ pub async fn acp_start(
         "headers": []
     }]);
 
-    // Reprendre plutôt que repartir de zéro : fermer une fenêtre ne doit pas
-    // effacer une conversation. `session/load` fait partie de la spec, et
-    // l'agent retrouve tout son contexte.
+    // Resume rather than start over: closing a window must not erase a
+    // conversation. `session/load` is part of the spec, and the agent finds all
+    // its context again.
     let previous = remembered_session(&app, &key);
     let mut resumed = false;
     let mut session = Value::Null;
@@ -866,7 +890,7 @@ pub async fn acp_start(
         ) {
             Ok(v) => {
                 resumed = true;
-                // La réponse ne porte pas toujours l'identifiant : on garde le nôtre.
+                // The answer doesn't always carry the id: we keep ours.
                 session = if v.get("sessionId").is_some() {
                     v
                 } else {
@@ -883,7 +907,7 @@ pub async fn acp_start(
     let session_id = session
         .get("sessionId")
         .and_then(Value::as_str)
-        .ok_or("l'agent n'a pas renvoyé de sessionId")?
+        .ok_or("the agent returned no sessionId")?
         .to_string();
 
     remember_session(&app, &key, &session_id, &kind);
@@ -891,17 +915,34 @@ pub async fn acp_start(
     let info = json!({ "initialize": init, "session": session, "resumed": resumed });
     agent.session_id = session_id;
     agent.info = info.clone();
-    guard.insert(key, agent);
+
+    // Nobody held the lock during the boot, so someone else may have booted the
+    // same conversation meanwhile — two effects firing on the same mount, for
+    // instance. Whoever arrives second gives way and kills its own: two agents
+    // on one session would each answer half the messages.
+    {
+        let mut guard = state.0.lock().unwrap();
+        if let Some(other) = guard.get_mut(&key) {
+            if matches!(other.child.try_wait(), Ok(None)) && other.cwd == cwd {
+                let theirs = other.info.clone();
+                kill_tree_detached(agent.child);
+                return Ok(theirs);
+            }
+            let stale = guard.remove(&key).unwrap();
+            kill_tree_detached(stale.child);
+        }
+        guard.insert(key, agent);
+    }
 
     Ok(info)
 }
 
-/// Le déroulé affiché, conservé entre deux ouvertures.
+/// The displayed transcript, kept between two openings.
 ///
-/// `session/load` rend sa mémoire à l'agent, mais ne rejoue pas l'historique en
-/// notifications — l'écran resterait vide alors que l'agent se souvient de
-/// tout. On garde donc notre propre copie, à côté des logs : c'est de la trace
-/// d'exécution, pas de l'état de travail, donc hors de git.
+/// `session/load` gives the agent its memory back, but doesn't replay the
+/// history as notifications — the screen would stay empty while the agent
+/// remembers everything. So we keep our own copy, next to the logs: this is an
+/// execution trace, not work state, so outside git.
 fn transcript_path(
     store: &crate::projects::SharedStore,
     project_id: &str,
@@ -941,19 +982,19 @@ pub fn transcript_write(
     }
 }
 
-/// **`async` obligatoire.** La situation qu'on met en tête de tour interroge
-/// l'état réel des services, donc ouvre une connexion par port. Construite sur
-/// le fil principal, chaque envoi de message gelait l'interface.
+/// **`async` is mandatory.** The situation we put at the head of a turn queries
+/// the real state of the services, so it opens one connection per port. Built
+/// on the main thread, every message sent froze the interface.
 ///
-/// `bare` envoie le texte **nu**, sans la situation devant. Une commande n'est
-/// pas un message au modèle : c'est une instruction au harnais, et il ne la
-/// reconnaît que si elle **commence** le message. La situation posée devant la
-/// repoussait à la quinzième ligne — elle n'arrivait donc jamais comme une
-/// commande, et toutes échouaient en silence, y compris celles que l'agent
-/// annonce lui-même. C'est ce qui faisait que `/compact` ne faisait rien.
+/// `bare` sends the text **naked**, with no situation in front. A command isn't
+/// a message to the model: it's an instruction to the harness, and the harness
+/// only recognises it if it **starts** the message. The situation in front
+/// pushed it to the fifteenth line — so it never arrived as a command, and all
+/// of them failed silently, including the ones the agent announces itself.
+/// That's what made `/compact` do nothing.
 ///
-/// C'est le **client** qui tranche : lui seul sait ce que l'agent a annoncé, et
-/// refaire ce test ici remettrait la règle en deux exemplaires. Voir
+/// It's the **client** that decides: it alone knows what the agent announced,
+/// and redoing that test here would put the rule in two copies. See
 /// `src/lib/commands.ts`.
 #[tauri::command]
 pub async fn acp_prompt(
@@ -967,7 +1008,7 @@ pub async fn acp_prompt(
     let key = format!("{project_id}/{conversation}");
     let bare = bare.unwrap_or(false);
 
-    // Hors du verrou et hors du fil principal : on prépare, puis on écrit.
+    // Outside the lock and off the main thread: we prepare, then we write.
     let head = if bare {
         String::new()
     } else {
@@ -987,14 +1028,14 @@ pub async fn acp_prompt(
     let (tx, rx) = sync_channel(1);
     agent.pending.lock().unwrap().insert(id, tx);
 
-    // Nouveau tour, nouveau texte.
+    // New turn, new text.
     let turn_text = agent.turn_text.clone();
     turn_text.lock().unwrap().clear();
 
-    // La situation part **en tête de chaque tour**, jamais dans le prompt
-    // système : elle doit être fraîche, et à cette position elle n'est de toute
-    // façon pas mise en cache. C'est ce qui permet de parler par raccourcis —
-    // « la tâche », « le service », « ce truc » — sans réexpliquer.
+    // The situation goes out **at the head of every turn**, never in the system
+    // prompt: it must be fresh, and at that position it isn't cached anyway.
+    // It's what lets you speak in shorthand — “the task”, “the service”, “that
+    // thing” — without re-explaining.
     let text = format!("{head}\n---\n\n{text}");
 
     write_msg(
@@ -1011,7 +1052,7 @@ pub async fn acp_prompt(
     )?;
     drop(guard);
 
-    // Un tour peut durer des minutes : on ne bloque pas la commande.
+    // A turn can last minutes: we don't block the command.
     let convo = conversation.clone();
     std::thread::spawn(move || {
         let outcome = rx.recv_timeout(Duration::from_secs(60 * 30));
@@ -1057,22 +1098,21 @@ pub fn acp_respond_permission(
     )
 }
 
-/// Glisse un message **dans le tour en cours**.
+/// Slips a message **into the running turn**.
 ///
-/// À ne pas confondre avec un second `session/prompt`, qui empile un tour
-/// derrière l'autre — c'est ce qu'on faisait en croyant faire ceci. Le vrai
-/// mécanisme est `_session/steering` : le message est livré en priorité `now`,
-/// donc il s'insère **entre deux appels d'outils** du tour en cours au lieu
-/// d'attendre la fin.
+/// Not to be confused with a second `session/prompt`, which stacks one turn
+/// behind the other — which is what we were doing while believing we were doing
+/// this. The real mechanism is `_session/steering`: the message is delivered at
+/// priority `now`, so it slips in **between two tool calls** of the current
+/// turn instead of waiting for the end.
 ///
-/// On demande `idleBehavior: promptRequired`, et c'est le point qui rend la
-/// chose sûre : si le tour vient de se terminer entre notre décision et
-/// l'arrivée du message, l'adaptateur **refuse** au lieu de démarrer un tour
-/// détaché dans notre dos. Il nous rend la main, et l'appelant l'envoie
-/// normalement. Sans cette option, on obtiendrait un tour fantôme que personne
-/// n'attend.
+/// We ask for `idleBehavior: promptRequired`, and that's the point that makes
+/// this safe: if the turn has just ended between our decision and the message
+/// arriving, the adapter **refuses** instead of starting a detached turn behind
+/// our back. It hands control back, and the caller sends it normally. Without
+/// that option, we'd get a ghost turn nobody is waiting for.
 ///
-/// Rend `injected` ou `promptRequired` — l'appelant tranche.
+/// Returns `injected` or `promptRequired` — the caller decides.
 #[tauri::command]
 pub async fn acp_steer(
     state: tauri::State<'_, AcpState>,
@@ -1082,8 +1122,8 @@ pub async fn acp_steer(
 ) -> Result<Value, String> {
     let key = format!("{project_id}/{conversation}");
 
-    // Écrire sous le verrou, attendre en dehors : le tenir ferait patienter
-    // toutes les conversations pour une seule.
+    // Write under the lock, wait outside it: holding it would make every
+    // conversation wait for one.
     let rx = {
         let guard = state.0.lock().unwrap();
         let agent = guard
@@ -1113,21 +1153,21 @@ pub async fn acp_steer(
     match rx.recv_timeout(REQUEST_TIMEOUT) {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err("l'agent n'a pas répondu".into()),
+        Err(_) => Err("the agent did not answer".into()),
     }
 }
 
-/// Change une option de session : le modèle, l'effort, le mode.
+/// Changes a session option: the model, the effort, the mode.
 ///
-/// L'adaptateur les expose toutes de la même façon — `configOptions` dans la
-/// réponse d'ouverture, `session/set_config_option` pour en changer, et un
-/// `config_option_update` poussé quand elles bougent. Une seule commande suffit
-/// donc pour les trois, et pour celles qui apparaîtront.
+/// The adapter exposes them all the same way — `configOptions` in the opening
+/// reply, `session/set_config_option` to change one, and a
+/// `config_option_update` pushed when they move. So one command is enough for
+/// all three, and for the ones that will appear.
 ///
-/// **`async` obligatoire** : c'est une requête à l'agent, on attend sa réponse.
-/// Elle rend la liste à jour — c'est l'agent qui décide de ce qui est
-/// disponible, pas nous. Changer de modèle peut faire disparaître les niveaux
-/// d'effort, par exemple, et lui seul le sait.
+/// **`async` is mandatory**: this is a request to the agent, we wait for its
+/// answer. It returns the up-to-date list — the agent decides what is
+/// available, not us. Changing model can make the effort levels disappear, for
+/// instance, and it alone knows that.
 #[tauri::command]
 pub async fn acp_set_config(
     state: tauri::State<'_, AcpState>,
@@ -1138,9 +1178,9 @@ pub async fn acp_set_config(
 ) -> Result<Value, String> {
     let key = format!("{project_id}/{conversation}");
 
-    // On écrit sous le verrou, on attend en dehors. Le tenir pendant l'attente
-    // ferait patienter **toutes** les conversations pour une seule — c'est le
-    // même motif que `acp_prompt`, et la même leçon qu'ailleurs dans ce fichier.
+    // We write under the lock, we wait outside it. Holding it while waiting
+    // would make **every** conversation wait for one — the same pattern as
+    // `acp_prompt`, and the same lesson as elsewhere in this file.
     let rx = {
         let guard = state.0.lock().unwrap();
         let agent = guard
@@ -1170,7 +1210,7 @@ pub async fn acp_set_config(
     match rx.recv_timeout(REQUEST_TIMEOUT) {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err("l'agent n'a pas répondu".into()),
+        Err(_) => Err("the agent did not answer".into()),
     }
 }
 
@@ -1188,8 +1228,8 @@ pub fn acp_cancel(
     agent.notify("session/cancel", json!({ "sessionId": agent.session_id }))
 }
 
-/// Arrête **une** conversation. Le processus n'est qu'un cache : la session est
-/// mémorisée, on la rouvrira sans rien perdre.
+/// Stops **one** conversation. The process is only a cache: the session is
+/// remembered, and we'll reopen it without losing anything.
 #[tauri::command]
 pub fn acp_stop(state: tauri::State<'_, AcpState>, project_id: String, conversation: String) {
     let key = format!("{project_id}/{conversation}");
@@ -1198,11 +1238,11 @@ pub fn acp_stop(state: tauri::State<'_, AcpState>, project_id: String, conversat
     }
 }
 
-/// Rattache une conversation à une session **déjà existante**.
+/// Attaches a conversation to an **already existing** session.
 ///
-/// On écrit seulement le pointeur : le prochain démarrage fera `session/load`
-/// et l'agent retrouvera tout son contexte. C'est ce qui remplace le
-/// `claude --resume` — sans jamais toucher au stockage de Claude Code.
+/// We only write the pointer: the next start will do `session/load` and the
+/// agent will find all its context. That's what replaces `claude --resume` —
+/// without ever touching Claude Code's storage.
 #[tauri::command]
 pub fn acp_adopt(
     app: AppHandle,
@@ -1212,21 +1252,21 @@ pub fn acp_adopt(
     session_id: String,
 ) {
     let key = format!("{project_id}/{conversation}");
-    // Un agent déjà lancé tiendrait l'ancienne session : on le coupe, il
-    // renaîtra sur la bonne.
+    // An agent already running would hold the old session: we cut it, it will be
+    // reborn on the right one.
     if let Some(agent) = state.0.lock().unwrap().remove(&key) {
         kill_tree_detached(agent.child);
     }
-    // On n'adopte que depuis le sélecteur de reprise, qui ne montre que des
-    // conversations : c'en est donc une.
+    // We only adopt from the resume picker, which shows only conversations: so
+    // this is one.
     remember_session(&app, &key, &session_id, "conversation");
 }
 
-/// Repartir de zéro sur une conversation.
+/// Starting over on a conversation.
 ///
-/// L'adaptateur ne comprend pas `/clear` — pour lui c'est du texte. Le vrai
-/// équivalent est donc **une nouvelle session** : on tue l'agent et on oublie
-/// son identifiant, le prochain démarrage en ouvrira une neuve au lieu de
+/// The adapter doesn't understand `/clear` — to it that's text. So the real
+/// equivalent is **a new session**: we kill the agent and forget its id, and
+/// the next start will open a fresh one instead of reloading the old.
 /// recharger l'ancienne.
 #[tauri::command]
 pub fn acp_reset(
@@ -1242,24 +1282,23 @@ pub fn acp_reset(
     forget_session(&app, &key);
 }
 
-/// Appelé à la fermeture de l'application : aucun agent ne lui survit.
+/// Called when the application closes: no agent outlives it.
 pub fn shutdown(state: &AcpState) {
     for (_, mut agent) in state.0.lock().unwrap().drain() {
         kill_tree(&mut agent.child);
     }
 }
 
-/// Tuer le processus ne suffit pas : sur Windows les enfants survivent au
-/// parent. L'agent Node lance lui-même des sous-processus — sans ça on
-/// accumule les orphelins (on en a compté neuf).
-/// La même chose, mais **sans faire attendre l'appelant**.
+/// Killing the process isn't enough: on Windows children outlive the parent.
+/// The Node agent starts subprocesses of its own — without this we accumulate
+/// orphans (we counted nine).
+/// The same thing, but **without making the caller wait**.
 ///
-/// `taskkill` est un processus qu'on lance et qu'on attend : un demi-quart de
-/// seconde, parfois plus. Une commande Tauri non-`async` tourne sur le fil
-/// principal, c'est-à-dire la boucle d'événements de la fenêtre — cette
-/// attente-là gelait donc *toute* l'application, et fermer un onglet donnait
-/// l'impression d'un logiciel qui réfléchit. Personne n'attend le cadavre :
-/// l'agent est déjà retiré de la carte, il n'existe plus pour nous.
+/// `taskkill` is a process we start and wait on: an eighth of a second,
+/// sometimes more. A non-`async` Tauri command runs on the main thread, that is
+/// the window's event loop — so that wait froze *the whole* application, and
+/// closing a tab felt like software thinking. Nobody is waiting for the corpse:
+/// the agent has already been removed from the map, it no longer exists for us.
 fn kill_tree_detached(mut child: Child) {
     std::thread::spawn(move || kill_tree(&mut child));
 }
