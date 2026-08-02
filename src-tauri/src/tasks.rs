@@ -109,6 +109,18 @@ pub struct Task {
     pub request: String,
     /// Le récapitulatif rendu par l'agent.
     pub result: String,
+    /// Ce que l'agent a **vu sans le faire** : un problème à côté, une piste,
+    /// une dette aperçue en passant.
+    ///
+    /// Le troisième temps d'un compte rendu, et celui qui manquait. « Ce qui a
+    /// été fait » et « ce qu'il faut vérifier » avaient chacun leur place ;
+    /// tout ce qui se remarquait en chemin n'en avait aucune, donc se perdait.
+    /// C'est pourtant souvent ce qui a le plus de valeur, parce que personne ne
+    /// le retrouvera autrement.
+    ///
+    /// Vide est normal : la plupart des tâches ne signalent rien.
+    #[serde(default)]
+    pub notes: String,
     /// Ce qu'il reste à vérifier soi-même.
     pub checks: Vec<Check>,
     /// Le commit qui a clos la tâche. Vide tant qu'elle ne l'est pas.
@@ -213,6 +225,12 @@ fn render(task: &Task) -> String {
         out.push_str("\n\n");
     }
 
+    if !task.notes.trim().is_empty() {
+        out.push_str("## À signaler\n\n");
+        out.push_str(task.notes.trim());
+        out.push_str("\n\n");
+    }
+
     if !task.checks.is_empty() {
         out.push_str("## À vérifier\n\n");
         for c in &task.checks {
@@ -312,6 +330,7 @@ fn parse(raw: &str) -> Option<Task> {
         updated,
         request: section("Demande"),
         result: section("Rendu"),
+        notes: section("À signaler"),
         checks,
         commit,
         parent,
@@ -503,6 +522,7 @@ pub fn task_create(
         updated: stamp,
         request,
         result: String::new(),
+        notes: String::new(),
         checks: Vec::new(),
         commit: String::new(),
         parent: parent.unwrap_or_default(),
@@ -637,6 +657,7 @@ pub async fn captures_resolve(
         updated: stamp.clone(),
         request: format!("{} remarque(s) relevées sur {page}.", items.len()),
         result: String::new(),
+        notes: String::new(),
         checks: Vec::new(),
         commit: String::new(),
         parent: String::new(),
@@ -661,6 +682,7 @@ pub async fn captures_resolve(
             updated: stamp.clone(),
             request: text,
             result: String::new(),
+            notes: String::new(),
             checks: Vec::new(),
             commit: String::new(),
             parent: parent.id.clone(),
@@ -836,6 +858,7 @@ pub fn create_of(
             .filter(|r| !r.is_empty())
             .unwrap_or_else(|| title.to_string()),
         result: String::new(),
+        notes: String::new(),
         checks: Vec::new(),
         commit: String::new(),
         parent: parent.unwrap_or_default(),
@@ -887,10 +910,12 @@ pub fn set_result_of(
     project_id: &str,
     id: &str,
     result: &str,
+    notes: &str,
     checks: Vec<String>,
 ) -> Result<Task, String> {
     let mut task = load(store, project_id, id)?;
     task.result = result.trim().to_string();
+    task.notes = notes.trim().to_string();
     task.checks = checks
         .into_iter()
         .map(|text| Check { text, done: false })
@@ -919,9 +944,14 @@ pub fn task_set_result(
     result: String,
     checks: Vec<String>,
     stamp: String,
+    // `Option` et non `String` : l'aperçu appelle cette commande sans lui, et
+    // Tauri refuserait l'appel entier pour un argument manquant. Un compte
+    // rendu sans rien à signaler est le cas courant, pas une omission.
+    notes: Option<String>,
 ) -> Result<Task, String> {
     let mut task = load(&store, &project_id, &id)?;
     task.result = result;
+    task.notes = notes.unwrap_or_default().trim().to_string();
     task.checks = checks
         .into_iter()
         .filter(|c| !c.trim().is_empty())

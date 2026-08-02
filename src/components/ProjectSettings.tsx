@@ -35,6 +35,8 @@ export default function ProjectSettings({
   const [lang, setLang] = useState("");
   /** Qui tranche les décisions structurelles. Vide = personne, tout se décide ici. */
   const [arbiter, setArbiter] = useState("");
+  /** Le registre des comptes rendus. La forme, elle, ne se regle pas. */
+  const [report, setReport] = useState("");
   const [browser, setBrowser] = useState("internal");
 
   useEffect(() => {
@@ -42,6 +44,7 @@ export default function ProjectSettings({
       .then((s) => {
         setLang(s.voiceLanguage ?? "");
         setArbiter(s.arbiter ?? "");
+        setReport(s.reportStyle ?? "");
         setBrowser(s.browser === "external" ? "external" : "internal");
       })
       .catch(() => {});
@@ -219,6 +222,33 @@ export default function ProjectSettings({
               value={arbiter}
               onChange={(e) => setArbiter(e.target.value)}
               onBlur={() => setSetting("arbiter", arbiter.trim())}
+            />
+          </div>
+        </section>
+
+        {/* La **forme** d'un compte rendu n'est pas réglable — l'écran a un
+            composant par champ, et une structure configurable est une
+            structure sur laquelle rien ne peut se construire. Le registre,
+            lui, n'a aucune raison d'être le même partout. */}
+        <section>
+          <h3 {...cn("section")}>Report style</h3>
+          <p {...cn("hint")}>
+            Comment l'agent rédige ses comptes rendus de tâche. Les trois
+            sections ne changent pas — ce qui a été fait, ce qu'il a vu sans le
+            faire, ce qu'il reste à vérifier — mais la façon de les écrire, oui.
+            Exemples : « en français, sans jargon, en te souvenant que le
+            lecteur ne lit pas le code », ou « très bref, en anglais, avec les
+            chemins de fichiers ».
+          </p>
+          <div {...cn("field")}>
+            <input
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="par défaut : factuel, en citant les fichiers touchés"
+              maxLength={400}
+              value={report}
+              onChange={(e) => setReport(e.target.value)}
+              onBlur={() => setSetting("reportStyle", report.trim())}
             />
           </div>
         </section>

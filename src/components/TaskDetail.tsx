@@ -102,6 +102,15 @@ export default function TaskDetail({
           </section>
         )}
 
+        {/* Entre ce qui a été fait et ce qui reste à vérifier : ce qui a été
+            **vu sans être fait**. C'est le seul endroit où ça survit. */}
+        {task.notes && (
+          <section>
+            <h3 {...cn("section")}>Worth flagging</h3>
+            <p {...cn("body")}>{task.notes}</p>
+          </section>
+        )}
+
         {task.checks.length > 0 && (
           <section>
             <h3 {...cn("section")}>To check</h3>

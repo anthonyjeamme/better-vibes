@@ -134,6 +134,44 @@ kbd {
   margin-bottom: 8px;
 }
 
+// Un titre de panneau qui se replie. La cible **est** le titre : large, déjà
+// lu, et rien de plus à viser qu'un mot.
+.fold {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+
+  // **Aucun `text-transform` ici.** L'élément porte déjà `.panel-title`, qui
+  // déclare `uppercase` — et une règle d'auteur bat toujours celle du
+  // navigateur. Un `inherit` écrit plus bas écrasait cette majuscule par le
+  // `none` du parent : le titre passait en minuscules en devenant repliable.
+  //
+  // Le cas est différent quand la poignée est un enfant du titre plutôt que le
+  // titre lui-même : là, la règle du navigateur s'applique à elle directement
+  // et bat l'héritage, donc il faut la contrer. Voir `.foldName` des services.
+
+  &:hover {
+    color: var(--text-muted);
+  }
+
+  // Replié, plus rien ne suit : la marge du titre laisserait un vide sous lui,
+  // au-dessus du bord du panneau.
+  &.folded {
+    margin-bottom: 0;
+  }
+}
+
+.chevron {
+  flex: 0 0 auto;
+  transition: transform 120ms;
+
+  &.open {
+    transform: rotate(90deg);
+  }
+}
+
 .panel-note {
   color: var(--text-faint);
   font-size: 11px;

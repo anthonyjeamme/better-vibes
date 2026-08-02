@@ -451,6 +451,25 @@
   border-top: 1px solid var(--border);
 }
 
+// Le jaune de « ton tour » : rien n'est cassé, on s'est trompé de mot et le
+// brouillon attend d'être corrigé. Surtout pas la couleur d'erreur — l'agent
+// n'a rien reçu, il n'y a pas eu de panne.
+.refused {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--warn);
+  cursor: pointer;
+
+  b {
+    font-family: var(--mono);
+    font-weight: 400;
+  }
+}
+
 .micError {
   flex: 0 0 auto;
   margin: 0;

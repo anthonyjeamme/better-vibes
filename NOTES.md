@@ -80,3 +80,7 @@ changer model/effort ! dans conv
 test demandé --> ouvre le navigateur !
 
 -> faire des "profils d'ui" !!! genre un mode debug graphique !, conversations etc..
+
+
+--> grosse tache en cours ?
+--> .env

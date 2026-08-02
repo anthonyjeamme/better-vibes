@@ -78,8 +78,16 @@ export const acp = {
       kind: kindOf(conversation),
     }),
 
-  prompt: (projectId: string, conversation: string, text: string) =>
-    invoke<void>("acp_prompt", { projectId, conversation, text }),
+  /**
+   * `bare` envoie le texte seul, sans la situation en tête. Réservé aux
+   * commandes : elles ne sont reconnues qu'en début de message.
+   */
+  prompt: (
+    projectId: string,
+    conversation: string,
+    text: string,
+    bare = false
+  ) => invoke<void>("acp_prompt", { projectId, conversation, text, bare }),
 
   cancel: (projectId: string, conversation: string) =>
     invoke<void>("acp_cancel", { projectId, conversation }),

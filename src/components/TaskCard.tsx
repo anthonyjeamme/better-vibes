@@ -2,6 +2,7 @@ import {
   Bug,
   CircleCheck,
   CircleDot,
+  Flag,
   Clock,
   Copy,
   MessageCircleQuestion,
@@ -179,6 +180,14 @@ export default function TaskCard({
         {task.nature && (
           <span {...cn("nature")} title={task.nature}>
             <NatureIcon nature={task.nature} />
+          </span>
+        )}
+
+        {/* Ce que l'agent a signalé sans le faire ne vaut que si ça se voit :
+            enfoui dans la fiche, personne n'irait le chercher. */}
+        {task.notes && (
+          <span {...cn("flagged")} title={task.notes}>
+            <Flag size={11} strokeWidth={2} />
           </span>
         )}
 

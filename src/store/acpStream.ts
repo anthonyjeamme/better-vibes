@@ -26,7 +26,22 @@ export type Entry =
        */
       question?: string;
     }
-  | { kind: "agent"; text: string }
+  | {
+      kind: "agent";
+      text: string;
+      /**
+       * La commande qui a produit ce texte, quand c'en est une.
+       *
+       * Ce n'est **pas** une réponse : `/compact` réécrit la conversation,
+       * `/context` en décrit l'état. Rendus comme un message ordinaire, ils
+       * laissent croire que l'agent te parle alors qu'il rend un compte.
+       *
+       * On ne le devine pas — l'adaptateur n'émet aucun signal, le mot
+       * « compact » n'apparaît même pas dans son code. On le **sait** : c'est
+       * nous qui avons envoyé la commande.
+       */
+      command?: string;
+    }
   | { kind: "thought"; text: string }
   | {
       kind: "tool";
@@ -71,6 +86,7 @@ function diffsOf(content: unknown): Diff[] {
 
 export type Status = "idle" | "starting" | "ready" | "busy" | "dead";
 
+/** La commande dont on attend le résultat, s'il y en a une. */
 export interface Usage {
   used?: number;
   size?: number;
@@ -124,6 +140,8 @@ export interface StreamState {
    * envoie en clair, et il répond à côté. C'est arrivé avec `/clear`.
    */
   commands: { name: string; description?: string }[];
+  /** La commande dont le tour courant est le résultat. */
+  commandTurn: string | null;
 }
 
 const SERVICE_ACTION = /better-vibes__service_(start|stop|restart)$/;
@@ -145,6 +163,7 @@ const EMPTY: StreamState = {
   resumed: false,
   trimmed: false,
   commands: [],
+  commandTurn: null,
 };
 
 /**
@@ -231,9 +250,17 @@ function wire() {
       };
 
       switch (u.sessionUpdate) {
-        case "agent_message_chunk":
-          push(key, { kind: "agent", text: textOf(u.content) });
+        case "agent_message_chunk": {
+          // Le marquage a lieu ici, à la source : le tour sait ce qu'il est,
+          // et le rendu n'a plus rien à déduire du texte.
+          const cmd = stateOf(key).commandTurn;
+          push(key, {
+            kind: "agent",
+            text: textOf(u.content),
+            ...(cmd ? { command: cmd } : {}),
+          });
           break;
+        }
         case "agent_thought_chunk":
           push(key, { kind: "thought", text: textOf(u.content) });
           break;
@@ -327,6 +354,9 @@ function wire() {
         },
         lastTurnText: t.text ?? "",
         turnSeq: before.turnSeq + 1,
+        // Le tour est fini : ce qui viendra ensuite n'est plus le résultat de
+        // la commande.
+        commandTurn: null,
       });
       if (!t.ok) push(key, { kind: "error", text: String(t.error) });
 
@@ -404,7 +434,16 @@ export function streamOf(key: string) {
      */
     async prompt(
       text: string,
-      opts: { echo?: boolean; echoText?: string; steering?: boolean } = {}
+      opts: {
+        echo?: boolean;
+        echoText?: string;
+        steering?: boolean;
+        /**
+         * La commande, quand c'en est une. Sa présence vaut `bare` : elle part
+         * seule, sans la situation en tête — et son résultat sera marqué.
+         */
+        command?: string;
+      } = {}
     ) {
       wire();
       const projectId = projects.get(key);
@@ -435,9 +474,10 @@ export function streamOf(key: string) {
         });
       }
       if (!opts.steering) set(key, { turnStart: stateOf(key).entries.length });
+      set(key, { commandTurn: opts.command ?? null });
       set(key, { inFlight: stateOf(key).inFlight + 1, status: "busy" });
       try {
-        await acp.prompt(projectId, key, text);
+        await acp.prompt(projectId, key, text, !!opts.command);
       } catch (e) {
         const n = Math.max(0, stateOf(key).inFlight - 1);
         set(key, { inFlight: n, status: n === 0 ? "ready" : "busy" });

@@ -24,6 +24,14 @@ export interface Task {
   updated: string;
   request: string;
   result: string;
+  /**
+   * Ce que l'agent a vu **sans le faire** : un problème à côté, une piste.
+   *
+   * Le temps qui manquait au compte rendu. « Fait » et « à vérifier » avaient
+   * leur place ; ce qui se remarque en chemin n'en avait aucune, donc se
+   * perdait. Vide est normal.
+   */
+  notes: string;
   checks: Check[];
   /** Le commit qui a clos la tâche — vide tant qu'elle ne l'est pas. */
   commit: string;
@@ -81,12 +89,14 @@ export const tasks = {
     projectId: string,
     id: string,
     result: string,
-    checks: string[]
+    checks: string[],
+    notes = ""
   ) =>
     invoke<Task>("task_set_result", {
       projectId,
       id,
       result,
+      notes,
       checks,
       stamp: stamp(),
     }),
@@ -119,21 +129,32 @@ export const tasks = {
  * l'invariant 7 — « y a-t-il quelque chose à tester ? » doit se répondre par un
  * champ, jamais par la lecture attentive d'un pavé.
  */
-export function taskPrompt(request: string): string {
+export function taskPrompt(request: string, style = ""): string {
+  // **La forme est imposée, le registre se règle.** L'une est un contrat — le
+  // fichier a des sections, l'écran a un composant par champ, et une structure
+  // qu'on peut configurer est une structure sur laquelle rien ne peut se
+  // construire. L'autre est une affaire de projet, et elle n'a aucune raison
+  // d'être la même partout.
+  const register = style.trim()
+    ? `\n\nRegistre attendu dans ce projet, applique-le aux trois champs : ${style.trim()}`
+    : "";
+
   return `${request}
 
 ---
 Quand tu as terminé, termine ta réponse par un bloc \`\`\`json contenant exactement :
 
-{"resume": "une phrase sur ce qui a changé", "checks": ["une action concrète à vérifier", "une autre"]}
+{"resume": "…", "notes": "…", "checks": ["…", "…"]}
 
-Les \`checks\` sont des vérifications simples que je peux faire moi-même, une action par ligne, avec le résultat attendu. Liste vide si rien n'est à vérifier.`;
+- \`resume\` : **ce qui a été fait**. Factuel, quelques lignes, en citant les fichiers touchés. Pas le récit de ta démarche.
+- \`notes\` : **ce que tu as vu sans le faire** — un problème à côté, une piste, une dette aperçue en passant. Chaîne vide s'il n'y a rien : la plupart des tâches ne signalent rien, et une remarque inventée coûte plus qu'elle ne rapporte.
+- \`checks\` : **ce qu'il reste à vérifier** par l'humain. Une action par ligne, avec le résultat attendu. Liste vide si rien ne se vérifie à la main.${register}`;
 }
 
 /** Extrait le bloc JSON final du texte d'un tour. */
 export function parseTaskResult(
   text: string
-): { resume: string; checks: string[] } | null {
+): { resume: string; notes: string; checks: string[] } | null {
   const start = text.lastIndexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end <= start) return null;
@@ -141,6 +162,7 @@ export function parseTaskResult(
     const parsed = JSON.parse(text.slice(start, end + 1));
     return {
       resume: String(parsed.resume ?? ""),
+      notes: String(parsed.notes ?? ""),
       checks: Array.isArray(parsed.checks) ? parsed.checks.map(String) : [],
     };
   } catch {

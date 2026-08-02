@@ -68,6 +68,14 @@
   color: var(--text-faint);
 }
 
+// Le drapeau : une chose a ete signalee sans etre faite. Discret mais colore,
+// parce que c'est le genre d'information qui se perd si elle ne se voit pas.
+.flagged {
+  display: flex;
+  align-items: center;
+  color: var(--warn);
+}
+
 // Les sous-tâches, dans la carte et non à côté. Un filet à gauche les rattache
 // visuellement à leur parente sans ajouter de cadre.
 .kids {

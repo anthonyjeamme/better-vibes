@@ -33,6 +33,11 @@
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--text-faint);
+
+  // Replié, plus rien ne suit : la marge laisserait un vide sous le titre.
+  &.folded {
+    margin-bottom: 0;
+  }
 }
 
 // Une bande segmentée, comme le sélecteur de mode : c'est un changement de
@@ -81,21 +86,41 @@
   }
 }
 
-// Les actions du titre : posées dedans, pas au-dessus. Les marges négatives
-// annulent la hauteur qu'un bouton ajouterait à la ligne.
+// Le nom, devenu poignée de repli.
+//
+// `text-transform: inherit` n'est pas superflu : la feuille du navigateur pose
+// `text-transform: none` sur les `button`, et le titre a perdu ses majuscules
+// le jour où il en est devenu un. `font: inherit` ne couvre pas cette
+// propriété-là.
+//
+// C'est **lui** qui pousse les actions à droite. La règle d'avant visait
+// `.tool:first-of-type`, or `:first-of-type` compte les balises : depuis que le
+// titre est un bouton, c'est lui le premier, et les actions ne bougeaient plus.
+.foldName {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+
+  &:hover {
+    color: var(--text-muted);
+  }
+}
+
+// Aucune marge négative à droite : la colonne est en `overflow-y: auto`, ce
+// qui la fait rogner **horizontalement** aussi. Le bouton en débordait donc
+// d'un liseré, et son survol apparaissait coupé.
 .tool {
   margin: -6px 0;
   width: 22px;
   height: 22px;
-
-  // La première pousse le groupe à droite ; les suivantes la suivent.
-  //
-  // Aucune marge négative à droite : la colonne est en `overflow-y: auto`, ce
-  // qui la fait rogner **horizontalement** aussi. Le bouton en débordait donc
-  // d'un liseré, et son survol apparaissait coupé.
-  &:first-of-type {
-    margin-left: auto;
-  }
 }
 
 .spin.analyzing {

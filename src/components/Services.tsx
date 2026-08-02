@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   Check,
+  ChevronRight,
   Copy,
   CopyPlus,
   Globe,
@@ -20,6 +21,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useFold } from "../lib/fold";
 import { subscribe } from "../lib/subscribe";
 import AskPanel from "./AskPanel";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
@@ -255,6 +257,8 @@ export default function Services({ projectId }: { projectId: string }) {
     setLogsOf(id);
     setLogs(await invoke<string[]>("service_logs", { projectId, serviceId: id }));
   };
+
+  const [open, toggleFold] = useFold(`services:${projectId}`);
 
   const of = (k: Service["kind"]) => services.filter((s) => s.kind === k);
 
@@ -635,8 +639,17 @@ export default function Services({ projectId }: { projectId: string }) {
           poser son action** : sans lui, re-scanner n'existait que dans l'état
           vide, donc plus du tout dès qu'un service était déclaré. */}
       {services.length > 0 && (
-        <div {...cn("head")}>
-          Services
+        <div {...cn("head", { folded: !open })}>
+          {/* Le nom est la poignée ; les boutons gardent la leur, sinon
+              replier deviendrait un piège à clic. */}
+          <button {...cn("foldName")} onClick={toggleFold}>
+            <ChevronRight
+              size={11}
+              strokeWidth={2.25}
+              {...cn(":chevron", { open })}
+            />
+            Services
+          </button>
           <button
             {...cn(":icon", "tool")}
             title="Déclarer à la main"
@@ -726,7 +739,7 @@ export default function Services({ projectId }: { projectId: string }) {
       {/* Les trois natures, toujours au même endroit et toujours avec leur
           compte : on choisit ce qu'on regarde sans jamais perdre de vue ce
           qu'on ne regarde pas. */}
-      {services.length > 0 && (
+      {open && services.length > 0 && (
         <div {...cn("tabs")}>
           {TABS.map(([k, label]) => {
             const n = of(k).length;
@@ -744,7 +757,7 @@ export default function Services({ projectId }: { projectId: string }) {
         </div>
       )}
 
-      {of(shown).map(card)}
+      {open && of(shown).map(card)}
 
       {/* Le formulaire ne s'ouvre que sur un geste, et n'écrit qu'à
           l'enregistrement : l'analyse propose, l'humain promeut — corriger fait

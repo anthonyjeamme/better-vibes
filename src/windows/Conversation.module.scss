@@ -124,3 +124,21 @@
     height: 34px;
   }
 }
+
+// Le jaune de « ton tour » : rien n'est cassé, l'agent n'a rien reçu, et le
+// brouillon attend qu'on corrige un mot.
+.refused {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--warn);
+  cursor: pointer;
+
+  b {
+    font-family: var(--mono);
+    font-weight: 400;
+  }
+}

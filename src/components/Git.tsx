@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowUp, GitBranch, History, TriangleAlert } from "lucide-react";
+import { ArrowUp, ChevronRight, GitBranch, History, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useFold } from "../lib/fold";
 import { useAcpStream } from "../store/acpStream";
 import GitHistory from "./GitHistory";
 import PushConfirm from "./PushConfirm";
@@ -91,6 +92,8 @@ export default function Git({
 
   // On ne montre que ce qui demande quelque chose : des commits à pousser, ou
   // des modifications en cours. Un dépôt propre et à jour n'a rien à dire.
+  const [open, toggle] = useFold(`git:${projectId}`);
+
   const notable = (repos ?? []).filter(
     (r) => (r.ahead ?? 0) > 0 || r.changes.length > 0
   );
@@ -99,18 +102,20 @@ export default function Git({
 
   return (
     <div {...cn(":panel", "Git")}>
-      <div {...cn(":panel-title")}>
+      {/* Le titre **est** la poignée : une cible large, et rien de plus à
+          viser qu'un mot qu'on lit déjà. */}
+      <button {...cn(":panel-title", ":fold", { ":folded": !open })} onClick={toggle}>
+        <ChevronRight
+          size={11}
+          strokeWidth={2.25}
+          {...cn(":chevron", { open })}
+        />
         <GitBranch size={12} strokeWidth={1.75} />
         Git
-      </div>
+      </button>
 
-      {error && (
-        <div {...cn("error")}>
-          <TriangleAlert size={13} strokeWidth={1.75} />
-          <span>{error}</span>
-        </div>
-      )}
-
+      {/* Les modales restent hors du repli : replier pendant qu'on regarde un
+          historique le ferait disparaître sous les doigts. */}
       {history && (
         <GitHistory
           repo={history}
@@ -131,7 +136,16 @@ export default function Git({
         />
       )}
 
-      {notable.map((r) => (
+      {open && (
+        <>
+          {error && (
+            <div {...cn("error")}>
+              <TriangleAlert size={13} strokeWidth={1.75} />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {notable.map((r) => (
         <div key={r.path || "."} {...cn("repo")}>
           <button
             {...cn("line", "clickable")}
@@ -158,6 +172,8 @@ export default function Git({
           </div>
         </div>
       ))}
+        </>
+      )}
     </div>
   );
 }

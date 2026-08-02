@@ -1,0 +1,73 @@
+// Le panneau prend ce qui reste de la colonne : c'est la seule liste qui puisse
+// être longue, et la seule qu'on ait envie de parcourir.
+.TaskList {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+// C'est elle qui défile, pas le panneau : le titre reste en vue quand on
+// descend dans la liste.
+.lines {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  margin: 0 -6px;
+}
+
+// Une ligne, une tâche. Pas de cadre : ce sont des entrées d'une liste, pas des
+// objets distincts — c'est le tableau de l'atelier qui les traite en blocs.
+.task {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-align: left;
+
+  &:hover {
+    background: var(--surface-0);
+    color: var(--text);
+  }
+
+  // Close : encore lisible, mais qui ne réclame plus rien.
+  &.closed {
+    opacity: 0.45;
+
+    .title {
+      text-decoration: line-through;
+      text-decoration-thickness: 1px;
+    }
+  }
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// « 3/7 » décrit l'état du travail, jamais une performance : c'est une
+// orientation, pas un score (§4).
+.progress {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.sep {
+  height: 1px;
+  margin: 6px 6px 5px;
+  background: var(--border);
+}

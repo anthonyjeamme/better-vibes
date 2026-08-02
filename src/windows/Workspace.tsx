@@ -26,6 +26,7 @@ import Services from "../components/Services";
 import SplitPane from "../components/SplitPane";
 import TaskCard from "../components/TaskCard";
 import TaskDetail from "../components/TaskDetail";
+import TaskList from "../components/TaskList";
 import styles from "./Workspace.module.scss";
 
 const cn = getClassName(styles);
@@ -72,6 +73,20 @@ export default function Workspace({
   const [capturing, setCapturing] = useState(false);
   const [note, setNote] = useState("");
   const [saved, setSaved] = useState(false);
+
+  /**
+   * Le registre des comptes rendus, réglé par **le projet**.
+   *
+   * Pas une préférence personnelle : le rendu est écrit une fois dans un
+   * fichier que tout le monde relit. La forme, elle, n'est pas négociable —
+   * elle est le contrat entre l'agent, le fichier et l'écran.
+   */
+  const [style, setStyle] = useState("");
+  useEffect(() => {
+    void invoke<Record<string, string>>("settings_read", { projectId })
+      .then((s) => setStyle(s.reportStyle ?? ""))
+      .catch(() => {});
+  }, [projectId]);
 
   /**
    * La lentille : voir tout, ou ne voir qu'une zone (charte §3).
@@ -152,7 +167,7 @@ export default function Workspace({
     void (async () => {
       const parsed = parseTaskResult(s.lastTurnText);
       if (parsed) {
-        await api.setResult(projectId, id, parsed.resume, parsed.checks);
+        await api.setResult(projectId, id, parsed.resume, parsed.checks, parsed.notes);
       } else {
         // On ne perd jamais le rendu : à défaut de structure, on garde le
         // texte, et on le dit.
@@ -186,7 +201,9 @@ export default function Workspace({
       // Démarrage idempotent : si la session existe, on la récupère.
       await stream.start(projectId);
       // On envoie le prompt technique, mais on affiche la demande humaine.
-      await stream.prompt(taskPrompt(task.request), { echoText: task.request });
+      await stream.prompt(taskPrompt(task.request, style), {
+        echoText: task.request,
+      });
     } catch (e) {
       setRunning(null);
       await api.setState(projectId, task.id, "echouee");
@@ -253,6 +270,10 @@ export default function Workspace({
           <div {...cn("sidePane")}>
             <Services projectId={projectId} />
             <Git projectId={projectId} refreshKey={gitKey} />
+            {/* Entre l'environnement et le forfait : en conversation, savoir ce
+                qui est ouvert évite d'aller le redemander à l'atelier. Elle
+                n'est pas dans l'atelier, où les tâches sont déjà le centre. */}
+            <TaskList tasks={list} onOpen={setOpenId} />
             <Quota />
           </div>
         </SplitPane>

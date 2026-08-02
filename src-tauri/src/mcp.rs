@@ -331,13 +331,14 @@ fn tools() -> Value {
         },
         {
             "name": "task_set_result",
-            "description": "Écrit ce que tu as fait et bascule la tâche en a_valider. Le rendu est FACTUEL et cite les fichiers touchés — pas de prose. `checks` liste ce que l'humain doit vérifier lui-même, une phrase par point.",
+            "description": "Écrit ce que tu as fait et bascule la tâche en a_valider. Trois temps, et un seul est obligatoire : ce qui a été fait, ce que tu as vu sans le faire, ce qui reste à vérifier.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "result": { "type": "string" },
-                    "checks": { "type": "array", "items": { "type": "string" } }
+                    "result": { "type": "string", "description": "ce qui a été fait. Factuel, cite les fichiers touchés — pas de prose." },
+                    "notes": { "type": "string", "description": "ce que tu as VU SANS LE FAIRE : un problème à côté, une piste, une dette aperçue en passant. Omets s'il n'y a rien — la plupart des tâches ne signalent rien, et une note inventée coûte plus qu'elle ne rapporte." },
+                    "checks": { "type": "array", "items": { "type": "string" }, "description": "ce que l'humain doit vérifier lui-même. Une action par ligne, avec le résultat attendu." }
                 },
                 "required": ["id", "result"], "additionalProperties": false
             }
@@ -709,8 +710,16 @@ Dernières lignes :
                         .collect()
                 })
                 .unwrap_or_default();
-            let task =
-                crate::tasks::set_result_of(app, &store, project_id, &id_arg()?, result, checks)?;
+            let notes = args.get("notes").and_then(Value::as_str).unwrap_or("");
+            let task = crate::tasks::set_result_of(
+                app,
+                &store,
+                project_id,
+                &id_arg()?,
+                result,
+                notes,
+                checks,
+            )?;
             Ok(text_result(format!(
                 "{} passe en a_valider, {} point(s) à vérifier.",
                 task.id,
