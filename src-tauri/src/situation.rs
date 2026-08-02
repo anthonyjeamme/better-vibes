@@ -165,6 +165,40 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         }
     }
 
+    // --- l'arbitre
+    //
+    // Certaines décisions ne se prennent pas devant l'écran où elles se
+    // présentent. Un projet à deux a souvent **un** arbitre technique, et
+    // quelqu'un d'autre — un product owner, par exemple — peut très bien
+    // conduire un agent toute la journée sans avoir à trancher un schéma de
+    // données ni un choix de bibliothèque.
+    //
+    // La consigne existait déjà, mais seulement dans le prompt des retouches
+    // (`fixPrompt`) : elle disait de s'arrêter sur l'architecture. Ce qui
+    // manquait, c'est **à qui elle s'adresse** — l'agent s'arrêtait et
+    // demandait à la personne présente, qui n'est pas forcément celle qui
+    // décide.
+    //
+    // Déclarée au niveau du projet, donc versionnée : la règle est la même pour
+    // tout le monde, y compris pour l'arbitre lui-même, chez qui elle est
+    // simplement sans effet. On ne cherche pas à savoir qui tape.
+    {
+        let settings = crate::settings::settings_read(store.clone(), project_id.to_string());
+        if let Some(who) = settings.get("arbiter").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            state.push_str(&format!(
+                "\nArbitre technique de ce projet : {who}.\n\
+                 Les décisions structurelles — architecture, dépendances, schéma de\n\
+                 données, choix de bibliothèque, découpage des domaines — ne se prennent\n\
+                 pas dans cette conversation. Tu t'arrêtes, tu écris ce qui coince et ce\n\
+                 que tu ferais, et tu ouvres une tâche en `bloquee` avec `task_create`\n\
+                 puis `task_set_state`. Elle vit dans le dépôt : c'est par là qu'elle\n\
+                 arrivera sous ses yeux.\n\
+                 Ce n'est pas un échec et ce n'est pas une permission qu'on te retire :\n\
+                 c'est la bonne réponse quand la question dépasse ce qu'on t'a demandé.\n"
+            ));
+        }
+    }
+
     if state.is_empty() {
         state.push_str("Rien en cours.\n");
     }

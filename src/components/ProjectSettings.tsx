@@ -33,12 +33,15 @@ export default function ProjectSettings({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [lang, setLang] = useState("");
+  /** Qui tranche les décisions structurelles. Vide = personne, tout se décide ici. */
+  const [arbiter, setArbiter] = useState("");
   const [browser, setBrowser] = useState("internal");
 
   useEffect(() => {
     void invoke<Record<string, string>>("settings_read", { projectId })
       .then((s) => {
         setLang(s.voiceLanguage ?? "");
+        setArbiter(s.arbiter ?? "");
         setBrowser(s.browser === "external" ? "external" : "internal");
       })
       .catch(() => {});
@@ -191,6 +194,31 @@ export default function ProjectSettings({
               value={lang}
               onChange={(e) => setLang(e.target.value)}
               onBlur={() => setSetting("voiceLanguage", lang.trim().toLowerCase())}
+            />
+          </div>
+        </section>
+
+        {/* Un projet à deux a souvent un seul arbitre technique. Le déclarer
+            n'enlève de droit à personne : c'est une consigne à l'agent, pas
+            une permission — et elle est sans effet pour l'arbitre lui-même. */}
+        <section>
+          <h3 {...cn("section")}>Technical arbiter</h3>
+          <p {...cn("hint")}>
+            Qui tranche les décisions structurelles — architecture, dépendances,
+            schéma de données, découpage des domaines. Renseigné, l'agent
+            s'arrête devant ce genre de question au lieu de décider, et ouvre une
+            tâche bloquée. Elle vit dans le dépôt : c'est par là qu'elle arrive
+            sous les yeux de l'intéressé. Vide, tout se décide ici.
+          </p>
+          <div {...cn("field")}>
+            <input
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="nobody — decide here"
+              maxLength={60}
+              value={arbiter}
+              onChange={(e) => setArbiter(e.target.value)}
+              onBlur={() => setSetting("arbiter", arbiter.trim())}
             />
           </div>
         </section>
