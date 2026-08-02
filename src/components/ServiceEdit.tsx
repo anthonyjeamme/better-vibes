@@ -7,9 +7,9 @@ import styles from "./ServiceEdit.module.scss";
 const cn = getClassName(styles);
 
 const KINDS: [Service["kind"], string, string][] = [
-  ["service", "Dev", "tourne jusqu'à ce qu'on l'arrête — réussit quand son port répond"],
-  ["build", "Build", "finit en laissant un artefact qu'on utilise ensuite"],
-  ["check", "Check", "finit en ne laissant qu'un verdict — tests, typecheck, lint"],
+  ["service", "Dev", "runs until stopped — ready when its port answers"],
+  ["build", "Build", "finishes, leaving an artefact you use next"],
+  ["check", "Check", "finishes, leaving only a verdict — tests, typecheck, lint"],
 ];
 
 /** `Build Rust` → `build-rust`. Un identifiant se dérive, il ne se saisit pas. */
@@ -94,13 +94,13 @@ export default function ServiceEdit({
 
   return (
     <Modal
-      title={creating ? "Nouveau service" : draft.name || "Service"}
-      subtitle="Rien ne part tant que tu n'as pas enregistré."
+      title={creating ? "New service" : draft.name || "Service"}
+      subtitle="Nothing is written until you save."
       onClose={onClose}
     >
       <div {...cn("ServiceEdit")}>
         <label {...cn("field")}>
-          <span>Nom</span>
+          <span>Name</span>
           <input
             value={draft.name}
             placeholder="Site vitrine"
@@ -111,7 +111,7 @@ export default function ServiceEdit({
         {/* La nature d'abord : elle change ce que « réussir » veut dire, donc
             elle change le sens de tout ce qui suit. */}
         <div {...cn("field")}>
-          <span>Nature</span>
+          <span>Kind</span>
           <div {...cn("kinds")}>
             {KINDS.map(([k, label, hint]) => (
               <button
@@ -128,7 +128,7 @@ export default function ServiceEdit({
         <p {...cn("hint")}>{KINDS.find(([k]) => k === draft.kind)?.[2]}</p>
 
         <label {...cn("field")}>
-          <span>Commande</span>
+          <span>Command</span>
           <input
             value={draft.command}
             placeholder="pnpm dev"
@@ -138,10 +138,10 @@ export default function ServiceEdit({
         </label>
 
         <label {...cn("field")}>
-          <span>Dossier</span>
+          <span>Folder</span>
           <input
             value={draft.dir}
-            placeholder="vide pour la racine du projet"
+            placeholder="empty for the project root"
             spellCheck={false}
             onChange={(e) => set("dir", e.target.value)}
           />
@@ -155,7 +155,7 @@ export default function ServiceEdit({
             <input
               value={draft.port ?? ""}
               inputMode="numeric"
-              placeholder="laisser vide : on le lit au démarrage"
+              placeholder="leave empty — read at startup"
               onChange={(e) => {
                 const n = Number(e.target.value.replace(/\D/g, ""));
                 set("port", n > 0 ? n : null);
@@ -165,7 +165,7 @@ export default function ServiceEdit({
         )}
 
         <label {...cn("field")}>
-          <span>Verrous</span>
+          <span>Locks</span>
           <input
             value={draft.locks.join(", ")}
             placeholder="target, node_modules:app"
@@ -174,33 +174,29 @@ export default function ServiceEdit({
           />
         </label>
         <p {...cn("hint")}>
-          Des noms libres. Deux choses qui en partagent un ne tourneront jamais
-          en même temps — <b>n'en mets que si le conflit est réel</b>, sinon tu
-          sérialises du travail qui pouvait aller en parallèle.
+          Free-form names. Two things sharing one never run at the same time —{" "}
+          <b>only add one for a real conflict.</b>
         </p>
 
         <label {...cn("field")}>
           <span>Description</span>
           <input
             value={draft.description}
-            placeholder="une phrase, facultatif"
+            placeholder="one sentence, optional"
             onChange={(e) => set("description", e.target.value)}
           />
         </label>
 
         {!creating && (
-          <p {...cn("hint")}>
-            Un service qui tourne garde sa commande jusqu'à son prochain
-            lancement.
-          </p>
+          <p {...cn("hint")}>A running service keeps its command until restarted.</p>
         )}
 
         <div {...cn("actions")}>
           <button {...cn(":btn", ":ghost")} onClick={onClose}>
-            Annuler
+            Cancel
           </button>
           <button {...cn(":btn")} disabled={!ready} onClick={save}>
-            Enregistrer
+            Save
           </button>
         </div>
       </div>

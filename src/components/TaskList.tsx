@@ -11,12 +11,12 @@ const STATES: Record<Task["state"], [rank: number, dot: Status, label: string]> 
   {
     // « À discuter » d'abord : c'est le seul état où quelqu'un attend une
     // réponse de toi pour pouvoir continuer.
-    bloquee: [0, "err", "à discuter"],
-    a_valider: [1, "wait", "à valider"],
-    en_cours: [2, "wait", "en cours"],
-    en_attente: [3, "off", "en attente"],
-    echouee: [4, "err", "échouée"],
-    terminee: [5, "on", "terminée"],
+    bloquee: [0, "err", "to discuss"],
+    a_valider: [1, "wait", "to check"],
+    en_cours: [2, "wait", "running"],
+    en_attente: [3, "off", "waiting"],
+    echouee: [4, "err", "failed"],
+    terminee: [5, "on", "done"],
   };
 
 const isClosed = (t: Task) => t.state === "terminee" || t.state === "echouee";
@@ -89,11 +89,11 @@ export default function TaskList({
     <div {...cn(":panel", "TaskList")}>
       <div {...cn(":panel-title")}>
         <ListTodo size={12} strokeWidth={1.75} />
-        Tâches
+        Tasks
       </div>
 
       {open.length === 0 && done.length === 0 && (
-        <p {...cn(":panel-note")}>Rien en cours.</p>
+        <p {...cn(":panel-note")}>Nothing open.</p>
       )}
 
       <div {...cn("lines")}>

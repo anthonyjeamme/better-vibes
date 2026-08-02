@@ -60,7 +60,7 @@ export default function TaskDetail({
   };
 
   return (
-    <Modal title={task.title} subtitle={`mis à jour ${task.updated}`} onClose={onClose}>
+    <Modal title={task.title} subtitle={`updated ${task.updated}`} onClose={onClose}>
       <div {...cn("TaskDetail")}>
         {task.request !== task.title && (
           <section>
@@ -163,7 +163,7 @@ export default function TaskDetail({
         {task.commit && (
           <div {...cn("commit")}>
             <GitCommitHorizontal size={13} strokeWidth={1.75} />
-            clos par <code>{task.commit}</code>
+            closed by <code>{task.commit}</code>
           </div>
         )}
 
@@ -180,7 +180,7 @@ export default function TaskDetail({
               onClick={onDone}
               title={
                 remaining > 0
-                  ? `${remaining} vérification(s) non cochée(s)`
+                  ? `${remaining} check(s) not ticked`
                   : undefined
               }
             >

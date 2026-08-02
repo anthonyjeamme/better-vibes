@@ -120,7 +120,7 @@ export default function Conversation({ projectId }: { projectId: string }) {
         <span {...cn("statusDot", { status: s.status })} />
         <span>
           {s.status === "ready" && "ready"}
-          {s.status === "busy" && "en cours…"}
+          {s.status === "busy" && "working…"}
           {s.status === "starting" && "starting"}
           {s.status === "dead" && "agent stopped"}
           {s.status === "idle" && "—"}
@@ -146,7 +146,7 @@ export default function Conversation({ projectId }: { projectId: string }) {
           liste, sinon on saurait s'être trompé sans savoir quoi taper. */}
       {refused && (
         <p {...cn("refused")} onClick={() => setRefused(null)}>
-          <b>{refused}</b> n'existe pas ici. Connues :{" "}
+          <b>{refused}</b> doesn't exist here. Known:{" "}
           {all(LOCAL, s.commands)
             .map((c) => c.name)
             .join(" · ")}

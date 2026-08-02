@@ -1024,8 +1024,8 @@ export default function Preview({
               >
                 <Wand2 size={13} strokeWidth={1.75} />
                 {running
-                  ? "en cours…"
-                  : `Résoudre ${here.filter(({ c }) => !stateOf(c)).length} capture${
+                  ? "working…"
+                  : `Resolve ${here.filter(({ c }) => !stateOf(c)).length} capture${
                       here.filter(({ c }) => !stateOf(c)).length > 1 ? "s" : ""
                     }`}
               </button>
@@ -1033,8 +1033,8 @@ export default function Preview({
             <div {...cn("list")}>
               {captures.length === 0 && (
                 <p {...cn("empty")}>
-                  Rien encore. Active le micro, maintiens Alt et parle en
-                  pointant ce qui cloche.
+                  Nothing yet. Turn on the mic, hold Alt, click what's wrong and
+                  speak.
                 </p>
               )}
               {captures.map((c, i) => {
@@ -1064,7 +1064,7 @@ export default function Preview({
                         </span>
                       )}
                       <span {...cn("stamp")}>
-                        {running === c.stamp ? "en cours…" : c.stamp}
+                        {running === c.stamp ? "working…" : c.stamp}
                       </span>
                       {s && (
                         <button

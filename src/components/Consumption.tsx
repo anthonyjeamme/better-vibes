@@ -108,7 +108,7 @@ function Row({ s, of, note }: { s: Slice; of: number; note?: string }) {
  * qu'un quota absent : il répond « oui » à « est-ce que je peux continuer ? ».
  */
 function PlanSection({ plan }: { plan: Plan | null }) {
-  if (!plan) return <p {...cn("hint")}>Lecture du forfait…</p>;
+  if (!plan) return <p {...cn("hint")}>Reading the plan…</p>;
 
   const groups = [...new Set(plan.limits.map((l) => l.group))];
 
@@ -221,7 +221,7 @@ export default function Consumption({
 
         {/* La première lecture parcourt les fichiers de session ; les
             suivantes reprennent où elles s'étaient arrêtées. */}
-        {!u && !error && <p {...cn("hint")}>Lecture des sessions…</p>}
+        {!u && !error && <p {...cn("hint")}>Reading sessions…</p>}
 
         {t && t.messages === 0 && (
           <p {...cn("hint")}>

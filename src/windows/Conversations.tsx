@@ -461,8 +461,7 @@ function Thread({
               milieu d'une phrase, sans explication, se lit comme un bug. */}
           {s.trimmed && (
             <p {...cn("trimmed")}>
-              Older messages are no longer shown — the whole conversation
-              stays in its session.
+              Older messages are hidden. The session still has them.
             </p>
           )}
           {s.status === "starting" && s.entries.length === 0 && (
@@ -502,7 +501,7 @@ function Thread({
           liste, on saurait seulement qu'on s'est trompé — pas quoi taper. */}
       {refused && (
         <p {...cn("refused")} onClick={() => setRefused(null)}>
-          <b>{refused}</b> n'existe pas ici. Connues :{" "}
+          <b>{refused}</b> doesn't exist here. Known:{" "}
           {all(LOCAL, s.commands)
             .map((c) => c.name)
             .join(" · ")}

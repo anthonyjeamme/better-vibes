@@ -110,7 +110,7 @@ export default function SessionPicker({
             réordonner, scinder, garder leur place au redémarrage. */}
         <button {...cn("fresh", "notes")} onClick={onNotes}>
           <NotebookPen size={15} strokeWidth={1.75} />
-          Notes du projet
+          Project notes
         </button>
       </div>
 

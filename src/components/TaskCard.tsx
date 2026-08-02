@@ -253,7 +253,7 @@ export default function TaskCard({
         <div {...cn("checks")}>
           {remaining > 0
             ? `${remaining} check${remaining > 1 ? "s" : ""} left`
-            : "tout est coché"}
+            : "all checked"}
         </div>
       )}
     </article>

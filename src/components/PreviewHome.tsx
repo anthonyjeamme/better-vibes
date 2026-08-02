@@ -68,8 +68,7 @@ export default function PreviewHome({
 
         {bookmarks.length === 0 ? (
           <p {...cn("empty")}>
-            Nothing here yet. Open a page and click the star in the address bar
-            — bookmarks live in the project, so everyone who opens it gets them.
+            Nothing yet. Click the star in the address bar to keep a page.
           </p>
         ) : (
           <div {...cn("grid")}>

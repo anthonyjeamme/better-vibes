@@ -106,9 +106,8 @@ export default function ProjectSettings({
             DeepInfra
           </h3>
           <p {...cn("hint")}>
-            Sert à transcrire les notes vocales prises dans l'aperçu. La clé va
-            dans le coffre du système, jamais dans un fichier du projet — et
-            elle n'est plus jamais relue par l'interface.
+            Transcribes voice notes taken in the preview. Stored in the system
+            vault, never in the repository.
           </p>
 
           {present && (
@@ -116,7 +115,7 @@ export default function ProjectSettings({
               <Check size={13} strokeWidth={2.5} />
               A key is stored for this project.
               <button {...cn("clear")} onClick={() => void clear()}>
-                retirer
+                remove
               </button>
             </div>
           )}
@@ -138,7 +137,7 @@ export default function ProjectSettings({
               disabled={!value.trim() || saving}
               onClick={() => void save()}
             >
-              {saving ? "…" : "Enregistrer"}
+              {saving ? "…" : "Save"}
             </button>
           </div>
 
@@ -156,9 +155,8 @@ export default function ProjectSettings({
             Opening a service
           </h3>
           <p {...cn("hint")}>
-            Ce que fait un double-clic sur un service. L'aperçu interne permet
-            d'annoter la page à la voix ; le navigateur du système garde tes
-            extensions, tes sessions et tes outils de développement.
+            What a double-click on a service does. The preview lets you annotate
+            the page by voice; your browser keeps your extensions and sessions.
           </p>
           <div {...cn("choices")}>
             {[
@@ -185,11 +183,9 @@ export default function ProjectSettings({
             Spoken language
           </h3>
           <p {...cn("hint")}>
-            Two-letter code — <code>fr</code>, <code>en</code>,{" "}
-            <code>pt</code>… Laisser vide pour laisser détecter. La fixer évite
-            que la reconnaissance bascule au milieu d'une phrase truffée de
-            termes techniques anglais, ce qui arrive quelle que soit la langue
-            qu'on parle.
+            Two-letter code — <code>fr</code>, <code>en</code>, <code>pt</code>…
+            Empty to auto-detect. Setting it stops transcription from switching
+            language mid-sentence.
           </p>
           <div {...cn("field")}>
             <input
@@ -209,12 +205,9 @@ export default function ProjectSettings({
         <section>
           <h3 {...cn("section")}>Tasks</h3>
           <p {...cn("hint")}>
-            Ouvrir les tâches à l'agent : il peut alors en créer, les faire
-            avancer et y déposer ses comptes rendus de lui-même, et il voit
-            celles qui sont ouvertes. Éteint, une conversation reste une
-            conversation — ce qu'il fait reste dans le fil. Lancer une tâche
-            depuis l'atelier ou résoudre des captures depuis l'aperçu marche
-            dans les deux cas : c'est toi qui décides, pas lui.
+            Whether the agent can create and update tasks on its own. Off, a
+            conversation stays a conversation. Running a task from the board
+            works either way.
           </p>
           <div {...cn("choices")}>
             {[
@@ -241,11 +234,9 @@ export default function ProjectSettings({
         <section>
           <h3 {...cn("section")}>Technical arbiter</h3>
           <p {...cn("hint")}>
-            Qui tranche les décisions structurelles — architecture, dépendances,
-            schéma de données, découpage des domaines. Renseigné, l'agent
-            s'arrête devant ce genre de question au lieu de décider, et ouvre une
-            tâche bloquée. Elle vit dans le dépôt : c'est par là qu'elle arrive
-            sous les yeux de l'intéressé. Vide, tout se décide ici.
+            Who decides architecture, dependencies, data model. Named, the agent
+            stops at those questions instead of deciding. Empty, everything is
+            decided here.
           </p>
           <div {...cn("field")}>
             <input
@@ -267,18 +258,14 @@ export default function ProjectSettings({
         <section>
           <h3 {...cn("section")}>Report style</h3>
           <p {...cn("hint")}>
-            Comment l'agent rédige ses comptes rendus de tâche. Les trois
-            sections ne changent pas — ce qui a été fait, ce qu'il a vu sans le
-            faire, ce qu'il reste à vérifier — mais la façon de les écrire, oui.
-            Exemples : « en français, sans jargon, en te souvenant que le
-            lecteur ne lit pas le code », ou « très bref, en anglais, avec les
-            chemins de fichiers ».
+            How the agent writes task reports. The three sections don't change,
+            only the wording.
           </p>
           <div {...cn("field")}>
             <input
               spellCheck={false}
               autoComplete="off"
-              placeholder="par défaut : factuel, en citant les fichiers touchés"
+              placeholder="default: factual, citing the files touched"
               maxLength={400}
               value={report}
               onChange={(e) => setReport(e.target.value)}

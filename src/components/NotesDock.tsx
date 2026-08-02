@@ -74,7 +74,7 @@ export default function NotesDock({ projectId }: { projectId: string }) {
       <button
         {...cn("trigger", { on: open })}
         onClick={() => setOpen((v) => !v)}
-        title="Notes en vrac du projet"
+        title="Project scratch notes"
       >
         <NotebookPen size={12} strokeWidth={1.75} />
         Notes
@@ -102,7 +102,7 @@ export default function NotesDock({ projectId }: { projectId: string }) {
               <button
                 {...cn(":icon", "close")}
                 onClick={() => setOpen(false)}
-                aria-label="Fermer"
+                aria-label="Close"
               >
                 <X size={13} strokeWidth={1.75} />
               </button>

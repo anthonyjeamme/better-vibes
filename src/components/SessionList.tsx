@@ -134,7 +134,7 @@ export default function SessionList({
         {list && <span {...cn("count")}>{list.length}</span>}
       </div>
 
-      {list === null && <p {...cn("hint")}>Lecture des sessions…</p>}
+      {list === null && <p {...cn("hint")}>Reading sessions…</p>}
       {list?.length === 0 && <p {...cn("hint")}>Aucun fil pour ce projet.</p>}
 
       <div {...cn("sessions")}>

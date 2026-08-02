@@ -49,12 +49,12 @@ export default function Quota() {
     <div {...cn(":panel", "Quota")}>
       <div {...cn(":panel-title")}>
         <Gauge size={12} strokeWidth={1.75} />
-        Forfait
+        Plan
         {plan.tier && <span {...cn("tier")}>{plan.tier}</span>}
         <button
           {...cn(":icon", "refresh")}
-          title="Relire le forfait"
-          aria-label="Relire le forfait"
+          title="Refresh plan usage"
+          aria-label="Refresh plan usage"
           disabled={busy}
           onClick={refresh}
         >
@@ -70,7 +70,7 @@ export default function Quota() {
             {...cn("row")}
             // L'échéance ne prend pas de place : elle est là pour qui la
             // cherche, elle n'a pas à occuper une ligne en permanence.
-            title={`${limitName(l)} — réinitialisation ${until(l.resetsAt)}`}
+            title={`${limitName(l)} — resets ${until(l.resetsAt)}`}
           >
             <span {...cn("label")}>{limitName(l, true)}</span>
             <span {...cn("bar")}>

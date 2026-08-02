@@ -26,25 +26,13 @@ export default function Preferences({ onClose }: { onClose: () => void }) {
         <section>
           <h3 {...cn("section")}>Conversation</h3>
           <p {...cn("hint")}>
-            Ce que l'on montre pendant qu'un agent travaille. En mode calme, la
-            mécanique — appels d'outils, réflexions intermédiaires — se réduit à
-            une ligne vivante, et il ne reste ensuite que ce qui se relit : ce
-            qui a été dit, et ce qui a changé. Rien n'est perdu, tout se déplie
-            d'un clic.
+            What to show while an agent works. Nothing is lost either way.
           </p>
 
           <div {...cn("choices")}>
             {[
-              {
-                id: "",
-                name: "Everything",
-                why: "Les outils et les réflexions, dépliables. Pour qui lit le code.",
-              },
-              {
-                id: "quiet",
-                name: "Quiet",
-                why: "Une ligne pendant, le résultat après. Pour qui regarde le produit.",
-              },
+              { id: "", name: "Everything", why: "Tools and thinking, foldable." },
+              { id: "quiet", name: "Quiet", why: "One live line, then the result." },
             ].map((o) => (
               <button
                 key={o.id || "full"}

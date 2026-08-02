@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Copy,
   CopyPlus,
+  FileKey,
   Globe,
   Inbox,
   MessageCircleQuestion,
@@ -25,6 +26,7 @@ import { useFold } from "../lib/fold";
 import { subscribe } from "../lib/subscribe";
 import AskPanel from "./AskPanel";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
+import EnvEdit from "./EnvEdit";
 import Modal from "./Modal";
 import ServiceEdit from "./ServiceEdit";
 import StatusDot, { type Status } from "./StatusDot";
@@ -304,6 +306,14 @@ export default function Services({ projectId }: { projectId: string }) {
 
   /** Ce qu'on peut faire d'un service, réuni au même endroit. */
   const [editing, setEditing] = useState<Service | null>(null);
+  /**
+   * Le dossier dont on édite les variables — pas le service.
+   *
+   * Trois services peuvent partager un `dir`, donc un seul `.env` : les
+   * rattacher à leur appelant ouvrirait le même fichier depuis trois entrées,
+   * et permettrait deux éditions concurrentes du même contenu.
+   */
+  const [envDir, setEnvDir] = useState<string | null>(null);
 
   const upsert = (s: Service) =>
     void persist(
@@ -334,12 +344,12 @@ export default function Services({ projectId }: { projectId: string }) {
     const items: ContextMenuItem[] = [
       running
         ? {
-            label: task ? "Interrompre" : "Arrêter",
+            label: task ? "Stop" : "Stop",
             icon: <Square size={13} strokeWidth={2} />,
             onSelect: () => void stop(s.id),
           }
         : {
-            label: task ? "Lancer" : "Démarrer",
+            label: task ? "Run" : "Start",
             icon: <Play size={13} strokeWidth={2} />,
             onSelect: () => void start(s),
           },
@@ -349,7 +359,7 @@ export default function Services({ projectId }: { projectId: string }) {
     // reconfigurer se relance pourtant tout le temps.
     if (running && !task) {
       items.push({
-        label: "Relancer",
+        label: "Restart",
         icon: <RotateCw size={13} strokeWidth={1.75} />,
         onSelect: async () => {
           await stop(s.id);
@@ -359,14 +369,14 @@ export default function Services({ projectId }: { projectId: string }) {
     }
 
     items.push({
-      label: logsOf === s.id ? "Masquer la sortie" : "Voir la sortie",
+      label: logsOf === s.id ? "Hide output" : "View output",
       icon: <ScrollText size={13} strokeWidth={1.75} />,
       onSelect: () => void openLogs(s.id),
     });
 
     if (port && running) {
       items.push({
-        label: `Ouvrir localhost:${port}`,
+        label: `Open localhost:${port}`,
         icon: <Globe size={13} strokeWidth={1.75} />,
         onSelect: () =>
           void invoke("open_preview", {
@@ -379,27 +389,32 @@ export default function Services({ projectId }: { projectId: string }) {
 
     items.push("separator");
     items.push({
+      label: "Environment",
+      icon: <FileKey size={13} strokeWidth={1.75} />,
+      onSelect: () => setEnvDir(s.dir ?? ""),
+    });
+    items.push({
       // Ce qu'on ne saura jamais faire à sa place : la coller dans un terminal.
-      label: "Copier la commande",
+      label: "Copy command",
       icon: <Copy size={13} strokeWidth={1.75} />,
       onSelect: () => void navigator.clipboard.writeText(s.command),
     });
     items.push({
       // Une variante — `cargo build --release` à côté de `cargo build` — se
       // déclare vite quand on n'a pas à ressaisir nature, dossier et verrous.
-      label: "Dupliquer",
+      label: "Duplicate",
       icon: <CopyPlus size={13} strokeWidth={1.75} />,
       onSelect: () => setEditing({ ...s, id: "", name: `${s.name} (copie)` }),
     });
     items.push({
-      label: "Éditer",
+      label: "Edit",
       icon: <Pencil size={13} strokeWidth={1.75} />,
       onSelect: () => setEditing(s),
     });
 
     items.push("separator");
     items.push({
-      label: "Supprimer",
+      label: "Delete",
       icon: <Trash2 size={13} strokeWidth={1.75} />,
       danger: true,
       onSelect: () => void remove(s),
@@ -453,10 +468,10 @@ export default function Services({ projectId }: { projectId: string }) {
                 title={
                   running
                     ? task
-                      ? "Interrompre"
+                      ? "Stop"
                       : "Stop"
                     : task
-                      ? "Lancer"
+                      ? "Run"
                       : "Start"
                 }
                 onClick={() => (running ? void stop(s.id) : void start(s))}
@@ -487,9 +502,9 @@ export default function Services({ projectId }: { projectId: string }) {
                 {stuck && (
                   <span {...cn("blocked")}>
                     {stuck.outcome === "alreadyRunning"
-                      ? "Tourne déjà."
+                      ? "Already running."
                       : stuck.outcome === "blocked"
-                        ? `En attente : « ${stuck.byName} » retient ${stuck.lock}.`
+                        ? `Waiting: “${stuck.byName}” holds ${stuck.lock}.`
                         : ""}
                   </span>
                 )}
@@ -499,8 +514,8 @@ export default function Services({ projectId }: { projectId: string }) {
                 {task && !running && st?.lastExit != null && (
                   <span {...cn("verdict", { bad: st.lastExit !== 0 })}>
                     {st.lastExit === 0
-                      ? "Réussie"
-                      : `Échouée · code ${st.lastExit}`}
+                      ? "Passed"
+                      : `Failed · code ${st.lastExit}`}
                   </span>
                 )}
 
@@ -519,7 +534,7 @@ export default function Services({ projectId }: { projectId: string }) {
                       <span
                         key={l}
                         {...cn(":pill")}
-                        title="Ressource exclusive : rien d'autre qui la retient ne tournera en même temps"
+                        title="Exclusive resource: nothing else holding it runs at the same time"
                       >
                         ⛓ {l}
                       </span>
@@ -652,8 +667,8 @@ export default function Services({ projectId }: { projectId: string }) {
           </button>
           <button
             {...cn(":icon", "tool")}
-            title="Déclarer à la main"
-            aria-label="Déclarer à la main"
+            title="Declare by hand"
+            aria-label="Declare by hand"
             onClick={() =>
               setEditing({
                 id: "",
@@ -671,8 +686,8 @@ export default function Services({ projectId }: { projectId: string }) {
           </button>
           <button
             {...cn(":icon", "tool")}
-            title="Re-scanner le projet"
-            aria-label="Re-scanner le projet"
+            title="Rescan the project"
+            aria-label="Rescan the project"
             disabled={analyzing}
             onClick={() => void analyze()}
           >
@@ -762,6 +777,25 @@ export default function Services({ projectId }: { projectId: string }) {
       {/* Le formulaire ne s'ouvre que sur un geste, et n'écrit qu'à
           l'enregistrement : l'analyse propose, l'humain promeut — corriger fait
           partie de promouvoir. */}
+      {envDir !== null && (
+        <EnvEdit
+          projectId={projectId}
+          dir={envDir}
+          // Ce qui tourne depuis ce dossier ne verra rien tant qu'on ne
+          // relance pas. On est le seul à le savoir.
+          restartable={services
+            .filter((x) => (x.dir ?? "") === envDir && status[x.id]?.running)
+            .map((x) => ({ id: x.id, name: x.name }))}
+          onRestart={async (id) => {
+            const svc = services.find((x) => x.id === id);
+            if (!svc) return;
+            await stop(id);
+            await start(svc);
+          }}
+          onClose={() => setEnvDir(null)}
+        />
+      )}
+
       {editing && (
         <ServiceEdit
           service={editing}
