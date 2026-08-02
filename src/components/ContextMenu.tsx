@@ -60,18 +60,34 @@ export function useContextMenu(
     { x: number; y: number } | { rect: DOMRect } | null
   >(null);
   const menu = useRef<HTMLDivElement>(null);
+  /** Ce qui a ouvert le menu. Ancré seulement : voir `open`. */
+  const trigger = useRef<Element | null>(null);
 
-  const close = useCallback(() => setAt(null), []);
+  const close = useCallback(() => {
+    setAt(null);
+    trigger.current = null;
+  }, []);
 
   const open = (e: React.MouseEvent) => {
     if (opts.disabled || options.length === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    setAt(
-      opts.anchor
-        ? { rect: e.currentTarget.getBoundingClientRect() }
-        : { x: e.clientX, y: e.clientY }
-    );
+
+    // **Recliquer le bouton referme.** Sans ça, la fermeture au clic extérieur
+    // se déclenche sur `mousedown`, donc *avant* le `click` du bouton, qui
+    // rouvre dans la foulée : le menu clignote et ne se ferme jamais. On garde
+    // donc l'élément qui a ouvert, on l'exclut de la fermeture extérieure, et
+    // c'est lui qui bascule.
+    //
+    // Seulement en mode ancré : un clic droit répété sur la même chose doit
+    // **déplacer** le menu, pas le fermer.
+    if (opts.anchor) {
+      if (at) return close();
+      trigger.current = e.currentTarget;
+      return setAt({ rect: e.currentTarget.getBoundingClientRect() });
+    }
+
+    setAt({ x: e.clientX, y: e.clientY });
   };
 
   // Mesuré puis recalé, avant peinture : sinon on verrait le menu sauter.
@@ -122,7 +138,12 @@ export function useContextMenu(
   useEffect(() => {
     if (!at) return;
     const away = (e: MouseEvent) => {
-      if (!menu.current?.contains(e.target as Node)) close();
+      const t = e.target as Node;
+      // Le bouton d'ouverture n'est pas « l'extérieur » : c'est lui qui
+      // bascule. Sans cette exception, il fermerait ici puis rouvrirait au
+      // `click`, et le menu paraîtrait ne jamais se fermer.
+      if (menu.current?.contains(t) || trigger.current?.contains(t)) return;
+      close();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
