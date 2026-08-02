@@ -86,7 +86,11 @@ pub async fn voice_transcribe(
     }
 
     let key = crate::secrets::read(&project_id, KEY).map_err(|_| {
-        "no DeepInfra key stored — menu, Project settings".to_string()
+        // Le geste que cette clé débloque — pointer un élément et parler — est
+        // souvent le premier qu'on essaie. Le message doit donc dire où aller,
+        // pas seulement ce qui manque.
+        "Voice needs a DeepInfra API key for this project. Add it in the top-left menu → Project settings."
+            .to_string()
     })?;
     let hint = vocabulary(&store, &project_id);
     // Vide = détection automatique. Fixer la langue évite qu'elle bascule au

@@ -220,7 +220,29 @@ pub(crate) fn claude_exe() -> Option<PathBuf> {
 }
 
 /// Ce qu'on dit quand il manque. Une phrase, et quoi faire.
-const NO_CLAUDE: &str = "Claude Code n'est pas installé sur cette machine.      Installe-le depuis claude.com/download, puis relance better-vibes.";
+const NO_CLAUDE: &str = "Claude Code is not installed on this machine. Install it from claude.com/download, then restart better-vibes.";
+
+/// L'autre prérequis, et le seul dont l'absence ne se disait pas.
+///
+/// L'adaptateur ACP est du JavaScript : il faut Node pour l'exécuter. Sans lui,
+/// tout ce qu'on affichait était « lancement de l'agent impossible : program
+/// not found » — en français dans une interface anglaise, sans nommer ce qui
+/// manque ni ce qu'il faut faire. C'est le premier écran de quelqu'un qui vient
+/// d'installer, et c'est là qu'il abandonne.
+const NO_NODE: &str =
+    "Node is not installed on this machine. The ACP adapter runs on it. Install it from nodejs.org, then restart better-vibes.";
+
+/// Traduit l'échec de lancement en quelque chose d'actionnable.
+///
+/// `NotFound` sur `node` ne veut dire qu'une chose, et elle est réparable en
+/// une minute : autant la nommer plutôt que de rendre l'erreur du système.
+fn spawn_failed(e: std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        NO_NODE.to_string()
+    } else {
+        format!("could not start the agent: {e}")
+    }
+}
 
 fn write_msg(stdin: &Arc<Mutex<ChildStdin>>, msg: &Value) -> Result<(), String> {
     let mut line = serde_json::to_string(msg).map_err(|e| e.to_string())?;
@@ -533,7 +555,7 @@ pub fn oneshot(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("lancement de l'agent impossible : {e}"))?;
+        .map_err(spawn_failed)?;
     crate::jobs::adopt(&child);
 
     let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("pas de stdin")?));
@@ -742,7 +764,11 @@ pub async fn acp_start(
     }
 
     let script = agent_script(&app).ok_or_else(|| {
-        "adaptateur introuvable — `node_modules/@agentclientprotocol/claude-agent-acp`".to_string()
+        // Vu pour de vrai après une installation : le message nommait un chemin
+        // de `node_modules`, ce qui ne veut rien dire pour quelqu'un qui vient
+        // d'installer un exécutable. Ce n'est pas à lui de le réparer.
+        "The ACP adapter is missing from this installation. Reinstall better-vibes; if it happens again, report it."
+            .to_string()
     })?;
 
     let engine = claude_exe().ok_or(NO_CLAUDE)?;
@@ -764,7 +790,7 @@ pub async fn acp_start(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("lancement de l'agent impossible : {e}"))?;
+        .map_err(spawn_failed)?;
     crate::jobs::adopt(&child);
 
     let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("pas de stdin")?));
@@ -918,6 +944,17 @@ pub fn transcript_write(
 /// **`async` obligatoire.** La situation qu'on met en tête de tour interroge
 /// l'état réel des services, donc ouvre une connexion par port. Construite sur
 /// le fil principal, chaque envoi de message gelait l'interface.
+///
+/// `bare` envoie le texte **nu**, sans la situation devant. Une commande n'est
+/// pas un message au modèle : c'est une instruction au harnais, et il ne la
+/// reconnaît que si elle **commence** le message. La situation posée devant la
+/// repoussait à la quinzième ligne — elle n'arrivait donc jamais comme une
+/// commande, et toutes échouaient en silence, y compris celles que l'agent
+/// annonce lui-même. C'est ce qui faisait que `/compact` ne faisait rien.
+///
+/// C'est le **client** qui tranche : lui seul sait ce que l'agent a annoncé, et
+/// refaire ce test ici remettrait la règle en deux exemplaires. Voir
+/// `src/lib/commands.ts`.
 #[tauri::command]
 pub async fn acp_prompt(
     app: AppHandle,
@@ -925,11 +962,15 @@ pub async fn acp_prompt(
     project_id: String,
     conversation: String,
     text: String,
+    bare: Option<bool>,
 ) -> Result<(), String> {
     let key = format!("{project_id}/{conversation}");
+    let bare = bare.unwrap_or(false);
 
     // Hors du verrou et hors du fil principal : on prépare, puis on écrit.
-    let head = {
+    let head = if bare {
+        String::new()
+    } else {
         let app = app.clone();
         let pid = project_id.clone();
         tauri::async_runtime::spawn_blocking(move || crate::situation::build(&app, &pid))

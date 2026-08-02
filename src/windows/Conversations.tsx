@@ -15,6 +15,7 @@ import Notes from "../components/Notes";
 import Stream from "../components/Stream";
 import TabStrip from "../components/TabStrip";
 import getClassName from "../lib/classname";
+import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
 import { MIN_MS, micStream, pickMime, wasSilenced } from "../lib/mic";
 import { streamOf, useAcpStream, type Entry } from "../store/acpStream";
 import styles from "./Conversations.module.scss";
@@ -53,17 +54,14 @@ const hexOf = (name: string) =>
   PALETTE.find((p) => p.name === name)?.hex ?? PALETTE[0].hex;
 
 /**
- * Nos commandes à nous.
+ * Ce que **cette** surface sait faire elle-même.
  *
- * Elles ne partent **jamais** à l'agent : l'adaptateur ACP ne les interprète
- * pas, il les prend pour du texte et répond à côté. On l'a appris en tapant
- * `/clear`. Tout le reste de la liste vient de ce que l'agent **annonce**
- * savoir faire — on ne propose que ce qui existe vraiment.
+ * Elles ne partent jamais à l'agent : l'adaptateur ACP ne les interprète pas,
+ * il les prend pour du texte et répond à côté. Tout le reste vient de ce qu'il
+ * **annonce** savoir faire — l'aiguillage et les suggestions sont dans
+ * `lib/commands`, pour que les deux surfaces ne puissent plus diverger.
  */
-const LOCAL = [
-  { name: "/clear", hint: "start over — new session" },
-  { name: "/rename", hint: "rename this conversation" },
-];
+const LOCAL = [RENAME, CLEAR];
 
 /**
  * Le fil d'une conversation : son déroulé et son champ.
@@ -95,6 +93,8 @@ function Thread({
   const [dismissed, setDismissed] = useState(false);
   const [listening, setListening] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
+  /** La commande qu'on a refusé d'envoyer, s'il y en a une. */
+  const [refused, setRefused] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   /** Ce qu'on a joint, et sa vignette quand c'en est une image. */
   const [attached, setAttached] = useState<string[]>([]);
@@ -327,17 +327,24 @@ function Thread({
     // Les commandes d'abord : `/rename Debug` doit nommer « Debug », pas
     // déclencher une proposition de titre sur le texte de la commande — c'est
     // comme ça qu'on s'est retrouvé avec « Renommer Debug ».
-    if (text.startsWith("/rename")) {
-      const title = text.slice("/rename".length).trim();
+    const where = route(text, LOCAL, s.commands);
+    if (where.to === "local") {
       setDraft("");
-      if (title) onRename(title);
+      if (where.name === RENAME.name) {
+        if (where.arg) onRename(where.arg);
+      } else {
+        void api.clear();
+      }
       return;
     }
-    if (text === "/clear") {
-      setDraft("");
-      void api.clear();
+    // Une commande qui n'existe nulle part ne part pas. Envoyée, elle arrivait
+    // à l'agent comme du texte et il répondait à côté — sans que rien ne dise
+    // qu'elle n'existait pas. Le brouillon reste : on corrige, on ne retape pas.
+    if (where.to === "nowhere") {
+      setRefused(where.name);
       return;
     }
+    setRefused(null);
 
     // Le premier vrai message donne son nom à l'onglet. Proposé, pas imposé.
     if (!conv.title.trim() || conv.title === "Untitled") {
@@ -357,21 +364,12 @@ function Thread({
     }
     // Pas de `steering` : pendant un tour, le store met en file. Un message
     // inséré au milieu du texte en cours rendait le déroulé illisible.
-    void api.prompt(text).catch(() => {});
+    void api.prompt(text, { bare: where.bare }).catch(() => {});
   };
 
-  const suggestions =
-    !dismissed && draft.startsWith("/") && !draft.includes(" ")
-      ? [
-          ...LOCAL,
-          ...s.commands
-            .map((c) => ({
-              name: `/${c.name.replace(/^\//, "")}`,
-              hint: c.description ?? "",
-            }))
-            .filter((c) => !LOCAL.some((l) => l.name === c.name)),
-        ].filter((c) => c.name.startsWith(draft))
-      : [];
+  // La même règle que celle qui autorise l'envoi : proposer une chose et en
+  // refuser une autre serait pire que de ne rien proposer.
+  const suggestions = dismissed ? [] : suggest(draft, LOCAL, s.commands);
 
   // La ligne surlignée reste visible : avec quarante commandes, naviguer à
   // l'aveugle sous le bord de la liste ne sert à rien.
@@ -470,7 +468,7 @@ function Thread({
           )}
           {s.status === "dead" && (
             <p {...cn("waiting")}>
-              {s.error ?? "session interrompue"} — écris pour la rouvrir.
+              {s.error ?? "The session stopped."} Write to reopen it.
             </p>
           )}
           <Stream entries={s.entries} projectId={projectId} />
@@ -491,6 +489,17 @@ function Thread({
             </button>
           ))}
         </div>
+      )}
+
+      {/* Un refus se dit là où on a tapé, et il dit ce qui existe. Sans la
+          liste, on saurait seulement qu'on s'est trompé — pas quoi taper. */}
+      {refused && (
+        <p {...cn("refused")} onClick={() => setRefused(null)}>
+          <b>{refused}</b> n'existe pas ici. Connues :{" "}
+          {all(LOCAL, s.commands)
+            .map((c) => c.name)
+            .join(" · ")}
+        </p>
       )}
 
       {micError && (
