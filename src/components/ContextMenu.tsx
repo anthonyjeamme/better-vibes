@@ -36,24 +36,42 @@ export type ContextMenuItem = ContextMenuOption | "separator";
  *
  *   - le `className` du parent est **fusionné**, jamais écrasé, pour que
  *     l'enveloppe ne casse pas la mise en page de l'appelant ;
- *   - **le menu ne sort jamais de l'écran.** On le pose au curseur, on le
- *     mesure une fois rendu, puis on le ramène dans le cadre — un menu ouvert
- *     en bas à droite se déplierait sinon hors de vue.
+ *   - **le menu ne sort jamais de l'écran.** On le pose — au curseur, ou sous
+ *     le bouton qui l'ouvre —, on le mesure une fois rendu, puis on le ramène
+ *     dans le cadre. Sinon un menu ouvert en bas à droite se déplierait hors
+ *     de vue.
  */
 export function useContextMenu(
   options: ContextMenuItem[],
-  disabled = false
+  opts: {
+    disabled?: boolean;
+    /**
+     * S'accrocher au **bouton** plutôt qu'au curseur.
+     *
+     * Un menu contextuel se pose là où l'on a cliqué : c'est le geste qui
+     * désigne l'endroit. Une liste de choix, non — elle appartient au bouton
+     * qui la porte, et s'ouvrir à trois pixels près selon où traînait la souris
+     * la ferait sautiller d'une fois sur l'autre.
+     */
+    anchor?: boolean;
+  } = {}
 ): { open: (e: React.MouseEvent) => void; portal: ReactNode } {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const [at, setAt] = useState<
+    { x: number; y: number } | { rect: DOMRect } | null
+  >(null);
   const menu = useRef<HTMLDivElement>(null);
 
   const close = useCallback(() => setAt(null), []);
 
   const open = (e: React.MouseEvent) => {
-    if (disabled || options.length === 0) return;
+    if (opts.disabled || options.length === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    setAt({ x: e.clientX, y: e.clientY });
+    setAt(
+      opts.anchor
+        ? { rect: e.currentTarget.getBoundingClientRect() }
+        : { x: e.clientX, y: e.clientY }
+    );
   };
 
   // Mesuré puis recalé, avant peinture : sinon on verrait le menu sauter.
@@ -61,12 +79,32 @@ export function useContextMenu(
     if (!at || !menu.current) return;
     const M = 8;
     const r = menu.current.getBoundingClientRect();
-    let { x, y } = at;
+    let x: number;
+    let y: number;
 
-    // On bascule du côté opposé au curseur plutôt que de coller au bord :
-    // c'est ce que fait un menu natif, et ça garde le pointeur au coin.
-    if (x + r.width > window.innerWidth - M) x = Math.max(M, x - r.width);
-    if (y + r.height > window.innerHeight - M) y = Math.max(M, y - r.height);
+    if ("rect" in at) {
+      const a = at.rect;
+      const GAP = 4;
+      // En dessous si ça tient, au-dessus sinon — et l'on compare la place
+      // réellement disponible des deux côtés plutôt que de basculer dès que
+      // ça déborde d'un pixel : près du bas, le dessus est parfois pire.
+      const below = window.innerHeight - a.bottom - GAP - M;
+      const above = a.top - GAP - M;
+      y = r.height <= below || below >= above ? a.bottom + GAP : a.top - r.height - GAP;
+
+      // Aligné à gauche sur le bouton, ramené dans le cadre s'il dépasse.
+      x = Math.min(a.left, window.innerWidth - r.width - M);
+      // Au moins aussi large que ce qui l'ouvre : un choix plus étroit que son
+      // bouton se lit comme une erreur d'affichage.
+      menu.current.style.minWidth = `${a.width}px`;
+    } else {
+      x = at.x;
+      y = at.y;
+      // On bascule du côté opposé au curseur plutôt que de coller au bord :
+      // c'est ce que fait un menu natif, et ça garde le pointeur au coin.
+      if (x + r.width > window.innerWidth - M) x = Math.max(M, x - r.width);
+      if (y + r.height > window.innerHeight - M) y = Math.max(M, y - r.height);
+    }
 
     // Un menu plus haut que la fenêtre : on le colle en haut, il défilera.
     if (r.height > window.innerHeight - 2 * M) y = M;
@@ -75,8 +113,8 @@ export function useContextMenu(
     // un portail sur `body`, ce menu ne doit dépendre d'aucun conteneur — et
     // surtout pas se faire rogner par un parent en `overflow: auto`.
     menu.current.style.position = "fixed";
-    menu.current.style.left = `${x}px`;
-    menu.current.style.top = `${y}px`;
+    menu.current.style.left = `${Math.max(M, x)}px`;
+    menu.current.style.top = `${Math.max(M, y)}px`;
     menu.current.style.maxHeight = `${window.innerHeight - 2 * M}px`;
     menu.current.style.visibility = "visible";
   }, [at]);
@@ -155,7 +193,7 @@ export default function ContextMenu({
   className?: string;
   disabled?: boolean;
 }) {
-  const { open, portal } = useContextMenu(options, disabled);
+  const { open, portal } = useContextMenu(options, { disabled });
 
   return (
     <>

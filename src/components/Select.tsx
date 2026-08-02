@@ -1,7 +1,7 @@
 import { Check, ChevronDown } from "lucide-react";
 import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
 import getClassName from "../lib/classname";
-import styles from "./Choose.module.scss";
+import styles from "./Select.module.scss";
 
 const cn = getClassName(styles);
 
@@ -25,7 +25,7 @@ export interface Choice {
  * et se rendre dans un portail. Il n'ouvrait que sur le clic droit ; c'est le
  * même menu, sur un clic gauche.
  */
-export default function Choose({
+export default function Select({
   value,
   options,
   onPick,
@@ -51,13 +51,13 @@ export default function Choose({
     onSelect: () => onPick(o.value),
   }));
 
-  const { open, portal } = useContextMenu(items);
+  const { open, portal } = useContextMenu(items, { anchor: true });
   const current = options.find((o) => o.value === value);
 
   return (
     <>
       <button
-        {...cn("Choose").merge(className)}
+        {...cn("Select").merge(className)}
         title={title}
         onClick={open}
         // Le clic droit ouvre la même chose : deux gestes, une réponse.
