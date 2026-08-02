@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Brain,
   ChevronRight,
@@ -8,7 +8,7 @@ import {
   TriangleAlert,
   User,
 } from "lucide-react";
-import { diffLines } from "../lib/linediff";
+import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { baseName, isImage } from "../lib/path";
 import Shot from "./Shot";
@@ -304,14 +304,57 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
  * and twenty unfolded diffs read no better than none. The count alone is enough
  * to decide whether you want to look.
  */
+/**
+ * The diffs already computed, for the life of the window.
+ *
+ * A transcript is re-rendered on every token and remounted on every tab switch.
+ * Without this, the same comparison was redone from scratch each time — for a
+ * result that cannot change, since it is derived from two frozen strings.
+ */
+const diffs = new Map<string, Row[]>();
+
 function DiffView({ diff }: { diff: Diff }) {
   const [open, setOpen] = useState(false);
-  const rows = useMemo(
-    () => diffLines(diff.oldText, diff.newText),
-    [diff.oldText, diff.newText]
-  );
-  const added = rows.filter((r) => r.op === "+").length;
-  const removed = rows.filter((r) => r.op === "-").length;
+
+  /**
+   * **Computed when the browser is idle, never during the render.**
+   *
+   * Reopening a project loads two hundred and fifty entries, up to fifty of
+   * which carry a diff. Each one used to lay out its longest common
+   * subsequence at mount — on the main thread, all at once, even though the
+   * block is folded and nobody is looking. Landing on a conversation took half
+   * a minute of stuttering, and nothing on screen explained why.
+   *
+   * `requestIdleCallback` spreads them over the frames that follow: the
+   * transcript appears at once, and the counts fill in a beat later. That
+   * order is the right one — you come back to a conversation to see where you
+   * were, not to read a diff.
+   */
+  const key = `${diff.path} ${diff.oldText} ${diff.newText}`;
+  const [rows, setRows] = useState<Row[] | null>(() => diffs.get(key) ?? null);
+
+  useEffect(() => {
+    if (rows) return;
+    const compute = () => {
+      const found = diffLines(diff.oldText, diff.newText);
+      diffs.set(key, found);
+      setRows(found);
+    };
+    // Opened, it's no longer background work: the person is waiting for it.
+    if (open) {
+      compute();
+      return;
+    }
+    const idle = window.requestIdleCallback?.(compute, { timeout: 2000 });
+    if (idle === undefined) {
+      const t = window.setTimeout(compute, 0);
+      return () => window.clearTimeout(t);
+    }
+    return () => window.cancelIdleCallback?.(idle);
+  }, [key, rows, open, diff.oldText, diff.newText]);
+
+  const added = (rows ?? []).filter((r) => r.op === "+").length;
+  const removed = (rows ?? []).filter((r) => r.op === "-").length;
   const name = baseName(diff.path);
 
   return (
@@ -326,7 +369,7 @@ function DiffView({ diff }: { diff: Diff }) {
         {removed > 0 && <span {...cn("minus")}>−{removed}</span>}
       </button>
 
-      {open && (
+      {open && rows && (
         <div {...cn("diffBody")}>
           {rows.map((r, i) => (
             <div key={i} {...cn("row", { add: r.op === "+", del: r.op === "-" })}>
