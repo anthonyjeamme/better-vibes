@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Activity, Brain, ChevronRight } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import Modal from "./Modal";
 import { useAcpStream } from "../store/acpStream";
 import styles from "./Technique.module.scss";
@@ -19,16 +20,16 @@ interface Domain {
 }
 
 /**
- * Ce que l'outil sait, rendu visible.
+ * What the tool knows, made visible.
  *
- * Deux choses très différentes, et la distinction est le cœur du modèle :
+ * Two very different things, and the distinction is the heart of the model:
  *
- *   - la **mémoire** : ce qui reste vrai, écrit à la main, borné, injecté ;
- *   - la **situation** : ce qui est vrai maintenant, dérivé, jamais stocké.
+ *   - **memory**: what stays true, written by hand, bounded, injected;
+ *   - the **situation**: what is true now, derived, never stored.
  *
- * Le bloc de situation affiché ici est **exactement** celui qui partira en tête
- * de tour. Ce panneau est donc autant un outil de mise au point du briefing
- * qu'un tableau de bord.
+ * The situation block shown here is **exactly** the one that will go out at
+ * the head of a turn. So this panel is as much a tool for tuning the briefing
+ * as it is a dashboard.
  */
 export default function Technique({
   projectId,
@@ -37,6 +38,7 @@ export default function Technique({
   projectId: string;
   onClose: () => void;
 }) {
+  const t = useT();
   const s = useAcpStream();
   const [domains, setDomains] = useState<Domain[] | null>(null);
   const [situation, setSituation] = useState("");
@@ -53,19 +55,18 @@ export default function Technique({
 
   return (
     <Modal
-      title="Technique"
-      subtitle="What the tool knows, and what it would tell an agent right now."
+      title={t("technique.title")}
+      subtitle={t("technique.subtitle")}
       onClose={onClose}
     >
       <div {...cn("Technique")}>
         <section>
           <h3 {...cn("section")}>
             <Activity size={12} strokeWidth={1.75} />
-            Situation
+            {t("technique.situation")}
           </h3>
           <p {...cn("hint")}>
-            Dérivée à l'instant, jamais stockée. C'est le texte qui sera injecté
-            en tête de tour.
+            {t("technique.situationHint")}
           </p>
           <pre {...cn("situation")}>{situation || "…"}</pre>
         </section>
@@ -73,16 +74,13 @@ export default function Technique({
         <section>
           <h3 {...cn("section")}>
             <Brain size={12} strokeWidth={1.75} />
-            Memories
+            {t("technique.memories")}
           </h3>
 
-          {domains === null && <p {...cn("hint")}>Reading…</p>}
+          {domains === null && <p {...cn("hint")}>{t("technique.reading")}</p>}
 
           {domains?.length === 0 && (
-            <p {...cn("hint")}>
-              Aucun domaine déclaré. Ce n'est pas un manque : un domaine se
-              gagne, quand plusieurs tâches se pressent au même endroit.
-            </p>
+            <p {...cn("hint")}>{t("technique.noDomains")}</p>
           )}
 
           {domains?.map((d) => {
@@ -121,7 +119,7 @@ export default function Technique({
                       ))}
                     </div>
                     <pre {...cn("memory")}>
-                      {d.memory || "No memory written for this domain."}
+                      {d.memory || t("technique.noMemory")}
                     </pre>
                   </>
                 )}
@@ -131,7 +129,7 @@ export default function Technique({
         </section>
 
         <section>
-          <h3 {...cn("section")}>Agent</h3>
+          <h3 {...cn("section")}>{t("technique.agent")}</h3>
           <div {...cn("rows")}>
             <div>
               <span>state</span>

@@ -1,16 +1,16 @@
-//! Serveur MCP local : ce que l'agent a le droit de savoir et de faire.
+//! The local MCP server: what the agent may know and may do.
 //!
-//! Charte, invariant 6 — **rien ne s'exécute hors d'un poste**. L'agent ne
-//! lance pas de serveur dans un shell : il passe par ici, et il obtient en
-//! échange quelque chose qu'un shell ne lui donnerait pas — la **vérité** sur
-//! ce qui tourne.
+//! Charter, invariant 6 — **nothing runs outside a workshop**. The agent
+//! doesn't start a server in a shell: it goes through here, and in exchange it
+//! gets something a shell would never give it — the **truth** about what is
+//! running.
 //!
-//! Transport HTTP sur la boucle locale, une seule autorité, aucun processus
-//! supplémentaire. L'URL porte un jeton aléatoire qui identifie le projet :
-//! une session n'a accès qu'aux services du sien.
+//! HTTP transport on the loopback, one authority, no extra process. The URL
+//! carries a random token identifying the project: a session only has access to
+//! the services of its own.
 //!
-//! Chaque appel passe par `session/request_permission` côté ACP — donc par
-//! l'interface, donc par l'humain. On ne décide jamais à sa place.
+//! Every call goes through `session/request_permission` on the ACP side — so
+//! through the interface, so through the human. We never decide in their place.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -21,11 +21,12 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::projects::SharedStore;
 use crate::services::{self, Supervisor};
 
-/// À qui appartient une session MCP : un projet, et la conversation d'où elle
+/// Who an MCP session belongs to: a project, and the conversation it speaks
+/// from.
 /// parle.
 ///
-/// La conversation compte : un outil qui pose une question doit la faire
-/// apparaître **là où on l'a posée**, pas dans une colonne au hasard.
+/// The conversation matters: a tool that asks a question must make it appear
+/// **where it was asked**, not in some random column.
 #[derive(Clone)]
 pub struct Caller {
     pub project_id: String,
@@ -34,15 +35,15 @@ pub struct Caller {
 
 pub struct McpServer {
     pub port: u16,
-    /// jeton -> appelant
+    /// token -> caller
     tokens: Mutex<HashMap<String, Caller>>,
-    /// Questions en vol : identifiant -> par où la réponse revient.
+    /// Questions in flight: id -> where the answer comes back.
     asks: Mutex<HashMap<u64, std::sync::mpsc::SyncSender<String>>>,
     next_ask: std::sync::atomic::AtomicU64,
 }
 
 impl McpServer {
-    /// Rend l'URL de la conversation, en créant son jeton au besoin.
+    /// Returns the conversation's URL, creating its token if needed.
     pub fn url_for(&self, project_id: &str, conversation: &str) -> String {
         let mut tokens = self.tokens.lock().unwrap();
         if let Some((token, _)) = tokens
@@ -66,8 +67,8 @@ impl McpServer {
         self.tokens.lock().unwrap().get(token).cloned()
     }
 
-    /// Dépose la réponse d'une question. Sans destinataire, on ne fait rien :
-    /// la question a pu expirer pendant qu'on réfléchissait.
+    /// Drops off a question's answer. With no recipient we do nothing: the
+    /// question may have expired while we were thinking.
     pub fn answer(&self, ask_id: u64, text: String) {
         if let Some(tx) = self.asks.lock().unwrap().remove(&ask_id) {
             let _ = tx.send(text);
@@ -75,18 +76,18 @@ impl McpServer {
     }
 }
 
-/// La page observée n'a pas notre origine : sans cet en-tête, le navigateur
-/// jette la réponse et le geste échoue sans rien dire.
+/// The observed page doesn't share our origin: without this header the browser
+/// throws the answer away and the gesture fails without a word.
 fn cors<R: std::io::Read>(r: tiny_http::Response<R>) -> tiny_http::Response<R> {
     r.with_header(
         tiny_http::Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..])
-            .expect("en-tête valide"),
+            .expect("valid header"),
     )
 }
 
 fn new_token(seed: &str, n: usize) -> String {
-    // Pas de cryptographie ici : le serveur n'écoute que la boucle locale et le
-    // jeton sert à séparer les projets, pas à résister à une attaque.
+    // No cryptography here: the server only listens on the loopback and the
+    // token is there to separate projects, not to resist an attack.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in seed.as_bytes().iter().chain(&n.to_le_bytes()) {
         h ^= *b as u64;
@@ -99,7 +100,8 @@ fn new_token(seed: &str, n: usize) -> String {
     format!("{:016x}{:016x}", h, t ^ h)
 }
 
-/// Démarre le serveur et rend son état. Port éphémère choisi par le système.
+/// Starts the server and returns its state. Ephemeral port chosen by the
+/// system.
 pub fn start(app: AppHandle) -> Result<McpServer, String> {
     let server = tiny_http::Server::http("127.0.0.1:0")
         .map_err(|e| format!("serveur MCP impossible : {e}"))?;
@@ -109,14 +111,14 @@ pub fn start(app: AppHandle) -> Result<McpServer, String> {
         .ok_or("adresse du serveur MCP illisible")?
         .port();
 
-    log::info!("[mcp] à l'écoute sur 127.0.0.1:{port}");
+    log::info!("[mcp] listening on 127.0.0.1:{port}");
 
     std::thread::spawn(move || {
         for request in server.incoming_requests() {
-            // **Un fil par requête.** La boucle est sérielle : un
-            // `service_start` qui attend son verdict pendant six secondes y
-            // bloquerait tous les autres appels. Une requête MCP est courte et
-            // rare, le coût d'un fil est sans commune mesure avec ce gel.
+            // **One thread per request.** The loop is serial: a `service_start`
+            // waiting six seconds for its verdict would block every other call.
+            // An MCP request is short and rare, and the cost of a thread is
+            // nothing next to that freeze.
             let app = app.clone();
             std::thread::spawn(move || serve(&app, request));
         }
@@ -130,8 +132,8 @@ pub fn start(app: AppHandle) -> Result<McpServer, String> {
     })
 }
 
-/// « depuis 2 min ». Une durée, pas un horodatage : ce qu'on veut savoir d'une
-/// ressource prise, c'est depuis combien de temps elle l'est.
+/// “for 2 min”. A duration, not a timestamp: what you want to know about a held
+/// resource is how long it has been held.
 fn since_ms(stamp: i64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -147,17 +149,17 @@ fn since_ms(stamp: i64) -> String {
 
 fn serve(app: &AppHandle, mut request: tiny_http::Request) {
         {
-            // L'agent ouvre aussi un flux GET pour les messages sortants du
-            // serveur. On n'en émet aucun : on le dit franchement.
+            // The agent also opens a GET stream for messages coming out of the
+            // server. We emit none: we say so plainly.
             if request.method() != &tiny_http::Method::Post {
                 let _ = request.respond(tiny_http::Response::empty(405));
                 return;
             }
 
-            // Le geste d'annotation, venu du script injecté dans la page
-            // observée. Il ne peut pas nous parler par IPC — Tauri l'interdit
-            // aux origines distantes — donc il passe par ici, exactement comme
-            // le fera une extension de navigateur.
+            // The annotation gesture, from the script injected into the observed
+            // page. It can't talk to us over IPC — Tauri forbids that to remote
+            // origins — so it comes through here, exactly as a browser extension
+            // will.
             if request.url().starts_with("/annotate") {
                 let mut body = String::new();
                 let _ = std::io::Read::read_to_string(&mut request.as_reader(), &mut body);
@@ -187,7 +189,7 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
                 return;
             };
 
-            // Notification : rien à répondre.
+            // A notification: nothing to answer.
             let Some(id) = msg.get("id").cloned() else {
                 let _ = request.respond(tiny_http::Response::empty(202));
                 return;
@@ -206,23 +208,23 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
 
             let response = tiny_http::Response::from_string(payload.to_string()).with_header(
                 tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
-                    .expect("en-tête valide"),
+                    .expect("valid header"),
             );
             let _ = request.respond(response);
         }
 }
 
-/// Le projet ouvre-t-il ses tâches à l'agent ?
+/// Does the project open its tasks to the agent?
 ///
-/// **Éteint par défaut, et c'est une transition douce assumée.** Une
-/// conversation reste une conversation : on parle, l'agent fait, et le résultat
-/// est dans le fil — pas rangé dans un atelier qu'on n'a pas demandé. Les
-/// tâches sont un engagement de plus, on l'active quand on en veut.
+/// **Off by default, and that's a deliberate gentle transition.** A
+/// conversation stays a conversation: you talk, the agent does, and the result
+/// is in the thread — not filed in a workshop nobody asked for. Tasks are one
+/// more commitment, turned on when wanted.
 ///
-/// Ça ne coupe que ce que l'agent peut entreprendre **de lui-même**. Tout ce
-/// qui part de l'interface — lancer une tâche depuis l'atelier, résoudre des
-/// captures depuis l'aperçu — continue de fonctionner : c'est l'humain qui
-/// décide, et personne n'a besoin d'un outil pour ça.
+/// It only cuts what the agent can undertake **of its own accord**. Everything
+/// starting from the interface — running a task from the board, resolving
+/// captures from the preview — keeps working: the human decides, and nobody
+/// needs a tool for that.
 pub fn tasks_enabled(app: &AppHandle, project_id: &str) -> bool {
     let store = app.state::<crate::projects::SharedStore>();
     crate::settings::settings_read(store, project_id.to_string())
@@ -239,9 +241,9 @@ fn tools(with_tasks: bool) -> Value {
     if with_tasks {
         return json!(list);
     }
-    // Les cinq outils de tâche portent le même préfixe. Les retirer de la liste
-    // plutôt que de les refuser à l'appel : un outil annoncé puis refusé fait
-    // perdre un tour et de la confiance.
+    // The five task tools share the same prefix. We remove them from the list
+    // rather than refuse them at call time: a tool announced then refused costs
+    // a turn and some trust.
     json!(list
         .iter()
         .filter(|t| {
@@ -409,8 +411,9 @@ fn dispatch(app: &AppHandle, token: &str, method: &str, params: Value) -> Result
         })),
         "ping" => Ok(json!({})),
         "tools/list" => {
-            // La liste dépend du projet : c'est lui qui dit s'il ouvre ses
-            // tâches. Le jeton identifie l'appelant, comme pour `tools/call`.
+            // The list depends on the project: it's the one saying whether it
+            // opens its tasks. The token identifies the caller, as for
+            // `tools/call`.
             let with_tasks = app
                 .state::<McpServer>()
                 .caller_of(token)
@@ -471,16 +474,16 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                         "dir": s.dir,
                         "port": s.port,
                         "command": s.command,
-                        // `service` tourne, `task` finit — et leur succès ne se
-                        // lit pas au même endroit.
+                        // `service` runs, `task` finishes — and their success
+                        // isn't read in the same place.
                         "kind": s.kind,
-                        // Les ressources exclusives : deux choses qui partagent
-                        // un nom ne tourneront jamais ensemble.
+                        // Exclusive resources: two things sharing a name will
+                        // never run together.
                         "locks": s.locks,
                         "running": st.running,
-                        // null = indéterminable, aucun port déclaré
+                        // null = undeterminable, no declared port
                         "ready": st.ready,
-                        // Donnée, jamais déduite : voir `url_of`.
+                        // Given, never inferred: see `url_of`.
                         "url": services::url_of(s, st.detected_port),
                         "lastExit": st.last_exit
                     })
@@ -500,9 +503,9 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                         service.name
                     )))
                 }
-                // Ce n'est pas un échec, c'est une file d'attente d'une place.
-                // On dit qui bloque et depuis quand, pour que l'agent puisse
-                // choisir entre attendre et arrêter l'autre.
+                // This isn't a failure, it's a one-place queue. We say who is
+                // blocking and since when, so the agent can choose between
+                // waiting and stopping the other.
                 services::Start::Blocked { lock, by_name, since, .. } => {
                     return Ok(text_result(format!(
                         "« {} » n'a PAS été lancé : « {} » retient la ressource « {} » depuis {}. \
@@ -513,9 +516,9 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 services::Start::Started => {}
             }
 
-            // Une tâche qu'on ne suit pas ne rend rien : demander un build sans
-            // en connaître le résultat n'a pas d'objet. Le défaut suit donc la
-            // nature de la chose plutôt qu'une valeur fixe.
+            // A task you don't follow returns nothing: asking for a build
+            // without knowing its result has no object. So the default follows
+            // the nature of the thing rather than a fixed value.
             let wait = args
                 .get("wait")
                 .and_then(Value::as_bool)
@@ -533,9 +536,9 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
             );
             let verdict = services::wait_ready(&sup, &project_id, &service, timeout);
 
-            // Les dernières lignes de sortie, mais **seulement quand ça s'est
-            // mal passé** : c'est là qu'elles servent, et les joindre à un
-            // succès noierait le verdict.
+            // The last lines of output, but **only when it went wrong**: that's
+            // where they're useful, and attaching them to a success would drown
+            // the verdict.
             let tail = || {
                 let all = services::service_logs(sup.clone(), project_id.to_string(), service.id.clone());
                 all[all.len().saturating_sub(20)..].join("
@@ -545,8 +548,8 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
             let url = services::url_of(&service, status[0].detected_port);
 
             Ok(text_result(match verdict {
-                // Une tâche qui se termine n'est pas une panne : son code de
-                // sortie EST son résultat.
+                // A task that finishes isn't a failure: its exit code IS
+                // its result.
                 services::Ready::Done(0) => {
                     format!("« {} » a réussi (code 0).", service.name)
                 }
@@ -597,8 +600,8 @@ Dernières lignes :
                 services::Start::Started => {
                     Ok(text_result(format!("« {} » relancé.", service.name)))
                 }
-                // L'arrêt a bien eu lieu : le dire, sinon l'agent croit que
-                // rien n'a bougé alors que le service n'est plus là.
+                // The stop did happen: say so, or the agent believes nothing
+                // moved when the service is gone.
                 services::Start::Blocked { lock, by_name, since, .. } => Ok(text_result(format!(
                     "« {} » a été arrêté mais PAS relancé : « {} » retient « {} » depuis {}.",
                     service.name, by_name, lock, since_ms(since)
@@ -623,11 +626,11 @@ Dernières lignes :
             }))
         }
 
-        // --- la question
+        // --- the question
         //
-        // Bloquante, et c'est le but : l'agent s'arrête vraiment. Ça n'est
-        // possible que parce que chaque requête a son fil — sinon le serveur
-        // entier attendrait avec lui.
+        // Blocking, and that's the point: the agent really stops. It's only
+        // possible because each request has its own thread — otherwise the whole
+        // server would wait with it.
         "ask" => {
             let question = args
                 .get("question")
@@ -652,13 +655,13 @@ Dernières lignes :
                 }),
             );
 
-            // Long, parce qu'on attend un humain qui a le droit d'aller boire
-            // un café. Mais borné : une question oubliée ne doit pas tenir un
-            // agent en vie indéfiniment.
-            // La réponse dit **comment** elle a été donnée. Une chaîne nue ne
-            // distinguait pas un clic d'une frappe : sur plusieurs questions
-            // d'affilée, plus rien ne rappelait à laquelle on répondait, ni si
-            // « Section dans la tâche » était un des choix ou une idée à soi.
+            // Long, because we're waiting for a human who is entitled to go and
+            // get a coffee. But bounded: a forgotten question must not keep an
+            // agent alive indefinitely.
+            // The answer says **how** it was given. A bare string didn't tell a
+            // click from a keystroke: over several questions in a row, nothing
+            // recalled which one was being answered, nor whether “Section in the
+            // task” was one of the choices or an idea of their own.
             match rx.recv_timeout(std::time::Duration::from_secs(1800)) {
                 Ok(answer) => Ok(text_result(answer)),
                 Err(_) => {
@@ -668,10 +671,10 @@ Dernières lignes :
             }
         }
 
-        // --- tâches
+        // --- tasks
         //
-        // Une seule porte d'écriture. Le format du fichier et le vocabulaire
-        // d'états ne sont donc jamais reconstitués de mémoire.
+        // A single door for writing. So the file format and the state vocabulary
+        // are never rebuilt from memory.
         "tasks_list" => {
             let want = args.get("state").and_then(Value::as_str);
             let only_open = args.get("open").and_then(Value::as_bool).unwrap_or(false);
@@ -782,10 +785,10 @@ Dernières lignes :
     }
 }
 
-/// Rend la réponse de l'humain à une question posée par `ask`.
+/// Returns the human's answer to a question asked by `ask`.
 ///
-/// `picked` est l'indice de l'option choisie, absent quand la réponse a été
-/// écrite. C'est cette différence que l'agent ne pouvait pas voir.
+/// `picked` is the index of the chosen option, absent when the answer was
+/// written. That difference is what the agent couldn't see.
 #[tauri::command]
 pub fn ask_answer(app: AppHandle, ask_id: u64, answer: String, picked: Option<usize>) {
     let payload = json!({

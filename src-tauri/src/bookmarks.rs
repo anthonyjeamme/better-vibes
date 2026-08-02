@@ -1,14 +1,14 @@
-//! Les favoris d'un projet.
+//! A project's bookmarks.
 //!
-//! `.better-vibes/bookmarks.json`, dans le repo (§6) — donc partagés avec qui
-//! ouvre le projet, et non rangés dans un profil de navigateur sur une seule
-//! machine. C'est tout l'écart entre « mes marque-pages » et **les adresses de
-//! ce projet** : le staging, l'admin, la page de connexion de test. Celui qui
-//! arrive n'a pas à les demander.
+//! `.better-vibes/bookmarks.json`, in the repo (§6) — so shared with whoever
+//! opens the project, rather than filed in a browser profile on a single
+//! machine. That's the whole gap between “my bookmarks” and **this project's
+//! addresses**: staging, the admin, the test login page. Whoever arrives
+//! doesn't have to ask for them.
 //!
-//! Le format est volontairement plat et sans identifiant : l'adresse **est**
-//! l'identité. On ne peut donc pas mettre deux fois la même page, ce qui est
-//! exactement ce qu'on veut d'un favori.
+//! The format is deliberately flat and identifier-free: the address **is** the
+//! identity. So you can't add the same page twice, which is exactly what you
+//! want from a bookmark.
 
 use serde::{Deserialize, Serialize};
 
@@ -20,8 +20,8 @@ const FILE: &str = "bookmarks.json";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {
     pub url: String,
-    /// Le titre de la page au moment où on l'a mise de côté. Vide si elle ne
-    /// l'avait pas encore dit — l'affichage retombe alors sur l'adresse.
+    /// The page's title when it was set aside. Empty if it hadn't said one yet —
+    /// the display then falls back to the address.
     #[serde(default)]
     pub title: String,
 }
@@ -53,11 +53,12 @@ fn save(store: &SharedStore, project_id: &str, list: &[Bookmark]) -> Result<(), 
     std::fs::write(&p, body).map_err(|e| format!("cannot write: {e}"))
 }
 
-/// Deux adresses désignent le même favori si tout compte sauf l'ancre.
+/// Two addresses point at the same bookmark if everything but the anchor
+/// matches.
 ///
-/// L'ancre est une position dans une page, pas une page : `#tarifs` et
-/// `#contact` ne méritent pas deux favoris. Le reste — chemin, requête — fait
-/// partie de l'adresse et distingue.
+/// An anchor is a position in a page, not a page: `#pricing` and `#contact`
+/// don't deserve two bookmarks. The rest — path, query — is part of the
+/// address and distinguishes.
 fn same(a: &str, b: &str) -> bool {
     let cut = |s: &str| s.split('#').next().unwrap_or(s).trim_end_matches('/').to_string();
     cut(a) == cut(b)
@@ -68,8 +69,8 @@ pub fn bookmarks_list(store: tauri::State<'_, SharedStore>, project_id: String) 
     load(&store, &project_id)
 }
 
-/// Met une page de côté. Rappelée sur une page déjà connue, elle ne fait que
-/// rafraîchir son titre — la page a pu en changer depuis.
+/// Sets a page aside. Called again on a page we already know, it only refreshes
+/// its title — the page may have changed it since.
 #[tauri::command]
 pub fn bookmark_add(
     store: tauri::State<'_, SharedStore>,
@@ -84,8 +85,8 @@ pub fn bookmark_add(
                 b.title = title.trim().to_string();
             }
         }
-        // Le dernier arrivé en tête : on vient de le mettre de côté, c'est de
-        // celui-là qu'on va se resservir.
+        // Last in, first shown: we've just set it aside, that's the one we're
+        // about to reach for again.
         None => list.insert(
             0,
             Bookmark {
@@ -98,16 +99,16 @@ pub fn bookmark_add(
     Ok(list)
 }
 
-/// Donne son nom à une page — et la met de côté par la même occasion.
+/// Gives a page its name — and sets it aside at the same time.
 ///
-/// Nommer et mettre en favori sont **le même geste**, et c'est délibéré. Un nom
-/// qu'on perdrait en fermant l'onglet aurait été écrit pour rien ; et la seule
-/// chose à laquelle un nom peut appartenir durablement, dans ce projet, c'est
-/// l'adresse. Renommer crée donc le favori s'il n'existait pas.
+/// Naming and bookmarking are **the same gesture**, deliberately. A name lost
+/// when the tab closes would have been written for nothing; and the only thing
+/// a name can durably belong to, in this project, is the address. So renaming
+/// creates the bookmark if it didn't exist.
 ///
-/// Un nom vide n'efface pas le favori : il rend la page à son propre titre.
-/// Retirer et renommer sont deux gestes distincts, et les confondre ferait
-/// disparaître un favori sur une frappe malheureuse.
+/// An empty name doesn't erase the bookmark: it gives the page back its own
+/// title. Removing and renaming are two distinct gestures, and confusing them
+/// would make a bookmark vanish on one unlucky keystroke.
 #[tauri::command]
 pub fn bookmark_rename(
     store: tauri::State<'_, SharedStore>,

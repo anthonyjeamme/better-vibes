@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowUp, ChevronRight, GitBranch, History, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import { useFold } from "../lib/fold";
 import { useAcpStream } from "../store/acpStream";
 import GitHistory from "./GitHistory";
@@ -12,20 +13,21 @@ import styles from "./Git.module.scss";
 const cn = getClassName(styles);
 
 /**
- * Situation git du projet — dérivée, jamais stockée, donc jamais périmée.
+ * The project's git situation — derived, never stored, so never stale.
  *
- * Le push est **global et explicite**, pas accroché à la clôture d'une tâche :
- * un commit est rattrapable, une publication ne l'est pas. Et un projet
- * contient N dépôts, donc chacun se pousse pour lui-même.
+ * Pushing is **global and explicit**, not hooked to closing a task: a commit
+ * can be caught back, a release can't. And a project holds N repositories, so
+ * each is pushed for itself.
  */
 export default function Git({
   projectId,
   refreshKey = 0,
 }: {
   projectId: string;
-  /** Incrémenté par l'atelier après un commit : l'état vient de changer. */
+  /** Bumped by the workshop after a commit: the state has just changed. */
   refreshKey?: number;
 }) {
+  const t = useT();
   const { turnSeq } = useAcpStream();
   const [repos, setRepos] = useState<Repo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,11 +44,11 @@ export default function Git({
   }, [projectId]);
 
   /**
-   * Le dernier état connu, peint immédiatement, pendant que le vrai se calcule.
+   * The last known state, painted immediately, while the real one is computed.
    *
-   * Ce n'est pas une entorse au « dérivé, jamais stocké » : rien n'est conservé
-   * au-delà du temps d'une nouvelle dérivation. Ça évite un panneau vide qui se
-   * remplit deux secondes plus tard, ce qui se lit comme « il n'y a rien ».
+   * This isn't a breach of “derived, never stored”: nothing is kept beyond the
+   * time of a new derivation. It avoids an empty panel that fills two seconds
+   * later, which reads as “there is nothing”.
    */
   useEffect(() => {
     let dead = false;
@@ -59,15 +61,15 @@ export default function Git({
   }, [projectId]);
 
   /**
-   * Le panneau se tient à jour tout seul — un bouton « rafraîchir » serait
-   * l'aveu qu'on ne sait pas quand l'état change.
+   * The panel keeps itself up to date — a “refresh” button would be the
+   * admission that we don't know when the state changes.
    *
-   * Trois déclencheurs : à l'ouverture, à chaque fin de tour d'agent (les
-   * fichiers viennent probablement de bouger), et une veille lente pour ce
-   * qu'on ne voit pas — un commit fait dans un terminal, par exemple.
+   * Three triggers: on opening, at the end of every agent turn (the files have
+   * probably just moved), and a slow watch for what we don't see — a commit
+   * made in a terminal, for instance.
    *
-   * La veille s'arrête quand la fenêtre n'est pas visible : sur un projet à
-   * trente dépôts, autant ne pas lancer trente `git status` dans le vide.
+   * The watch stops when the window isn't visible: on a project with thirty
+   * repositories, best not to fire thirty `git status` into the void.
    */
   useEffect(() => {
     void reload();
@@ -84,14 +86,14 @@ export default function Git({
     };
   }, [reload]);
 
-  // Une tâche vient de finir, ou on vient de commiter : l'état a changé.
+  // A task has just finished, or we've just committed: the state has changed.
   useEffect(() => {
     void reload();
   }, [turnSeq, refreshKey, reload]);
 
 
-  // On ne montre que ce qui demande quelque chose : des commits à pousser, ou
-  // des modifications en cours. Un dépôt propre et à jour n'a rien à dire.
+  // We only show what asks for something: commits to push, or work in
+  // progress. A clean, up-to-date repository has nothing to say.
   const [open, toggle] = useFold(`git:${projectId}`);
 
   const notable = (repos ?? []).filter(
@@ -102,8 +104,8 @@ export default function Git({
 
   return (
     <div {...cn(":panel", "Git")}>
-      {/* Le titre **est** la poignée : une cible large, et rien de plus à
-          viser qu'un mot qu'on lit déjà. */}
+      {/* The title **is** the handle: a large target, and nothing more to aim
+          at than a word you're already reading. */}
       <button {...cn(":panel-title", ":fold", { ":folded": !open })} onClick={toggle}>
         <ChevronRight
           size={11}
@@ -114,8 +116,8 @@ export default function Git({
         Git
       </button>
 
-      {/* Les modales restent hors du repli : replier pendant qu'on regarde un
-          historique le ferait disparaître sous les doigts. */}
+      {/* The modals stay outside the fold: folding while you're looking at a
+          history would make it disappear under your fingers. */}
       {history && (
         <GitHistory
           repo={history}
@@ -149,7 +151,7 @@ export default function Git({
         <div key={r.path || "."} {...cn("repo")}>
           <button
             {...cn("line", "clickable")}
-            title="View history"
+            title={t("git.history")}
             onClick={() => setHistory(r)}
           >
             <History size={12} strokeWidth={1.75} />

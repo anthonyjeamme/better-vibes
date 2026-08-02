@@ -1,12 +1,12 @@
-//! Les conversations d'un projet.
+//! A project's conversations.
 //!
-//! `.better-vibes/conversations.json`, dans le repo (§6). On n'y garde que le
-//! **nom** : le contenu vit dans le déroulé, la mémoire dans l'agent, et la
-//! session dans la config. Une conversation ne détient rien en exclusivité
-//! (§2), donc sa fiche tient en deux champs.
+//! `.better-vibes/conversations.json`, in the repo (§6). We only keep the
+//! **name**: the content lives in the transcript, the memory in the agent, and
+//! the session in the config. A conversation holds nothing exclusively (§2),
+//! so its record fits in two fields.
 //!
-//! C'est cette liste qui remplace le `claude --resume` : on rouvre le projet,
-//! les colonnes sont là, chacune retrouve sa session toute seule.
+//! This list is what replaces `claude --resume`: you reopen the project, the
+//! columns are there, and each finds its session on its own.
 
 use serde::{Deserialize, Serialize};
 
@@ -20,33 +20,33 @@ const FILE: &str = "conversations.json";
 pub struct Conversation {
     pub id: String,
     pub title: String,
-    /// Le cadre auquel elle appartient.
+    /// The frame it belongs to.
     ///
-    /// Plusieurs conversations partageant le même `pane` sont des onglets du
-    /// même cadre. Vide = un cadre à elle seule — c'est le cas d'origine, donc
-    /// les fichiers existants restent lisibles sans migration.
+    /// Several conversations sharing the same `pane` are tabs of the same
+    /// frame. Empty = a frame of its own — that's the original case, so
+    /// existing files stay readable without migration.
     #[serde(default)]
     pub pane: String,
-    /// Onglet neuf : il attend qu'on choisisse quelle session ouvrir.
+    /// A fresh tab: it's waiting for someone to choose which session to open.
     ///
-    /// Le drapeau vit dans le fichier et non dans l'écran : fermer
-    /// l'application avant d'avoir choisi ne doit pas transformer le choix en
-    /// session neuve décidée à ta place.
+    /// The flag lives in the file and not on screen: closing the application
+    /// before choosing must not turn the choice into a fresh session decided
+    /// for you.
     #[serde(default)]
     pub pending: bool,
-    /// Repère visuel choisi par l'humain. Vide = neutre.
+    /// A visual marker chosen by the human. Empty = neutral.
     ///
-    /// Il ne veut rien dire pour la machine, et c'est le but : c'est **sa**
-    /// façon de retrouver un fil du regard, pas une catégorie qu'on lui impose.
+    /// It means nothing to the machine, and that's the point: it's **their** way
+    /// of finding a thread by eye, not a category imposed on them.
     #[serde(default)]
     pub color: String,
-    /// Ce que cet onglet **est**. Vide = un fil d'agent, le cas d'origine ;
-    /// `notes` = le bloc-notes du projet.
+    /// What this tab **is**. Empty = an agent thread, the original case;
+    /// `notes` = the project's scratch pad.
     ///
-    /// Un onglet n'a jamais eu qu'une nature possible, donc il n'avait pas à
-    /// la dire. Les notes s'ouvrent maintenant comme une conversation — même
-    /// cadre, même réordonnancement, même scission — et il faut donc savoir,
-    /// au rechargement, lequel démarre un agent et lequel n'en démarre pas.
+    /// A tab only ever had one possible nature, so it didn't have to say it.
+    /// Notes now open like a conversation — same frame, same reordering, same
+    /// split — so on reload we must know which one starts an agent and which
+    /// one doesn't.
     #[serde(default)]
     pub kind: String,
 }
@@ -86,8 +86,8 @@ pub fn conversations_list(
     load(&store, &project_id)
 }
 
-/// `after` : insérer juste après cette colonne. Scinder doit poser la nouvelle
-/// à côté de celle qu'on scinde, pas au bout de la rangée.
+/// `after`: insert right after this column. Splitting must put the new one
+/// beside the one being split, not at the end of the row.
 #[tauri::command]
 pub fn conversation_create(
     store: tauri::State<'_, SharedStore>,
@@ -108,8 +108,8 @@ pub fn conversation_create(
         pane: pane.unwrap_or_else(|| id.clone()),
         pending: pending.unwrap_or(false),
         color: String::new(),
-        // Indéterminée tant que l'humain n'a pas choisi : un onglet neuf est
-        // en attente, et c'est le choix qui lui donne sa nature.
+        // Undetermined until the human has chosen: a fresh tab is waiting, and
+        // it's the choice that gives it its nature.
         kind: String::new(),
     };
     match after.and_then(|a| list.iter().position(|c| c.id == a)) {
@@ -120,8 +120,8 @@ pub fn conversation_create(
     Ok(list)
 }
 
-/// Déplace une conversation à la position `to` **parmi les onglets de son
-/// cadre**. L'ordre du fichier fait foi, ici comme partout.
+/// Moves a conversation to position `to` **among the tabs of its frame**. The
+/// file's order is authoritative, here as everywhere.
 #[tauri::command]
 pub fn conversation_move(
     store: tauri::State<'_, SharedStore>,
@@ -140,7 +140,7 @@ pub fn conversation_move(
         list[from].pane.clone()
     };
 
-    // Les positions globales des onglets de ce cadre, dans l'ordre.
+    // The global positions of this frame's tabs, in order.
     let slots: Vec<usize> = list
         .iter()
         .enumerate()
@@ -159,7 +159,7 @@ pub fn conversation_move(
     }
 
     let moved = list.remove(from);
-    // Retirer décale ce qui suit : la cible se corrige d'un cran.
+    // Removing shifts what follows: the target corrects itself by one.
     let at = if target > from { target } else { target };
     list.insert(at.min(list.len()), moved);
 
@@ -167,7 +167,7 @@ pub fn conversation_move(
     Ok(list)
 }
 
-/// Le choix est fait : cet onglet n'attend plus rien.
+/// The choice is made: this tab is no longer waiting for anything.
 #[tauri::command]
 pub fn conversation_ready(
     store: tauri::State<'_, SharedStore>,
@@ -178,8 +178,8 @@ pub fn conversation_ready(
     let mut list = load(&store, &project_id);
     if let Some(c) = list.iter_mut().find(|c| c.id == id) {
         c.pending = false;
-        // La nature se fixe au moment du choix, et une seule fois : c'est ce
-        // choix-là qui décide si un agent démarre.
+        // The nature is fixed at the moment of choosing, and only once: that
+        // choice is what decides whether an agent starts.
         if let Some(k) = kind {
             c.kind = k;
         }
@@ -218,8 +218,8 @@ pub fn conversation_rename(
     Ok(list)
 }
 
-/// Retire la colonne. L'agent, lui, est arrêté par l'appelant — le processus
-/// n'est qu'un cache, mais autant ne pas le laisser tourner pour rien.
+/// Removes the column. The agent itself is stopped by the caller — the process
+/// is only a cache, but there's no point leaving it running for nothing.
 #[tauri::command]
 pub fn conversation_delete(
     store: tauri::State<'_, SharedStore>,
@@ -239,11 +239,11 @@ Donne un titre court qui nomme le sujet, dans la langue du message, quatre mots 
 Le message :
 "#;
 
-/// Propose un titre à partir du premier message.
+/// Suggests a title from the first message.
 ///
-/// Une colonne appelée « Sans titre » ne sert à rien quand il y en a trois : le
-/// nom est ce qui permet de retrouver son fil du regard. On le **propose**
-/// plutôt que de l'imposer — `/rename` reste maître.
+/// A column called “Untitled” is useless when there are three: the name is what
+/// lets you find your thread by eye. We **suggest** it rather than impose it —
+/// `/rename` stays in charge.
 #[tauri::command]
 pub async fn conversation_suggest_title(
     app: tauri::AppHandle,
@@ -267,7 +267,7 @@ pub async fn conversation_suggest_title(
         crate::acp::oneshot(
             &handle,
             &cwd,
-            "titre",
+            "title",
             &prompt,
             Some("haiku"),
             std::time::Duration::from_secs(45),

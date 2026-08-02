@@ -1,5 +1,6 @@
 import { useState } from "react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import Modal from "./Modal";
 import type { Service } from "./Services";
 import styles from "./ServiceEdit.module.scss";
@@ -7,12 +8,12 @@ import styles from "./ServiceEdit.module.scss";
 const cn = getClassName(styles);
 
 const KINDS: [Service["kind"], string, string][] = [
-  ["service", "Dev", "runs until stopped — ready when its port answers"],
-  ["build", "Build", "finishes, leaving an artefact you use next"],
-  ["check", "Check", "finishes, leaving only a verdict — tests, typecheck, lint"],
+  ["service", "services.tabDev", "serviceEdit.kindService"],
+  ["build", "services.tabBuild", "serviceEdit.kindBuild"],
+  ["check", "services.tabCheck", "serviceEdit.kindCheck"],
 ];
 
-/** `Build Rust` → `build-rust`. Un identifiant se dérive, il ne se saisit pas. */
+/** `Build Rust` → `build-rust`. An identifier is derived, not typed. */
 const slug = (s: string) =>
   s
     .toLowerCase()
@@ -23,17 +24,16 @@ const slug = (s: string) =>
     .slice(0, 40) || "service";
 
 /**
- * Éditer une chose lançable.
+ * Editing a launchable thing.
  *
- * Il n'y avait aucun moyen d'en écrire une à la main : tout venait de l'analyse,
- * et corriger une commande demandait d'ouvrir `services.json` dans un éditeur.
- * Or `kind` et `locks` sont précisément des choses que l'analyse ne peut que
- * **proposer** — le §1 dit que c'est l'humain qui promeut, encore faut-il qu'il
- * puisse corriger.
+ * There was no way to write one by hand: everything came from the analysis, and
+ * fixing a command meant opening `services.json` in an editor. Yet `kind` and
+ * `locks` are precisely things the analysis can only **propose** — §1 says the
+ * human promotes, but they still have to be able to correct.
  *
- * **L'identifiant ne s'édite pas.** C'est lui qui relie une définition à ce qui
- * tourne, à ses logs et à son état ; le changer sous un processus vivant
- * l'orphelinerait. Il se dérive du nom à la création, et ne bouge plus.
+ * **The identifier isn't editable.** It's what ties a definition to what is
+ * running, to its logs and to its state; changing it under a live process would
+ * orphan it. It is derived from the name at creation, and never moves again.
  */
 export default function ServiceEdit({
   service,
@@ -41,13 +41,14 @@ export default function ServiceEdit({
   onSave,
   onClose,
 }: {
-  /** `null` pour une création. */
+  /** `null` for a creation. */
   service: Service | null;
-  /** Les identifiants déjà pris, pour ne pas en fabriquer un doublon. */
+  /** The identifiers already taken, so we don't make a duplicate. */
   taken: string[];
   onSave: (s: Service) => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const [draft, setDraft] = useState<Service>(
     service ?? {
       id: "",
@@ -64,8 +65,8 @@ export default function ServiceEdit({
   const set = <K extends keyof Service>(k: K, v: Service[K]) =>
     setDraft((d) => ({ ...d, [k]: v }));
 
-  // Créer, dupliquer et éditer sont le même formulaire ; seule l'absence
-  // d'identifiant dit qu'on fabrique quelque chose de neuf.
+  // Create, duplicate and edit are the same form; only the absence of an
+  // identifier says we're making something new.
   const creating = !service?.id;
   const ready = draft.name.trim() !== "" && draft.command.trim() !== "";
 
@@ -74,7 +75,7 @@ export default function ServiceEdit({
     let id = draft.id;
     if (!id) {
       id = slug(draft.name);
-      // Un identifiant en double écraserait silencieusement l'autre.
+      // A duplicate identifier would silently overwrite the other.
       let n = 2;
       while (taken.includes(id)) id = `${slug(draft.name)}-${n++}`;
     }
@@ -84,8 +85,8 @@ export default function ServiceEdit({
       name: draft.name.trim(),
       command: draft.command.trim(),
       dir: draft.dir.trim(),
-      // Un port n'a de sens que pour ce qui tourne. Le garder sur un build
-      // ferait sonder une adresse que personne n'écoutera jamais.
+      // A port only means something for what runs. Keeping it on a build would
+      // probe an address nobody will ever listen on.
       port: draft.kind === "service" ? draft.port : null,
       locks: draft.locks.map((l) => l.trim()).filter(Boolean),
     });
@@ -94,41 +95,41 @@ export default function ServiceEdit({
 
   return (
     <Modal
-      title={creating ? "New service" : draft.name || "Service"}
-      subtitle="Nothing is written until you save."
+      title={creating ? t("serviceEdit.newTitle") : draft.name || t("services.title")}
+      subtitle={t("serviceEdit.subtitle")}
       onClose={onClose}
     >
       <div {...cn("ServiceEdit")}>
         <label {...cn("field")}>
-          <span>Name</span>
+          <span>{t("serviceEdit.name")}</span>
           <input
             value={draft.name}
-            placeholder="Site vitrine"
+            placeholder={t("serviceEdit.nameHint")}
             onChange={(e) => set("name", e.target.value)}
           />
         </label>
 
-        {/* La nature d'abord : elle change ce que « réussir » veut dire, donc
-            elle change le sens de tout ce qui suit. */}
+        {/* The nature first: it changes what “succeeding” means, so it changes
+            the meaning of everything that follows. */}
         <div {...cn("field")}>
-          <span>Kind</span>
+          <span>{t("serviceEdit.kind")}</span>
           <div {...cn("kinds")}>
             {KINDS.map(([k, label, hint]) => (
               <button
                 key={k}
                 {...cn("kind", { on: draft.kind === k })}
-                title={hint}
+                title={t(hint)}
                 onClick={() => set("kind", k)}
               >
-                {label}
+                {t(label)}
               </button>
             ))}
           </div>
         </div>
-        <p {...cn("hint")}>{KINDS.find(([k]) => k === draft.kind)?.[2]}</p>
+        <p {...cn("hint")}>{t(KINDS.find(([k]) => k === draft.kind)?.[2] ?? "")}</p>
 
         <label {...cn("field")}>
-          <span>Command</span>
+          <span>{t("serviceEdit.command")}</span>
           <input
             value={draft.command}
             placeholder="pnpm dev"
@@ -138,24 +139,24 @@ export default function ServiceEdit({
         </label>
 
         <label {...cn("field")}>
-          <span>Folder</span>
+          <span>{t("serviceEdit.folder")}</span>
           <input
             value={draft.dir}
-            placeholder="empty for the project root"
+            placeholder={t("serviceEdit.folderHint")}
             spellCheck={false}
             onChange={(e) => set("dir", e.target.value)}
           />
         </label>
 
-        {/* Pas de port sur ce qui ne tourne pas : le champ disparaît plutôt
-            que de proposer une saisie sans effet. */}
+        {/* No port on what doesn't run: the field disappears rather than offer
+            an entry with no effect. */}
         {draft.kind === "service" && (
           <label {...cn("field")}>
-            <span>Port</span>
+            <span>{t("serviceEdit.port")}</span>
             <input
               value={draft.port ?? ""}
               inputMode="numeric"
-              placeholder="leave empty — read at startup"
+              placeholder={t("serviceEdit.portHint")}
               onChange={(e) => {
                 const n = Number(e.target.value.replace(/\D/g, ""));
                 set("port", n > 0 ? n : null);
@@ -165,7 +166,7 @@ export default function ServiceEdit({
         )}
 
         <label {...cn("field")}>
-          <span>Locks</span>
+          <span>{t("serviceEdit.locks")}</span>
           <input
             value={draft.locks.join(", ")}
             placeholder="target, node_modules:app"
@@ -173,30 +174,27 @@ export default function ServiceEdit({
             onChange={(e) => set("locks", e.target.value.split(","))}
           />
         </label>
-        <p {...cn("hint")}>
-          Free-form names. Two things sharing one never run at the same time —{" "}
-          <b>only add one for a real conflict.</b>
-        </p>
+        <p {...cn("hint")}>{t("serviceEdit.locksHint")}</p>
 
         <label {...cn("field")}>
-          <span>Description</span>
+          <span>{t("serviceEdit.description")}</span>
           <input
             value={draft.description}
-            placeholder="one sentence, optional"
+            placeholder={t("serviceEdit.descriptionHint")}
             onChange={(e) => set("description", e.target.value)}
           />
         </label>
 
         {!creating && (
-          <p {...cn("hint")}>A running service keeps its command until restarted.</p>
+          <p {...cn("hint")}>{t("serviceEdit.runningHint")}</p>
         )}
 
         <div {...cn("actions")}>
           <button {...cn(":btn", ":ghost")} onClick={onClose}>
-            Cancel
+            {t("common.cancel")}
           </button>
           <button {...cn(":btn")} disabled={!ready} onClick={save}>
-            Save
+            {t("common.save")}
           </button>
         </div>
       </div>

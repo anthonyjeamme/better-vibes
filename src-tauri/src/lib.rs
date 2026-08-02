@@ -1,6 +1,7 @@
 mod about;
 mod acp;
 mod attachments;
+mod avatar;
 mod bookmarks;
 mod captures;
 mod conversations;
@@ -32,10 +33,10 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        // Position et taille mémorisées par label de fenêtre — donc par projet.
-        // Surtout PAS le drapeau VISIBLE : si le process est tué pendant que la
-        // fenêtre se ferme, l'état « masquée » est sauvegardé et la fenêtre
-        // revient invisible au lancement suivant. On l'a vécu.
+        // Position and size remembered per window label — so per project.
+        // Above all NOT the VISIBLE flag: if the process is killed while the
+        // window is closing, the “hidden” state gets saved and the window comes
+        // back invisible on the next launch. We've lived it.
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(
@@ -46,8 +47,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
-        // La mise à jour : un endroit à connaître, un manifeste signé. Sans
-        // elle, chaque correction demande de renvoyer un installateur à la main.
+        // Updates: one address to know, one signed manifest. Without it, every
+        // fix means sending an installer out by hand.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
@@ -97,6 +98,9 @@ pub fn run() {
             conversations::conversation_suggest_title,
             settings::settings_read,
             settings::settings_write,
+            avatar::avatar_read,
+            avatar::avatar_pick,
+            avatar::avatar_clear,
             prefs::prefs_read,
             prefs::prefs_write,
             secrets::secret_set,
@@ -188,7 +192,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("erreur au lancement de better-vibes")
         .run(|handle, event| {
-            // Un agent ne doit jamais survivre à l'application.
+            // An agent must never outlive the application.
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = handle.try_state::<acp::AcpState>() {
                     acp::shutdown(&state);

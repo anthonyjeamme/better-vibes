@@ -1,11 +1,11 @@
-//! Note vocale → texte.
+//! Voice note → text.
 //!
-//! Parler coûte moins cher qu'écrire, et surtout ça ne demande pas de quitter
-//! ce qu'on regarde. C'est l'invariant 4 poussé un cran plus loin : la capture
-//! ne doit rien coûter, pas même le passage au clavier.
+//! Speaking costs less than writing, and above all it doesn't require leaving
+//! what you're looking at. It's invariant 4 pushed one notch further: capturing
+//! must cost nothing, not even reaching for the keyboard.
 //!
-//! La transcription se fait chez DeepInfra. La clé vit dans le coffre du
-//! système et n'est lue que par ce module.
+//! Transcription happens at DeepInfra. The key lives in the system vault and is
+//! read only by this module.
 
 use std::time::Duration;
 
@@ -16,8 +16,8 @@ pub const KEY: &str = "deepinfra";
 const ENDPOINT: &str = "https://api.deepinfra.com/v1/inference/openai/whisper-large-v3-turbo";
 const BOUNDARY: &str = "----betterVibesVoiceNote7f3a91";
 
-/// Le corps multipart : quelques champs texte, puis le fichier. Vingt lignes,
-/// ça ne vaut pas une dépendance de plus.
+/// The multipart body: a few text fields, then the file. Twenty lines aren't
+/// worth one more dependency.
 fn multipart(fields: &[(&str, &str)], filename: &str, mime: &str, audio: &[u8]) -> Vec<u8> {
     let mut body = Vec::with_capacity(audio.len() + 1024);
     for (name, value) in fields {
@@ -42,17 +42,16 @@ fn multipart(fields: &[(&str, &str)], filename: &str, mime: &str, audio: &[u8]) 
     body
 }
 
-/// Le vocabulaire attendu, donné à Whisper avant qu'il écoute.
+/// The expected vocabulary, given to Whisper before it listens.
 ///
-/// Le problème n'est pas le français : c'est que **le jargon du métier est en
-/// anglais dans toutes les langues**. Un francophone dit « le hover », un
-/// lusophone dit « o hover », et un modèle qui ne s'y attend pas l'écrit
-/// phonétiquement dans la langue porteuse. `initial_prompt` sert exactement à
-/// ça.
+/// The problem isn't French: it's that **the trade's jargon is English in every
+/// language**. A French speaker says “le hover”, a Portuguese one “o hover”,
+/// and a model that doesn't expect it writes it phonetically in the carrier
+/// language. `initial_prompt` exists for exactly that.
 ///
-/// D'où une liste de **termes nus, sans phrase porteuse** : elle ne suppose
-/// aucune langue parlée. On y ajoute les noms des services du projet, parce
-/// qu'un nom propre est ce qu'un transcripteur rate le plus sûrement.
+/// Hence a list of **bare terms, with no carrier sentence**: it assumes no
+/// spoken language. We add the project's service names, because a proper noun
+/// is what a transcriber misses most reliably.
 fn vocabulary(store: &SharedStore, project_id: &str) -> String {
     const TERMS: &str = "hover, padding, margin, wording, layout, primary, secondary, flex, grid, \
 scroll, toggle, sidebar, modal, dropdown, placeholder, border-radius, background, responsive, \
@@ -86,21 +85,21 @@ pub async fn voice_transcribe(
     }
 
     let key = crate::secrets::read(&project_id, KEY).map_err(|_| {
-        // Le geste que cette clé débloque — pointer un élément et parler — est
-        // souvent le premier qu'on essaie. Le message doit donc dire où aller,
-        // pas seulement ce qui manque.
+        // The gesture this key unlocks — point at an element and speak — is
+        // often the first one people try. So the message must say where to go,
+        // not just what's missing.
         "Voice needs a DeepInfra API key for this project. Add it in the top-left menu → Project settings."
             .to_string()
     })?;
     let hint = vocabulary(&store, &project_id);
-    // Vide = détection automatique. Fixer la langue évite qu'elle bascule au
-    // milieu d'une phrase truffée de termes anglais — mais c'est un réglage,
-    // pas une hypothèse : cet outil ne parle pas qu'une langue.
+    // Empty = auto-detect. Fixing the language keeps it from switching
+    // mid-sentence in speech peppered with English terms — but it's a setting,
+    // not an assumption: this tool doesn't speak only one language.
     let lang = crate::settings::get(&store, &project_id, "voiceLanguage");
 
     tauri::async_runtime::spawn_blocking(move || {
-        // L'extension doit correspondre au conteneur : le service s'en sert
-        // pour choisir son décodeur.
+        // The extension must match the container: the service uses it to pick
+        // its decoder.
         let ext = mime
             .split(';')
             .next()
@@ -113,9 +112,9 @@ pub async fn voice_transcribe(
         }
         let body = multipart(&fields, &format!("note.{ext}"), &mime, &audio);
 
-        // `http_status_as_error(false)` : sans ça, une 4xx devient une erreur
-        // sèche et **le corps est perdu**. Or c'est lui qui dit pourquoi —
-        // clé invalide, quota, format refusé. On veut le lire.
+        // `http_status_as_error(false)`: without it a 4xx becomes a bare error
+        // and **the body is lost**. Yet the body is what says why — invalid key,
+        // quota, refused format. We want to read it.
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(90)))
             .http_status_as_error(false)

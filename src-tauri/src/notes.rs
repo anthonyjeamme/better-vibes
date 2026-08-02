@@ -1,13 +1,12 @@
-//! Bloc-notes du projet.
+//! The project's scratch pad.
 //!
-//! Premier morceau d'**état de travail** (charte §6) : il vit dans un fichier,
-//! **dans le repo du projet**, pas dans la config de l'application. Il est donc
-//! versionné par git, lisible et éditable à la main, et n'importe quel agent
-//! peut le lire sans passer par notre interface.
+//! The first piece of **work state** (charter §6): it lives in a file, **in
+//! the project's repo**, not in the application's config. So git versions it,
+//! it is readable and editable by hand, and any agent can read it without
+//! going through our interface.
 //!
-//! C'est la promotion directe du fichier de notes en vrac : la capture ne doit
-//! rien coûter (invariant 4), donc pas de formulaire, pas de champs, juste du
-//! texte qu'on jette.
+//! This is the direct promotion of the scratch notes file: capturing must
+//! cost nothing (invariant 4), so no form, no fields, just text you throw in.
 
 use std::path::PathBuf;
 
@@ -30,7 +29,7 @@ pub fn read_notes(store: tauri::State<'_, SharedStore>, id: String) -> Result<St
     let path = notes_path(&store, &id)?;
     match std::fs::read_to_string(&path) {
         Ok(s) => Ok(s),
-        // Pas encore de fichier : ce n'est pas une erreur, c'est un bloc vide.
+        // No file yet: that isn't an error, it's an empty pad.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(format!("lecture des notes impossible : {e}")),
     }

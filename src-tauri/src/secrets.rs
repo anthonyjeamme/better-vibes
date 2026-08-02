@@ -1,14 +1,14 @@
-//! Le coffre.
+//! The vault.
 //!
-//! Une clé d'API n'a rien à faire dans un fichier du dépôt. Le §6 dit que **le
-//! travail** vit dans des fichiers versionnés — un secret n'est pas du travail,
-//! et le versionner serait le publier. On passe donc par le magasin
-//! d'identifiants du système (Gestionnaire d'identifiants sous Windows),
-//! chiffré par la session de l'utilisateur.
+//! An API key has no business in a file in the repository. §6 says **work**
+//! lives in versioned files — a secret is not work, and versioning it would
+//! mean publishing it. So we go through the system's credential store (the
+//! Credential Manager on Windows), encrypted by the user's session.
 //!
-//! Règle tenue ici : **un secret ne remonte jamais à l'interface.** On répond
-//! « il y en a un » ou « il n'y en a pas ». Il n'existe pas de commande qui
-//! rende sa valeur — seul le code Rust qui s'en sert le lit.
+//!
+//! The rule held here: **a secret never reaches the interface.** We answer
+//! “there is one” or “there isn't one”. There is no command that returns its
+//! value — only the Rust code that uses it reads it.
 
 const SERVICE: &str = "better-vibes";
 
@@ -17,7 +17,7 @@ fn entry(project_id: &str, name: &str) -> Result<keyring::Entry, String> {
         .map_err(|e| format!("coffre indisponible : {e}"))
 }
 
-/// Lecture interne. Volontairement pas une commande.
+/// Internal read. Deliberately not a command.
 pub fn read(project_id: &str, name: &str) -> Result<String, String> {
     let value = entry(project_id, name)?
         .get_password()
@@ -44,7 +44,7 @@ pub fn secret_clear(project_id: String, name: String) -> Result<(), String> {
     }
 }
 
-/// Présence seulement.
+/// Presence only.
 #[tauri::command]
 pub fn secret_present(project_id: String, name: String) -> bool {
     entry(&project_id, &name)

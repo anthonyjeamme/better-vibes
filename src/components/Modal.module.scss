@@ -6,7 +6,7 @@
   position: fixed;
   inset: var(--tb-height) 0 0 0;
   z-index: 200;
-  background: rgb(0 0 0 / 55%);
+  background: var(--scrim);
   display: grid;
   place-items: center;
   padding: 24px;
@@ -21,7 +21,7 @@
   background: var(--surface-1);
   border: 1px solid var(--border-strong);
   border-radius: 12px;
-  box-shadow: 0 24px 60px rgb(0 0 0 / 60%);
+  box-shadow: 0 24px 60px var(--shadow);
   outline: none;
   overflow: hidden;
 

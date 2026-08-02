@@ -2,14 +2,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { OpenOutcome, Project, ProjectStatus, WindowRoute } from "./types";
 
-/** Le label de la fenêtre courante — sert d'identité côté Rust. */
+/** The current window's label — serves as identity on the Rust side. */
 export function windowLabel(): string {
   return getCurrentWindow().label;
 }
 
 /**
- * Le label donne la route **initiale** seulement. Ensuite on navigue dans la
- * fenêtre courante — modèle VS Code.
+ * The label gives the **initial** route only. After that we navigate inside the
+ * current window — the VS Code model.
  */
 export function routeFromWindowLabel(): WindowRoute {
   const label = windowLabel();
@@ -26,15 +26,15 @@ export function routeFromWindowLabel(): WindowRoute {
   if (label.startsWith("project:")) {
     return { kind: "project", projectId: label.slice("project:".length) };
   }
-  // La navigation est inscrite dans l'URL : un rechargement (Ctrl+R) ne doit
-  // pas ramener à la liste des projets.
+  // Navigation is recorded in the URL: a reload (Ctrl+R) must not bring you
+  // back to the project list.
   const open = q.get("project");
   if (open) return { kind: "project", projectId: open };
 
   return { kind: "launcher" };
 }
 
-/** Inscrit la route courante dans l'URL, sans ajouter d'entrée d'historique. */
+/** Records the current route in the URL, without adding a history entry. */
 export function rememberRoute(projectId: string | null): void {
   const url = projectId
     ? `${window.location.pathname}?project=${encodeURIComponent(projectId)}`
@@ -49,36 +49,36 @@ export function setWindowTitle(title: string): void {
 export const ipc = {
   listProjects: () => invoke<Project[]>("list_projects"),
   getProject: (id: string) => invoke<Project | null>("get_project", { id }),
-  /** Ouvre le sélecteur de dossier natif. `null` si annulé. */
+  /** Opens the native folder picker. `null` if cancelled. */
   pickProject: () => invoke<Project | null>("pick_project"),
   setStatus: (id: string, status: ProjectStatus) =>
     invoke<Project[]>("set_project_status", { id, status }),
-  /** Ranger un projet. Un nom vide l'en sort. */
+  /** Files a project. An empty name takes it out. */
   setGroup: (id: string, group: string) =>
     invoke<Project[]>("set_project_group", { id, group }),
-  /** Renommer un groupe, donc tous les projets qui le portent. */
+  /** Renames a group, and therefore every project carrying it. */
   renameGroup: (from: string, to: string) =>
     invoke<Project[]>("rename_project_group", { from, to }),
   rename: (id: string, name: string) =>
     invoke<Project[]>("rename_project", { id, name }),
   forget: (id: string) => invoke<Project[]>("forget_project", { id }),
   /**
-   * Ouvre dans la fenêtre courante. Si le projet est déjà affiché dans une
-   * autre fenêtre, celle-ci passe au premier plan et `focusedElsewhere` est
-   * vrai — on ne navigue pas.
+   * Opens in the current window. If the project is already shown in another
+   * window, that one comes to the front and `focusedElsewhere` is true — we
+   * don't navigate.
    */
   openProject: (id: string) =>
     invoke<OpenOutcome>("open_project", { id, currentLabel: windowLabel() }),
-  /** Cette fenêtre ne tient plus de projet. */
+  /** This window no longer holds a project. */
   releaseProject: () =>
     invoke<void>("release_project", { currentLabel: windowLabel() }),
-  /** L'action explicite : une nouvelle fenêtre OS sur ce projet. */
+  /** The explicit action: a new OS window on this project. */
   openProjectInNewWindow: (id: string) =>
     invoke<void>("open_project_in_new_window", {
       id,
       currentLabel: windowLabel(),
     }),
-  /** Nouvelle fenêtre vide, sur l'accueil. */
+  /** A new empty window, on the home screen. */
   newWindow: () => invoke<void>("new_window"),
   revealInExplorer: (id: string) => invoke<void>("reveal_in_explorer", { id }),
 };

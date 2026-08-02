@@ -126,6 +126,14 @@ export interface StreamState {
   turnStart: number;
   /** Number of turns sent and not yet finished. */
   inFlight: number;
+  /**
+   * When the **first** turn still in flight went out. `0` when nothing runs.
+   *
+   * The first, not the last: a message queued into a running turn must not
+   * restart the count, or the screen would say four seconds when it has been
+   * waiting for two minutes — which is the one number that matters here.
+   */
+  busySince: number;
   /** What the agent said in the last turn. The turn is self-sufficient. */
   lastTurnText: string;
   /** Bumped at the end of every turn — a reliable trigger. */
@@ -190,6 +198,7 @@ const EMPTY: StreamState = {
   error: null,
   turnStart: 0,
   inFlight: 0,
+  busySince: 0,
   lastTurnText: "",
   turnSeq: 0,
   resumed: false,
@@ -383,6 +392,7 @@ function wire() {
       )?.cachedReadTokens;
       set(key, {
         inFlight,
+        busySince: inFlight === 0 ? 0 : before.busySince,
         status: inFlight === 0 ? "ready" : "busy",
         usage: {
           ...before.usage,
@@ -534,12 +544,20 @@ export function streamOf(key: string) {
       }
       if (!opts.steering) set(key, { turnStart: stateOf(key).entries.length });
       set(key, { commandTurn: opts.command ?? null });
-      set(key, { inFlight: stateOf(key).inFlight + 1, status: "busy" });
+      set(key, {
+        inFlight: stateOf(key).inFlight + 1,
+        busySince: stateOf(key).busySince || Date.now(),
+        status: "busy",
+      });
       try {
         await acp.prompt(projectId, key, text, !!opts.command);
       } catch (e) {
         const n = Math.max(0, stateOf(key).inFlight - 1);
-        set(key, { inFlight: n, status: n === 0 ? "ready" : "busy" });
+        set(key, {
+          inFlight: n,
+          busySince: n === 0 ? 0 : stateOf(key).busySince,
+          status: n === 0 ? "ready" : "busy",
+        });
         push(key, { kind: "error", text: String(e) });
         throw e;
       }

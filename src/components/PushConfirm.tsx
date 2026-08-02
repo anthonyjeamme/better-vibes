@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowUp, ChevronRight, RotateCw, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
+import { translate } from "../i18n";
 import Modal from "./Modal";
 import type { Repo } from "./CommitConfirm";
 import styles from "./PushConfirm.module.scss";
@@ -44,12 +45,12 @@ interface Analysis {
   error: string;
 }
 
-/** Ce qui est désigné, d'un côté ou de l'autre. Jamais les deux à la fois. */
+/** What is designated, on one side or the other. Never both at once. */
 type Picked = { kind: "commit" | "file"; id: string } | null;
 
 const n = (v: number) => v.toLocaleString("fr-FR");
 
-/** Le dossier se tronque, le nom du fichier reste toujours lisible en entier. */
+/** The folder truncates, the file name always stays readable in full. */
 function Path({ path }: { path: string }) {
   const cut = path.lastIndexOf("/");
   return (
@@ -61,18 +62,18 @@ function Path({ path }: { path: string }) {
 }
 
 /**
- * Ce qui décolle, avant que ça décolle.
+ * What takes off, before it takes off.
  *
- * Un push est une publication : il déclenche des CI, notifie des gens, déploie.
- * On ne le fait pas sans avoir vu ce qu'il contient.
+ * A push is a release: it triggers CI, notifies people, deploys. We don't do
+ * it without having seen what it holds.
  *
- * Deux chargements distincts : **les faits sont gratuits et instantanés,
- * l'analyse est générée et arrive après.** L'écran est complet et décidable sans
- * elle. Aucun nombre affiché ici ne vient d'un modèle.
+ * Two distinct loads: **the facts are free and instant, the analysis is
+ * generated and arrives after.** The screen is complete and decidable without
+ * it. No number shown here comes from a model.
  *
- * Les deux colonnes ne sont pas deux listes côte à côte : elles portent **la
- * même relation, lue dans les deux sens**. On désigne un commit, ses fichiers
- * ressortent ; on désigne un fichier, ses commits et ses chantiers ressortent.
+ * The two columns aren't two lists side by side: they carry **the same
+ * relation, read both ways**. Point at a commit and its files come out; point
+ * at a file and its commits and pieces of work come out.
  */
 export default function PushConfirm({
   repo,
@@ -92,7 +93,7 @@ export default function PushConfirm({
   const [slow, setSlow] = useState(false);
   const [waited, setWaited] = useState(false);
   const [picked, setPicked] = useState<Picked>(null);
-  // Un ensemble, pas un accordéon : plusieurs chantiers peuvent rester ouverts.
+  // A set, not an accordion: several pieces of work can stay open.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
@@ -101,9 +102,9 @@ export default function PushConfirm({
       .catch((e) => setError(String(e)));
   }, [projectId, repo.path]);
 
-  // Une analyse à la fois. En dev, React monte les composants deux fois : sans
-  // ce garde, chaque ouverture lançait **deux** analyses concurrentes, qui
-  // manquaient toutes les deux le cache puisque aucune n'avait encore écrit.
+  // One analysis at a time. In dev, React mounts components twice: without this
+  // guard, every opening fired **two** concurrent analyses, both of which
+  // missed the cache since neither had written yet.
   const inFlight = useRef(false);
 
   const analyze = useCallback(() => {
@@ -122,8 +123,8 @@ export default function PushConfirm({
 
   useEffect(analyze, [analyze]);
 
-  // Sans analyse — pas encore là, ou en panne — les commits restent groupés en
-  // un seul bloc. On ne perd jamais la liste.
+  // With no analysis — not there yet, or broken — the commits stay grouped in a
+  // single block. We never lose the list.
   const groups = useMemo<Chantier[]>(() => {
     if (analysis?.chantiers.length) return analysis.chantiers;
     if (!pending?.commits.length) return [];
@@ -136,7 +137,7 @@ export default function PushConfirm({
     ];
   }, [analysis, pending]);
 
-  // Un groupe unique n'a rien à cacher : il s'ouvre.
+  // A single group has nothing to hide: it opens.
   useEffect(() => {
     if (groups.length === 1) setOpen(new Set([groups[0].label]));
   }, [groups]);
@@ -152,7 +153,7 @@ export default function PushConfirm({
     [pending]
   );
 
-  // Commit désigné → ses fichiers.
+  // Commit designated → its files.
   const touchedFiles = useMemo(
     () =>
       picked?.kind === "commit"
@@ -161,7 +162,7 @@ export default function PushConfirm({
     [picked, pending]
   );
 
-  // Fichier désigné → ses commits. La même table, lue à l'envers.
+  // File designated → its commits. The same table, read backwards.
   const concernedCommits = useMemo(() => {
     if (picked?.kind !== "file" || !pending) return null;
     const out = new Set<string>();
@@ -171,8 +172,8 @@ export default function PushConfirm({
     return out;
   }, [picked, pending]);
 
-  // Désigner un fichier ouvre les chantiers qui le concernent : surligner ce
-  // qu'on ne peut pas voir ne servirait à rien.
+  // Designating a file opens the pieces of work concerning it: highlighting
+  // what you can't see would serve no purpose.
   useEffect(() => {
     if (!concernedCommits) return;
     setOpen((prev) => {
@@ -206,20 +207,19 @@ export default function PushConfirm({
     }
   };
 
-  // `git_pending` ne fait que du git : il revient en quelques dizaines de
-  // millisecondes. Annoncer « lecture en cours » pour ça, c'est un
-  // clignotement, pas une information — et la modale sauterait de taille juste
-  // après. On attend donc d'avoir les faits pour l'ouvrir, avec un filet à
-  // 400 ms si le dépôt est vraiment lent.
+  // `git_pending` only does git: it comes back in a few tens of milliseconds.
+  // Announcing “reading” for that is a flicker, not information — and the modal
+  // would jump in size right after. So we wait until we have the facts to open
+  // it, with a safety net at 400 ms if the repository really is slow.
   useEffect(() => {
     const t = setTimeout(() => setSlow(true), 400);
     return () => clearTimeout(t);
   }, []);
 
-  // Même raisonnement pour le regroupement : quand il sort du cache, la réponse
-  // arrive en quelques millisecondes. Annoncer « regroupement en cours » avant
-  // de savoir donnerait un clignotement à chaque ouverture — et donnerait
-  // l'impression que le cache n'a pas marché.
+  // Same reasoning for the grouping: when it comes out of the cache, the answer
+  // arrives in a few milliseconds. Announcing “grouping” before we know would
+  // give a flicker on every opening — and make it look like the cache didn't
+  // work.
   useEffect(() => {
     const t = setTimeout(() => setWaited(true), 300);
     return () => clearTimeout(t);
@@ -228,8 +228,8 @@ export default function PushConfirm({
   if (!pending && !error && !slow) return null;
 
   const t = pending?.tally;
-  // Deux colonnes seulement quand il y a de quoi les remplir : « rien à
-  // pousser » n'a pas besoin de neuf cents pixels.
+  // Two columns only when there's enough to fill them: “nothing to push” doesn't
+  // need nine hundred pixels.
   const big = !!pending && pending.commits.length > 0;
 
   return (
@@ -256,7 +256,7 @@ export default function PushConfirm({
 
         {pending && t && pending.commits.length > 0 && (
           <>
-            {/* L'ampleur d'abord : c'est la seule chose qu'on lit toujours. */}
+            {/* The size first: it's the one thing we always read. */}
             <div {...cn("tally")}>
               <span {...cn("tag")}>
                 {n(t.commits)} commit{t.commits > 1 ? "s" : ""}
@@ -268,8 +268,8 @@ export default function PushConfirm({
               <span {...cn("tag", "minus")}>−{n(t.deletions)}</span>
             </div>
 
-            {/* Deux zones qui défilent chacune chez elle : déplier un
-                chantier ne déplace jamais ce qu'on lisait à côté. */}
+            {/* Two areas that each scroll on their own: unfolding a piece of
+                work never moves what you were reading beside it. */}
             <div {...cn("columns")}>
               <div {...cn("left")}>
                 {!analysis && waited && (
@@ -292,16 +292,16 @@ export default function PushConfirm({
                 )}
 
                 <h3 {...cn("colhead")}>
-                  Commits
+                  {translate("push.commits")}
                   {concernedCommits && (
                     <span {...cn("scope")}>
-                      {n(concernedCommits.size)} sur {n(pending.commits.length)}
+                      {translate("push.outOf", { picked: n(concernedCommits.size), total: n(pending.commits.length) })}
                     </span>
                   )}
                 </h3>
 
-                {/* Le groupement est l'index des commits, pas un texte à côté :
-                    on déplie un chantier pour voir ce qu'il contient. */}
+                {/* The grouping is the index of the commits, not a text beside
+                    them: you unfold a piece of work to see what it holds. */}
                 <div {...cn("chantiers")}>
                   {groups.map((c) => {
                     const isOpen = open.has(c.label);
@@ -356,10 +356,10 @@ export default function PushConfirm({
               {pending.files.length > 0 && (
                 <div {...cn("right")}>
                   <h3 {...cn("colhead")}>
-                    Fichiers
+                    {translate("push.files")}
                     {touchedFiles && (
                       <span {...cn("scope")}>
-                        {n(touchedFiles.size)} sur {n(pending.files.length)}
+                        {translate("push.outOf", { picked: n(touchedFiles.size), total: n(pending.files.length) })}
                       </span>
                     )}
                   </h3>
@@ -407,10 +407,9 @@ export default function PushConfirm({
                               </span>
                             </>
                           )}
-                          {/* Un fichier touché une seule fois est le cas
-                              ordinaire et ne dit rien : on n'affiche que la
-                              reprise. La colonne ne s'allume donc que là où le
-                              travail est revenu. */}
+                          {/* A file touched only once is the ordinary case and
+                              says nothing: we only show the repeats. So the
+                              column only lights up where the work came back. */}
                           <span {...cn("touchCount")}>
                             {f.commits > 1 ? f.commits : ""}
                           </span>
@@ -422,11 +421,11 @@ export default function PushConfirm({
               )}
             </div>
 
-            {/* Sortie à gauche, action à droite : l'irréversible est au bout
-                du geste, pas sur le chemin. */}
+            {/* Way out on the left, action on the right: the irreversible thing
+                is at the end of the gesture, not on the way. */}
             <div {...cn("actions")}>
               <button {...cn(":btn", ":ghost")} onClick={onClose}>
-                Cancel
+                {translate("common.cancel")}
               </button>
               <button
                 {...cn(":btn", ":primary")}

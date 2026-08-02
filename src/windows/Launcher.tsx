@@ -13,6 +13,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { ipc } from "../ipc";
 import getClassName from "../lib/classname";
+import { translate, useT } from "../i18n";
 import type { Project } from "../types";
 import ContextMenu from "../components/ContextMenu";
 import logo from "../assets/logo.svg";
@@ -24,14 +25,14 @@ const STALE_DAYS = 30;
 const DAY = 86_400_000;
 
 function relativeDate(ts: number | null): string {
-  if (!ts) return "never opened";
+  if (!ts) return translate("time.never");
   const days = Math.floor((Date.now() - ts) / DAY);
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  if (days < 7) return `${days}d ago`;
-  if (days < 30) return `${Math.floor(days / 7)}w ago`;
-  if (days < 365) return `${Math.floor(days / 30)}mo ago`;
-  return `${Math.floor(days / 365)}y ago`;
+  if (days <= 0) return translate("time.today");
+  if (days === 1) return translate("time.yesterday");
+  if (days < 7) return translate("time.days", { n: days });
+  if (days < 30) return translate("time.weeks", { n: Math.floor(days / 7) });
+  if (days < 365) return translate("time.months", { n: Math.floor(days / 30) });
+  return translate("time.years", { n: Math.floor(days / 365) });
 }
 
 function initials(name: string): string {
@@ -42,18 +43,19 @@ function initials(name: string): string {
 }
 
 export default function Launcher({ onOpen }: { onOpen: (p: Project) => void }) {
-  // `null` = pas encore chargé. Distinct de `[]` = chargé et vide.
-  // Sans cette distinction, l'écran « Aucun projet » clignote au démarrage.
+  const t = useT();
+  // `null` = not loaded yet. Distinct from `[]` = loaded and empty.
+  // Without that distinction, the “No projects” screen flickers at startup.
   const [loaded, setLoaded] = useState<Project[] | null>(null);
   const projects = loaded ?? [];
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   /**
-   * Le groupe dont on est en train d'écrire le nom.
+   * The group whose name is being written.
    *
-   * Il vit ici plutôt que dans la section : créer un groupe depuis un projet
-   * doit ouvrir le champ **de la section**, qui n'existe pas encore au moment
-   * du clic. C'est le parent qui les voit tous les deux.
+   * It lives here rather than in the section: creating a group from a project
+   * must open **the section's** field, which doesn't exist yet at the moment of
+   * the click. The parent is the one that sees both.
    */
   const [renaming, setRenaming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,8 +69,8 @@ export default function Launcher({ onOpen }: { onOpen: (p: Project) => void }) {
   }, [refresh]);
 
   /**
-   * Ouvre dans la fenêtre courante — le geste par défaut. Si le projet est
-   * déjà ouvert ailleurs, Rust remonte cette fenêtre-là et on ne bouge pas.
+   * Opens in the current window — the default gesture. If the project is
+   * already open elsewhere, Rust raises that window and we don't move.
    */
   const open = useCallback(
     async (p: Project) => {
@@ -80,10 +82,10 @@ export default function Launcher({ onOpen }: { onOpen: (p: Project) => void }) {
   );
 
   /**
-   * Ouvrir un dossier, et le ranger tout de suite s'il vient d'un groupe.
+   * Open a folder, and file it straight away if it comes from a group.
    *
-   * Ajouter depuis un groupe et devoir ensuite l'y déplacer serait deux gestes
-   * pour une seule intention — on a dit *où*, en cliquant dessus.
+   * Adding from a group and then having to move it there would be two gestures
+   * for one intent — we said *where*, by clicking on it.
    */
   const add = useCallback(
     async (group?: string) => {
@@ -113,11 +115,11 @@ export default function Launcher({ onOpen }: { onOpen: (p: Project) => void }) {
   const archived = filtered.filter((p) => p.status === "archived");
 
   /**
-   * Les groupes, **déduits des projets**.
+   * The groups, **derived from the projects**.
    *
-   * Il n'y a pas de liste de groupes quelque part : un groupe existe parce
-   * qu'un projet s'en réclame, et disparaît quand le dernier le quitte. Rien à
-   * créer, rien à supprimer, rien qui puisse rester vide.
+   * There is no list of groups somewhere: a group exists because a project
+   * claims it, and disappears when the last one leaves. Nothing to create,
+   * nothing to delete, nothing that can stay empty.
    */
   const groups = useMemo(() => {
     const by = new Map<string, Project[]>();
@@ -126,14 +128,14 @@ export default function Launcher({ onOpen }: { onOpen: (p: Project) => void }) {
       if (!by.has(g)) by.set(g, []);
       by.get(g)!.push(p);
     }
-    // Les groupes nommés d'abord, par ordre alphabétique ; ce qui n'est rangé
-    // nulle part ferme la marche — c'est la file d'attente du rangement.
+    // Named groups first, alphabetically; whatever is filed nowhere brings up
+    // the rear — it's the filing queue.
     return [...by.entries()].sort(([a], [b]) =>
       a === "" ? 1 : b === "" ? -1 : a.localeCompare(b, "fr")
     );
   }, [active]);
 
-  /** Tous les noms de groupe connus, pour proposer où ranger. */
+  /** Every known group name, to offer somewhere to file. */
   const known = useMemo(
     () =>
       [...new Set(projects.map((p) => p.group?.trim()).filter(Boolean))].sort(
@@ -142,7 +144,7 @@ export default function Launcher({ onOpen }: { onOpen: (p: Project) => void }) {
     [projects]
   );
 
-  // La machine propose, l'humain promeut. On n'archive jamais tout seul.
+  // The machine proposes, the human promotes. We never archive on our own.
   const stale = projects.filter(
     (p) =>
       p.status === "active" &&
@@ -175,19 +177,19 @@ export default function Launcher({ onOpen }: { onOpen: (p: Project) => void }) {
         <div {...cn("tools")}>
           <input
             {...cn("search")}
-            placeholder="Filter…"
+            placeholder={t("launcher.filter")}
             value={query}
             autoFocus
             onChange={(e) => setQuery(e.target.value)}
           />
-          {/* Sans libellé : l'icône de dossier est sans ambiguïté, et le texte
-              déséquilibrait une ligne dont le champ est l'objet principal. */}
+          {/* No label: the folder icon is unambiguous, and the text unbalanced a
+              row whose field is the main object. */}
           <button
             {...cn("open")}
             onClick={() => void add()}
             disabled={busy}
-            title="Add a project…"
-            aria-label="Add a project…"
+            title={t("launcher.add")}
+            aria-label={t("launcher.add")}
           >
             <FolderPlus size={16} strokeWidth={1.75} />
           </button>
@@ -218,17 +220,15 @@ export default function Launcher({ onOpen }: { onOpen: (p: Project) => void }) {
 
         {loaded !== null && loaded.length === 0 && (
           <div {...cn("empty")}>
-            <p>No projects yet.</p>
-            <p {...cn("emptyText")}>
-              A project is a folder. Open one and it lands here.
-            </p>
+            <p>{t("launcher.noProjects")}</p>
+            <p {...cn("emptyText")}>{t("launcher.noProjectsHint")}</p>
             <button
               {...cn(":btn", ":primary")}
               onClick={() => void add()}
               disabled={busy}
             >
               <FolderPlus size={14} strokeWidth={1.75} />
-              Open a folder…
+              {t("launcher.openFolder")}
             </button>
           </div>
         )}
@@ -263,7 +263,7 @@ export default function Launcher({ onOpen }: { onOpen: (p: Project) => void }) {
 
         {archived.length > 0 && (
           <Section
-            title="Archived"
+            title={t("launcher.archived")}
             count={archived.length}
             collapsed={!showArchived}
             onToggle={() => setShowArchived((v) => !v)}
@@ -307,19 +307,20 @@ function Section(props: {
   count?: number;
   collapsed?: boolean;
   onToggle?: () => void;
-  /** Le nom du groupe, quand la section en est un — les autres ne se renomment pas. */
+  /** The group's name, when the section is one — the others aren't renamed. */
   group?: string;
-  /** Ajouter un projet **dans cette section**. Absent = section non nourrissable. */
+  /** Add a project **to this section**. Absent = section can't be fed. */
   onAdd?: () => void;
   renaming?: boolean;
   onRename?: () => void;
   onRenamed?: (to: string) => void;
   children: React.ReactNode;
 }) {
+  const t = useT();
   const clickable = Boolean(props.onToggle);
 
-  // Le titre **est** le champ pendant qu'on écrit : pas de boîte par-dessus, la
-  // liste ne bouge pas, et on voit ce qu'on renomme au-dessus de son contenu.
+  // The title **is** the field while you write: no box over the top, the list
+  // doesn't move, and you see what you're renaming above its content.
   const heading = props.renaming ? (
     <input
       {...cn("rename")}
@@ -329,7 +330,8 @@ function Section(props: {
       onBlur={(e) => props.onRenamed?.(e.currentTarget.value.trim())}
       onKeyDown={(e) => {
         if (e.key === "Enter") e.currentTarget.blur();
-        // Échap rend la main sans rien changer : on repasse le nom d'origine.
+        // Escape hands back without changing anything: we put the original
+        // name back.
         if (e.key === "Escape") props.onRenamed?.(props.title);
       }}
     />
@@ -350,14 +352,14 @@ function Section(props: {
 
   return (
     <section {...cn("section")}>
-      {/* Le titre est le seul endroit qui désigne une section : c'est donc là
-          qu'on agit dessus. Sur « Projects », ajouter sans ranger — ce qui est
-          exactement le sens de l'absence de groupe. */}
+      {/* The title is the only place that designates a section: so that's where
+          you act on it. On “Projects”, add without filing — which is exactly
+          what the absence of a group means. */}
       {props.onAdd && !props.renaming ? (
         <ContextMenu
           options={[
             {
-              label: "Add a project…",
+              label: t("launcher.add"),
               icon: <FolderPlus size={12} strokeWidth={1.75} />,
               onSelect: props.onAdd,
             },
@@ -365,7 +367,7 @@ function Section(props: {
               ? [
                   "separator" as const,
                   {
-                    label: "Rename group",
+                    label: t("launcher.renameGroup"),
                     icon: <Pencil size={12} strokeWidth={1.75} />,
                     onSelect: () => props.onRename?.(),
                   },
@@ -384,11 +386,11 @@ function Section(props: {
 }
 
 /**
- * L'icône d'un projet, prise dans le projet.
+ * A project's icon, taken from the project.
  *
- * Demandée par ligne plutôt qu'en bloc : la liste s'affiche tout de suite et
- * les pastilles se remplissent au fur et à mesure. Les initiales tiennent la
- * place en attendant — et restent, pour les projets qui n'ont pas d'image.
+ * Asked for per row rather than in bulk: the list shows straight away and the
+ * chips fill in as they come. The initials hold the place meanwhile — and stay,
+ * for projects with no image.
  */
 function ProjectIcon({
   p,
@@ -407,8 +409,8 @@ function ProjectIcon({
     return () => {
       alive = false;
     };
-    // `onIcon` change à chaque rendu du parent : le suivre relancerait la
-    // lecture en boucle. L'identité du projet est la seule vraie dépendance.
+    // `onIcon` changes on every render of the parent: following it would restart
+    // the read in a loop. The project's identity is the only real dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.id]);
 
@@ -419,7 +421,7 @@ function ProjectIcon({
   );
 }
 
-/** L'icône d'un projet, et si elle a été choisie ou trouvée. */
+/** A project's icon, and whether it was chosen or found. */
 interface ProjectIconState {
   src: string | null;
   custom: boolean;
@@ -433,13 +435,14 @@ function Row({
   onNewGroup,
 }: {
   p: Project;
-  /** Les groupes déjà utilisés — on range dedans plutôt que d'en réécrire un. */
+  /** The groups already in use — you file into one rather than rewrite it. */
   groups: string[];
   onOpen: (p: Project) => void;
   onChange: (next: Project[]) => void;
-  /** Le groupe vient d'être créé : c'est son titre qu'il faut ouvrir en écriture. */
+  /** The group has just been created: its title is what must open for writing. */
   onNewGroup: (name: string) => void;
 }) {
+  const t = useT();
   const archived = p.status !== "active";
   const current = p.group?.trim() || "";
   const [icon, setIcon] = useState<ProjectIconState>({
@@ -451,15 +454,15 @@ function Row({
   const move = (group: string) => void ipc.setGroup(p.id, group).then(onChange);
 
   /**
-   * Créer un groupe, c'est y ranger le projet — il n'y a rien d'autre à créer.
+   * Creating a group means filing the project into it — there's nothing else to
+   * create.
    *
-   * On le fait tout de suite, avec un nom provisoire, et c'est le titre de la
-   * section qui s'ouvre en écriture. Demander le nom d'abord obligeait à taper
-   * dans un champ posé sur une ligne de projet, pour nommer une section qu'on
-   * ne voyait pas encore.
+   * We do it straight away, with a provisional name, and it's the section's
+   * title that opens for writing. Asking for the name first meant typing into a
+   * field placed on a project row, to name a section you couldn't see yet.
    */
   const newGroup = () => {
-    const base = "New group";
+    const base = translate("launcher.newGroup");
     let name = base;
     for (let n = 2; groups.includes(name); n++) name = `${base} ${n}`;
     void ipc.setGroup(p.id, name).then((next) => {
@@ -469,20 +472,20 @@ function Row({
   };
 
   return (
-    // Ouvrir est le geste courant, et il n'a pas besoin d'un bouton pour lui.
-    // Ce qui reste — archiver, retirer — est rare et se range au clic droit :
-    // quatre icônes sur chaque ligne les mettaient au même rang que l'ouverture
-    // alors qu'on ne les touche presque jamais.
+    // Opening is the common gesture, and it doesn't need a button of its own.
+    // What's left — archive, remove — is rare and goes under right-click: four
+    // icons on every row put them on the same footing as opening, when you
+    // hardly ever touch them.
     <ContextMenu
       className={styles.cell}
       options={[
         {
-          label: "Rename",
+          label: t("launcher.rename"),
           icon: <Pencil size={12} strokeWidth={1.75} />,
           onSelect: () => setRenaming(true),
         },
         {
-          label: icon.custom ? "Change icon…" : "Choose an icon…",
+          label: t(icon.custom ? "launcher.changeIcon" : "launcher.chooseIcon"),
           icon: <Image size={12} strokeWidth={1.75} />,
           onSelect: () =>
             void invoke<ProjectIconState>("project_pick_icon", {
@@ -491,12 +494,12 @@ function Row({
               .then(setIcon)
               .catch(() => {}),
         },
-        // Proposé seulement s'il y a quelque chose à retirer : sur une icône
-        // trouvée dans le projet, l'action n'aurait aucun effet.
+        // Offered only if there is something to remove: on an icon found in the
+        // project, the action would have no effect.
         ...(icon.custom
           ? [
               {
-                label: "Remove chosen icon",
+                label: t("launcher.removeIcon"),
                 icon: <Trash2 size={12} strokeWidth={1.75} />,
                 onSelect: () =>
                   void invoke<ProjectIconState>("project_clear_icon", {
@@ -508,24 +511,24 @@ function Row({
             ]
           : []),
         "separator" as const,
-        // Un projet se range dans un groupe existant en un clic ; en créer un
-        // demande de l'écrire, donc un champ — mais c'est le cas rare.
+        // A project is filed into an existing group with one click; creating one
+        // means writing it, so a field — but that's the rare case.
         ...groups
           .filter((g) => g !== current)
           .map((g) => ({
-            label: `Move to “${g}”`,
+            label: t("launcher.moveTo", { group: g }),
             icon: <FolderInput size={12} strokeWidth={1.75} />,
             onSelect: () => move(g),
           })),
         {
-          label: "New group",
+          label: t("launcher.newGroup"),
           icon: <FolderPlus size={12} strokeWidth={1.75} />,
           onSelect: newGroup,
         },
         ...(current
           ? [
               {
-                label: "Remove from group",
+                label: t("launcher.removeFromGroup"),
                 icon: <FolderMinus size={12} strokeWidth={1.75} />,
                 onSelect: () => move(""),
               },
@@ -533,7 +536,7 @@ function Row({
           : []),
         "separator" as const,
         {
-          label: archived ? "Unarchive" : "Archive",
+          label: t(archived ? "launcher.unarchive" : "launcher.archive"),
           icon: archived ? (
             <ChevronUp size={12} strokeWidth={1.75} />
           ) : (
@@ -546,20 +549,20 @@ function Row({
         },
         "separator",
         {
-          label: "Remove from list",
+          label: t("launcher.removeFromList"),
           icon: <X size={12} strokeWidth={1.75} />,
           danger: true,
           onSelect: () => void ipc.forget(p.id).then(onChange),
         },
       ]}
     >
-      {/* Pendant le renommage la ligne cesse d'être un bouton : un champ dans un
-          bouton se ferait voler ses clics, et ouvrirait le projet à la première
-          tentative de placer le curseur. Mêmes classes, donc rien ne bouge. */}
+      {/* While renaming, the row stops being a button: a field inside a button
+          would have its clicks stolen, and would open the project on the first
+          attempt to place the cursor. Same classes, so nothing moves. */}
       {renaming ? (
-        // La ligne garde **exactement** sa structure : pastille, deux lignes de
-        // texte, date. Seul le nom devient un champ, et son cadre déborde en
-        // marges négatives pour ne pas gagner un pixel de hauteur.
+        // The row keeps **exactly** its structure: chip, two lines of text,
+        // date. Only the name becomes a field, and its frame overflows into
+        // negative margins so as not to gain a pixel of height.
         <div {...cn("row", { missing: p.missing })}>
           <ProjectIcon p={p} icon={icon} onIcon={setIcon} />
 

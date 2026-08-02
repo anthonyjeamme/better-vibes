@@ -1,11 +1,12 @@
+@use "sass:color";
 @use "sass:list";
 
-// Jetons de thème.
-// Rampe strictement neutre : aucune teinte bleutée. Tout passe par des
-// variables sémantiques — le thème clair n'aura qu'à redéfinir ce bloc.
+// Theme tokens.
+// A strictly neutral ramp: no blue cast. Everything goes through semantic
+// variables — the light theme redefines them, plus the ramp itself.
 
 :root {
-  // rampe neutre
+  // neutral ramp, darkest to lightest
   --n-1000: #090909;
   --n-950: #0e0e0e;
   --n-900: #141414;
@@ -20,7 +21,7 @@
   --n-200: #cfcfcf;
   --n-100: #e8e8e8;
 
-  // couches sémantiques
+  // semantic layers
   --surface-0: var(--n-950);
   --surface-1: var(--n-900);
   --surface-2: var(--n-850);
@@ -28,26 +29,57 @@
   --border: var(--n-800);
   --border-strong: var(--n-700);
 
+  // The window's frame when the title bar carries tabs: deeper than the
+  // panels, so the active tab stands out and ties itself to its page.
+  --frame: var(--n-950);
+
   --text: var(--n-100);
   --text-muted: var(--n-400);
   --text-faint: var(--n-500);
+  // The strongest contrast there is, for a hover that has nowhere left to go.
+  --text-strong: #fff;
 
-  // accent neutre : c'est le contraste qui signale, pas la couleur
+  // neutral accent: contrast is what signals, not colour
   --accent: var(--n-100);
   --accent-fg: var(--n-1000);
   --accent-soft: var(--n-600);
 
-  // états — désaturés pour rester dans un ensemble gris
+  // states — desaturated to stay inside a grey set
   --warn: #b8935c;
   --danger: #b86b6b;
   --ok: #7fa383;
 
+  /* Text laid **on** a state colour. Fixed in both themes, and that isn't an
+     oversight: those three colours sit in the middle of the ramp, so they are
+     light in a dark theme and still light in a light one. What reads on them
+     is dark, always. */
+  --on-state: #131316;
+
+  /* The two ways a surface separates itself from what's behind it, and they
+     don't move together. A **scrim** dims the page under a modal: it stays
+     dark in a light theme, because that's how you dim. A **shadow** lifts a
+     panel: on a white page, the same black at the same opacity looks like
+     dirt. */
+  --scrim: rgb(0 0 0 / 55%);
+  --shadow: rgb(0 0 0 / 55%);
+
+  /* A domain's chip: hue comes from its name (see `TaskCard`), the rest from
+     here. Twelve labels have to stay recognisable without turning a card into
+     a deck, which is a question of saturation — and readable, which is a
+     question of lightness, and that one changes with the theme. */
+  --tint-s-fg: 42%;
+  --tint-l-fg: 72%;
+  --tint-s-bg: 30%;
+  --tint-l-bg: 18%;
+  --tint-s-bd: 28%;
+  --tint-l-bd: 30%;
+
   --radius: 8px;
 
-  /* La durée d'un changement d'état sur un petit élément — bouton, champ,
-     ligne survolée. Une seule valeur, partout : deux voisins qui réagissent à
-     des vitesses différentes se remarquent plus que l'animation elle-même.
-     150 ms est le seuil où le changement se voit sans qu'on l'attende. */
+  /* How long a state change takes on a small element — button, field, hovered
+     row. One value, everywhere: two neighbours reacting at different speeds
+     are more noticeable than the animation itself. 150 ms is the threshold
+     where the change is seen without being waited for. */
   --t: 150ms;
   --tb-height: 34px;
   --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -56,12 +88,69 @@
   color-scheme: dark;
 }
 
-// Le thème clair viendra ici — redéfinir uniquement les couches sémantiques.
-// :root[data-theme="light"] { --surface-0: …; --text: …; }
+/* The light theme.
+ *
+ * **The ramp is redefined, not only the semantic layers.** The plan was the
+ * other way round, and it doesn't survive contact: seventy places reach for
+ * `--n-600` or `--n-100` directly, because a border or a strong piece of text
+ * doesn't always deserve a name. Since every one of them uses the ramp in the
+ * same direction — low numbers for text, high numbers for backgrounds —
+ * turning it over is enough for all of them to keep meaning exactly what they
+ * meant.
+ *
+ * The surfaces, on the other hand, are **not** a mirror image. In the dark
+ * theme a panel is lighter than the page: it lifts. In a light theme the same
+ * relation would give grey panels on a white page, which reads as disabled.
+ * So the page goes slightly grey and the panels go white — the same lift, the
+ * other way round. That's the one place where the two themes genuinely differ,
+ * and it's why they're spelled out here rather than derived. */
+:root[data-theme="light"] {
+  --n-1000: #fff;
+  --n-950: #fafafb;
+  --n-900: #f5f5f7;
+  --n-850: #efeff2;
+  --n-800: #e7e7ec;
+  --n-750: #dedee4;
+  --n-700: #d2d2da;
+  --n-600: #bcbcc6;
+  --n-500: #8b8b96;
+  --n-400: #6a6a76;
+  --n-300: #52525c;
+  --n-200: #33333b;
+  --n-100: #1c1c22;
 
-// Identité des projets et domaines : 12 teintes stables, volontairement
-// désaturées pour ne pas casser l'ensemble gris. Ce n'est pas de la décoration
-// — c'est ce qui rend douze éléments reconnaissables d'un coup d'œil (§7).
+  --surface-0: #f1f1f4;
+  --surface-1: #fafafb;
+  --surface-2: #fff;
+  --surface-3: #e9e9ef;
+  --border: #e3e3e9;
+  --border-strong: #d3d3dc;
+  --frame: #e6e6ec;
+
+  --text-strong: #000;
+
+  // Slightly deeper than in the dark theme: the same colour has to hold its
+  // own against white rather than against black.
+  --warn: #a67c3e;
+  --danger: #a85454;
+  --ok: #5a8760;
+
+  --scrim: rgb(0 0 0 / 32%);
+  --shadow: rgb(23 23 30 / 14%);
+
+  --tint-s-fg: 38%;
+  --tint-l-fg: 32%;
+  --tint-s-bg: 62%;
+  --tint-l-bg: 94%;
+  --tint-s-bd: 42%;
+  --tint-l-bd: 80%;
+
+  color-scheme: light;
+}
+
+// The identity of projects and domains: 12 stable hues, deliberately
+// desaturated so they don't break the grey set. This isn't decoration — it's
+// what makes twelve items recognisable at a glance (§7).
 $accents: #8a9bb0, #7fa79b, #b8935c, #9b8fae, #b86b6b, #7fa383, #6f9aa8,
   #b58794, #a3a366, #8e88b5, #6fa397, #b58a6a;
 
@@ -70,5 +159,12 @@ $accents: #8a9bb0, #7fa79b, #b8935c, #9b8fae, #b86b6b, #7fa383, #6f9aa8,
 
   [data-accent="#{$i}"] {
     --c: #{$c};
+  }
+
+  // The same twelve hues, dropped in lightness so they hold their own against
+  // white. Derived rather than picked by hand: a second hand-written list is a
+  // second thing to keep in step, and these are the same colours.
+  :root[data-theme="light"] [data-accent="#{$i}"] {
+    --c: #{color.scale($c, $lightness: -38%, $saturation: 6%)};
   }
 }

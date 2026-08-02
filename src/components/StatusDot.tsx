@@ -1,16 +1,17 @@
 import getClassName from "../lib/classname";
+import { translate } from "../i18n";
 import styles from "./StatusDot.module.scss";
 
 const cn = getClassName(styles);
 
 /**
- * Pastille d'état, partagée par tout ce qui a un cycle de vie.
+ * Status dot, shared by everything that has a lifecycle.
  *
- * Un seul vocabulaire visuel dans toute l'application :
- *   éteint · démarrage (jaune qui pulse) · prêt (vert) · en échec (rouge)
+ * One visual vocabulary across the whole application:
+ *   off · starting (pulsing amber) · ready (green) · failed (red)
  *
- * `wait` n'est pas un détail cosmétique : vivant ≠ prêt. Un processus lancé ne
- * sert à rien tant que son port ne répond pas.
+ * `wait` is not a cosmetic detail: alive ≠ ready. A process that has been
+ * launched is useless until its port answers.
  */
 export type Status = "off" | "wait" | "on" | "err";
 
@@ -29,16 +30,21 @@ export default function StatusDot({
   );
 }
 
-/** Le libellé qui va avec, pour ne pas le réécrire à dix endroits. */
+/**
+ * The wording that goes with it, so it isn't rewritten in ten places.
+ *
+ * `translate` rather than `useT`: this is a plain function, called from render
+ * bodies that already re-render on a locale change through their own `useT`.
+ */
 export function statusLabel(status: Status): string {
   switch (status) {
     case "wait":
-      return "starting…";
+      return translate("status.starting");
     case "on":
-      return "prêt";
+      return translate("status.ready");
     case "err":
-      return "arrêté en échec";
+      return translate("status.failed");
     default:
-      return "arrêté";
+      return translate("status.off");
   }
 }

@@ -7,9 +7,9 @@ export interface Tab {
   id: string;
   url: string;
   title: string;
-  /** Le nom donné à cet onglet-ci. Volatile : il meurt avec lui. */
+  /** The name given to this tab. Volatile: it dies with it. */
   name: string;
-  /** Onglet neuf : pas de page, c'est notre accueil qui occupe le cadre. */
+  /** A fresh tab: no page, our home screen occupies the frame. */
   home: boolean;
 }
 
@@ -19,18 +19,18 @@ interface State {
 }
 
 /**
- * Les onglets de la fenêtre d'aperçu.
+ * The preview window's tabs.
  *
- * Ils vivent dans **Rust**, pas ici : c'est lui qui possède les webviews, donc
- * lui qui sait ce qui existe. Ce module n'est qu'un miroir alimenté par
- * l'événement — d'où l'absence totale d'état local, et le fait que la barre
- * d'onglets et le contenu ne peuvent pas diverger.
+ * They live in **Rust**, not here: it owns the webviews, so it knows what
+ * exists. This module is only a mirror fed by the event — hence the complete
+ * absence of local state, and the fact that the tab bar and the content can't
+ * diverge.
  */
 let state: State = { tabs: [], active: 0 };
 const listeners = new Set<() => void>();
 let wired = false;
 
-/** L'étiquette de la fenêtre : notre webview porte le suffixe `-chrome`. */
+/** The window's label: our webview carries the `-chrome` suffix. */
 export const previewLabel = () =>
   getCurrentWebview().label.replace(/-chrome$/, "");
 
@@ -43,7 +43,7 @@ function wire() {
   if (wired) return;
   wired = true;
   void listen<State>("preview://tabs", (e) => set(e.payload));
-  // Premier remplissage : l'événement n'arrive qu'au prochain changement.
+  // First fill: the event only arrives on the next change.
   void invoke<Tab[]>("preview_tabs", { label: previewLabel() })
     .then((tabs) => set({ tabs, active: state.active }))
     .catch(() => {});
@@ -56,7 +56,7 @@ export const previewTabs = {
   close: (id: string) =>
     invoke("preview_tab_close", { label: previewLabel(), id }).catch(() => {}),
 
-  /** Adresse vide = un onglet neuf, qui s'ouvre sur les favoris du projet. */
+  /** An empty address = a fresh tab, opening on the project's bookmarks. */
   open: (url: string, projectId: string) =>
     invoke<string>("preview_tab_open", {
       label: previewLabel(),
@@ -69,7 +69,7 @@ export const previewTabs = {
       () => {}
     ),
 
-  /** Nomme **cet onglet-ci**. Vide = on le rend à ce que la page dit. */
+  /** Names **this tab**. Empty = give it back to what the page says. */
   rename: (id: string, name: string) =>
     invoke("preview_tab_rename", { label: previewLabel(), id, name }).catch(
       () => {}

@@ -24,6 +24,7 @@ import ContextMenu from "../components/ContextMenu";
 import PreviewHome from "../components/PreviewHome";
 import { bookmarks, sameUrl, useBookmarks } from "../store/bookmarks";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { subscribe } from "../lib/subscribe";
 import { stream } from "../store/acpStream";
@@ -33,10 +34,10 @@ import styles from "./Preview.module.scss";
 
 const cn = getClassName(styles);
 
-/** Contexte du point désigné, tel que l'envoie le script injecté. */
+/** Context of the designated point, as the injected script sends it. */
 interface Annotate {
   project: string;
-  /** L'onglet d'où vient le geste. */
+  /** The tab the gesture comes from. */
   tab?: string;
   phase: "start" | "stop" | "ready" | "pin";
   url?: string;
@@ -58,9 +59,9 @@ interface Capture {
   stamp: string;
   context: string;
   text: string;
-  /** Chemin relatif de la photo, vide s'il n'y en a pas. */
+  /** Relative path to the shot, empty if there isn't one. */
   shot: string;
-  /** Repère exploitable, sérialisé. Vide pour les captures écrites au clavier. */
+  /** Usable marker, serialised. Empty for captures typed on the keyboard. */
   data: string;
 }
 
@@ -74,12 +75,12 @@ interface Task {
 }
 
 /**
- * Le cadrage envoyé pour **une** capture.
+ * The framing sent for **one** capture.
  *
- * Il porte tout ce qu'un humain aurait dû réexpliquer : la page, l'élément
- * exact, et la remarque telle qu'elle a été dite. Et il donne à l'agent le
- * droit de refuser — une remarque qui cache une refonte ne doit pas être
- * traitée en douce au milieu de cinq broutilles.
+ * It carries everything a human would have had to re-explain: the page, the
+ * exact element, and the remark as it was said. And it gives the agent the
+ * right to refuse — a remark hiding an overhaul must not be handled quietly in
+ * the middle of five trifles.
  */
 function fixPrompt(sub: Task, c: Capture | undefined, page: string) {
   const where = c?.context ? `\nOù : ${c.context}` : "";
@@ -97,20 +98,20 @@ Ton message final n'est lu par personne : il est réduit à une ligne dans une c
 }
 
 /**
- * Tout ce qu'une note emporte avec elle.
+ * Everything a note carries with it.
  *
- * Passé par valeur d'un bout à l'autre : c'est ce qui permet à deux notes de
- * vivre en même temps sans se voler leur contexte.
+ * Passed by value from one end to the other: that's what lets two notes live
+ * at the same time without stealing each other's context.
  */
 interface NoteContext {
   url: string;
   spot: string;
   marker: Spot;
-  /** La photo est déjà en route quand la note commence. */
+  /** The shot is already on its way when the note starts. */
   shot: Promise<string>;
 }
 
-/** Ce qu'on garde pour pouvoir y retourner. */
+/** What we keep so we can go back. */
 interface Spot {
   url: string;
   selector?: string;
@@ -120,7 +121,7 @@ interface Spot {
   viewport?: { w: number; h: number };
 }
 
-/** Deux adresses désignent la même page si tout compte sauf l'ancre. */
+/** Two addresses point at the same page if everything but the anchor matches. */
 function samePage(a: string, b: string) {
   try {
     const x = new URL(a);
@@ -142,22 +143,22 @@ function spotOf(c: Capture): Spot | null {
 }
 
 /**
- * Marque d'une séance dans la demande de la tâche parente.
+ * The mark of a session in the parent task's request.
  *
- * On la reconnaît par son contenu plutôt que par un champ dédié : le fichier
- * reste lisible et le modèle ne gagne pas une colonne pour un seul usage.
+ * We recognise it by its content rather than by a dedicated field: the file
+ * stays readable and the model doesn't gain a column for a single use.
  */
 const SESSION_MARK = "Retouches au fil de l'eau sur";
 
-/** Le générateur commun. Il y en avait un second ici, en JJ/MM/AAAA : les deux
- *  écrivaient dans le même en-tête. Voir `lib/stamp`. */
+/** The shared generator. There was a second one here, in DD/MM/YYYY: both wrote
+ *  into the same header. See `lib/stamp`. */
 const stampNow = stamp;
 
 /**
- * La vignette d'une capture.
+ * A capture's thumbnail.
  *
- * Chargée à la demande et mémorisée : le panneau peut contenir cent lignes, on
- * ne va pas encoder cent images pour en montrer huit.
+ * Loaded on demand and memoised: the panel can hold a hundred rows, we aren't
+ * going to encode a hundred images to show eight.
  */
 const thumbs = new Map<string, string>();
 
@@ -182,7 +183,7 @@ function Thumb({ projectId, path }: { projectId: string; path: string }) {
   return <img {...cn("thumb")} src={src} alt="" />;
 }
 
-/** Ce qu'un humain dirait en montrant l'endroit du doigt. */
+/** What a human would say while pointing at the spot. */
 function describe(a: Annotate) {
   const bits: string[] = [];
   if (a.element?.label) bits.push(`« ${a.element.label} »`);
@@ -193,16 +194,15 @@ function describe(a: Annotate) {
 }
 
 /**
- * Aperçu d'un service — amorce du harnais de validation.
+ * A service's preview — the beginning of the validation harness.
  *
- * La page n'est plus dans une iframe mais dans **une webview native posée
- * par-dessus** ce composant. Deux conséquences qui expliquent tout le code
- * ci-dessous :
+ * The page is no longer in an iframe but in **a native webview laid over**
+ * this component. Two consequences that explain all the code below:
  *
- *   - une webview native ne suit pas le flux CSS. C'est nous qui mesurons le
- *     trou et qui **disons** ses dimensions à Rust, à chaque changement ;
- *   - rien de ce qu'on dessine dans ce trou ne sera visible. Les panneaux
- *     vivent donc autour, jamais au-dessus.
+ *   - a native webview doesn't follow the CSS flow. We are the ones measuring
+ *     the hole and **telling** Rust its dimensions, on every change;
+ *   - nothing we draw in that hole will be visible. So the panels live around
+ *     it, never over it.
  */
 export default function Preview({
   target,
@@ -213,25 +213,26 @@ export default function Preview({
   title: string;
   projectId: string;
 }) {
-  // Le chrome est un enfant de la fenêtre : son étiquette porte le suffixe.
+  const t = useT();
+  // The chrome is a child of the window: its label carries the suffix.
   const label = useMemo(
     () => getCurrentWebview().label.replace(/-chrome$/, ""),
     []
   );
 
-  // L'adresse courante est celle de l'onglet actif, et Rust en est la source :
-  // un état local ici pourrait diverger de ce qui est réellement affiché.
+  // The current address is that of the active tab, and Rust is its source: a
+  // local state here could diverge from what is actually shown.
   const { tabs, active } = usePreviewTabs();
   const current = tabs[active]?.url ?? target;
-  /** Onglet neuf : pas de page posée, le cadre est à nous. */
+  /** A fresh tab: no page laid down, the frame is ours. */
   const home = tabs[active]?.home ?? false;
 
   const [draft, setDraft] = useState(target);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** Un enregistrement à la fois — on ne tient qu'un bouton. */
+  /** One recording at a time — we only hold one button. */
   const [recording, setRecording] = useState(false);
-  /** Combien de notes transcrivent en ce moment. Elles n'attendent pas. */
+  /** How many notes are transcribing right now. They don't wait. */
   const [working, setWorking] = useState(0);
   const [sidebar, setSidebar] = useState(false);
   const [captures, setCaptures] = useState<Capture[]>([]);
@@ -240,13 +241,13 @@ export default function Preview({
   const [focused, setFocused] = useState<number | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [running, setRunning] = useState<string | null>(null);
-  /** Identifiant de la séance en cours. `null` = mode au coup par coup. */
+  /** The current session's id. `null` = one-off mode. */
   const [session, setSession] = useState<string | null>(null);
-  /** Ce que l'agent a répondu quand il s'est arrêté. Bloque la file. */
+  /** What the agent answered when it stopped. Blocks the queue. */
   const [stuck, setStuck] = useState<{ id: string; said: string } | null>(null);
   const busy = useRef(false);
-  // La transcription est déclenchée par un écouteur monté une fois : elle doit
-  // lire la séance courante, pas celle du montage.
+  // Transcription is triggered by a listener mounted once: it must read the
+  // current session, not the one from mount time.
   const sessionRef = useRef<string | null>(null);
   sessionRef.current = session;
 
@@ -262,18 +263,18 @@ export default function Preview({
     [refreshTasks]
   );
 
-  /** L'état de la sous-tâche qui traite cette capture, s'il y en a une. */
+  /** The state of the subtask handling this capture, if there is one. */
   const stateOf = useCallback(
     (c: Capture) => tasks.find((t) => t.capture === c.stamp)?.state ?? null,
     [tasks]
   );
 
   /**
-   * Les favoris du projet.
+   * The project's bookmarks.
    *
-   * Une seule liste pour l'étoile de la barre, l'accueil, et le nom des
-   * onglets — qui vit dans une autre webview. Deux copies auraient fini par se
-   * contredire : l'étoile pleine sur une page absente de la grille.
+   * One list for the bar's star, the home screen, and the tab names — which
+   * live in another webview. Two copies would have ended up contradicting each
+   * other: the star filled on a page absent from the grid.
    */
   const marks = useBookmarks();
   useEffect(() => {
@@ -286,11 +287,11 @@ export default function Preview({
   );
 
   /**
-   * Un onglet neuf donne le clavier à la barre d'adresse.
+   * A fresh tab gives the keyboard to the address bar.
    *
-   * C'est ce que fait tout navigateur, et pour une raison : on ouvre un onglet
-   * pour aller quelque part. Sans page posée par-dessus, le focus est à nous —
-   * il n'y a personne à qui le prendre.
+   * That's what every browser does, and for a reason: you open a tab to go
+   * somewhere. With no page laid over it, the focus is ours — there is nobody
+   * to take it from.
    */
   const bar = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -300,40 +301,40 @@ export default function Preview({
   const hole = useRef<HTMLDivElement>(null);
   const rec = useRef<MediaRecorder | null>(null);
   const meter = useRef<{ ctx: AudioContext; timer: number } | null>(null);
-  /** Endroit à remettre en évidence dès que la page annoncera être prête. */
+  /** Spot to highlight again as soon as the page announces it is ready. */
   const pending = useRef<Spot | null>(null);
 
   useEffect(() => {
     if (!editing) setDraft(current);
   }, [current, editing]);
 
-  // La liste se relit depuis le fichier plutôt que de s'empiler en mémoire :
-  // ce qu'on montre est ce qui est réellement écrit dans le projet.
+  // The list is re-read from the file rather than stacked in memory: what we
+  // show is what is really written in the project.
   const reload = useCallback(() => {
     void invoke<Capture[]>("captures_list", { projectId })
       .then(setCaptures)
       .catch(() => {});
   }, [projectId]);
 
-  /** Ce qui est posé sur la page, recalculé et renvoyé. */
+  /** What is laid on the page, recomputed and sent back. */
   const paint = useRef<() => void>(() => {});
 
-  // Au montage, pas seulement à l'ouverture du panneau : les repères posés sur
-  // la page dépendent de cette liste. La lier au panneau les rendait
-  // invisibles tant qu'on ne l'avait pas ouvert une fois.
+  // On mount, not only when the panel opens: the markers laid on the page
+  // depend on this list. Tying it to the panel made them invisible until you
+  // had opened it once.
   useEffect(reload, [reload]);
 
-  // Le script est réinjecté à chaque page : `current` en dépendance suffit à
-  // le réarmer après une navigation, sans que l'utilisateur s'en aperçoive.
+  // The script is reinjected on every page: `current` as a dependency is enough
+  // to rearm it after a navigation, without the user noticing.
   useEffect(() => {
     void invoke("preview_annotate", { label, on: armed }).catch(() => {});
-    // Armer sans donner le clavier à la page obligeait à cliquer dedans avant
-    // que `Alt` ne serve à quelque chose.
+    // Arming without giving the keyboard to the page forced you to click inside
+    // it before `Alt` did anything.
     if (armed) void invoke("preview_focus", { label }).catch(() => {});
   }, [armed, label, current]);
 
-  // Les captures qui parlent de *cette* page. L'ordre fait foi : c'est lui qui
-  // relie le numéro d'un pin à sa ligne dans le panneau.
+  // The captures that talk about *this* page. The order is authoritative: it's
+  // what ties a pin's number to its row in the panel.
   const here = useMemo(
     () =>
       captures
@@ -345,8 +346,8 @@ export default function Preview({
     [captures, current]
   );
 
-  // Une remarque qu'on ne voit plus n'existe plus : tant qu'elle est là, elle
-  // reste posée sur l'endroit dont elle parle.
+  // A remark you can no longer see no longer exists: while it's there, it stays
+  // laid on the spot it talks about.
   useEffect(() => {
     const send = () => {
       const payload = here.map(({ c, s }) => ({
@@ -355,8 +356,8 @@ export default function Preview({
         y: s.y,
         scroll: s.scroll,
         text: c.text,
-        // L'avancement se lit **sur la page**, à l'endroit dont la remarque
-        // parlait. C'est le harnais de validation sans écran supplémentaire.
+        // Progress is read **on the page**, at the spot the remark was about.
+        // It's the validation harness with no extra screen.
         state: running === c.stamp ? "en_cours" : (stateOf(c) ?? ""),
       }));
       void invoke("preview_pins", {
@@ -370,10 +371,10 @@ export default function Preview({
   }, [here, pins, label, current, tasks, running, stateOf]);
 
   /**
-   * Mesure du niveau, poussée dans la page pendant l'enregistrement.
+   * Level metering, pushed into the page while recording.
    *
-   * Douze fois par seconde suffit à l'œil, et c'est douze `eval` par seconde
-   * seulement pendant qu'on parle — jamais au repos.
+   * Twelve times a second is enough for the eye, and it's only twelve `eval`s a
+   * second while you speak — never at rest.
    */
   const stopMeter = useCallback(() => {
     if (!meter.current) return;
@@ -398,8 +399,8 @@ export default function Preview({
           let sum = 0;
           for (const v of buf) sum += (v - 128) * (v - 128);
           const rms = Math.sqrt(sum / buf.length) / 128;
-          // Racine : l'oreille est logarithmique, un niveau brut resterait
-          // collé au plancher pour une voix normale.
+          // Square root: the ear is logarithmic, a raw level would stay stuck to
+          // the floor for a normal voice.
           void invoke("preview_level", {
             label,
             level: Math.min(1, Math.sqrt(rms) * 1.9),
@@ -408,7 +409,7 @@ export default function Preview({
 
         meter.current = { ctx, timer };
       } catch {
-        // Sans mesure, le témoin pulse quand même sur son horloge.
+        // With no metering, the indicator pulses on its own clock anyway.
       }
     },
     [label, stopMeter]
@@ -420,15 +421,15 @@ export default function Preview({
         if (s.selector) void invoke("preview_reveal", { label, selector: s.selector });
         return;
       }
-      // La page n'est pas encore là : on retient, et on vise quand elle
-      // annoncera être prête.
+      // The page isn't there yet: we keep it, and aim when it announces it is
+      // ready.
       pending.current = s;
       void invoke("preview_navigate", { label, url: s.url });
     },
     [current, label]
   );
 
-  /** Mesurer le trou et le dire à Rust. Tout part de là. */
+  /** Measure the hole and tell Rust. Everything starts there. */
   const place = useCallback(() => {
     const el = hole.current;
     if (!el) return;
@@ -454,13 +455,13 @@ export default function Preview({
   }, [place]);
 
   /**
-   * Transcrire puis enregistrer, **sans bloquer la suite**.
+   * Transcribe then save, **without blocking what follows**.
    *
-   * Tout ce dont une note a besoin lui est passé en argument : l'endroit, le
-   * repère, la photo, la page. Rien n'est relu dans une référence partagée —
-   * sinon une deuxième note écraserait le contexte de la première pendant
-   * qu'elle transcrit encore, et la remarque atterrirait sur le mauvais
-   * élément. C'est ce que la parallélisation rendait possible.
+   * Everything a note needs is passed to it as arguments: the spot, the marker,
+   * the shot, the page. Nothing is re-read from a shared reference — otherwise
+   * a second note would overwrite the first one's context while it was still
+   * transcribing, and the remark would land on the wrong element. That's what
+   * parallelising made possible.
    */
   const transcribe = useCallback(
     async (mime: string, parts: BlobPart[], ctx: NoteContext) => {
@@ -472,8 +473,8 @@ export default function Preview({
           invoke<string>("voice_transcribe", { projectId, audio, mime }),
           ctx.shot,
         ]);
-        // Le même horodatage sert d'identité à la capture et de lien depuis la
-        // sous-tâche : il faut donc le retenir, pas le recalculer.
+        // The same timestamp serves as the capture's identity and as the link
+        // from the subtask: so it must be kept, not recomputed.
         const stampAt = stampNow();
         await invoke("capture_create", {
           projectId,
@@ -487,15 +488,15 @@ export default function Preview({
           },
           stamp: stampAt,
         });
-        // Une capture qu'on ne voit pas atterrir n'a pas l'air d'exister :
-        // on ouvre le panneau la première fois.
+        // A capture you don't see land doesn't look like it exists: we open the
+        // panel the first time.
         setSidebar(true);
         reload();
 
-        // En séance, la remarque entre dans la file sans qu'on ait rien à
-        // cliquer. C'est tout le mode : on parle, ça part.
+        // In a session, the remark enters the queue with nothing to click. That's
+        // the whole mode: you speak, it goes.
         if (sessionRef.current) {
-          // Le titre est un extrait propre, la demande garde le verbatim.
+          // The title is a clean excerpt, the request keeps the verbatim.
           await api.create(projectId, shortTitle(text), text, {
             parent: sessionRef.current,
             capture: stampAt,
@@ -513,9 +514,9 @@ export default function Preview({
   );
 
   /**
-   * Le geste vient de la page, par le serveur local. Le micro, lui, est chez
-   * nous : la page n'a ni notre origine ni notre autorisation, et il vaut
-   * mieux que ça reste ainsi.
+   * The gesture comes from the page, through the local server. The microphone,
+   * though, is ours: the page has neither our origin nor our permission, and it
+   * is better that it stays that way.
    */
   useEffect(
     () =>
@@ -532,8 +533,8 @@ export default function Preview({
           }
 
           if (a.phase === "ready") {
-            // Seule la page connaît son titre, et c'est lui qu'on lit dans
-            // l'onglet.
+            // Only the page knows its title, and it's the one you read in the
+            // tab.
             if (a.tab) {
               void invoke("preview_tab_title", {
                 label,
@@ -541,8 +542,8 @@ export default function Preview({
                 title: a.title ?? "",
               }).catch(() => {});
             }
-            // Page neuve, script neuf : il ne sait rien des repères tant qu'on
-            // ne les lui a pas redonnés.
+            // New page, new script: it knows nothing of the markers until we
+            // give them back to it.
             paint.current();
             const want = pending.current;
             pending.current = null;
@@ -563,10 +564,9 @@ export default function Preview({
 
           setError(null);
 
-          // Tout le contexte de CETTE note, figé ici et transporté jusqu'au
-          // bout par la fermeture. Rien ne repassera par une référence
-          // partagée : la note suivante peut donc démarrer avant que
-          // celle-ci ait fini.
+          // The whole context of THIS note, frozen here and carried to the end
+          // by the closure. Nothing will go back through a shared reference: so
+          // the next note can start before this one has finished.
           const ctx: NoteContext = {
             url: a.url ?? current,
             spot: describe(a),
@@ -578,8 +578,8 @@ export default function Preview({
               scroll: a.scroll,
               viewport: a.viewport,
             },
-            // La photo se prend **maintenant**, pas à la fin : ce qu'on veut
-            // garder, c'est l'état au moment où il a pointé.
+            // The shot is taken **now**, not at the end: what we want to keep is
+            // the state at the moment they pointed.
             shot: a.element?.rect
               ? invoke<string>("preview_shot", {
                   label,
@@ -594,12 +594,12 @@ export default function Preview({
           };
 
           try {
-            // Première note : l'autorisation se demande ici. Ensuite le flux
-            // reste ouvert et l'enregistrement démarre sans délai — mais on
-            // vérifie qu'il est vivant, voir `lib/mic`.
+            // First note: permission is asked here. After that the stream stays
+            // open and recording starts with no delay — but we check it is
+            // alive, see `lib/mic`.
             const stream = await micStream();
-            // Un tampon par enregistrement, pas un partagé : deux notes qui se
-            // chevauchent mélangeraient leur audio.
+            // One buffer per recording, not a shared one: two overlapping notes
+            // would mix their audio.
             const parts: BlobPart[] = [];
             const mime = pickMime();
             const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
@@ -609,12 +609,10 @@ export default function Preview({
             };
             mr.onstop = () => {
               setRecording(false);
-              // Un geste trop court n'est pas une note : on n'en dit rien.
+              // A gesture too short isn't a note: we say nothing about it.
               if (Date.now() - since < MIN_MS) return;
               if (wasSilenced(stream)) {
-                setError(
-                  "the microphone gave nothing — another application may be holding it"
-                );
+                setError(t("conversation.micNothing"));
                 return;
               }
               void transcribe(mr.mimeType || mime || "audio/webm", parts, ctx);
@@ -636,8 +634,8 @@ export default function Preview({
   useEffect(() => releaseMic, []);
 
   const go = (raw: string) => {
-    // Un champ vide n'est pas une adresse. Sans ça, `Entrée` sur un onglet neuf
-    // partait sur `http://` et remontait une erreur d'analyse.
+    // An empty field isn't an address. Without this, `Enter` on a fresh tab went
+    // to `http://` and raised a parse error.
     if (!raw.trim()) return;
     const next = /^https?:\/\//.test(raw) ? raw : `http://${raw}`;
     setEditing(false);
@@ -649,7 +647,7 @@ export default function Preview({
   const history = (action: "back" | "forward" | "reload") =>
     void invoke("preview_history", { label, action });
 
-  /** Mettre de côté, ou retirer. Le même bouton dit lequel des deux il fera. */
+  /** Set aside, or remove. The same button says which of the two it will do. */
   const toggleMark = () => {
     if (!current) return;
     if (marked) bookmarks.remove(projectId, current);
@@ -657,12 +655,12 @@ export default function Preview({
   };
 
   /**
-   * Le geste central : un lot de remarques devient du travail fait.
+   * The central gesture: a batch of remarks becomes work done.
    *
-   * Séquentiel, une capture à la fois, et **c'est l'application qui commite**
-   * entre chaque — l'agent écrit du code, il ne touche pas à git (§6). D'où un
-   * tour par capture plutôt qu'une passe unique : c'est un peu plus lent, mais
-   * chaque correction a son commit, donc son retour arrière.
+   * Sequential, one capture at a time, and **the application is the one that
+   * commits** between each — the agent writes code, it doesn't touch git (§6).
+   * Hence one turn per capture rather than a single pass: it's a bit slower,
+   * but every fix has its commit, so its way back.
    */
   const resolve = async () => {
     const todo = here.filter(({ c }) => !stateOf(c));
@@ -713,9 +711,9 @@ export default function Preview({
     }
   };
 
-  // ---------------------------------------------------------- au fil de l'eau
+  // ------------------------------------------------------------ as you go
 
-  /** Ce qui attend son tour dans la séance, dans l'ordre d'arrivée. */
+  /** What is waiting its turn in the session, in arrival order. */
   const queued = useMemo(
     () =>
       session
@@ -726,15 +724,15 @@ export default function Preview({
     [tasks, session]
   );
 
-  /** Plafond dur : au-delà, la file s'arrête et demande (invariant 5). */
+  /** A hard ceiling: past it the queue stops and asks (invariant 5). */
   const FULL = 5;
 
   /**
-   * Traite une sous-tâche, du prompt au rendu.
+   * Handles a subtask, from prompt to result.
    *
-   * Le seul cas particulier est l'arrêt volontaire de l'agent : ce n'est pas un
-   * échec, c'est une question. On met la file en pause et on montre ce qu'il
-   * dit — c'est à ce moment-là qu'une conversation a un sens.
+   * The only special case is the agent stopping on purpose: that isn't a
+   * failure, it's a question. We pause the queue and show what it says — that's
+   * the moment a conversation makes sense.
    */
   const step = useCallback(
     async (sub: Task) => {
@@ -774,9 +772,9 @@ export default function Preview({
   );
 
   /**
-   * Le moteur de la séance. Il tire une tâche dès qu'il n'y a plus rien en
-   * vol — donc on peut continuer à parler pendant qu'il travaille, ce qui est
-   * tout l'intérêt du mode.
+   * The session's engine. It pulls a task as soon as nothing is in flight — so
+   * you can carry on talking while it works, which is the whole point of the
+   * mode.
    */
   useEffect(() => {
     if (!session || stuck || busy.current || queued.length === 0) return;
@@ -796,7 +794,7 @@ export default function Preview({
     })();
   }, [session, stuck, queued, projectId, step]);
 
-  /** Une séance ouverte sur cette page, s'il y en a déjà une. */
+  /** A session open on this page, if there is one already. */
   const openSession = useCallback(
     () =>
       tasks.find(
@@ -809,8 +807,8 @@ export default function Preview({
     [tasks, current]
   );
 
-  // Fermer et rouvrir la fenêtre ne doit pas ouvrir une deuxième séance sur la
-  // même page : l'état vit dans les fichiers, pas dans ce composant.
+  // Closing and reopening the window must not open a second session on the same
+  // page: the state lives in the files, not in this component.
   useEffect(() => {
     if (session) return;
     const found = openSession();
@@ -819,8 +817,8 @@ export default function Preview({
 
   const toggleSession = async () => {
     if (session) {
-      // Clore, c'est écrire la clôture — sinon on la retrouve ouverte au
-      // prochain démarrage.
+      // Closing means writing the closure — otherwise you find it open again on
+      // the next start.
       await invoke("task_set_state", {
         projectId,
         id: session,
@@ -845,8 +843,8 @@ export default function Preview({
     })();
     const t = await api.create(
       projectId,
-      // La date distingue deux séances sur la même page : sans elle, quatre
-      // tâches s'appellent « Séance sur / » et la liste ne dit plus rien.
+      // The date distinguishes two sessions on the same page: without it, four
+      // tasks are called “Session on /” and the list says nothing any more.
       `Séance sur ${path} — ${new Date().toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`,
       `${SESSION_MARK} ${current}`
     );
@@ -868,36 +866,36 @@ export default function Preview({
       <div {...cn("addressbar")}>
         <button
           {...cn(":icon")}
-          title="Back"
+          title={t("preview.back")}
           onClick={() => history("back")}
         >
           <ArrowLeft size={13} strokeWidth={1.75} />
         </button>
         <button
           {...cn(":icon")}
-          title="Forward"
+          title={t("preview.forward")}
           onClick={() => history("forward")}
         >
           <ArrowRight size={13} strokeWidth={1.75} />
         </button>
         <button
           {...cn(":icon")}
-          title="Reload"
+          title={t("preview.reload")}
           onClick={() => history("reload")}
         >
           <RotateCw size={13} strokeWidth={1.75} />
         </button>
 
-        {/* L'étoile est posée **dans** le champ, à droite. C'est la place que
-            tous les navigateurs lui donnent, et elle est juste : mettre une
-            page de côté parle de l'adresse, pas de la fenêtre. */}
+        {/* The star is placed **inside** the field, on the right. It's the place
+            every browser gives it, and it is the right one: setting a page aside
+            talks about the address, not about the window. */}
         <div {...cn("urlwrap")}>
           <input
             {...cn("url")}
             ref={bar}
             value={draft}
             spellCheck={false}
-            placeholder={home ? "Enter an address" : undefined}
+            placeholder={home ? t("preview.enterAddress") : undefined}
             onFocus={() => setEditing(true)}
             onBlur={() => setEditing(false)}
             onChange={(e) => setDraft(e.target.value)}
@@ -909,12 +907,12 @@ export default function Preview({
               }
             }}
           />
-          {/* Rien à mettre de côté sur un onglet vide : le bouton disparaît
-              plutôt que de rester là, grisé, à ne rien vouloir dire. */}
+          {/* Nothing to set aside on an empty tab: the button disappears rather
+              than sit there greyed out, meaning nothing. */}
           {!home && (
             <button
               {...cn("star", { on: marked })}
-              title={marked ? "Remove from bookmarks" : "Bookmark this page"}
+              title={t(marked ? "preview.removeBookmark" : "preview.addBookmark")}
               onClick={toggleMark}
             >
               <Star
@@ -928,36 +926,34 @@ export default function Preview({
 
         <button
           {...cn(":icon")}
-          title="Open in the system browser"
+          title={t("preview.openExternal")}
           onClick={() => void invoke("open_external", { url: current })}
         >
           <ExternalLink size={13} strokeWidth={1.75} />
         </button>
 
-        {/* Un état, pas une phrase. Le mode d'emploi est au survol : il ne
-            sert qu'une fois, il n'a pas à occuper la barre en permanence. */}
+        {/* A state, not a sentence. The instructions are on hover: they serve
+            once, they have no business occupying the bar permanently. */}
         <button
           {...cn("mic", { on: armed, live: recording })}
           title={
-            armed
-              ? "Annotation on — hold Alt, click an element and speak"
-              : "Activer l'annotation vocale (Alt + clic maintenu)"
+            t(armed ? "preview.annotationOn" : "preview.annotationOff")
           }
           onClick={() => setArmed((v) => !v)}
         >
           <Mic size={14} strokeWidth={1.75} />
         </button>
 
-        {/* Le compte est affiché : un bouton qui « ne fait rien » parce qu'il
-            n'y a rien à montrer doit le dire, pas rester muet. */}
-        {/* La séance : on parle, ça part. Elle reste ouverte jusqu'à ce qu'on
-            la coupe, et accumule les remarques de la page. */}
+        {/* The count is shown: a button that “does nothing” because there is
+            nothing to show must say so, not stay mute. */}
+        {/* The session: you speak, it goes. It stays open until you cut it, and
+            accumulates the page's remarks. */}
         <button
           {...cn("mic", { on: !!session, live: !!stuck })}
           title={
             session
-              ? `Séance en cours — ${queued.length} en attente. Cliquer pour la clore.`
-              : "Start a session: every remark goes out as soon as it's said"
+              ? t("preview.sessionOn", { count: queued.length })
+              : t("preview.sessionOff")
           }
           onClick={() => void toggleSession()}
         >
@@ -973,10 +969,10 @@ export default function Preview({
           disabled={here.length === 0}
           title={
             here.length === 0
-              ? "No capture pinned on this page"
-              : pins
-                ? `Hide the ${here.length} pin${here.length > 1 ? "s" : ""}`
-                : `Show the ${here.length} pin${here.length > 1 ? "s" : ""}`
+              ? t("preview.noPins")
+              : t(pins ? "preview.hidePins" : "preview.showPins", {
+                  count: here.length,
+                })
           }
           onClick={() => setPins((v) => !v)}
         >
@@ -986,7 +982,7 @@ export default function Preview({
 
         <button
           {...cn(":icon", sidebar ? "active" : undefined)}
-          title="Captures for this project"
+          title={t("preview.captures")}
           onClick={() => setSidebar((v) => !v)}
         >
           <PanelRight size={13} strokeWidth={1.75} />
@@ -994,8 +990,8 @@ export default function Preview({
       </div>
 
       <div {...cn("middle")}>
-        {/* Le trou. Rien de ce qu'on y dessine n'est visible tant qu'une page
-            est posée par-dessus — sauf sur un onglet neuf, qui n'en a pas. */}
+        {/* The hole. Nothing we draw in it is visible while a page is laid over
+            it — except on a fresh tab, which has none. */}
         <div {...cn("hole")} ref={hole}>
           {home && (
             <PreviewHome
@@ -1010,12 +1006,12 @@ export default function Preview({
         {sidebar && (
           <aside {...cn("sidebar")}>
             <div {...cn("sidehead")}>
-              Captures
+              {t("captures.title")}
               <span {...cn("count")}>{captures.length}</span>
             </div>
 
-            {/* Le geste central. Il ne demande ni nom ni formulaire : la tâche
-                et ses sous-tâches sont un sous-produit du clic. */}
+            {/* The central gesture. It asks for no name and no form: the task
+                and its subtasks are a by-product of the click. */}
             {here.some(({ c }) => !stateOf(c)) && (
               <button
                 {...cn(":btn", ":sm", ":primary", "resolve")}
@@ -1032,15 +1028,12 @@ export default function Preview({
             )}
             <div {...cn("list")}>
               {captures.length === 0 && (
-                <p {...cn("empty")}>
-                  Nothing yet. Turn on the mic, hold Alt, click what's wrong and
-                  speak.
-                </p>
+                <p {...cn("empty")}>{t("preview.noCaptures")}</p>
               )}
               {captures.map((c, i) => {
                 const s = spotOf(c);
-                // Le numéro affiché est celui du pin, donc seulement pour ce
-                // qui est effectivement posé sur la page courante.
+                // The number shown is the pin's, so only for what is actually
+                // laid on the current page.
                 const rank = here.findIndex((h) => h.c === c);
                 return (
                   <ContextMenu
@@ -1071,8 +1064,8 @@ export default function Preview({
                           {...cn("goto")}
                           title={
                             samePage(s.url, current)
-                              ? "Montrer sur la page"
-                              : `Aller sur ${s.url}`
+                              ? t("preview.showOnPage")
+                              : t("preview.goTo", { url: s.url })
                           }
                           onClick={() => goTo(s)}
                         >
@@ -1081,9 +1074,9 @@ export default function Preview({
                       )}
                     </div>
                     {c.shot && <Thumb projectId={projectId} path={c.shot} />}
-                    {/* Le contexte reste attaché — au survol, et dans le
-                        fichier — mais il n'occupe plus la liste : on vient ici
-                        pour lire des remarques, pas des URL. */}
+                    {/* The context stays attached — on hover, and in the file —
+                        but it no longer occupies the list: you come here to read
+                        remarks, not URLs. */}
                       <div {...cn("text")} title={c.context}>
                         {c.text}
                       </div>
@@ -1096,8 +1089,8 @@ export default function Preview({
         )}
       </div>
 
-      {/* Un arrêt volontaire de l'agent n'est pas une erreur : c'est le seul
-          moment de la séance qui mérite vraiment ton attention. */}
+      {/* An agent stopping on purpose isn't an error: it's the only moment of
+          the session that really deserves your attention. */}
       {stuck && (
         <div {...cn("strip", "talk")}>
           <MessageCircleQuestion size={13} strokeWidth={1.75} />
@@ -1142,8 +1135,8 @@ export default function Preview({
         </div>
       )}
 
-      {/* Les transcriptions n'empêchent rien : on dit combien tournent, on ne
-          prétend pas que l'application est occupée. */}
+      {/* Transcriptions block nothing: we say how many are running, we don't
+          pretend the application is busy. */}
       {working > 0 && (
         <div {...cn("strip")}>
           <Check size={12} strokeWidth={2.5} />

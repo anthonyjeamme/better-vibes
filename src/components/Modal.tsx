@@ -1,16 +1,17 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import styles from "./Modal.module.scss";
 
 const cn = getClassName(styles);
 
 /**
- * Surface d'arbitrage.
+ * An arbitration surface.
  *
- * Un résultat asynchrone ne confisque jamais l'écran : il attend sous forme de
- * signal, et c'est l'humain qui décide d'ouvrir. Une fois ouverte, la modale
- * met en mono-tâche — c'est le moment où l'attention vaut quelque chose.
+ * An asynchronous result never confiscates the screen: it waits as a signal,
+ * and the human decides to open it. Once open, the modal makes things
+ * single-task — that's the moment attention is worth something.
  */
 export default function Modal({
   title,
@@ -24,19 +25,20 @@ export default function Modal({
   subtitle?: string;
   onClose: () => void;
   children: ReactNode;
-  /** Pour les surfaces qui se lisent en colonnes plutôt qu'en pile. */
+  /** For surfaces that read in columns rather than in a stack. */
   wide?: boolean;
   /**
-   * Hauteur figée, corps non défilant : c'est au contenu de gérer son propre
-   * défilement. Déplier une section ne repousse alors plus rien.
+   * Fixed height, non-scrolling body: it's up to the content to handle its own
+   * scrolling. Unfolding a section then pushes nothing around.
    */
   fill?: boolean;
 }) {
+  const t = useT();
   const panel = useRef<HTMLDivElement>(null);
 
-  // `onClose` est presque toujours une fonction recréée à chaque rendu de
-  // l'appelant. La mettre en dépendance d'un effet le rejouerait à chaque
-  // frappe — et volerait le focus du champ. On passe par une référence.
+  // `onClose` is almost always a function recreated on every render of the
+  // caller. Making it a dependency of an effect would replay it on every
+  // keystroke — and steal the field's focus. So we go through a ref.
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -51,9 +53,9 @@ export default function Modal({
     return () => document.removeEventListener("keydown", onKey, true);
   }, []);
 
-  // Au montage seulement. On place le curseur dans le premier champ plutôt que
-  // de dépendre de l'ordre d'exécution d'`autoFocus` : une modale qui s'ouvre
-  // doit être prête à recevoir la frappe.
+  // On mount only. We put the cursor in the first field rather than depend on
+  // `autoFocus`'s execution order: a modal that opens must be ready to receive
+  // typing.
   useEffect(() => {
     const field = panel.current?.querySelector<HTMLElement>(
       "textarea, input:not([type='checkbox']), [data-autofocus]"
@@ -74,7 +76,7 @@ export default function Modal({
             <h2>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <button {...cn(":icon")} onClick={onClose} aria-label="Close">
+          <button {...cn(":icon")} onClick={onClose} aria-label={t("common.close")}>
             <X size={15} strokeWidth={1.75} />
           </button>
         </header>

@@ -1,17 +1,17 @@
 import { useState } from "react";
 
 /**
- * Un panneau replié, et qui s'en souvient.
+ * A folded panel, that remembers being folded.
  *
- * **Par projet**, parce que ce qu'on veut voir dépend de ce sur quoi on
- * travaille : on suit git de près sur un dépôt qu'on livre, jamais sur celui
- * qu'on explore. Et on rouvre là où on s'était arrêté (charte §7).
+ * **Per project**, because what you want to see depends on what you're
+ * working on: you follow git closely on a repository you ship, never on one
+ * you're exploring. And you reopen where you left off (charter §7).
  *
- * Ouvert par défaut : un panneau replié qu'on n'a jamais replié soi-même se
- * lit comme une fonctionnalité manquante.
+ * Open by default: a folded panel nobody folded reads as a missing
+ * feature.
  *
- * L'écriture ne s'attend pas — au bout il n'y a qu'un `localStorage`, il n'y a
- * pas d'arbitrage possible (§7).
+ * Writing is never waited on — at the far end there is only a `localStorage`,
+ * so there is nothing to arbitrate (§7).
  */
 export function useFold(key: string): [open: boolean, toggle: () => void] {
   const [open, setOpen] = useState(

@@ -1,0 +1,250 @@
+// The whole window, and nothing behind it.
+//
+// Not a modal: a modal is something you dismiss to get back to what you were
+// doing, and on a first launch there is nothing behind to get back to. It also
+// means no scrim, no close button, and no question about what happens if you
+// press Escape.
+.Onboarding {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--surface-0);
+  overflow: auto;
+  z-index: 50;
+}
+
+.card {
+  width: 100%;
+  max-width: 460px;
+  padding: 26px 28px 22px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 24px 60px var(--shadow);
+}
+
+.title {
+  margin: 0 0 6px;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.lead {
+  margin: 0 0 18px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.section {
+  margin: 20px 0 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.hint {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+
+// ------------------------------------------------------------ prerequisites
+
+.checks {
+  padding: 4px 12px;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+// The same three columns as the About screen: a mark, a name, a detail. Two
+// screens that answer “is it installed?” have no business answering it in two
+// shapes.
+.req {
+  display: grid;
+  grid-template-columns: 16px 90px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  font-size: 12px;
+
+  & + .req {
+    border-top: 1px solid var(--border);
+  }
+
+  &.bad .mark {
+    color: var(--warn);
+  }
+}
+
+.mark {
+  display: flex;
+  align-items: center;
+  color: var(--ok);
+}
+
+.reqName {
+  color: var(--text);
+}
+
+.reqDetail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+// What to do about it, on its own line under the three columns — it's a
+// sentence, not a cell.
+.fix {
+  grid-column: 2 / -1;
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--warn);
+}
+
+// ------------------------------------------------------------------- you
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+// The picture is the button. There's nothing else it could mean here, and a
+// separate “choose a picture” link beside it would be a second thing to aim at
+// for the same act.
+.pick {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 50%;
+  cursor: pointer;
+
+  &:hover .pickHint {
+    opacity: 1;
+  }
+}
+
+// The affordance shows on hover only: at rest the monogram is a face, not a
+// form control.
+.pickHint {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  opacity: 0;
+  transition: opacity var(--t);
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  background: var(--surface-0);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+  user-select: text;
+
+  &:focus {
+    border-color: var(--n-500);
+  }
+  &::placeholder {
+    color: var(--text-faint);
+  }
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.choice {
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-0);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+
+  &.on {
+    border-color: var(--accent);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
+// Way out on the left, the way forward on the right — the same order as every
+// other decision surface here.
+//
+// `stretch`, not `center`: the two buttons belong to one act, so they are the
+// same height, and it's the fill that says which one is the way forward. Two
+// sizes side by side read as an accident before they read as a hierarchy.
+.actions {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+// La marque, exactement comme à l'accueil : le signe porte, le mot se lit en
+// dessous. Deux écrans qui montreraient la même chose autrement se liraient
+// comme deux applications.
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 22px;
+}
+
+.logo {
+  width: 40px;
+  height: 40px;
+  display: block;
+}
+
+// Le décalage compense l'espace que la dernière lettre traîne derrière elle :
+// sans lui, le mot paraît glissé vers la gauche sous le logo.
+.wordmark {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 5px;
+  text-indent: 5px;
+  color: var(--text-muted);
+}

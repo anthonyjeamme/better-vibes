@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { NotebookPen } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import styles from "./Notes.module.scss";
 
 const cn = getClassName(styles);
@@ -9,11 +10,12 @@ const cn = getClassName(styles);
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 
 /**
- * Bloc-notes en vrac — la capture ne coûte rien.
- * Aucun formulaire, aucun champ obligatoire, aucune structure imposée. On écrit
- * n'importe quoi, ça s'enregistre tout seul dans `<projet>/.better-vibes/notes.md`.
+ * Scratch notes — capturing costs nothing.
+ * No form, no required field, no imposed structure. You write anything, it
+ * saves itself into `<project>/.better-vibes/notes.md`.
  */
 export default function Notes({ projectId }: { projectId: string }) {
+  const t = useT();
   const [text, setText] = useState("");
   const [state, setState] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -57,12 +59,12 @@ export default function Notes({ projectId }: { projectId: string }) {
     <div {...cn(":panel", "Notes")}>
       <div {...cn(":panel-title")}>
         <NotebookPen size={12} strokeWidth={1.75} />
-        Notes
+        {t("notes.title")}
         <span {...cn("state", { state })}>
           {state === "dirty" && "…"}
-          {state === "saving" && "enregistrement"}
-          {state === "saved" && "enregistré"}
-          {state === "error" && "échec"}
+          {state === "saving" && t("notes.saving")}
+          {state === "saved" && t("notes.saved")}
+          {state === "error" && t("notes.failed")}
         </span>
       </div>
 
@@ -70,7 +72,7 @@ export default function Notes({ projectId }: { projectId: string }) {
         {...cn("area")}
         value={text}
         spellCheck={false}
-        placeholder={"Jette tes idées ici.\nUne ligne mal écrite suffit."}
+        placeholder={t("notes.placeholder")}
         onChange={(e) => change(e.target.value)}
       />
 

@@ -1,10 +1,9 @@
-//! Registre des projets.
+//! The project registry.
 //!
-//! Attention à la distinction, elle est structurante (charte §6) :
-//! l'état du *travail* (domaines, tâches, décisions) vivra dans des fichiers
-//! DANS le repo de chaque projet. Ce registre-ci n'est pas ça : c'est l'état
-//! propre à l'application — quels dossiers je connais, lesquels sont actifs.
-//! Il a donc toute sa place dans le dossier de config de l'app.
+//! Mind the distinction, it's structural (charter §6): the state of the *work*
+//! (domains, tasks, decisions) will live in files INSIDE each project's repo.
+//! This registry is not that: it's the application's own state — which folders
+//! I know about, which are active. So it belongs in the app's config folder.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -31,17 +30,17 @@ pub struct Project {
     pub status: ProjectStatus,
     pub created_at: i64,
     pub last_opened_at: Option<i64>,
-    /// Recalculé à chaque lecture, jamais une source de vérité.
+    /// Recomputed on every read, never a source of truth.
     #[serde(default)]
     pub missing: bool,
-    /// Teinte stable dérivée du chemin — charte §7.
+    /// Stable hue derived from the path — charter §7.
     pub accent: u8,
-    /// Le groupe où l'on range ce projet. Vide = aucun.
+    /// The group this project is filed under. Empty = none.
     ///
-    /// **Le groupe est le nom, il n'y a pas de registre.** Un groupe existe
-    /// parce qu'un projet s'en réclame, et disparaît quand le dernier le
-    /// quitte. Une liste de groupes tenue à part serait une seconde vérité à
-    /// synchroniser, avec ses entrées vides et ses orphelins.
+    /// **The group is the name, there is no registry.** A group exists because a
+    /// project claims it, and disappears when the last one leaves. A separate
+    /// list of groups would be a second truth to keep in sync, with its empty
+    /// entries and its orphans.
     #[serde(default)]
     pub group: String,
 }
@@ -65,7 +64,7 @@ impl Store {
 
         let registry = match fs::read_to_string(&file) {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|e| {
-                // On ne perd jamais le fichier de l'utilisateur en silence.
+                // We never lose the user's file silently.
                 log::error!("registre illisible ({e}), on repart d'une liste vide");
                 Registry::default()
             }),
@@ -98,9 +97,9 @@ impl Store {
             })
             .collect();
 
-        // Le plus récemment ouvert d'abord : c'est le meilleur indice de ce
-        // qu'on cherche. Les groupes font le rangement volontaire, l'épingle
-        // n'avait plus rien à trancher.
+        // Most recently opened first: it's the best clue to what you're looking
+        // for. Groups do the deliberate filing, so the pin had nothing left to
+        // settle.
         out.sort_by(|a, b| {
             b.last_opened_at
                 .cmp(&a.last_opened_at)
@@ -121,8 +120,8 @@ impl Store {
         self.registry.projects.iter().find(|p| p.id == id).cloned()
     }
 
-    /// Ajoute un dossier. Si on le connaît déjà, on le réactive plutôt que de
-    /// créer un doublon — réduire la friction, pas la déplacer.
+    /// Adds a folder. If we already know it, we reactivate it rather than
+    /// create a duplicate — reduce friction, don't move it.
     fn upsert(&mut self, path: PathBuf) -> Project {
         let id = id_for(&path);
 
@@ -171,8 +170,8 @@ fn fnv1a(s: &str) -> u64 {
     h
 }
 
-/// Identité stable d'un projet = son chemin normalisé.
-/// Sur Windows la casse n'est pas signifiante, on la neutralise.
+/// A project's stable identity = its normalised path.
+/// On Windows case isn't meaningful, so we neutralise it.
 fn id_for(path: &Path) -> String {
     let mut s = path.to_string_lossy().replace('/', "\\");
     while s.len() > 3 && s.ends_with('\\') {
@@ -184,7 +183,7 @@ fn id_for(path: &Path) -> String {
     format!("{:016x}", fnv1a(&s))
 }
 
-// ------------------------------------------------------------------ commandes
+// ------------------------------------------------------------------- commands
 
 #[tauri::command]
 pub fn list_projects(store: State<'_, SharedStore>) -> Vec<Project> {
@@ -198,10 +197,10 @@ pub fn get_project(store: State<'_, SharedStore>, id: String) -> Option<Project>
     Some(p)
 }
 
-/// Ouvre le sélecteur natif. `None` si l'utilisateur annule.
+/// Opens the native picker. `None` if the user cancels.
 ///
-/// **`async` obligatoire.** La boîte native bloque jusqu'au choix : sur le fil
-/// principal, l'application entière est figée pendant ce temps.
+/// **`async` is mandatory.** The native dialog blocks until they choose: on the
+/// main thread, the whole application is frozen for that long.
 #[tauri::command]
 pub async fn pick_project(app: AppHandle, store: State<'_, SharedStore>) -> Result<Option<Project>, String> {
     use tauri_plugin_dialog::DialogExt;
@@ -244,7 +243,7 @@ pub fn set_project_status(
     store.sorted()
 }
 
-/// Range un projet dans un groupe. Un nom vide l'en sort.
+/// Files a project under a group. An empty name takes it out.
 #[tauri::command]
 pub fn set_project_group(store: State<'_, SharedStore>, id: String, group: String) -> Vec<Project> {
     let mut store = store.lock().unwrap();
@@ -255,11 +254,11 @@ pub fn set_project_group(store: State<'_, SharedStore>, id: String, group: Strin
     store.sorted()
 }
 
-/// Renomme un groupe, donc **tous les projets qui s'en réclament**.
+/// Renames a group, and therefore **every project claiming it**.
 ///
-/// C'est la seule façon de renommer quelque chose qui n'existe pas en tant que
-/// tel : le groupe est le nom, il n'a pas d'identité ailleurs. Renommer, c'est
-/// donc réécrire l'étiquette partout où elle est portée.
+/// It's the only way to rename something that doesn't exist as such: the group
+/// is the name, it has no identity anywhere else. Renaming therefore means
+/// rewriting the label everywhere it is carried.
 #[tauri::command]
 pub fn rename_project_group(store: State<'_, SharedStore>, from: String, to: String) -> Vec<Project> {
     let to: String = to.trim().chars().take(40).collect();
@@ -286,7 +285,7 @@ pub fn rename_project(store: State<'_, SharedStore>, id: String, name: String) -
     store.sorted()
 }
 
-/// Retire de la liste. Ne touche jamais au disque.
+/// Removes it from the list. Never touches the disk.
 #[tauri::command]
 pub fn forget_project(store: State<'_, SharedStore>, id: String) -> Vec<Project> {
     let mut store = store.lock().unwrap();
@@ -307,9 +306,9 @@ pub fn reveal_in_explorer(app: AppHandle, store: State<'_, SharedStore>, id: Str
     }
 }
 
-/// Ouvre une URL dans le navigateur du système.
-/// Indispensable dès qu'on affiche du markdown : sans ça, cliquer un lien fait
-/// naviguer la webview et l'application disparaît sous la page web.
+/// Opens a URL in the system browser.
+/// Essential as soon as we render markdown: without it, clicking a link makes
+/// the webview navigate and the application disappears under the web page.
 #[tauri::command]
 pub fn open_external(app: AppHandle, url: String) {
     use tauri_plugin_opener::OpenerExt;
@@ -323,16 +322,16 @@ pub fn open_external(app: AppHandle, url: String) {
     }
 }
 
-/// Ce que `.better-vibes/` ne doit **pas** emporter dans le dépôt.
+/// What `.better-vibes/` must **not** carry into the repository.
 ///
-/// Le reste du dossier est du travail et part avec le projet : les notes, les
-/// tâches, les remarques et leurs photos, la façon de lancer le projet, ses
-/// adresses. C'est tout l'intérêt du §6 — celui qui clone trouve l'état, et
-/// l'agent lit exactement ce que l'humain lit.
+/// The rest of the folder is work and goes with the project: the notes, the
+/// tasks, the remarks and their shots, how to run the project, its addresses.
+/// That's the whole point of §6 — whoever clones finds the state, and the
+/// agent reads exactly what the human reads.
 ///
-/// Ces trois-là n'en sont pas, chacun pour une raison différente, et la raison
-/// est écrite dans le fichier : elle sert à trancher les cas suivants sans
-/// rejouer le débat.
+/// These three aren't, each for a different reason, and the reason is written
+/// in the file: it's there to settle the next cases without replaying the
+/// debate.
 const IGNORE: &[(&str, &str)] = &[
     (
         "logs/",
@@ -355,17 +354,18 @@ const IGNORE: &[(&str, &str)] = &[
     ),
 ];
 
-/// Complète `.better-vibes/.gitignore` — sans jamais écraser ce qui s'y trouve.
+/// Completes `.better-vibes/.gitignore` — without ever overwriting what's
+/// there.
 ///
-/// **Compléter et non réécrire**, parce que le fichier existe déjà dans les
-/// projets ouverts avant que cette liste ne s'allonge : le tester puis ne rien
-/// faire, comme on le faisait, les condamnait à la version d'origine. Et parce
-/// qu'on ne s'autorise pas à jeter une ligne qu'un humain aurait ajoutée.
+/// **Complete, don't rewrite**, because the file already exists in projects
+/// opened before this list grew: testing for it and then doing nothing, as we
+/// did, condemned them to the original version. And because we don't allow
+/// ourselves to drop a line a human may have added.
 pub fn ensure_ignore(root: &Path) {
     let dir = root.join(".better-vibes");
-    // Le dossier est créé ici plutôt qu'attendu : **la règle doit précéder le
-    // fichier qu'elle ignore.** Écrite après, elle arrive trop tard pour
-    // quelqu'un qui commite dans la foulée de sa première conversation.
+    // The folder is created here rather than assumed: **the rule must come
+    // before the file it ignores.** Written afterwards, it arrives too late for
+    // someone who commits right after their first conversation.
     if fs::create_dir_all(&dir).is_err() {
         return;
     }
@@ -382,7 +382,7 @@ pub fn ensure_ignore(root: &Path) {
 
     let mut out = current;
     if out.is_empty() {
-        out.push_str("# Écrit par better-vibes.\n");
+        out.push_str("# Written by better-vibes.\n");
     } else if !out.ends_with('\n') {
         out.push('\n');
     }
@@ -392,7 +392,7 @@ pub fn ensure_ignore(root: &Path) {
     let _ = std::fs::write(&path, out);
 }
 
-/// Horodate l'ouverture. Appelé par la couche fenêtres.
+/// Stamps the opening. Called by the windows layer.
 pub fn touch_opened(store: &SharedStore, id: &str) {
     let mut store = store.lock().unwrap();
     let mut root = None;
@@ -404,8 +404,8 @@ pub fn touch_opened(store: &SharedStore, id: &str) {
     store.save();
     drop(store);
 
-    // Ouvrir un projet, c'est le seul moment où l'on est sûr de passer avant
-    // tout ce que l'application y écrira ensuite.
+    // Opening a project is the only moment we're sure to run before everything
+    // the application will write there afterwards.
     if let Some(root) = root {
         ensure_ignore(&root);
     }

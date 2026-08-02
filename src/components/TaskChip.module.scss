@@ -1,0 +1,38 @@
+// A chip in the middle of a sentence, and it has to behave like one: it sits
+// on the text's baseline, it wraps with the line, and it never makes a
+// paragraph taller than the paragraph next to it.
+.TaskChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  vertical-align: baseline;
+  margin: 0 1px;
+  padding: 1px 7px 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+
+  // The only affordance it needs: it lifts when you can click it. A chip that
+  // announced itself with a colour would compete with the prose it lives in.
+  &:hover {
+    border-color: var(--n-500);
+    background: var(--surface-2);
+  }
+}
+
+// A long title gives way rather than pushing the line around. The full one is
+// a hover away, and the record is a click away.
+.title {
+  min-width: 0;
+  max-width: 34ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

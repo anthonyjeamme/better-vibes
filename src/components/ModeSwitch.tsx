@@ -1,5 +1,6 @@
 import { Columns3, PanelsTopLeft } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import styles from "./ModeSwitch.module.scss";
 
 const cn = getClassName(styles);
@@ -7,13 +8,12 @@ const cn = getClassName(styles);
 export type Mode = "board" | "conversations";
 
 /**
- * Deux façons de travailler dans le même projet.
+ * Two ways of working in the same project.
  *
- * L'atelier est la cible : des tâches, des preuves, des clôtures. Les colonnes
- * sont la façon dont on travaille **aujourd'hui** — plusieurs fils en
- * parallèle — et il n'y a aucune raison de s'en priver le temps que l'autre
- * mode devienne meilleur. Les deux partagent le même projet, les mêmes
- * services, le même git.
+ * The workshop is the target: tasks, evidence, closures. Columns are how we
+ * work **today** — several threads in parallel — and there is no reason to go
+ * without them while the other mode gets better. Both share the same project,
+ * the same services, the same git.
  */
 export default function ModeSwitch({
   mode,
@@ -22,18 +22,19 @@ export default function ModeSwitch({
   mode: Mode;
   onChange: (m: Mode) => void;
 }) {
+  const t = useT();
   return (
     <div {...cn("ModeSwitch")}>
       <button
         {...cn("mode", { on: mode === "board" })}
-        title="Workshop — tasks and approvals"
+        title={t("modes.board")}
         onClick={() => onChange("board")}
       >
         <PanelsTopLeft size={13} strokeWidth={1.75} />
       </button>
       <button
         {...cn("mode", { on: mode === "conversations" })}
-        title="Conversations — one column per topic"
+        title={t("modes.conversations")}
         onClick={() => onChange("conversations")}
       >
         <Columns3 size={13} strokeWidth={1.75} />

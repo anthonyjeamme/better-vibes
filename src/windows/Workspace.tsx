@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { ipc } from "../ipc";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import { subscribe } from "../lib/subscribe";
 import { stream, useAcpStream } from "../store/acpStream";
 import CommitConfirm from "../components/CommitConfirm";
@@ -26,15 +27,16 @@ import Services from "../components/Services";
 import SplitPane from "../components/SplitPane";
 import TaskCard from "../components/TaskCard";
 import TaskDetail from "../components/TaskDetail";
+import { useOpenTask } from "../store/openTask";
 import TaskList from "../components/TaskList";
 import styles from "./Workspace.module.scss";
 
 const cn = getClassName(styles);
 
-/** Ordre d'affichage : ce qui attend l'humain d'abord. */
+/** Display order: what is waiting for the human first. */
 const ORDER: Record<Task["state"], number> = {
-  // « À discuter » vient en premier : c'est le seul état où quelqu'un attend
-  // une réponse de toi pour pouvoir continuer.
+  // “To discuss” comes first: it's the only state where someone is waiting for
+  // an answer from you to be able to carry on.
   bloquee: 0,
   a_valider: 1,
   en_cours: 2,
@@ -50,12 +52,13 @@ export default function Workspace({
   onWaiting,
 }: {
   projectId: string;
-  /** Atelier ou colonnes. Le panneau de droite reste le même dans les deux. */
+  /** Workshop or columns. The right-hand panel stays the same in both. */
   mode: "board" | "conversations";
   onLoaded: (name: string) => void;
-  /** Remonte ce qui attend un arbitrage, pour le titre de fenêtre. */
+  /** Reports what is awaiting arbitration, for the window title. */
   onWaiting: (n: number) => void;
 }) {
+  const t = useT();
   const [project, setProject] = useState<Project | null>(null);
   const [ready, setReady] = useState(false);
   const [view, setView] = useState<"board" | "conversation">("board");
@@ -75,11 +78,11 @@ export default function Workspace({
   const [saved, setSaved] = useState(false);
 
   /**
-   * Le registre des comptes rendus, réglé par **le projet**.
+   * The register for reports, set by **the project**.
    *
-   * Pas une préférence personnelle : le rendu est écrit une fois dans un
-   * fichier que tout le monde relit. La forme, elle, n'est pas négociable —
-   * elle est le contrat entre l'agent, le fichier et l'écran.
+   * Not a personal preference: the result is written once into a file everyone
+   * re-reads. The shape, on the other hand, isn't negotiable — it is the
+   * contract between the agent, the file and the screen.
    */
   const [style, setStyle] = useState("");
   useEffect(() => {
@@ -89,16 +92,16 @@ export default function Workspace({
   }, [projectId]);
 
   /**
-   * La lentille : voir tout, ou ne voir qu'une zone (charte §3).
+   * The lens: see everything, or see only one area (charter §3).
    *
-   * Les puces sont **dérivées des tâches**, pas de `domains.json` : une zone
-   * déclarée mais vide n'a rien à proposer, et la liste ne peut pas mentir sur
-   * ce qu'elle contient. Même principe que partout ailleurs ici — les
-   * collections viennent de leurs membres.
+   * The chips are **derived from the tasks**, not from `domains.json`: an area
+   * declared but empty has nothing to offer, and the list can't lie about what
+   * it holds. Same principle as everywhere else here — collections come from
+   * their members.
    *
-   * **Ici, et pas plus bas.** Ce composant a un `return` anticipé tant que le
-   * projet n'est pas lu : un hook déclaré après lui serait sauté à ce
-   * rendu-là, et l'ordre des hooks changerait. Aucun compilateur ne le dit.
+   * **Here, and not further down.** This component has an early `return` while
+   * the project isn't read: a hook declared after it would be skipped on that
+   * render, and the order of hooks would change. No compiler says so.
    */
   const [lens, setLens] = useState<string | null>(null);
   const zones = useMemo(() => {
@@ -112,7 +115,7 @@ export default function Workspace({
     ) as [string, number][];
   }, [list]);
 
-  // Une zone qui se vide ne doit pas laisser un écran vide sans explication.
+  // An area that empties must not leave an empty screen with no explanation.
   useEffect(() => {
     if (lens && !zones.some(([id]) => id === lens)) setLens(null);
   }, [zones, lens]);
@@ -132,14 +135,14 @@ export default function Workspace({
     void reload();
   }, [projectId, onLoaded, reload]);
 
-  // Les tâches vivent dans des fichiers, et l'aperçu en crée aussi. Sans cette
-  // écoute, le tableau ignorait tout ce qui n'était pas né chez lui.
+  // Tasks live in files, and the preview creates them too. Without this
+  // listener, the board ignored everything not born in it.
   useEffect(
     () => subscribe(listen("tasks://changed", () => void reload())),
     [reload]
   );
 
-  // Ctrl+K : créer une tâche. En capture, pour passer avant tout champ.
+  // Ctrl+K: create a task. In the capture phase, to run before any field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -153,8 +156,8 @@ export default function Workspace({
   }, []);
 
   /**
-   * Fin de tour : on ne range le rendu que lorsque **plus aucun tour n'est en
-   * vol**. Sinon un message d'intervention clôturerait la tâche prématurément.
+   * End of turn: we only file the result when **no turn is in flight any**
+   * **more**. Otherwise a steering message would close the task prematurely.
    */
   useEffect(() => {
     if (!running || s.turnSeq === 0 || s.inFlight > 0) return;
@@ -169,8 +172,8 @@ export default function Workspace({
       if (parsed) {
         await api.setResult(projectId, id, parsed.resume, parsed.checks, parsed.notes);
       } else {
-        // On ne perd jamais le rendu : à défaut de structure, on garde le
-        // texte, et on le dit.
+        // We never lose the result: failing a structure, we keep the text, and
+        // we say so.
         await api.setResult(
           projectId,
           id,
@@ -185,8 +188,8 @@ export default function Workspace({
 
   if (!ready) return <div {...cn("booting")} />;
 
-  // Une autorisation attendue bloquerait la tâche en silence : signal discret,
-  // arbitrage dans la conversation. La règle des deux temps.
+  // A pending permission would block the task silently: a discreet signal,
+  // arbitration in the conversation. The two-step rule.
   const needsAnswer = s.permission !== null && view !== "conversation";
 
   const run = async (task: Task) => {
@@ -194,13 +197,13 @@ export default function Workspace({
     setRunning(task.id);
     await api.setState(projectId, task.id, "en_cours");
     await reload();
-    // On ne bascule PAS sur la conversation : lancer une tâche ne doit pas
-    // éjecter du tableau. La carte dit « en cours », ça suffit — et regarder
-    // travailler un agent est précisément ce qu'on veut arrêter de faire.
+    // We do NOT switch to the conversation: running a task must not eject you
+    // from the board. The card says “running”, which is enough — and watching
+    // an agent work is precisely what we want to stop doing.
     try {
-      // Démarrage idempotent : si la session existe, on la récupère.
+      // Idempotent start: if the session exists, we get it back.
       await stream.start(projectId);
-      // On envoie le prompt technique, mais on affiche la demande humaine.
+      // We send the technical prompt, but we show the human request.
       await stream.prompt(taskPrompt(task.request, style), {
         echoText: task.request,
       });
@@ -238,9 +241,9 @@ export default function Workspace({
     window.setTimeout(() => setSaved(false), 1800);
   };
 
-  // Les sous-tâches ne sont pas des cartes : ce sont la progression de leur
-  // parent. Les laisser au même rang transformerait un lot de six retouches en
-  // sept lignes à suivre — exactement le déversement de plan qu'on s'interdit.
+  // Subtasks aren't cards: they are their parent's progress. Leaving them at
+  // the same level would turn a batch of six touch-ups into seven lines to
+  // follow — exactly the plan dump we forbid ourselves.
   const sorted = [...list]
     .filter((t) => !t.parent)
     .filter((t) => !lens || (t.domain ?? []).includes(lens))
@@ -258,21 +261,28 @@ export default function Workspace({
     return `${done} sur ${kids.length}`;
   };
 
+  /* A chip clicked in a conversation opens the record here.
+   *
+   * The workshop is the only screen that can: running a task, ticking a check
+   * and closing it are its handlers. The conversation only says which task —
+   * see `store/openTask`. */
+  useOpenTask(useCallback((id: string) => setOpenId(id), []));
+
   const open = list.find((t) => t.id === openId) ?? null;
 
   return (
     <div {...cn("Workspace")}>
       {mode === "conversations" ? (
-        // Le panneau de droite ne bouge pas : git, services et notes valent
-        // pour le projet, pas pour un mode. Sa largeur, elle, t'appartient.
+        // The right-hand panel doesn't move: git, services and notes hold for
+        // the project, not for a mode. Its width, though, is yours.
         <SplitPane id="workspace-side" min={260} max={640} initial={340}>
           <Conversations projectId={projectId} />
           <div {...cn("sidePane")}>
             <Services projectId={projectId} />
             <Git projectId={projectId} refreshKey={gitKey} />
-            {/* Entre l'environnement et le forfait : en conversation, savoir ce
-                qui est ouvert évite d'aller le redemander à l'atelier. Elle
-                n'est pas dans l'atelier, où les tâches sont déjà le centre. */}
+            {/* Between the environment and the plan: in conversation mode,
+                knowing what is open saves going back to the workshop to ask. It
+                isn't in the workshop, where tasks are already the centre. */}
             <TaskList tasks={list} onOpen={setOpenId} />
             <Quota />
           </div>
@@ -281,8 +291,8 @@ export default function Workspace({
         <Conversation projectId={projectId} />
       ) : (
         <main {...cn("body")}>
-          {/* Gauche : ce qui arrive. Centre : ce qui se fait.
-              Droite : l'environnement. Le tableau se lit comme un flux. */}
+          {/* Left: what comes in. Centre: what is being done.
+              Right: the environment. The board reads as a flow. */}
           <aside {...cn("inbox")}>
             <Captures projectId={projectId} onCreated={() => void reload()} />
           </aside>
@@ -294,7 +304,7 @@ export default function Workspace({
                 onClick={() => setView("conversation")}
               >
                 <TriangleAlert size={13} strokeWidth={1.75} />
-                A permission is waiting
+                {t("workspace.permissionWaiting")}
               </button>
             )}
 
@@ -321,10 +331,10 @@ export default function Workspace({
 
             {sorted.length === 0 ? (
               <div {...cn("empty")}>
-                <p>{lens ? `Nothing in ${lens}.` : "No tasks."}</p>
+                <p>{lens ? t("workspace.nothingIn", { lens }) : t("workspace.noTasks")}</p>
                 <button {...cn(":btn")} onClick={() => setPrompting(true)}>
                   <Plus size={14} strokeWidth={1.75} />
-                  New task
+                  {t("workspace.newTask")}
                   <kbd>Ctrl+K</kbd>
                 </button>
               </div>
@@ -340,15 +350,14 @@ export default function Workspace({
                     onOpen={() => setOpenId(t.id)}
                     onRun={() => void run(t)}
                     onNature={(n) => {
-                      // L'écran d'abord : corriger une étiquette ne peut pas
-                      // être refusé.
+                      // The screen first: correcting a label can't be refused.
                       setList((l) =>
                         l.map((x) => (x.id === t.id ? { ...x, nature: n } : x))
                       );
                       void api.setNature(projectId, t.id, n).catch(() => {});
                     }}
                     onDelete={
-                      // Pas sous les pieds d'un agent qui écrit dedans.
+                      // Not from under an agent writing into it.
                       t.state === "en_cours"
                         ? undefined
                         : () => {
@@ -370,8 +379,8 @@ export default function Workspace({
             <Services projectId={projectId} />
             <Git projectId={projectId} refreshKey={gitKey} />
             <Quota />
-            {/* L'atelier n'a pas d'onglets : les notes s'y appellent depuis le
-                bas de la colonne. En mode conversations elles ont le leur. */}
+            {/* The workshop has no tabs: notes are called up from the bottom of
+                the column. In conversations mode they have their own. */}
             <NotesDock projectId={projectId} />
           </aside>
         </main>
@@ -379,15 +388,15 @@ export default function Workspace({
 
       {prompting && (
         <Modal
-          title="New task"
-          subtitle="Describe what needs doing. Enter to run."
+          title={t("workspace.newTask")}
+          subtitle={t("workspace.newTaskHint")}
           onClose={() => setPrompting(false)}
         >
           <textarea
             {...cn("draft")}
             autoFocus
             value={draft}
-            placeholder="Fix the health bar flicker below 20%…"
+            placeholder={t("workspace.taskPlaceholder")}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -402,10 +411,10 @@ export default function Workspace({
               disabled={!draft.trim() || running !== null}
               onClick={() => void create()}
             >
-              Create and run
+              {t("workspace.createAndRun")}
             </button>
             {running !== null && (
-              <span {...cn("hint")}>A task is already running.</span>
+              <span {...cn("hint")}>{t("workspace.taskRunning")}</span>
             )}
           </div>
         </Modal>
@@ -425,8 +434,8 @@ export default function Workspace({
             await api.toggleCheck(projectId, open.id, i, done);
             await reload();
           }}
-          // La validation ouvre la surface de commit : l'intégration est un
-          // acte humain, et elle laisse une trace consultable.
+          // Approval opens the commit surface: integration is a human act, and
+          // it leaves a consultable trace.
           onDone={() => {
             setOpenId(null);
             setCommitting(open);
@@ -458,7 +467,7 @@ export default function Workspace({
           <textarea
             autoFocus
             value={note}
-            placeholder="Anything worth keeping. Ctrl+Enter to capture."
+            placeholder={t("workspace.capturePlaceholder")}
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -474,24 +483,24 @@ export default function Workspace({
             disabled={!note.trim()}
             onClick={() => void capture()}
           >
-            Capture
+            {t("workspace.capture")}
           </button>
         </div>
       )}
 
-      {/* Rien de tout ça n'a de sens en colonnes : la tâche et la capture
-          appartiennent à l'atelier, et « Conversation » y bascule déjà. */}
+      {/* None of this means anything in columns: the task and the capture
+          belong to the workshop, and “Conversation” already switches there. */}
       <footer {...cn("foot", { hidden: mode === "conversations" })}>
         <button {...cn(":btn", ":sm")} onClick={() => setPrompting(true)}>
           <Plus size={13} strokeWidth={1.75} />
-          Task
+          {t("workspace.task")}
         </button>
         <button
           {...cn(":btn", ":sm", capturing ? undefined : ":ghost")}
           onClick={() => setCapturing((v) => !v)}
         >
           <Crosshair size={13} strokeWidth={1.75} />
-          Capture
+          {t("workspace.capture")}
         </button>
         <button
           {...cn(":btn", ":sm", ":ghost")}
@@ -502,12 +511,12 @@ export default function Workspace({
           {view === "conversation" ? (
             <>
               <PanelsTopLeft size={13} strokeWidth={1.75} />
-              Workshop
+              {t("workspace.board")}
             </>
           ) : (
             <>
               <MessageSquare size={13} strokeWidth={1.75} />
-              Conversation
+              {t("prefs.conversation")}
             </>
           )}
         </button>

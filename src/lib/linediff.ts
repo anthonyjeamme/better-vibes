@@ -1,10 +1,10 @@
 /**
- * Le diff ligne à ligne, calculé chez nous.
+ * The line-by-line diff, computed here.
  *
- * L'adaptateur nous donne l'avant et l'après d'un fragment — pas les signes.
- * Les reconstituer demande de savoir quelles lignes sont communes, et la seule
- * réponse honnête à ça est la plus longue sous-séquence commune : tout le reste
- * (comparer ligne n à ligne n) décale tout dès qu'une ligne est insérée.
+ * The adapter gives us the before and the after of a fragment — not the signs.
+ * Rebuilding them means knowing which lines are common, and the only honest
+ * answer to that is the longest common subsequence: everything else (comparing
+ * line n with line n) shifts the whole thing the moment a line is inserted.
  */
 
 export type Op = " " | "-" | "+";
@@ -14,12 +14,12 @@ export interface Row {
 }
 
 /**
- * Plafond de taille au-delà duquel on renonce à la sous-séquence commune.
+ * Size ceiling beyond which we give up on the common subsequence.
  *
- * Le calcul est en O(n·m) : sur deux fragments de mille lignes, c'est un
- * million de cases posées pendant que l'agent écrit encore. Un fragment de
- * diff en fait dix ou vingt — au-delà, ce n'est plus un fragment, et un rendu
- * grossier vaut mieux qu'une interface qui saccade.
+ * The computation is O(n×m): on two thousand-line fragments that's a million
+ * cells laid out while the agent is still writing. A diff fragment holds ten
+ * or twenty — past that it isn't a fragment any more, and a coarse rendering
+ * beats an interface that stutters.
  */
 const MAX = 400;
 
@@ -36,7 +36,7 @@ export function diffLines(oldText: string, newText: string): Row[] {
     ];
   }
 
-  // Longueur de la sous-séquence commune pour chaque couple de suffixes.
+  // Length of the common subsequence for each pair of suffixes.
   const lcs: number[][] = Array.from({ length: a.length + 1 }, () =>
     new Array<number>(b.length + 1).fill(0)
   );

@@ -16,7 +16,7 @@ export interface ContextMenuOption {
   label: string;
   onSelect: () => void;
   icon?: ReactNode;
-  /** Action destructrice : elle se signale, et elle se place en dernier. */
+  /** A destructive action: it signals itself, and it goes last. */
   danger?: boolean;
   disabled?: boolean;
 }
@@ -24,34 +24,34 @@ export interface ContextMenuOption {
 export type ContextMenuItem = ContextMenuOption | "separator";
 
 /**
- * Le menu, sans l'enveloppe.
+ * The menu, without the wrapper.
  *
- * Extrait du composant parce que **l'enveloppe est parfois interdite**. Les
- * onglets sont glissables, et `@dnd-kit` borne le glissement au rectangle de
- * `parentElement` : intercaler un élément entre la rangée et l'onglet donne un
- * rectangle nul — celui d'un `display: contents` — et le glissement meurt.
- * Là-bas il faut donc poser le gestionnaire sur l'élément lui-même.
+ * Extracted from the component because **the wrapper is sometimes forbidden**.
+ * Tabs are draggable, and `@dnd-kit` bounds the drag to `parentElement`'s
+ * rectangle: slipping an element between the row and the tab gives a null
+ * rectangle — that of a `display: contents` — and the drag dies. Over there the
+ * handler has to be put on the element itself.
  *
- * Deux contraintes tenues ici, et la seconde est celle qu'on oublie toujours :
+ * Two constraints held here, and the second is the one always forgotten:
  *
- *   - le `className` du parent est **fusionné**, jamais écrasé, pour que
- *     l'enveloppe ne casse pas la mise en page de l'appelant ;
- *   - **le menu ne sort jamais de l'écran.** On le pose — au curseur, ou sous
- *     le bouton qui l'ouvre —, on le mesure une fois rendu, puis on le ramène
- *     dans le cadre. Sinon un menu ouvert en bas à droite se déplierait hors
- *     de vue.
+ *   - the parent's `className` is **merged**, never overwritten, so the wrapper
+ *     doesn't break the caller's layout;
+ *   - **the menu never leaves the screen.** We place it — at the cursor, or
+ *     under the button that opens it —, measure it once rendered, then bring it
+ *     back inside the frame. Otherwise a menu opened in the bottom right would
+ *     unfold out of view.
  */
 export function useContextMenu(
   options: ContextMenuItem[],
   opts: {
     disabled?: boolean;
     /**
-     * S'accrocher au **bouton** plutôt qu'au curseur.
+     * Anchoring to the **button** rather than to the cursor.
      *
-     * Un menu contextuel se pose là où l'on a cliqué : c'est le geste qui
-     * désigne l'endroit. Une liste de choix, non — elle appartient au bouton
-     * qui la porte, et s'ouvrir à trois pixels près selon où traînait la souris
-     * la ferait sautiller d'une fois sur l'autre.
+     * A context menu goes where you clicked: the gesture designates the spot. A
+     * list of choices doesn't — it belongs to the button carrying it, and
+     * opening three pixels off depending on where the mouse was sitting would
+     * make it jitter from one time to the next.
      */
     anchor?: boolean;
   } = {}
@@ -60,7 +60,7 @@ export function useContextMenu(
     { x: number; y: number } | { rect: DOMRect } | null
   >(null);
   const menu = useRef<HTMLDivElement>(null);
-  /** Ce qui a ouvert le menu. Ancré seulement : voir `open`. */
+  /** What opened the menu. Anchored only: see `open`. */
   const trigger = useRef<Element | null>(null);
 
   const close = useCallback(() => {
@@ -73,14 +73,14 @@ export function useContextMenu(
     e.preventDefault();
     e.stopPropagation();
 
-    // **Recliquer le bouton referme.** Sans ça, la fermeture au clic extérieur
-    // se déclenche sur `mousedown`, donc *avant* le `click` du bouton, qui
-    // rouvre dans la foulée : le menu clignote et ne se ferme jamais. On garde
-    // donc l'élément qui a ouvert, on l'exclut de la fermeture extérieure, et
-    // c'est lui qui bascule.
+    // **Clicking the button again closes it.** Without this, the outside-click
+    // close fires on `mousedown`, so *before* the button's `click`, which
+    // reopens it straight away: the menu flickers and never closes. So we keep
+    // the element that opened it, exclude it from the outside close, and let it
+    // do the toggling.
     //
-    // Seulement en mode ancré : un clic droit répété sur la même chose doit
-    // **déplacer** le menu, pas le fermer.
+    // Only in anchored mode: a repeated right-click on the same thing must
+    // **move** the menu, not close it.
     if (opts.anchor) {
       if (at) return close();
       trigger.current = e.currentTarget;
@@ -90,7 +90,7 @@ export function useContextMenu(
     setAt({ x: e.clientX, y: e.clientY });
   };
 
-  // Mesuré puis recalé, avant peinture : sinon on verrait le menu sauter.
+  // Measured then realigned, before paint: otherwise you'd see the menu jump.
   useLayoutEffect(() => {
     if (!at || !menu.current) return;
     const M = 8;
@@ -101,33 +101,33 @@ export function useContextMenu(
     if ("rect" in at) {
       const a = at.rect;
       const GAP = 4;
-      // En dessous si ça tient, au-dessus sinon — et l'on compare la place
-      // réellement disponible des deux côtés plutôt que de basculer dès que
-      // ça déborde d'un pixel : près du bas, le dessus est parfois pire.
+      // Below if it fits, above otherwise — and we compare the room actually
+      // available on both sides rather than flip as soon as it overflows by a
+      // pixel: near the bottom, above is sometimes worse.
       const below = window.innerHeight - a.bottom - GAP - M;
       const above = a.top - GAP - M;
       y = r.height <= below || below >= above ? a.bottom + GAP : a.top - r.height - GAP;
 
-      // Aligné à gauche sur le bouton, ramené dans le cadre s'il dépasse.
+      // Left-aligned on the button, brought back into the frame if it overflows.
       x = Math.min(a.left, window.innerWidth - r.width - M);
-      // Au moins aussi large que ce qui l'ouvre : un choix plus étroit que son
-      // bouton se lit comme une erreur d'affichage.
+      // At least as wide as what opens it: a choice narrower than its button
+      // reads as a display error.
       menu.current.style.minWidth = `${a.width}px`;
     } else {
       x = at.x;
       y = at.y;
-      // On bascule du côté opposé au curseur plutôt que de coller au bord :
-      // c'est ce que fait un menu natif, et ça garde le pointeur au coin.
+      // We flip to the side opposite the cursor rather than stick to the edge:
+      // that's what a native menu does, and it keeps the pointer at the corner.
       if (x + r.width > window.innerWidth - M) x = Math.max(M, x - r.width);
       if (y + r.height > window.innerHeight - M) y = Math.max(M, y - r.height);
     }
 
-    // Un menu plus haut que la fenêtre : on le colle en haut, il défilera.
+    // A menu taller than the window: we stick it to the top, it will scroll.
     if (r.height > window.innerHeight - 2 * M) y = M;
 
-    // Positionné en ligne, pas seulement par la feuille de style : rendu dans
-    // un portail sur `body`, ce menu ne doit dépendre d'aucun conteneur — et
-    // surtout pas se faire rogner par un parent en `overflow: auto`.
+    // Positioned inline, not only by the stylesheet: rendered in a portal on
+    // `body`, this menu must depend on no container — and above all must not be
+    // clipped by a parent in `overflow: auto`.
     menu.current.style.position = "fixed";
     menu.current.style.left = `${Math.max(M, x)}px`;
     menu.current.style.top = `${Math.max(M, y)}px`;
@@ -139,9 +139,9 @@ export function useContextMenu(
     if (!at) return;
     const away = (e: MouseEvent) => {
       const t = e.target as Node;
-      // Le bouton d'ouverture n'est pas « l'extérieur » : c'est lui qui
-      // bascule. Sans cette exception, il fermerait ici puis rouvrirait au
-      // `click`, et le menu paraîtrait ne jamais se fermer.
+      // The opening button isn't “the outside”: it's the one that toggles.
+      // Without this exception it would close here then reopen on `click`, and
+      // the menu would seem never to close.
       if (menu.current?.contains(t) || trigger.current?.contains(t)) return;
       close();
     };
@@ -153,7 +153,7 @@ export function useContextMenu(
     };
     document.addEventListener("mousedown", away, true);
     document.addEventListener("keydown", key, true);
-    // Tout ce qui déplace le contenu sous le menu le rend faux : on ferme.
+    // Anything that moves the content under the menu makes it wrong: we close.
     window.addEventListener("resize", close);
     window.addEventListener("blur", close);
     document.addEventListener("scroll", close, true);
@@ -196,12 +196,12 @@ export function useContextMenu(
 }
 
 /**
- * Menu contextuel maison, dans son enveloppe.
+ * The house context menu, in its wrapper.
  *
- * On a désactivé le menu natif partout : c'est donc à nous de le remplacer là
- * où il a un sens, et nulle part ailleurs. L'enveloppe est en `display:
- * contents`, donc invisible à la mise en page — mais pas au DOM, d'où le hook
- * ci-dessus pour les rares endroits où même ça gêne.
+ * We disabled the native menu everywhere: so it's up to us to replace it where
+ * it makes sense, and nowhere else. The wrapper is `display: contents`, so
+ * invisible to layout — but not to the DOM, hence the hook above for the rare
+ * places where even that gets in the way.
  */
 export default function ContextMenu({
   options,

@@ -1,40 +1,41 @@
 import { ListTodo } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import StatusDot, { type Status } from "./StatusDot";
 import type { Task } from "../tasks";
 import styles from "./TaskList.module.scss";
 
 const cn = getClassName(styles);
 
-/** Ce qu'un état veut dire d'un coup d'œil, et dans quel ordre il presse. */
-const STATES: Record<Task["state"], [rank: number, dot: Status, label: string]> =
+/** What a state means at a glance, and how urgently it presses. */
+const STATES: Record<Task["state"], [rank: number, dot: Status, key: string]> =
   {
-    // « À discuter » d'abord : c'est le seul état où quelqu'un attend une
-    // réponse de toi pour pouvoir continuer.
-    bloquee: [0, "err", "to discuss"],
-    a_valider: [1, "wait", "to check"],
-    en_cours: [2, "wait", "running"],
-    en_attente: [3, "off", "waiting"],
-    echouee: [4, "err", "failed"],
-    terminee: [5, "on", "done"],
+    // “To discuss” first: it's the only state where someone is waiting for an
+    // answer from you to be able to carry on.
+    bloquee: [0, "err", "tasks.toDiscuss"],
+    a_valider: [1, "wait", "tasks.toCheck"],
+    en_cours: [2, "wait", "tasks.running"],
+    en_attente: [3, "off", "tasks.waiting"],
+    echouee: [4, "err", "tasks.failed"],
+    terminee: [5, "on", "tasks.done"],
   };
 
 const isClosed = (t: Task) => t.state === "terminee" || t.state === "echouee";
 
-/** Le jour d'un horodatage `2026-08-01T14:32:05`. */
+/** The day of a `2026-08-01T14:32:05` timestamp. */
 const day = (stamp: string) => stamp.slice(0, 10);
 
 /**
- * Les tâches, une ligne chacune.
+ * The tasks, one line each.
  *
- * **Une liste, pas un tableau de bord.** Pas de compteur, pas de total : la
- * charte §4 interdit de mesurer l'activité, et un nombre de tâches en est une.
- * Ce qu'on montre, ce sont des *choses* — et on peut aller les ouvrir.
+ * **A list, not a dashboard.** No counter, no total: charter §4 forbids
+ * measuring activity, and a number of tasks is one. What we show are *things* —
+ * and you can go and open them.
  *
- * Les closes du jour restent en bas, estompées. C'est littéralement le journal
- * du jour de la charte : « le journal n'est pas une vue séparée, c'est le bas
- * de la liste ». Une case cochée ne procure rien ; voir ce qui est sorti de la
- * liste, si. Celles des jours d'avant ne sont plus là — elles ont déjà été vues.
+ * The day's closed ones stay at the bottom, faded. It's literally the charter's
+ * day journal: “the journal isn't a separate view, it's the bottom of the
+ * list”. A ticked box gives nothing; seeing what left the list does. Those from
+ * earlier days are gone — they have already been seen.
  */
 export default function TaskList({
   tasks,
@@ -43,10 +44,11 @@ export default function TaskList({
   tasks: Task[];
   onOpen: (id: string) => void;
 }) {
+  const t = useT();
   const today = day(new Date().toISOString());
 
-  // Les sous-tâches ne sont pas des lignes : leur avancement est porté par leur
-  // parent, sinon une seule refonte remplirait la colonne à elle seule.
+  // Subtasks aren't lines: their progress is carried by their parent, or one
+  // single overhaul would fill the column on its own.
   const top = tasks.filter((t) => !t.parent);
   const open = top
     .filter((t) => !isClosed(t))
@@ -68,18 +70,18 @@ export default function TaskList({
     return `${ok}/${kids.length}`;
   };
 
-  const line = (t: Task, closed = false) => {
-    const [, dot, label] = STATES[t.state];
-    const n = progress(t);
+  const line = (task: Task, closed = false) => {
+    const [, dot, key] = STATES[task.state];
+    const n = progress(task);
     return (
       <button
-        key={t.id}
+        key={task.id}
         {...cn("task", { closed })}
-        title={`${label}${n ? ` · ${n}` : ""}`}
-        onClick={() => onOpen(t.id)}
+        title={`${t(key)}${n ? ` · ${n}` : ""}`}
+        onClick={() => onOpen(task.id)}
       >
         <StatusDot status={dot} />
-        <span {...cn("title")}>{t.title}</span>
+        <span {...cn("title")}>{task.title}</span>
         {n && <span {...cn("progress")}>{n}</span>}
       </button>
     );
@@ -89,16 +91,16 @@ export default function TaskList({
     <div {...cn(":panel", "TaskList")}>
       <div {...cn(":panel-title")}>
         <ListTodo size={12} strokeWidth={1.75} />
-        Tasks
+        {t("tasks.title")}
       </div>
 
       {open.length === 0 && done.length === 0 && (
-        <p {...cn(":panel-note")}>Nothing open.</p>
+        <p {...cn(":panel-note")}>{t("tasks.none")}</p>
       )}
 
       <div {...cn("lines")}>
         {open.map((t) => line(t))}
-        {/* Ce qui est sorti de la liste aujourd'hui, en dessous et estompé. */}
+        {/* What left the list today, below and faded. */}
         {done.length > 0 && <div {...cn("sep")} />}
         {done.map((t) => line(t, true))}
       </div>

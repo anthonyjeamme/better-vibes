@@ -1,56 +1,62 @@
 /**
- * Où va une barre oblique.
+ * Where a slash goes.
  *
- * Il y avait deux surfaces de saisie et deux comportements : les colonnes
- * interceptaient `/clear` et `/rename`, la conversation unique n'interceptait
- * rien du tout. Taper `/clear` au même endroit apparent envoyait donc « /clear »
- * à l'agent d'un côté et repartait de zéro de l'autre.
+ * There were two input surfaces and two behaviours: the columns intercepted
+ * `/clear` and `/rename`, the single conversation intercepted nothing at all.
+ * Typing `/clear` in what looked like the same place therefore sent “/clear”
+ * to the agent on one side and started over on the other.
  *
- * Et dans les deux cas, **une commande inconnue partait quand même** : elle
- * arrivait à l'agent comme du texte, il répondait à côté, et rien ne disait
- * qu'elle n'existait pas. C'est le piège que le commentaire de `LOCAL` décrivait
- * déjà sans le refermer.
+ * And in both cases, **an unknown command went out anyway**: it reached the
+ * agent as text, it answered beside the point, and nothing said the command
+ * didn't exist. That's the trap `LOCAL`'s comment already described without
+ * closing.
  *
- * La règle vit donc ici, et nulle part ailleurs. Les surfaces déclarent ce
- * qu'elles savent faire ; elles ne redécident pas de ce qui existe.
+ * So the rule lives here, and nowhere else. Surfaces declare what they know
+ * how to do; they don't re-decide what exists.
  */
+
+import { translate } from "../i18n";
 
 export interface Command {
   name: string;
+  /** For our own commands, a catalogue key. `all()` resolves it. */
   hint: string;
 }
 
-/** Repartir de zéro : session neuve, contexte oublié. */
+/** Start over: fresh session, context forgotten. */
 export const CLEAR: Command = {
   name: "/clear",
-  hint: "repartir de zéro — session neuve",
+  hint: "commands.clear",
 };
 
-/** Renommer l'onglet. N'a de sens que là où il y a un onglet à nommer. */
+/** Rename the tab. Only means something where there is a tab to name. */
 export const RENAME: Command = {
   name: "/rename",
-  hint: "renommer cette conversation",
+  hint: "commands.rename",
 };
 
-/** Ce que l'agent annonce savoir faire, tel qu'il l'annonce. */
+/** What the agent announces it can do, as it announces it. */
 export interface Announced {
   name: string;
   description?: string;
 }
 
 /**
- * Ce qui ressemble à une commande.
+ * What looks like a command.
  *
- * Un seul mot, commençant par une barre, sans seconde barre : sans ce garde,
- * « /home/tony/x est cassé » serait pris pour une commande inconnue et refusé
- * alors que c'est une phrase.
+ * A single word, starting with a slash, with no second slash: without that
+ * guard, “/home/tony/x is broken” would be taken for an unknown command and
+ * refused when it is a sentence.
  */
 const LOOKS_LIKE = /^\/[A-Za-z][\w-]*$/;
 
-/** Tout ce qui existe ici, le local d'abord — c'est lui qui gagne en cas d'homonyme. */
+/** Everything that exists here, local first — it wins on a name clash. */
 export function all(local: Command[], announced: Announced[]): Command[] {
   return [
-    ...local,
+    // Our own commands carry a catalogue key rather than a sentence: they are
+    // ours to word, where an announced command comes with the agent's own
+    // description and is shown as it came.
+    ...local.map((c) => ({ ...c, hint: translate(c.hint) })),
     ...announced
       .map((c) => ({
         name: `/${c.name.replace(/^\//, "")}`,
@@ -62,15 +68,15 @@ export function all(local: Command[], announced: Announced[]): Command[] {
 
 export type Routed =
   /**
-   * À l'agent. `command` est renseigné quand c'est une **commande** annoncée :
-   * elle doit alors partir seule — le harnais ne la reconnaît qu'en début de
-   * message, et la situation posée devant la repousserait hors de portée — et
-   * son résultat n'est pas une réponse, mais un compte rendu.
+   * To the agent. `command` is set when it is an announced **command**: it must
+   * then go out alone — the harness only recognises it at the start of a
+   * message, and the situation block in front would push it out of reach — and
+   * its result is not an answer, but a report.
    */
   | { to: "agent"; command?: string }
-  /** À nous : c'est nous qui savons le faire. */
+  /** To us: we're the ones who know how to do it. */
   | { to: "local"; name: string; arg: string }
-  /** Nulle part — et il faut le dire plutôt que de l'envoyer dans le vide. */
+  /** Nowhere — and that has to be said rather than sent into the void. */
   | { to: "nowhere"; name: string; known: Command[] };
 
 export function route(
@@ -87,8 +93,8 @@ export function route(
   if (local.some((c) => c.name === first)) {
     return { to: "local", name: first, arg };
   }
-  // Ce que l'agent a annoncé, il sait le traiter : on ne s'en mêle pas — mais
-  // on le lui envoie nu, sinon il ne le reconnaît pas.
+  // What the agent announced, it knows how to handle: we don't interfere — but
+  // we send it bare, or it won't recognise it.
   if (announced.some((c) => `/${c.name.replace(/^\//, "")}` === first)) {
     return { to: "agent", command: first };
   }
@@ -96,10 +102,10 @@ export function route(
 }
 
 /**
- * Ce qu'on propose pendant la frappe.
+ * What we suggest while typing.
  *
- * **La même liste que celle qui autorise l'envoi** : proposer une chose et en
- * refuser une autre serait pire que de ne rien proposer.
+ * **The same list that authorises sending**: suggesting one thing and
+ * refusing another would be worse than suggesting nothing.
  */
 export function suggest(
   draft: string,

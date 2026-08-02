@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { CopyPlus, Link, Plus, Star, StarOff } from "lucide-react";
 import type { ContextMenuItem } from "./ContextMenu";
 import getClassName from "../lib/classname";
+import { translate, useT } from "../i18n";
 import { bookmarks, sameUrl, useBookmarks } from "../store/bookmarks";
 import { previewTabs, usePreviewTabs } from "../store/previewTabs";
 import TabStrip from "./TabStrip";
@@ -10,24 +11,24 @@ import styles from "./PreviewTabs.module.scss";
 const cn = getClassName(styles);
 
 /**
- * Ce qu'on lit sur un onglet — du plus précis au plus général.
+ * What you read on a tab — from the most specific to the most general.
  *
- *   1. **le nom de cet onglet-ci**, s'il en a un. Deux onglets peuvent tenir la
- *      même page pour éprouver deux choses ; c'est le seul niveau capable de
- *      les distinguer, donc c'est lui qui gagne ;
- *   2. **le nom du favori**, qui vaut pour l'adresse, dans tous les onglets et
- *      les jours suivants ;
- *   3. le `<title>` que la page revendique ;
- *   4. son adresse, faute de mieux.
+ *   1. **this tab's name**, if it has one. Two tabs can hold the same page to
+ *      try two things; it's the only level able to tell them apart, so it's the
+ *      one that wins;
+ *   2. **the bookmark's name**, which holds for the address, in every tab and
+ *      on the days that follow;
+ *   3. the `<title>` the page claims;
+ *   4. its address, failing anything better.
  *
- * Chaque niveau parle de quelque chose de plus étroit que le suivant. C'est ce
- * qui rend l'ordre évident plutôt qu'arbitraire.
+ * Each level speaks of something narrower than the next. That's what makes the
+ * order obvious rather than arbitrary.
  */
 function label(url: string, title: string, tab: string, mark: string) {
   if (tab.trim()) return tab.trim();
   if (mark.trim()) return mark.trim();
   if (title.trim()) return title.trim();
-  if (!url) return "New tab";
+  if (!url) return translate("app.newTab");
   try {
     const u = new URL(url);
     return u.pathname === "/" ? u.host : u.pathname;
@@ -37,38 +38,39 @@ function label(url: string, title: string, tab: string, mark: string) {
 }
 
 /**
- * Les onglets du navigateur, dans la barre de titre.
+ * The browser's tabs, in the title bar.
  *
- * Posés là plutôt qu'au-dessus de la page : c'est la place que Chrome a
- * inventée et elle est juste — la barre de titre est de toute façon perdue pour
- * le contenu. Le comportement vient de `TabStrip`, comme celui des
- * conversations : on n'apprend un geste qu'une fois.
+ * Put there rather than above the page: it's the place Chrome invented and it
+ * is the right one — the title bar is lost to the content anyway. The behaviour
+ * comes from `TabStrip`, like the conversations': you only learn a gesture
+ * once.
  */
 export default function PreviewTabs({ projectId }: { projectId: string }) {
+  const t = useT();
   const { tabs, active } = usePreviewTabs();
   const marks = useBookmarks();
 
-  // Cette rangée vit dans une autre webview que l'aperçu : elle charge la liste
-  // pour elle-même, sinon elle ne connaîtrait aucun nom au démarrage.
+  // This row lives in a different webview from the preview: it loads the list
+  // for itself, or it would know no names at startup.
   useEffect(() => {
     void bookmarks.load(projectId);
   }, [projectId]);
 
   if (tabs.length === 0) return null;
 
-  // Un onglet neuf s'ouvre sur les favoris du projet.
+  // A fresh tab opens on the project's bookmarks.
   //
-  // Il recopiait l'origine courante, ce qui donnait la page qu'on avait déjà
-  // sous les yeux : un onglet de plus pour rien. Les adresses du projet sont ce
-  // qu'on veut réellement à ce moment-là, et elles sont écrites dans le repo —
-  // donc les mêmes pour qui l'ouvre.
+  // It used to copy the current origin, which gave the page you already had in
+  // front of you: one more tab for nothing. The project's addresses are what
+  // you actually want at that moment, and they're written in the repo — so the
+  // same for whoever opens it.
   const open = () => void previewTabs.open("", projectId);
 
   /**
-   * Ce que la rangée générique ne peut pas savoir : ce qu'on fait d'une page.
+   * What the generic row can't know: what you do with a page.
    *
-   * Un onglet neuf n'a pas d'adresse — donc rien à dupliquer, ranger ni
-   * copier. Il ne reçoit que ce que la rangée sait faire pour tout le monde.
+   * A fresh tab has no address — so nothing to duplicate, file or copy. It only
+   * gets what the row knows how to do for everyone.
    */
   const menuOf = (id: string): ContextMenuItem[] => {
     const t = tabs.find((x) => x.id === id);
@@ -77,28 +79,28 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
 
     return [
       {
-        // Deux onglets sur la même page pour éprouver deux choses : c'est le
-        // geste qui ouvre le second, et le renommage qui les distingue.
-        label: "Duplicate",
+        // Two tabs on the same page to try two things: it's the gesture that
+        // opens the second, and the renaming that tells them apart.
+        label: translate("preview.duplicateTab"),
         icon: <CopyPlus size={12} strokeWidth={1.75} />,
         onSelect: () => void previewTabs.open(t.url, projectId),
       },
       {
-        label: kept ? "Remove bookmark" : "Bookmark this page",
+        label: translate(kept ? "preview.removeBookmark" : "preview.addBookmark"),
         icon: kept ? (
           <StarOff size={12} strokeWidth={1.75} />
         ) : (
           <Star size={12} strokeWidth={1.75} />
         ),
-        // L'étoile de la barre ne vaut que pour l'onglet affiché ; ici on range
-        // n'importe lequel sans avoir à y aller d'abord.
+        // The bar's star only applies to the tab on screen; here you file any
+        // one of them without having to go there first.
         onSelect: () =>
           kept
             ? bookmarks.remove(projectId, t.url)
             : void bookmarks.add(projectId, t.url, t.title),
       },
       {
-        label: "Copy address",
+        label: translate("preview.copyAddress"),
         icon: <Link size={12} strokeWidth={1.75} />,
         onSelect: () => void navigator.clipboard.writeText(t.url).catch(() => {}),
       },
@@ -121,15 +123,15 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
       onSelect={(id) => void previewTabs.select(id)}
       onClose={(id) => void previewTabs.close(id)}
       onReorder={(id, to) => void previewTabs.move(id, to)}
-      // Renommer ici nomme **cet onglet-ci**, et rien d'autre. Deux onglets sur
-      // la même page pour deux essais différents doivent pouvoir porter deux
-      // noms — un nom rangé sur l'adresse leur donnerait le même. Le nom du
-      // lieu, lui, se donne sur l'accueil : l'autre geste, l'autre objet.
+      // Renaming here names **this tab**, and nothing else. Two tabs on the same
+      // page for two different trials must be able to carry two names — a name
+      // filed under the address would give them the same one. The place's name
+      // is given on the home screen: the other gesture, the other object.
       onRename={(id, name) => void previewTabs.rename(id, name)}
       menuOf={menuOf}
       onCreate={open}
     >
-      <button {...cn("add")} aria-label="New tab" onClick={open}>
+      <button {...cn("add")} aria-label={t("app.newTab")} onClick={open}>
         <Plus size={12} strokeWidth={2} />
       </button>
     </TabStrip>

@@ -141,6 +141,9 @@
   padding: 1px 6px;
   border: 1px solid transparent;
   border-radius: 5px;
+  color: hsl(var(--h) var(--tint-s-fg) var(--tint-l-fg));
+  background: hsl(var(--h) var(--tint-s-bg) var(--tint-l-bg));
+  border-color: hsl(var(--h) var(--tint-s-bd) var(--tint-l-bd));
   font-size: 10px;
   line-height: 1.5;
   letter-spacing: 0.2px;
@@ -149,6 +152,7 @@
   // Le compte des zones qu'on ne montre pas : neutre, il ne désigne rien.
   &.more {
     color: var(--text-faint);
+    background: transparent;
     border-color: var(--border);
   }
 }

@@ -16,50 +16,52 @@ import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import getClassName from "../lib/classname";
 import type { Task, TaskState } from "../tasks";
 import styles from "./TaskCard.module.scss";
+import { useT } from "../i18n";
 
 const cn = getClassName(styles);
 
 const LABEL: Record<TaskState, string> = {
-  en_attente: "en attente",
-  en_cours: "en cours",
-  a_valider: "to approve",
-  terminee: "done",
-  echouee: "failed",
-  bloquee: "to discuss",
+  en_attente: "tasks.waiting",
+  en_cours: "tasks.running",
+  a_valider: "tasks.toCheck",
+  terminee: "tasks.done",
+  echouee: "tasks.failed",
+  bloquee: "tasks.toDiscuss",
 };
 
 /**
- * Une couleur stable par domaine, tirée de son nom.
+ * A stable colour per domain, drawn from its name.
  *
- * Une étiquette de plus à **lire** ne vaut pas grand-chose ; une couleur qu'on
- * reconnaît **sans** lire rend douze cartes déchiffrables d'un coup d'œil
- * (charte §7). Dérivée du nom plutôt que déclarée : rien à configurer, rien à
- * tenir à jour, et le même domaine porte la même teinte partout — y compris
- * dans un projet dont on n'a jamais vu le `domains.json`.
+ * One more label to **read** isn't worth much; a colour you recognise
+ * **without** reading makes twelve cards decipherable at a glance (charter §7).
+ * Derived from the name rather than declared: nothing to configure, nothing to
+ * keep up to date, and the same domain carries the same hue everywhere —
+ * including in a project whose `domains.json` you've never seen.
  *
- * Teinte seule : la saturation et la clarté restent basses et fixes, pour que
- * cinq étiquettes côte à côte n'aient pas l'air d'un jeu de cartes.
+ * Hue only: saturation and lightness come from the theme and stay low, so
+ * that five labels side by side don't look like a deck of cards.
  */
 function tint(id: string) {
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return {
-    color: `hsl(${h} 42% 72%)`,
-    background: `hsl(${h} 30% 18%)`,
-    borderColor: `hsl(${h} 28% 30%)`,
-  };
+  // The hue and nothing else. Saturation and lightness are tokens, because
+  // they are the part that changes with the theme: a chip that is dark with
+  // pale text reads as a badge on a dark screen and as a hole on a light one.
+  // Written as a custom property, the browser recomputes it on its own the
+  // moment the theme attribute changes.
+  return { "--h": h } as React.CSSProperties;
 }
 
-/** Le vocabulaire fermé, en un seul endroit. Doit rester aligné sur `NATURES`
- *  côté Rust — c'est lui qui filtre, celui-ci ne fait que proposer. */
+/** The closed vocabulary, in one place. Must stay aligned with `NATURES` on the
+ *  Rust side — that one filters, this one only offers. */
 const NATURES = ["bug", "feature", "chore"] as const;
 
 /**
- * La nature, en icône seule.
+ * The nature, as an icon alone.
  *
- * Muette exprès : la carte porte déjà un état, des zones et un titre, et une
- * quatrième chose à **lire** la rendrait illisible. L'icône se reconnaît sans
- * mot, et le survol donne le nom pour qui hésite.
+ * Deliberately mute: the card already carries a state, areas and a title, and a
+ * fourth thing to **read** would make it unreadable. The icon is recognised
+ * without a word, and hovering gives the name for whoever hesitates.
  */
 function NatureIcon({ nature }: { nature: string }) {
   const p = { size: 12, strokeWidth: 1.75 };
@@ -106,41 +108,42 @@ export default function TaskCard({
 }: {
   task: Task;
   /**
-   * Ses sous-tâches, s'il y en a.
+   * Its subtasks, if there are any.
    *
-   * Elles ne sont **pas** des cartes — un lot de six retouches deviendrait sept
-   * lignes à suivre, c'est-à-dire le déversement de plan qu'on s'interdit. Mais
-   * un compte seul (« 3 sur 7 ») ne dit pas *laquelle* coince, et c'est
-   * justement ce qu'on vient chercher. Elles vivent donc **dans** la carte, une
+   * They are **not** cards — a batch of six touch-ups would become seven lines
+   * to follow, which is the plan dump we forbid ourselves. But a count alone
+   * (“3 of 7”) doesn't say *which one* is stuck, and that's precisely what you
+   * came for. So they live **inside** the card, one line each, small.
    * ligne chacune, en petit.
    */
   subtasks?: Task[];
   onOpen: () => void;
   onRun: () => void;
-  /** Corriger la nature : l'agent devine, l'humain tranche. */
+  /** Correcting the nature: the agent guesses, the human settles. */
   onNature: (nature: string) => void;
-  /** Retirer la tâche. Absent = pas proposé (une tâche en cours). */
+  /** Remove the task. Absent = not offered (a running task). */
   onDelete?: () => void;
-  /** Une tâche tourne déjà : on ne propose pas d'en lancer une autre. */
+  /** A task is already running: we don't offer to start another. */
   busy: boolean;
   /**
-   * « 3 sur 7 » quand la tâche a des sous-tâches. **Déduit de ce qui est clos,
-   * jamais auto-déclaré** — c'est une orientation, pas un score.
+   * “3 of 7” when the task has subtasks. **Derived from what is closed, never
+   * self-declared** — it's an orientation, not a score.
    */
   progress?: string | null;
 }) {
+  const t = useT();
   const remaining = task.checks.filter((c) => !c.done).length;
 
   /**
-   * Le menu de la carte : ce qu'on fait **sans ouvrir la fiche**.
+   * The card's menu: what you do **without opening the record**.
    *
-   * La nature d'abord, parce que c'est le geste le plus fréquent — l'agent la
-   * devine à la création et on la corrige d'un clic. Cocher la nature déjà
-   * posée l'enlève : c'est la seule façon de revenir à « pas classé » sans
-   * inventer une entrée « aucune ».
+   * The nature first, because it's the most frequent gesture — the agent
+   * guesses it at creation and you correct it with a click. Ticking the nature
+   * already set removes it: that's the only way back to “unclassified” without
+   * inventing a “none” entry.
    *
-   * Le domaine n'y est pas : N zones ne tiennent pas dans un menu plat, sa
-   * place est la fiche.
+   * The domain isn't there: N areas don't fit in a flat menu, its place is the
+   * record.
    */
   const menu: ContextMenuItem[] = [
     ...NATURES.map((n) => ({
@@ -150,9 +153,9 @@ export default function TaskCard({
     })),
     "separator" as const,
     {
-      label: "Copy id",
+      label: t("taskCard.copyId"),
       icon: <Copy size={12} strokeWidth={1.75} />,
-      // C'est par cet identifiant qu'on désigne une tâche à l'agent.
+      // This identifier is how you point an agent at a task.
       onSelect: () => void navigator.clipboard.writeText(task.id).catch(() => {}),
     },
     ...(onDelete
@@ -183,8 +186,8 @@ export default function TaskCard({
           </span>
         )}
 
-        {/* Ce que l'agent a signalé sans le faire ne vaut que si ça se voit :
-            enfoui dans la fiche, personne n'irait le chercher. */}
+        {/* What the agent flagged without doing is only worth something if it
+            shows: buried in the record, nobody would go looking for it. */}
         {task.notes && (
           <span {...cn("flagged")} title={task.notes}>
             <Flag size={11} strokeWidth={2} />
@@ -196,7 +199,7 @@ export default function TaskCard({
         {task.state === "en_attente" && (
           <button
             {...cn(":icon")}
-            title={busy ? "A task is already running" : "Run"}
+            title={t(busy ? "taskCard.busy" : "services.run")}
             disabled={busy}
             onClick={(e) => {
               e.stopPropagation();
@@ -208,14 +211,14 @@ export default function TaskCard({
         )}
       </div>
 
-      {/* `?? []` et pas par excès de prudence : une tâche écrite avant ce
-          champ, ou un binaire pas encore recompilé, ne l'envoient pas — et une
-          carte qui plante emporterait tout l'écran. */}
+      {/* `?? []` and not out of excessive caution: a task written before this
+          field, or a binary not yet rebuilt, doesn't send it — and a card that
+          crashes would take the whole screen with it. */}
       {(task.domain ?? []).length > 0 && (
         <div {...cn("domains")}>
-          {/* Au-delà de deux, la ligne ne se lit plus — et c'est de toute
-              façon le signe d'une tâche à scinder, pour de bonnes raisons
-              cette fois. On montre les deux premières et un compte. */}
+          {/* Past two, the line stops reading — and it's the sign of a task to
+              split anyway, for good reasons this time. We show the first two
+              and a count. */}
           {task.domain.slice(0, 2).map((d) => (
             <span key={d} {...cn("domain")} style={tint(d)}>
               {d}
@@ -231,8 +234,8 @@ export default function TaskCard({
 
       {subtasks.length > 0 && (
         <div {...cn("kids")}>
-          {/* Six suffisent à voir où ça bloque ; au-delà, la carte devient la
-              liste qu'elle était censée résumer. */}
+          {/* Six are enough to see where it's stuck; past that, the card becomes
+              the list it was supposed to summarise. */}
           {subtasks.slice(0, 6).map((k) => (
             <div key={k.id} {...cn("kid", { state: k.state })}>
               <span {...cn("kidIcon")}>
@@ -252,8 +255,10 @@ export default function TaskCard({
       {task.state === "a_valider" && task.checks.length > 0 && (
         <div {...cn("checks")}>
           {remaining > 0
-            ? `${remaining} check${remaining > 1 ? "s" : ""} left`
-            : "all checked"}
+            ? t(remaining > 1 ? "taskCard.checksLeft" : "taskCard.checkLeft", {
+                count: remaining,
+              })
+            : t("taskCard.allChecked")}
         </div>
       )}
     </article>

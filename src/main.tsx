@@ -1,12 +1,14 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+// Before the styles and before React: importing the store paints the theme
+// attribute on `<html>`, so the first frame is already the right one.
+import "./store/theme";
 import "./styles/index.scss";
 
-// Pas de menu contextuel natif : il n'a rien à faire dans une application de
-// bureau maison, et on posera le nôtre partout plus tard.
-// Conséquence assumée : dans les champs de saisie, copier/coller passe par le
-// clavier.
+// No native context menu: it has no place in a hand-built desktop application,
+// and we'll put ours everywhere later.
+// Accepted consequence: in input fields, copy/paste goes through the keyboard.
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

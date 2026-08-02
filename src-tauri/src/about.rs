@@ -1,44 +1,45 @@
-//! Ce qu'il faut savoir quand « ça marche pas ».
+//! What you need to know when “it doesn't work”.
 //!
-//! Pas une boîte « À propos » : un **diagnostic**. Un logo et un numéro de
-//! version sont de la cérémonie ; ce qui manquait vraiment est apparu le jour
-//! où quelqu'un d'autre a installé l'application. Quand il dit « ça marche
-//! pas », il n'y a aujourd'hui aucun moyen de savoir ce qu'il a.
+//! Not an “about” box: a **diagnostic**. A logo and a version number are
+//! ceremony; what was really missing showed up the day someone else installed
+//! the application. When they say “it doesn't work”, there is currently no way
+//! to know what they have.
 //!
-//! Trois faits, et deux d'entre eux sont les causes connues d'échec au premier
-//! lancement : better-vibes exige **Claude Code** installé (§ `acp.rs` — on ne
-//! l'embarque pas, c'est un quart de gigaoctet que l'utilisateur a déjà) et
-//! **Node**, pour l'adaptateur ACP. Sans Node, la seule chose qu'on affichait
-//! était « lancement de l'agent impossible : program not found », en français,
-//! dans une interface anglaise, sans dire quoi installer.
+//! Three facts, and two of them are the known first-launch failures:
+//! better-vibes requires **Claude Code** installed (see `acp.rs` — we don't
+//! bundle it, it's a quarter of a gigabyte the user already has) and **Node**,
+//! for the ACP adapter. Without Node, the only thing we showed was “cannot
+//! start the agent: program not found”, in French, inside an English
+//! interface, without saying what to install.
 
 use serde::Serialize;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Requirement {
-    /// Trouvé ou non. C'est la seule chose qui compte au premier coup d'œil.
+    /// Found or not. That's the only thing that matters at first glance.
     pub ok: bool,
-    /// Où, ou quelle version — de quoi vérifier qu'on parle du bon binaire.
+    /// Where, or which version — enough to check we're talking about the
+    /// right binary.
     pub detail: String,
-    /// Quoi faire quand ce n'est pas là. Vide si tout va bien.
+    /// What to do when it isn't there. Empty when all is well.
     pub fix: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct About {
-    /// **Celle que l'updater compare.** Elle vient de `tauri.conf.json`, qui
-    /// l'emporte sur `CARGO_PKG_VERSION` — les deux ont dérivé une fois, et
-    /// afficher l'autre aurait été pire que de ne rien afficher.
+    /// **The one the updater compares.** It comes from `tauri.conf.json`, which
+    /// wins over `CARGO_PKG_VERSION` — the two drifted apart once, and showing
+    /// the other would have been worse than showing nothing.
     pub version: String,
     pub claude: Requirement,
     pub node: Requirement,
 }
 
-/// **`async` obligatoire.** On interroge `node --version`, donc on lance un
-/// processus et on l'attend : sur le fil principal, toute la fenêtre attendrait
-/// avec (charte §10).
+/// **`async` is mandatory.** We query `node --version`, so we spawn a process
+/// and wait for it: on the main thread, the whole window would wait with it
+/// (charter §10).
 #[tauri::command]
 pub async fn about(app: tauri::AppHandle) -> About {
     let version = app.package_info().version.to_string();

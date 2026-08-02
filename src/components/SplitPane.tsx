@@ -5,11 +5,11 @@ import styles from "./SplitPane.module.scss";
 const cn = getClassName(styles);
 
 /**
- * Deux zones, une poignée entre les deux.
+ * Two areas, a handle between them.
  *
- * La largeur est **mémorisée par identifiant** : un réglage de mise en page se
- * fait une fois, pas à chaque ouverture. Elle vit dans le stockage local et non
- * dans le dépôt — c'est une préférence d'écran, pas de l'état de travail (§6).
+ * The width is **remembered per identifier**: a layout adjustment is made once,
+ * not on every opening. It lives in local storage and not in the repository —
+ * it's a screen preference, not work state (§6).
  */
 export default function SplitPane({
   id,
@@ -19,7 +19,7 @@ export default function SplitPane({
   initial = 320,
 }: {
   id: string;
-  /** Deux enfants : le premier s'étire, le second garde sa largeur. */
+  /** Two children: the first stretches, the second keeps its width. */
   children: [ReactNode, ReactNode];
   min?: number;
   max?: number;
@@ -42,8 +42,8 @@ export default function SplitPane({
     const move = (e: PointerEvent) => {
       if (!dragging.current || !host.current) return;
       const r = host.current.getBoundingClientRect();
-      // On mesure depuis le bord droit : c'est la largeur du panneau, pas la
-      // position du curseur — le calcul reste juste quelle que soit la fenêtre.
+      // We measure from the right edge: that's the panel's width, not the
+      // cursor's position — the computation stays right whatever the window.
       setWidth(clamp(r.right - e.clientX));
     };
     const up = () => {
@@ -75,13 +75,13 @@ export default function SplitPane({
         onPointerDown={(e) => {
           e.preventDefault();
           dragging.current = true;
-          // Le curseur et la sélection sont posés sur le document : sinon ils
-          // sautent dès que le pointeur quitte la poignée pendant le glissement.
+          // The cursor and the selection are set on the document: otherwise they
+          // jump the moment the pointer leaves the handle during the drag.
           document.body.style.cursor = "col-resize";
           document.body.style.userSelect = "none";
         }}
-        // Double-clic : retour à la largeur d'origine. Un réglage doit toujours
-        // savoir revenir en arrière.
+        // Double-click: back to the original width. An adjustment must always
+        // know how to go back.
         onDoubleClick={() => setWidth(initial)}
       />
 

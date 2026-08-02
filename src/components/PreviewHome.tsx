@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { Pencil, Star, Trash2 } from "lucide-react";
 import ContextMenu from "./ContextMenu";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import type { Bookmark } from "../store/bookmarks";
 import styles from "./PreviewHome.module.scss";
 
 const cn = getClassName(styles);
 
-/** L'adresse telle qu'on la reconnaît d'un coup d'œil : l'hôte, puis le chemin. */
+/** The address as recognised at a glance: the host, then the path. */
 function shown(url: string) {
   try {
     const u = new URL(url);
@@ -18,18 +19,18 @@ function shown(url: string) {
 }
 
 /**
- * L'accueil d'un onglet neuf : les adresses du projet.
+ * A fresh tab's home screen: the project's addresses.
  *
- * Il occupe le trou réservé aux pages — qui est vide, puisqu'un onglet
- * d'accueil n'a pas de webview. Rien n'est posé par-dessus, donc ce qu'on
- * dessine ici se voit ; c'est le seul endroit de cette fenêtre où c'est vrai.
+ * It occupies the hole reserved for pages — which is empty, since a home tab
+ * has no webview. Nothing is laid over it, so what we draw here is visible;
+ * it's the only place in this window where that's true.
  *
- * Ce ne sont pas des marque-pages de navigateur : ils sont dans le repo, donc
- * ils appartiennent au projet et non à la machine. Celui qui l'ouvre trouve le
- * staging et l'admin sans avoir à les demander.
+ * These aren't browser bookmarks: they're in the repo, so they belong to the
+ * project and not to the machine. Whoever opens it finds the staging and the
+ * admin without having to ask.
  *
- * C'est aussi ici qu'on **nomme un lieu**, durablement — à distinguer du nom
- * qu'on donne à un onglet, qui ne vaut que pour lui et ne lui survit pas.
+ * This is also where you **name a place**, durably — as distinct from the name
+ * you give a tab, which is only for that tab and doesn't outlive it.
  */
 export default function PreviewHome({
   bookmarks,
@@ -42,8 +43,9 @@ export default function PreviewHome({
   onRename: (url: string, title: string) => void;
   onRemove: (url: string) => void;
 }) {
-  /** L'adresse en cours d'édition. Une à la fois : on nomme, on ne remplit pas
-   *  un formulaire. */
+  const t = useT();
+  /** The address being edited. One at a time: you name, you don't fill in a
+   *  form. */
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const field = useRef<HTMLInputElement>(null);
@@ -63,13 +65,11 @@ export default function PreviewHome({
       <div {...cn("inner")}>
         <div {...cn("head")}>
           <Star size={12} strokeWidth={1.75} />
-          Project bookmarks
+          {t("preview.bookmarks")}
         </div>
 
         {bookmarks.length === 0 ? (
-          <p {...cn("empty")}>
-            Nothing yet. Click the star in the address bar to keep a page.
-          </p>
+          <p {...cn("empty")}>{t("preview.noBookmarks")}</p>
         ) : (
           <div {...cn("grid")}>
             {bookmarks.map((b) => {
@@ -122,17 +122,16 @@ export default function PreviewHome({
                     {...cn("card")}
                     title={b.url}
                     onClick={() => onOpen(b.url)}
-                    // Le même geste que dans la rangée d'onglets, sur l'objet
-                    // d'à côté : on n'apprend à renommer qu'une fois.
+                    // The same gesture as in the tab row, on the object next
+                    // door: you only learn to rename once.
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       setDraft(b.title);
                       setEditing(b.url);
                     }}
                   >
-                    {/* Une initiale plutôt qu'une favicon : la chercher
-                        demanderait d'aller sur le réseau pour une page qu'on
-                        n'a pas encore ouverte. */}
+                    {/* An initial rather than a favicon: fetching one would mean
+                        going to the network for a page we haven't opened yet. */}
                     <span {...cn("mark")}>
                       {(b.title || s.host).charAt(0).toUpperCase()}
                     </span>

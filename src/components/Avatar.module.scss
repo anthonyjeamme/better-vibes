@@ -1,0 +1,27 @@
+.Avatar {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  object-fit: cover;
+  overflow: hidden;
+  user-select: none;
+}
+
+// The monogram. Same construction as a domain chip: the hue comes from the
+// name, the saturation and lightness from the theme, so it holds on white as
+// well as on black without a second set of colours.
+.mono {
+  background: hsl(var(--h) var(--tint-s-bg) var(--tint-l-bg));
+  color: hsl(var(--h) var(--tint-s-fg) var(--tint-l-fg));
+  border: 1px solid hsl(var(--h) var(--tint-s-bd) var(--tint-l-bd));
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+// The place the picture will take, before we know whether there is one. It
+// holds the line's height so nothing jumps when the answer arrives.
+.hole {
+  background: var(--surface-3);
+}

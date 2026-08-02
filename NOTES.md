@@ -73,9 +73,6 @@ auto refresh de la consommation
 
 plugin FF Design ?
 
-changer model/effort ! dans conv
-
-
 
 test demandé --> ouvre le navigateur !
 
@@ -83,4 +80,3 @@ test demandé --> ouvre le navigateur !
 
 
 --> grosse tache en cours ?
---> .env

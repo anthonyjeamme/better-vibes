@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronLeft, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import AskPanel from "./AskPanel";
 import Modal from "./Modal";
 import type { Repo } from "./CommitConfirm";
@@ -17,10 +18,10 @@ interface Commit {
 }
 
 /**
- * L'historique d'un dépôt, et le contenu d'un commit.
+ * A repository's history, and the contents of a commit.
  *
- * C'est ce qui rend la clôture d'une tâche réellement consultable : un hash
- * ne sert à rien si on ne peut pas rouvrir ce qu'il contient.
+ * This is what makes closing a task genuinely consultable: a hash is useless
+ * if you can't reopen what it holds.
  */
 export default function GitHistory({
   repo,
@@ -31,6 +32,7 @@ export default function GitHistory({
   projectId: string;
   onClose: () => void;
 }) {
+  const t = useT();
   const [commits, setCommits] = useState<Commit[] | null>(null);
   const [open, setOpen] = useState<Commit | null>(null);
   const [diff, setDiff] = useState<string>("");
@@ -74,9 +76,9 @@ export default function GitHistory({
 
         {!open && (
           <div {...cn("list")}>
-            {commits === null && <p {...cn("meta")}>Reading history…</p>}
+            {commits === null && <p {...cn("meta")}>{t("git.reading")}</p>}
             {commits?.length === 0 && (
-              <p {...cn("meta")}>No commits in this repository.</p>
+              <p {...cn("meta")}>{t("git.noCommits")}</p>
             )}
             {commits?.map((c) => (
               <button key={c.hash} {...cn("commit")} onClick={() => void show(c)}>
@@ -96,17 +98,17 @@ export default function GitHistory({
           <>
             <button {...cn(":btn", ":sm", ":ghost", "back")} onClick={() => setOpen(null)}>
               <ChevronLeft size={13} strokeWidth={2} />
-              History
+              {t("git.backToHistory")}
             </button>
 
-            <pre {...cn("diff")}>{diff || "Lecture du diff…"}</pre>
+            <pre {...cn("diff")}>{diff || t("git.readingDiff")}</pre>
 
             {diff && (
               <AskPanel
                 projectId={projectId}
-                what={`commit ${open.hash} de ${repo.name}`}
+                what={t("git.commitOf", { hash: open.hash, repo: repo.name })}
                 context={diff.slice(0, 12000)}
-                placeholder="Why this change? What does it break?"
+                placeholder={t("git.whyHint")}
               />
             )}
           </>

@@ -1,17 +1,17 @@
-//! Fenêtres.
+//! Windows.
 //!
-//! Modèle repris de VS Code :
-//!   - ouvrir un projet **remplace le contenu de la fenêtre courante** ;
-//!   - « nouvelle fenêtre » est une action séparée et explicite.
+//! Model borrowed from VS Code:
+//!   - opening a project **replaces the current window's content**;
+//!   - “new window” is a separate, explicit action.
 //!
-//! Note technique payée cher : construire une fenêtre webview **depuis un
-//! handler de commande synchrone** bloque le thread principal sur Windows. La
-//! fenêtre naît blanche et gelée, et refuse même de se fermer. D'où les
-//! commandes `async` pour tout ce qui crée une fenêtre.
+//! A technical note paid for dearly: building a webview window **from a
+//! synchronous command handler** blocks the main thread on Windows. The window
+//! is born white and frozen, and even refuses to close. Hence `async` commands
+//! for anything that creates a window.
 //!
-//! Conséquence de la navigation interne : Rust ne sait plus quelle fenêtre
-//! affiche quoi. D'où le registre `WindowMap` ci-dessous — c'est lui qui permet
-//! de ramener au premier plan la fenêtre qui tient déjà un projet au lieu de
+//! Consequence of in-place navigation: Rust no longer knows which window shows
+//! what. Hence the `WindowMap` registry below — it's what lets us raise the
+//! window already holding a project instead of opening it twice.
 //! l'ouvrir deux fois.
 
 use std::collections::HashMap;
@@ -21,22 +21,34 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
-/// Fond de fenêtre = `--surface-0` du thème (#0e0e0e).
-/// Sans ça, WebView2 peint du blanc avant le premier rendu : la fenêtre
-/// clignote en blanc à chaque ouverture.
-const BG: tauri::window::Color = tauri::window::Color(14, 14, 14, 255);
+/// The window's background, before its webview exists.
+///
+/// Without it, WebView2 paints white before the first render and the window
+/// flashes on every open. Which colour is right depends on the theme, and the
+/// theme is a preference: it's read from disk here because at this point
+/// there is no interface to ask — see `store/theme.ts`, which mirrors it there
+/// for exactly this.
+fn bg(app: &AppHandle) -> tauri::window::Color {
+    if crate::prefs::get(app, "theme") == "light" {
+        // `--surface-0` of the light theme (#f1f1f4).
+        tauri::window::Color(241, 241, 244, 255)
+    } else {
+        // `--surface-0` of the dark theme (#0e0e0e).
+        tauri::window::Color(14, 14, 14, 255)
+    }
+}
 
 use crate::projects::{self, Project, SharedStore};
 
 pub const LAUNCHER: &str = "launcher";
 
-/// label de fenêtre -> id de projet affiché.
+/// window label -> id of the project shown.
 #[derive(Default)]
 pub struct WindowMap(pub Mutex<HashMap<String, String>>);
 
 impl WindowMap {
-    /// Cherche une **autre** fenêtre que `except` qui affiche déjà ce projet.
-    /// Purge au passage les entrées dont la fenêtre n'existe plus.
+    /// Looks for a window **other than** `except` already showing this project.
+    /// Purges entries whose window no longer exists along the way.
     fn holder(&self, app: &AppHandle, project_id: &str, except: &str) -> Option<String> {
         let mut map = self.0.lock().unwrap();
         map.retain(|label, _| app.get_webview_window(label).is_some());
@@ -77,17 +89,17 @@ pub fn open_launcher_window(app: &AppHandle, label: &str) -> tauri::Result<()> {
         .inner_size(860.0, 660.0)
         .min_inner_size(520.0, 400.0)
         .decorations(false)
-        .background_color(BG)
+        .background_color(bg(app))
         .center()
         .build()?;
 
     Ok(())
 }
 
-// ------------------------------------------------------------------ commandes
+// ------------------------------------------------------------------- commands
 
-/// Remontée d'une erreur de la webview vers le log Rust.
-/// Sans ça, une erreur au chargement des modules donne une page blanche muette.
+/// Raises a webview error into the Rust log.
+/// Without it, an error loading the modules gives a mute white page.
 #[tauri::command]
 pub fn report_boot_error(label: String, message: String) {
     log::error!("[webview {label}] {message}");
@@ -96,14 +108,14 @@ pub fn report_boot_error(label: String, message: String) {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenOutcome {
-    /// Le projet était déjà ouvert ailleurs : on a ramené cette fenêtre-là au
-    /// premier plan, l'appelant ne doit pas naviguer.
+    /// The project was already open elsewhere: we raised that window instead,
+    /// and the caller must not navigate.
     pub focused_elsewhere: bool,
     pub project: Option<Project>,
 }
 
-/// Ouvre un projet **dans la fenêtre courante** — sauf s'il est déjà ouvert
-/// dans une autre fenêtre, auquel cas on y va plutôt que de le dupliquer.
+/// Opens a project **in the current window** — unless it is already open in
+/// another one, in which case we go there rather than duplicating it.
 #[tauri::command]
 pub fn open_project(
     app: AppHandle,
@@ -135,14 +147,15 @@ pub fn open_project(
     })
 }
 
-/// La fenêtre revient sur l'accueil : elle ne tient plus de projet.
+/// The window returns to the home screen: it no longer holds a project.
 #[tauri::command]
 pub fn release_project(windows: tauri::State<'_, WindowMap>, current_label: String) {
     windows.clear(&current_label);
 }
 
-/// Ouvre un projet dans une **nouvelle** fenêtre OS — l'action explicite.
-/// Si le projet est déjà affiché quelque part, on y va au lieu de dupliquer.
+/// Opens a project in a **new** OS window — the explicit action.
+/// If the project is already shown somewhere, we go there instead of
+/// duplicating it.
 #[tauri::command]
 pub async fn open_project_in_new_window(
     app: AppHandle,
@@ -173,7 +186,7 @@ pub async fn open_project_in_new_window(
         .inner_size(1280.0, 820.0)
         .min_inner_size(900.0, 560.0)
         .decorations(false)
-        .background_color(BG)
+        .background_color(bg(&app))
         .center()
         .build()
         .map_err(|e| e.to_string())?;
@@ -186,7 +199,7 @@ pub fn project_window_label(id: &str) -> String {
     format!("project:{id}")
 }
 
-/// Nouvelle fenêtre vide, sur l'accueil.
+/// A new empty window, on the home screen.
 #[tauri::command]
 pub async fn new_window(app: AppHandle) -> Result<(), String> {
     let n = SystemTime::now()

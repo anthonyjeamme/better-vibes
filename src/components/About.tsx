@@ -6,6 +6,7 @@ import { Check, Download, ExternalLink, X } from "lucide-react";
 import Modal from "./Modal";
 import getClassName from "../lib/classname";
 import styles from "./About.module.scss";
+import { useT } from "../i18n";
 
 const cn = getClassName(styles);
 
@@ -21,7 +22,7 @@ interface Info {
   node: Requirement;
 }
 
-/** Une version publiée, telle que la publication l'a écrite. */
+/** A released version, as the release wrote it. */
 interface Release {
   version: string;
   date: string;
@@ -29,12 +30,12 @@ interface Release {
 }
 
 /**
- * Le fil des versions, servi à côté des installateurs.
+ * The thread of versions, served next to the installers.
  *
- * Il est **écrit par la publication**, jamais à la main : `release.ps1` exige
- * ses notes et les empile là. Un `CHANGELOG.md` tenu à la main pourrit dès que
- * plus personne n'est forcé de l'écrire ; celui-ci ne peut pas mentir sur ce
- * qui a été livré, puisqu'il est un sous-produit de la livraison.
+ * It is **written by the release**, never by hand: `release.ps1` demands its
+ * notes and stacks them there. A hand-kept `CHANGELOG.md` rots as soon as
+ * nobody is forced to write it; this one can't lie about what was shipped,
+ * since it is a by-product of shipping.
  */
 const HISTORY = "https://ultima.statushive.app/better-vibes/releases/history.json";
 
@@ -58,23 +59,23 @@ function Line({ name, req }: { name: string; req: Requirement }) {
 }
 
 /**
- * Ce qu'il faut savoir quand « ça marche pas ».
+ * What you need to know when “it doesn't work”.
  *
- * Pas une boîte « À propos » : un **diagnostic**. Un logo et un numéro sont de
- * la cérémonie ; le besoin réel est apparu le jour où quelqu'un d'autre a
- * installé l'application — quand il dit que ça ne marche pas, on n'a aucun
- * moyen de savoir ce qu'il a.
+ * Not an “about” box: a **diagnostic**. A logo and a number are ceremony; the
+ * real need appeared the day someone else installed the application — when
+ * they say it doesn't work, we have no way of knowing what they have.
  *
- * D'où les trois choses ici, et deux sont les causes connues d'échec au
- * premier lancement : la version que l'updater compare, l'état de la mise à
- * jour, et les deux prérequis. Sans ça, l'absence de Node se manifestait par
- * « lancement de l'agent impossible : program not found ».
+ * Hence the three things here, two of which are the known first-launch
+ * failures: the version the updater compares, the update state, and the two
+ * prerequisites. Without them, a missing Node showed up as “cannot start the
+ * agent: program not found”.
  */
 export default function About({ onClose }: { onClose: () => void }) {
+  const t = useT();
   const [info, setInfo] = useState<Info | null>(null);
   const [history, setHistory] = useState<Release[] | null>(null);
 
-  /** `null` = pas encore demandé. On ne vérifie qu'à la demande. */
+  /** `null` = not asked for yet. We only check on demand. */
   const [update, setUpdate] = useState<Update | null | "none">(null);
   const [looking, setLooking] = useState(false);
   const [installing, setInstalling] = useState(false);
@@ -82,8 +83,8 @@ export default function About({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     void invoke<Info>("about").then(setInfo).catch(() => {});
-    // Le fil des versions vient du réseau : absent, on n'affiche rien plutôt
-    // que d'annoncer une panne qui n'en est pas une.
+    // The thread of versions comes from the network: absent, we show nothing
+    // rather than announce a failure that isn't one.
     void fetch(HISTORY)
       .then((r) => (r.ok ? r.json() : []))
       .then(setHistory)
@@ -91,11 +92,11 @@ export default function About({ onClose }: { onClose: () => void }) {
   }, []);
 
   /**
-   * Vérifier **à la demande**, et dire le résultat dans les deux sens.
+   * Checking **on demand**, and saying the result both ways.
    *
-   * L'application vérifie déjà une fois au démarrage, et se tait s'il n'y a
-   * rien — donc « tu es à jour » et « ça a échoué » se ressemblaient
-   * exactement. C'est ce silence-là qu'on lève ici.
+   * The application already checks once at startup, and stays quiet if there's
+   * nothing — so “you're up to date” and “it failed” looked exactly the same.
+   * It's that silence we lift here.
    */
   const look = async () => {
     setLooking(true);
@@ -124,7 +125,7 @@ export default function About({ onClose }: { onClose: () => void }) {
   return (
     <Modal
       title="better-vibes"
-      subtitle={info ? `Version ${info.version}` : "…"}
+      subtitle={info ? t("about.version", { v: info.version }) : "…"}
       onClose={onClose}
     >
       <div {...cn("About")}>
@@ -135,51 +136,50 @@ export default function About({ onClose }: { onClose: () => void }) {
               disabled={looking || installing}
               onClick={() => void look()}
             >
-              {looking ? "Checking…" : "Check for updates"}
+              {t(looking ? "about.checking" : "about.check")}
             </button>
 
-            {update === "none" && <span {...cn("ok")}>You're up to date.</span>}
+            {update === "none" && <span {...cn("ok")}>{t("about.upToDate")}</span>}
 
             {update && update !== "none" && (
               <>
-                <span {...cn("news")}>Version {update.version} available</span>
+                <span {...cn("news")}>
+                  {t("about.available", { v: update.version })}
+                </span>
                 <button
                   {...cn(":btn", ":sm", ":primary")}
                   disabled={installing}
                   onClick={() => void install()}
                 >
                   <Download size={13} strokeWidth={1.75} />
-                  {installing ? "Installing…" : "Install and restart"}
+                  {t(installing ? "about.installing" : "about.install")}
                 </button>
               </>
             )}
 
             {failed && (
-              <span {...cn("bad")}>
-                Could not reach the update server — try again later.
-              </span>
+              <span {...cn("bad")}>{t("about.unreachable")}</span>
             )}
           </div>
         </section>
 
-        {/* Les deux causes connues d'échec au premier lancement. Elles sont
-            ici parce que c'est la question qu'on pose en premier quand
-            quelqu'un dit que ça ne marche pas. */}
+        {/* The two known first-launch failures. They're here because it's the
+            first question you ask when someone says it doesn't work. */}
         <section>
-          <h3 {...cn("section")}>Requirements</h3>
+          <h3 {...cn("section")}>{t("about.requirements")}</h3>
           {info ? (
             <>
               <Line name="Claude Code" req={info.claude} />
               <Line name="Node" req={info.node} />
             </>
           ) : (
-            <p {...cn("hint")}>Checking…</p>
+            <p {...cn("hint")}>{t("about.checking")}</p>
           )}
         </section>
 
         {history !== null && history.length > 0 && (
           <section>
-            <h3 {...cn("section")}>What changed</h3>
+            <h3 {...cn("section")}>{t("about.whatChanged")}</h3>
             {history.map((r) => (
               <div key={r.version} {...cn("release")}>
                 <div {...cn("relHead")}>
@@ -201,7 +201,7 @@ export default function About({ onClose }: { onClose: () => void }) {
           }
         >
           <ExternalLink size={12} strokeWidth={1.75} />
-          Source
+          {t("about.source")}
         </button>
       </div>
     </Modal>

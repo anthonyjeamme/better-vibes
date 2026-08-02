@@ -1,48 +1,46 @@
-//! Ce que l'outil a dépensé.
+//! What the tool spent.
 //!
-//! **On mesure la machine, jamais la personne.** La charte §4 interdit de
-//! compter l'activité — messages envoyés, tâches lancées, agents occupés —
-//! parce qu'un outil qui félicite d'avoir beaucoup lancé entraîne à beaucoup
-//! lancer. Ce module ne compte rien de tout ça : il compte des tokens et des
-//! dollars, qui sont des propriétés de l'outil et non des performances de
-//! quelqu'un. Et il existe parce que la thèse « faire mieux avec moins cher »
-//! est une affirmation vérifiable, que le §9 demande de **mesurer plutôt que de
-//! supposer**.
+//! **We measure the machine, never the person.** Charter §4 forbids counting
+//! activity — messages sent, tasks launched, agents busy — because a tool that
+//! congratulates you for launching a lot trains you to launch a lot. This
+//! module counts none of that: it counts tokens and dollars, which are
+//! properties of the tool and not anyone's performance. And it exists because
+//! the thesis “better for less” is a checkable claim, which §9 asks us to
+//! **measure rather than assume**.
 //!
-//! La source principale est le stockage de Claude Code, comme pour `sessions` :
-//! on le lit, on n'y écrit jamais. Chaque ligne d'agent porte son `usage` et son
-//! modèle — il n'y a donc rien à instrumenter, tout est déjà sur le disque, y
-//! compris pour les sessions tenues au terminal avant que cet outil existe.
+//! The main source is Claude Code's storage, as for `sessions`: we read it, we
+//! never write to it. Every agent line carries its `usage` and its model — so
+//! there is nothing to instrument, everything is already on disk, including for
+//! sessions held in the terminal before this tool existed.
 //!
-//! ## Les quatre provenances
+//! ## The four origins
 //!
-//! Un token n'a pas le même sens selon qui l'a demandé, et la distinction ne se
-//! lit pas au même endroit pour chacune :
+//! A token doesn't mean the same thing depending on who asked for it, and the
+//! distinction isn't read in the same place for each:
 //!
-//! | provenance | ce que c'est | comment on la reconnaît |
+//! | origin | what it is | how we recognise it |
 //! |---|---|---|
-//! | `terminal` | Claude Code en ligne de commande, hors de cet outil | `entrypoint` de la **ligne** |
-//! | `conversation` | une colonne — un échange avec un humain en face | `entrypoint` + registre des sessions |
-//! | `exécution` | le fil `MAIN` — résolution de tâche, séance, question posée sur un log ; personne n'y répond | idem, `kind: work` |
-//! | `outil` | les agents jetables : découpe, titrage, analyse de services, regroupement de commits, résolution de captures | **notre propre registre** (voir plus bas) |
+//! | `terminal` | Claude Code on the command line, outside this tool | the **line**'s `entrypoint` |
+//! | `conversation` | a column — an exchange with a human on the other side | `entrypoint` + the session registry |
+//! | `execution` | the `MAIN` thread — task resolution, a session, a question on a log; nobody answers | same, `kind: work` |
+//! | `tool` | throwaway agents: breakdown, titling, service analysis, commit grouping, capture resolution | **our own registry** (see below) |
 //!
-//! **La provenance se lit ligne par ligne, jamais fichier par fichier.** Un fil
-//! adopté depuis le sélecteur de reprise contient les deux : trois mille
-//! réponses tapées au terminal, puis les nôtres à la suite. Attribuer tout le
-//! fichier à son propriétaire actuel faisait porter à `conversation` un millier
-//! de dollars de travail qui ne venait pas d'elle.
+//! **Origin is read line by line, never file by file.** A thread adopted from
+//! the resume picker holds both: three thousand answers typed in the terminal,
+//! then ours after them. Attributing the whole file to its current owner made
+//! `conversation` carry a thousand dollars of work that didn't come from it.
 //!
-//! ## Pourquoi les agents jetables ont besoin d'un registre à eux
+//! ## Why throwaway agents need a registry of their own
 //!
-//! `acp::oneshot` **efface son fichier de session** en partant, pour qu'une
-//! analyse ponctuelle ne vienne pas polluer la liste de ce qu'on propose de
-//! reprendre. C'est juste, et ça rendait leur coût définitivement invisible :
-//! on supprimait la preuve. Or ce sont précisément les dépenses qu'on ne voit
-//! jamais passer, puisqu'elles n'ont pas d'interlocuteur.
+//! `acp::oneshot` **erases its session file** on the way out, so a one-off
+//! analysis doesn't pollute the list of things we offer to resume. That's
+//! right, and it made their cost permanently invisible: we were deleting the
+//! evidence. Yet those are precisely the spends nobody ever watches go by,
+//! since they have no interlocutor.
 //!
-//! On récolte donc **avant** d'effacer, dans `.better-vibes/usage.jsonl` — un
-//! fichier du dépôt, comme tout le reste de l'état de travail (§6). En ajout
-//! seul, une ligne par agent jetable, avec ce à quoi il a servi.
+//! So we harvest **before** erasing, into `.better-vibes/usage.jsonl` — a file
+//! in the repository, like all the rest of the work state (§6). Append-only,
+//! one line per throwaway agent, with what it was for.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -52,16 +50,15 @@ use serde::Serialize;
 
 use crate::projects::SharedStore;
 
-/// Tarifs par million de tokens, en dollars.
+/// Prices per million tokens, in dollars.
 ///
-/// Une table en dur est une dette : les prix changent sans nous prévenir. On la
-/// paie sciemment plutôt que d'afficher des tokens bruts — « moins cher » est
-/// la thèse du projet, et une thèse ne se vérifie pas dans une unité qu'on ne
-/// paie pas.
+/// A hard-coded table is a debt: prices change without warning us. We pay it
+/// knowingly rather than show raw tokens — “less expensive” is the project's
+/// thesis, and a thesis can't be checked in a unit you don't pay in.
 ///
-/// Un modèle absent d'ici est **compté et nommé**, jamais estimé au tarif du
-/// voisin : un chiffre faux coûte plus cher qu'un chiffre manquant, parce qu'on
-/// ne sait pas qu'il est faux.
+/// A model missing from here is **counted and named**, never estimated at the
+/// neighbour's rate: a wrong number costs more than a missing one, because you
+/// don't know it's wrong.
 struct Price {
     input: f64,
     output: f64,
@@ -78,17 +75,17 @@ fn price_of(model: &str) -> Option<Price> {
     }
 }
 
-/// Ce que le cache coûte, en multiple du tarif d'entrée du modèle.
+/// What the cache costs, as a multiple of the model's input rate.
 ///
-/// Lire est dix fois moins cher qu'entrer du neuf ; écrire coûte un quart de
-/// plus, et le double si l'on veut que ça tienne une heure. C'est toute
-/// l'économie du système, en trois nombres.
+/// Reading is ten times cheaper than fresh input; writing costs a quarter more,
+/// and double if you want it to last an hour. That's the whole economics of the
+/// system, in three numbers.
 const CACHE_READ: f64 = 0.1;
 const CACHE_WRITE_5M: f64 = 1.25;
 const CACHE_WRITE_1H: f64 = 2.0;
 
-/// Un cumul brut, avant tarification. La distinction des deux durées de cache
-/// n'est pas cosmétique : elles ne coûtent pas le même prix.
+/// A raw running total, before pricing. Distinguishing the two cache durations
+/// isn't cosmetic: they don't cost the same.
 #[derive(Default, Clone, Copy)]
 struct Raw {
     messages: u64,
@@ -118,18 +115,18 @@ pub struct Bucket {
     pub cache_write: u64,
     pub cache_read: u64,
     pub output: u64,
-    /// En dollars.
+    /// In dollars.
     pub cost: f64,
-    /// Ce que ces mêmes tokens auraient coûté sans cache — tout en entrée
-    /// fraîche. C'est le seul chiffre qui dise ce que le cache rapporte, et
-    /// c'est pour lui que cet écran existe.
+    /// What those same tokens would have cost without cache — all fresh input.
+    /// It's the only number that says what the cache earns, and it's the reason
+    /// this screen exists.
     pub cost_uncached: f64,
-    /// Vrai si au moins un modèle de ce lot n'a pas de tarif connu : les
-    /// tokens sont justes, le coût est incomplet, et il faut le dire.
+    /// True if at least one model in this batch has no known price: the tokens
+    /// are right, the cost is incomplete, and that has to be said.
     pub partial: bool,
 }
 
-/// Une tranche nommée du total — un modèle, une provenance, un usage.
+/// A named slice of the total — a model, an origin, a use.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Slice {
@@ -143,35 +140,35 @@ pub struct Slice {
 pub struct Usage {
     pub total: Bucket,
     pub by_model: Vec<Slice>,
-    /// Qui a demandé ces tokens : `terminal`, `conversation`, `exécution`,
-    /// `outil`. Une seule ventilation plutôt que deux qui se recoupent — la
-    /// provenance et l'usage sont la même question posée deux fois.
+    /// Who asked for these tokens: `terminal`, `conversation`, `execution`,
+    /// `tool`. One breakdown rather than two that overlap — origin and use are
+    /// the same question asked twice.
     pub by_source: Vec<Slice>,
-    /// À quoi ont servi les agents jetables, fonction par fonction. C'est la
-    /// seule dépense qu'on ne voit jamais passer : elle n'a pas
-    /// d'interlocuteur et rien ne l'annonce.
+    /// What the throwaway agents were for, function by function. It's the only
+    /// spend nobody ever watches go by: it has no interlocutor and nothing
+    /// announces it.
     pub by_tool: Vec<Slice>,
-    /// Une entrée par fil, `name` portant son identifiant de session. Ce qu'il
-    /// a coûté ne se déduit d'aucune autre ventilation : c'est la seule qui
-    /// répond à « laquelle de mes conversations a coûté ça ».
+    /// One entry per thread, `name` carrying its session id. What it cost can't
+    /// be derived from any other breakdown: it's the only one that answers
+    /// “which of my conversations cost that”.
     ///
-    /// Les agents jetables n'y sont pas — leurs fichiers n'existent plus, et
-    /// c'est le registre du §4 qui les porte.
+    /// Throwaway agents aren't in it — their files no longer exist, and it's the
+    /// §4 registry that carries them.
     pub by_session: Vec<Slice>,
     pub sessions: u64,
-    /// Messages produits par des sous-agents.
+    /// Messages produced by subagents.
     pub sidechains: u64,
-    /// Les modèles dont on ignore le tarif. Nommés, jamais devinés.
+    /// The models whose price we don't know. Named, never guessed.
     pub unpriced: Vec<String>,
 }
 
-/// Le cumul d'un fichier, et jusqu'où on l'a lu.
+/// A file's running total, and how far we've read it.
 ///
-/// **Les fichiers de session ne font que grandir par la fin.** C'est ce qui
-/// rend le cache honnête : on reprend à l'octet où l'on s'était arrêté, et
-/// rouvrir l'écran ne relit pas les vingt-huit mégaoctets déjà comptés. Si le
-/// fichier a rétréci, c'est qu'il a été remplacé — on repart de zéro plutôt
-/// que d'additionner deux vies différentes.
+/// **Session files only ever grow at the end.** That's what makes the cache
+/// honest: we pick up at the byte where we stopped, and reopening the screen
+/// doesn't re-read the twenty-eight megabytes already counted. If the file has
+/// shrunk, it has been replaced — we start over rather than add up two
+/// different lives.
 #[derive(Default, Clone)]
 struct Scan {
     offset: u64,
@@ -190,7 +187,8 @@ fn cache() -> &'static Mutex<HashMap<PathBuf, Scan>> {
     CACHE.get_or_init(Default::default)
 }
 
-/// Étend le cumul d'un fichier avec ce qui s'y est ajouté depuis la dernière
+/// Extends a file's running total with what has been added since the last
+/// read.
 /// lecture.
 fn extend(path: &Path, scan: &mut Scan) {
     use std::io::{Read, Seek, SeekFrom};
@@ -206,19 +204,19 @@ fn extend(path: &Path, scan: &mut Scan) {
         return;
     }
 
-    // On ne consomme que des lignes entières : le fichier est peut-être en
-    // train d'être écrit et la dernière serait tronquée. Ce qu'on laisse
-    // derrière sera relu au prochain passage — c'est le prix d'un compte juste.
+    // We only consume whole lines: the file may be being written and the last
+    // one would be truncated. What we leave behind will be re-read next time —
+    // that's the price of a correct count.
     let Some(last) = raw.iter().rposition(|b| *b == b'\n') else {
         return;
     };
     let end = last + 1;
 
     for line in String::from_utf8_lossy(&raw[..end]).lines() {
-        // Seules les lignes de l'agent portent une consommation. Le test de
-        // sous-chaîne évite de désérialiser des mégaoctets de messages et de
-        // résultats d'outils pour rien : un faux positif se paie d'une analyse
-        // inutile, jamais d'un chiffre faux — le type est revérifié après.
+        // Only the agent's lines carry usage. The substring test avoids
+        // deserialising megabytes of messages and tool results for nothing: a
+        // false positive costs one useless parse, never a wrong number — the
+        // type is rechecked afterwards.
         if !line.contains("\"assistant\"") {
             continue;
         }
@@ -235,12 +233,12 @@ fn extend(path: &Path, scan: &mut Scan) {
         let model = v
             .pointer("/message/model")
             .and_then(serde_json::Value::as_str)
-            .unwrap_or("modèle inconnu")
+            .unwrap_or("unknown model")
             .to_string();
 
-        // Même règle que la liste des sessions : `sdk` est ce que nous
-        // lançons, tout le reste vient du terminal. **Par ligne** : un fil
-        // adopté porte les deux, et le fichier ne tranche pas.
+        // Same rule as the session list: `sdk` is what we launch, everything
+        // else comes from the terminal. **Per line**: an adopted thread carries
+        // both, and the file doesn't settle it.
         let origin = match v.get("entrypoint").and_then(serde_json::Value::as_str) {
             Some(e) if e.starts_with("sdk") => "sdk",
             _ => "cli",
@@ -252,8 +250,9 @@ fn extend(path: &Path, scan: &mut Scan) {
         };
         let n = |k: &str| u.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
 
-        // Le détail des deux durées quand il est là, le total au tarif court
-        // sinon : sous-estimer une dépense est moins grave que l'inventer.
+        // The breakdown of the two durations when it's there, the total at the
+        // short rate otherwise: underestimating a spend is less bad than
+        // inventing one.
         let (write_5m, write_1h) = match u.get("cache_creation") {
             Some(c) => (
                 c.get("ephemeral_5m_input_tokens")
@@ -279,8 +278,8 @@ fn extend(path: &Path, scan: &mut Scan) {
     scan.offset += end as u64;
 }
 
-/// Tarife un cumul. Le calcul se fait **par modèle** : les additionner avant de
-/// les tarifer donnerait un prix moyen qui n'est celui de personne.
+/// Prices a running total. The computation is done **per model**: adding them
+/// up before pricing them would give an average price that is nobody's.
 fn bucket(by_model: &HashMap<String, Raw>) -> Bucket {
     let mut b = Bucket::default();
     for (model, r) in by_model {
@@ -311,12 +310,12 @@ fn bucket(by_model: &HashMap<String, Raw>) -> Bucket {
 const DIR: &str = ".better-vibes";
 const LEDGER: &str = "usage.jsonl";
 
-/// Une ligne du registre des agents jetables.
+/// One line of the throwaway-agent registry.
 #[derive(serde::Deserialize, Serialize)]
 struct Entry {
     at: String,
-    /// À quoi il a servi — « découpe », « titre »… Le mot est écrit par
-    /// l'appelant, qui est le seul à le savoir.
+    /// What it was for — “breakdown”, “title”… The word is written by the
+    /// caller, who is the only one who knows it.
     label: String,
     model: String,
     messages: u64,
@@ -327,13 +326,12 @@ struct Entry {
     output: u64,
 }
 
-/// Relève la consommation d'une session jetable **avant** qu'elle soit
-/// effacée, et l'ajoute au registre du projet.
+/// Harvests a throwaway session's usage **before** it is erased, and adds it to
+/// the project's registry.
 ///
-/// Appelé par `acp::oneshot`, qui est le seul à savoir qu'un fichier est sur le
-/// point de disparaître. Tout échec est silencieux : perdre une ligne de
-/// comptabilité est un désagrément, empêcher une découpe de tâche serait une
-/// panne.
+/// Called by `acp::oneshot`, the only one that knows a file is about to
+/// disappear. Every failure is silent: losing one accounting line is an
+/// annoyance, preventing a task breakdown would be a failure.
 pub fn harvest(cwd: &Path, label: &str, session: &Path) {
     let mut scan = Scan::default();
     extend(session, &mut scan);
@@ -341,8 +339,8 @@ pub fn harvest(cwd: &Path, label: &str, session: &Path) {
         return;
     }
 
-    // Le compte est par modèle : une session jetable n'en change pas en cours
-    // de route, mais rien ne nous oblige à le supposer.
+    // The count is per model: a throwaway session doesn't change model along the
+    // way, but nothing forces us to assume that.
     let mut by_model: HashMap<String, Raw> = HashMap::new();
     for (key, r) in &scan.rows {
         by_model.entry(key.model.clone()).or_default().add(r);
@@ -380,8 +378,8 @@ pub fn harvest(cwd: &Path, label: &str, session: &Path) {
     }
 }
 
-/// Le registre, relu. Rendu par étiquette : c'est ce qui répond à « laquelle de
-/// nos fonctions internes coûte le plus ».
+/// The registry, re-read. Returned by label: that's what answers “which of our
+/// internal functions costs the most”.
 fn ledger(cwd: &Path) -> HashMap<String, HashMap<String, Raw>> {
     let mut out: HashMap<String, HashMap<String, Raw>> = HashMap::new();
     let Ok(raw) = std::fs::read_to_string(cwd.join(DIR).join(LEDGER)) else {
@@ -417,8 +415,8 @@ fn push(into: &mut Sliced, name: &str, model: &str, r: &Raw) {
         .add(r);
 }
 
-/// Les tranches, la plus chère d'abord. Une liste triée par coût se lit ; une
-/// liste triée par nom se déchiffre.
+/// The slices, most expensive first. A list sorted by cost reads; a list sorted
+/// by name has to be deciphered.
 fn slices(from: Sliced) -> Vec<Slice> {
     let mut out: Vec<Slice> = from
         .into_iter()
@@ -446,8 +444,8 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
         return out;
     };
 
-    // Les sous-dossiers comptent, exactement comme pour la liste des sessions :
-    // un fil lancé depuis `app/` appartient au projet tout autant.
+    // Subfolders count, exactly as for the session list: a thread launched from
+    // `app/` belongs to the project just as much.
     let prefix = crate::sessions::encode(root);
     let files: Vec<PathBuf> = dirs
         .filter_map(Result::ok)
@@ -467,17 +465,16 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
         (Sliced::new(), Sliced::new(), Sliced::new());
     let mut unpriced: Vec<String> = Vec::new();
 
-    // Le verrou est tenu pendant tout le parcours, ce que le §10 interdit
-    // d'ordinaire. Il est tenable ici parce que **rien d'autre ne le prend** :
-    // ce n'est pas une ressource partagée mais le cache privé de cette
-    // lecture, et deux ouvertures simultanées de l'écran doivent justement se
-    // sérialiser plutôt que de scanner deux fois les mêmes octets. Le fil
-    // principal, lui, n'attend rien — on est dans `spawn_blocking`.
+    // The lock is held for the whole walk, which §10 normally forbids. It's
+    // tenable here because **nothing else takes it**: this isn't a shared
+    // resource but this read's private cache, and two simultaneous openings of
+    // the screen should precisely serialise rather than scan the same bytes
+    // twice. The main thread waits for nothing — we're inside `spawn_blocking`.
     let mut cache = cache().lock().unwrap();
     for path in files {
         let len = path.metadata().map(|m| m.len()).unwrap_or(0);
         let scan = cache.entry(path.clone()).or_default();
-        // Un fichier plus court qu'à la dernière lecture n'est plus le même.
+        // A file shorter than at the last read is no longer the same file.
         if len < scan.offset {
             *scan = Scan::default();
         }
@@ -488,12 +485,12 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
         out.sessions += 1;
         out.sidechains += scan.sidechains;
 
-        // À quoi servait **notre** part de ce fil. Le registre ne connaît que
-        // les sessions que nous avons ouvertes ; par défaut c'est un échange,
-        // parce que l'ancienne forme d'entrée ne disait pas encore son usage.
+        // What **our** share of this thread was for. The registry only knows the
+        // sessions we opened; by default it's an exchange, because the old entry
+        // form didn't yet say its use.
         let id = path.file_stem().map(|s| s.to_string_lossy().to_string());
         let ours = match id.as_deref().and_then(|i| kinds.get(i)).map(String::as_str) {
-            Some("work") => "exécution",
+            Some("work") => "execution",
             _ => "conversation",
         };
 
@@ -501,8 +498,8 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
             if price_of(&key.model).is_none() && !unpriced.contains(&key.model) {
                 unpriced.push(key.model.clone());
             }
-            // Le fichier ne tranche pas : la ligne, si. Un fil adopté attribue
-            // ses lignes de terminal au terminal, et les nôtres à nous.
+            // The file doesn't settle it: the line does. An adopted thread
+            // attributes its terminal lines to the terminal, and ours to us.
             let source = if key.origin == "sdk" { ours } else { "terminal" };
             total.entry(key.model.clone()).or_default().add(r);
             push(&mut models, &key.model, &key.model, r);
@@ -514,7 +511,7 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
     }
     drop(cache);
 
-    // Les agents jetables, dont les fichiers de session n'existent plus.
+    // The throwaway agents, whose session files no longer exist.
     let tools = ledger(root);
     for models_of in tools.values() {
         for (model, r) in models_of {
@@ -523,7 +520,7 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
             }
             total.entry(model.clone()).or_default().add(r);
             push(&mut models, model, model, r);
-            push(&mut sources, "outil", model, r);
+            push(&mut sources, "tool", model, r);
         }
     }
 
@@ -537,10 +534,10 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
     out
 }
 
-/// **`async` obligatoire.** Une commande synchrone tourne sur le fil principal,
-/// qui est la boucle d'événements de la fenêtre : parcourir des dizaines de
-/// mégaoctets y gèlerait toute l'interface. C'est le piège du §10, et il a déjà
-/// été payé quatre fois.
+/// **`async` is mandatory.** A synchronous command runs on the main thread,
+/// which is the window's event loop: walking tens of megabytes there would
+/// freeze the whole interface. That's the §10 trap, and it has already been
+/// paid for four times.
 #[tauri::command]
 pub async fn usage_read(
     app: tauri::AppHandle,
@@ -553,5 +550,5 @@ pub async fn usage_read(
     let kinds = crate::acp::session_kinds(&app);
     tauri::async_runtime::spawn_blocking(move || collect(&root, &kinds))
         .await
-        .map_err(|e| format!("lecture de la consommation interrompue : {e}"))
+        .map_err(|e| format!("reading usage was interrupted: {e}"))
 }

@@ -1,12 +1,12 @@
-//! Captures : une observation devient du travail.
+//! Captures: an observation becomes work.
 //!
-//! Charte, invariant 4 — **la capture ne coûte rien**. Un champ, du texte, rien
-//! d'obligatoire. Ce qui distingue une capture d'une note en vrac, c'est le
-//! **contexte joint automatiquement** : d'où elle a été prise. C'est
-//! exactement ce que l'humain devrait sinon réexpliquer à un agent.
+//! Charter, invariant 4 — **capturing costs nothing**. One field, some text,
+//! nothing required. What sets a capture apart from a scratch note is the
+//! **context attached automatically**: where it was taken from. That is
+//! exactly what the human would otherwise have to re-explain to an agent.
 //!
-//! Stockage : un seul fichier markdown en ajout, dans le repo (§6). Lisible à
-//! la main, greppable, versionné, et lisible par n'importe quel agent sans
+//! Storage: a single markdown file, append-only, in the repo (§6). Readable by
+//! hand, greppable, versioned, and readable by any agent without a protocol.
 //! protocole.
 
 use std::io::Write;
@@ -21,23 +21,23 @@ const FILE: &str = "captures.md";
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capture {
-    /// L'horodatage sert d'identité : on ne capture pas deux fois la même
-    /// seconde, et ça reste lisible dans le fichier.
+    /// The timestamp serves as identity: you don't capture twice in the same
+    /// second, and it stays readable in the file.
     pub stamp: String,
     pub context: String,
     pub text: String,
-    /// Chemin relatif de la photo, extrait de la ligne markdown.
+    /// Relative path to the shot, extracted from the markdown line.
     pub shot: String,
-    /// Le même contexte, mais exploitable : URL, sélecteur, coordonnées.
+    /// The same context, but usable: URL, selector, coordinates.
     ///
-    /// La ligne au-dessus est écrite pour un humain ; celle-ci pour la machine.
-    /// Deux formes du même fait, jamais deux sources — c'est ce qui permet de
-    /// **retourner** à l'endroit sans avoir à analyser une phrase.
+    /// The line above is written for a human; this one for the machine. Two
+    /// forms of the same fact, never two sources — that's what lets us **go
+    /// back** to the spot without parsing a sentence.
     pub data: String,
 }
 
-/// Relit le fichier de captures. Écrit en ajout, donc on rend la plus récente
-/// en premier — c'est celle qu'on veut traiter.
+/// Re-reads the captures file. Written append-only, so we return the most
+/// recent first — that's the one you want to deal with.
 #[tauri::command]
 pub fn captures_list(
     store: tauri::State<'_, SharedStore>,
@@ -92,8 +92,8 @@ pub fn captures_list(
     Ok(out)
 }
 
-/// Base64 sans dépendance : c'est vingt lignes, et on n'encode que des
-/// vignettes de quelques kilo-octets.
+/// Base64 with no dependency: it's twenty lines, and we only encode thumbnails
+/// of a few kilobytes.
 pub fn base64(data: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
@@ -120,21 +120,21 @@ pub fn base64(data: &[u8]) -> String {
     out
 }
 
-/// Une vignette de la photo d'une capture, en `data:` prêt à afficher.
+/// A thumbnail of a capture's shot, as a `data:` ready to display.
 ///
-/// On passe par ici plutôt que par le protocole d'actifs : ça éviterait un
-/// réglage de sécurité et une portée de fichiers à tenir à jour, pour un besoin
-/// qui se résume à montrer une image de trois cents pixels.
+/// We go through here rather than the asset protocol: that would mean a
+/// security setting and a file scope to keep up to date, for a need that
+/// amounts to showing a three-hundred-pixel image.
 #[tauri::command]
 pub async fn capture_shot(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     path: String,
 ) -> Result<String, String> {
-    // Le chemin vient du fichier de captures, donc du disque — mais on ne le
-    // laisse pas sortir du dossier prévu pour autant.
+    // The path comes from the captures file, so from disk — but we don't let it
+    // out of the intended folder for all that.
     if !path.starts_with("captures/") || path.contains("..") {
-        return Err("chemin refusé".into());
+        return Err("path refused".into());
     }
     let root = store
         .lock()
@@ -157,10 +157,10 @@ pub async fn capture_shot(
     .map_err(|e| format!("vignette interrompue : {e}"))?
 }
 
-/// Supprime une capture, et la photo qui l'accompagnait.
+/// Deletes a capture, and the shot that came with it.
 ///
-/// L'horodatage sert d'identité : c'est ce qui rend l'opération sûre sans
-/// introduire d'identifiant technique dans un fichier fait pour être lu.
+/// The timestamp serves as identity: that's what makes the operation safe
+/// without putting a technical identifier into a file made to be read.
 #[tauri::command]
 pub fn capture_delete(
     store: tauri::State<'_, SharedStore>,
@@ -179,7 +179,7 @@ pub fn capture_delete(
     let raw = std::fs::read_to_string(&path).map_err(|e| format!("cannot read: {e}"))?;
 
     let mut parts = raw.split("\n## ");
-    // Ce qui précède la première capture est conservé tel quel.
+    // Whatever precedes the first capture is kept as it is.
     let mut out = parts.next().unwrap_or("").to_string();
     let mut removed = false;
 
@@ -187,12 +187,12 @@ pub fn capture_delete(
         let head = block.lines().next().unwrap_or("").trim();
         if head == stamp.trim() && !removed {
             removed = true;
-            // La photo s'en va avec — **sauf si une tâche la montre encore**.
+            // The shot goes with it — **unless a task still shows it**.
             //
-            // Depuis qu'une tâche recopie le chemin de la photo, la capture
-            // n'en est plus l'unique propriétaire : l'effacer casserait un lien
-            // vivant. Un orphelin coûte quelques kilo-octets, un lien mort
-            // coûte la confiance dans tous les autres.
+            // Since a task copies the shot's path, the capture is no longer its
+            // sole owner: erasing it would break a live link. An orphan costs a
+            // few kilobytes, a dead link costs the trust you had in all the
+            // others.
             let kept = crate::tasks::list_of(&store, &project_id)
                 .into_iter()
                 .map(|t| t.shot)
@@ -223,27 +223,26 @@ pub fn capture_delete(
 #[serde(rename_all = "camelCase")]
 pub struct CaptureInput {
     pub text: String,
-    /// D'où elle a été prise. Vide si capturée hors aperçu.
+    /// Where it was taken from. Empty if captured outside the preview.
     #[serde(default)]
     pub url: String,
     #[serde(default)]
     pub service: String,
-    /// L'endroit exact désigné dans la page, et la taille de la vue à ce
-    /// moment-là. « En haut à droite » ne veut rien dire sans elle.
+    /// The exact spot pointed at in the page, and the size of the view at that
+    /// moment. “Top right” means nothing without it.
     #[serde(default)]
     pub spot: String,
-    /// Le repère exploitable, en JSON compact. Écrit dans un commentaire HTML :
-    /// invisible à la lecture du markdown, greppable, et suffisant pour
-    /// retourner sur place.
+    /// The usable marker, in compact JSON. Written in an HTML comment: invisible
+    /// when reading the markdown, greppable, and enough to go back to the spot.
     #[serde(default)]
     pub data: String,
-    /// Chemin relatif de la photo de l'endroit, s'il y en a une.
+    /// Relative path to the shot of the spot, if there is one.
     #[serde(default)]
     pub shot: String,
 }
 
-/// `stamp` est fourni par l'interface : le système sait formater une date dans
-/// la langue et le fuseau de l'utilisateur, pas nous.
+/// `stamp` is supplied by the interface: the system knows how to format a date
+/// in the user's language and timezone, we don't.
 #[tauri::command]
 pub fn capture_create(
     store: tauri::State<'_, SharedStore>,
@@ -286,14 +285,14 @@ pub fn capture_create(
         ));
     }
     if !capture.data.is_empty() {
-        // Une seule ligne, sans retour : le commentaire doit rester invisible
-        // et le fichier rester relisible ligne à ligne.
+        // A single line, no newline: the comment must stay invisible and the
+        // file must stay readable line by line.
         let compact = capture.data.replace(['\n', '\r'], " ");
         entry.push_str(&format!("<!-- repere --> {compact}\n"));
     }
     if !capture.shot.is_empty() {
-        // En markdown ordinaire, pas dans un commentaire : la photo doit se
-        // voir quand on lit le fichier, y compris hors de l'application.
+        // In ordinary markdown, not in a comment: the shot must be visible when
+        // reading the file, including outside the application.
         entry.push_str(&format!("\n![]({})\n", capture.shot));
     }
     entry.push('\n');

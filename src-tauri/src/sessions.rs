@@ -1,13 +1,13 @@
-//! Retrouver les conversations déjà tenues dans ce dossier.
+//! Finding the conversations already held in this folder.
 //!
-//! C'est le `claude --resume` qu'on voulait supprimer — sauf qu'on l'avait
-//! supprimé en cessant de s'en servir, pas en le remplaçant. Les sessions
-//! existent, sur le disque, et rien ne permettait de les rouvrir.
+//! This is the `claude --resume` we wanted to remove — except we'd removed it
+//! by no longer using it, not by replacing it. The sessions exist, on disk, and
+//! nothing let you reopen them.
 //!
-//! **On lit le stockage de Claude Code, on n'y écrit jamais.** C'est un format
-//! interne : il peut changer sans prévenir, donc toute lecture qui échoue rend
-//! une liste vide plutôt qu'une erreur. Perdre la liste est un désagrément ;
-//! bloquer l'ouverture d'un onglet serait une panne.
+//! **We read Claude Code's storage, we never write to it.** It's an internal
+//! format: it can change without warning, so any read that fails returns an
+//! empty list rather than an error. Losing the list is an annoyance; blocking
+//! a tab from opening would be a failure.
 
 use serde::Serialize;
 
@@ -16,37 +16,38 @@ use crate::projects::SharedStore;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PastSession {
-    /// L'identifiant de session, qui est aussi le nom du fichier.
+    /// The session id, which is also the file name.
     pub id: String,
-    /// Dernière activité, prise sur le fichier — donc gratuite.
+    /// Last activity, taken from the file — so it's free.
     pub started: String,
-    /// Le nom que Claude Code a donné à la session, quand il en a donné un.
+    /// The name Claude Code gave the session, when it gave one.
     pub title: String,
-    /// Le début du premier message humain — de quoi la reconnaître.
+    /// The start of the first human message — enough to recognise it.
     pub preview: String,
-    /// Taille du fil, en octets. Gratuite, et c'est le repère qui distingue
-    /// une grosse session de travail d'un échange de deux messages.
+    /// The thread's size, in bytes. Free, and it's the marker that tells a big
+    /// work session from a two-message exchange.
     pub size: u64,
-    /// D'où la session vient : `"cli"` pour le terminal, `"sdk"` pour ce que
-    /// nous créons via l'adaptateur ACP.
+    /// Where the session comes from: `"cli"` for the terminal, `"sdk"` for what
+    /// we create through the ACP adapter.
     ///
-    /// La distinction n'est pas cosmétique : `claude --resume` ne montre **que**
-    /// les sessions du terminal. Sans ce repère, la liste d'ici et celle de
-    /// là-bas semblent se contredire alors qu'elles filtrent différemment.
+    /// The distinction isn't cosmetic: `claude --resume` shows **only** the
+    /// terminal's sessions. Without this marker, the list here and the list
+    /// there look like they contradict each other when they merely filter
+    /// differently.
     pub origin: String,
-    /// À quoi le fil a servi, **de notre point de vue** : `"conversation"` pour
-    /// un échange, `"work"` pour un fil d'exécution — résolution de tâche,
-    /// séance, titrage.
+    /// What the thread was for, **from our point of view**: `"conversation"` for
+    /// an exchange, `"work"` for an execution thread — task resolution, a
+    /// session, titling.
     ///
-    /// Un fil d'exécution n'a pas d'interlocuteur et on n'y revient pas : le
-    /// proposer à la reprise n'aide personne, ça allonge la liste et ça noie
-    /// les vraies conversations. Vide quand le fil ne vient pas de nous — on
-    /// ne présume pas de ce qu'un fil du terminal était.
+    /// An execution thread has no interlocutor and you don't come back to it:
+    /// offering it for resuming helps nobody, it lengthens the list and drowns
+    /// the real conversations. Empty when the thread doesn't come from us — we
+    /// don't presume what a terminal thread was.
     pub kind: String,
 }
 
-/// L'encodage d'un chemin en nom de dossier, tel que Claude Code le fait :
-/// tout ce qui n'est ni lettre ni chiffre ni tiret devient un tiret.
+/// How a path is encoded into a folder name, the way Claude Code does it:
+/// anything that isn't a letter, a digit or a dash becomes a dash.
 pub fn encode(path: &std::path::Path) -> String {
     path.to_string_lossy()
         .chars()
@@ -60,22 +61,21 @@ pub fn home() -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
 }
 
-/// Combien de lignes on accepte de lire dans un fichier de session.
+/// How many lines we agree to read in a session file.
 ///
-/// Un fil de travail fait des dizaines de mégaoctets. On n'a besoin que du
-/// titre et du premier message : les lire en entier pour ça coûterait des
-/// secondes par session, et **la date vient du système de fichiers**, pas du
-/// contenu.
+/// A work thread runs to tens of megabytes. We only need the title and the
+/// first message: reading them whole for that would cost seconds per session,
+/// and **the date comes from the filesystem**, not from the content.
 const MAX_LINES: usize = 400;
 
-/// De quoi reconnaître une session, sans la lire en entier.
+/// Enough to recognise a session, without reading it whole.
 fn describe(path: &std::path::Path) -> Option<PastSession> {
     use std::io::BufRead;
 
     let id = path.file_stem()?.to_string_lossy().to_string();
 
-    // Dernière activité : gratuite, et c'est celle qu'on veut — « il y a 3 h »
-    // parle de la dernière fois qu'on y a touché, pas du premier message.
+    // Last activity: free, and it's the one we want — “3 h ago” is about the
+    // last time it was touched, not the first message.
     let meta = path.metadata().ok();
     let started = meta
         .as_ref()
@@ -102,8 +102,8 @@ fn describe(path: &std::path::Path) -> Option<PastSession> {
             continue;
         };
         match v.get("type").and_then(|t| t.as_str()) {
-            // Claude Code nomme lui-même ses sessions : autant s'en servir
-            // plutôt que d'en fabriquer un de notre côté.
+            // Claude Code names its own sessions: might as well use that rather
+            // than make one up on our side.
             Some("ai-title") => {
                 if let Some(t) = v.get("aiTitle").and_then(|t| t.as_str()) {
                     title = t.trim().to_string();
@@ -117,7 +117,7 @@ fn describe(path: &std::path::Path) -> Option<PastSession> {
             continue;
         }
 
-        // Le contenu est parfois une chaîne, parfois une liste de blocs.
+        // The content is sometimes a string, sometimes a list of blocks.
         let content = v.pointer("/message/content");
         let text = match content {
             Some(serde_json::Value::String(s)) => s.clone(),
@@ -130,7 +130,7 @@ fn describe(path: &std::path::Path) -> Option<PastSession> {
         };
 
         let text = text.trim();
-        // Les messages injectés par l'outillage ne décrivent pas la session.
+        // Messages injected by the tooling don't describe the session.
         if text.is_empty() || text.starts_with('<') {
             continue;
         }
@@ -151,11 +151,11 @@ fn describe(path: &std::path::Path) -> Option<PastSession> {
     })
 }
 
-/// Les sessions tenues dans le dossier du projet, la plus récente d'abord.
+/// The sessions held in the project's folder, most recent first.
 ///
-/// **`async` obligatoire.** Une commande synchrone s'exécute sur le fil
-/// principal : parcourir des fichiers de plusieurs mégaoctets y gèle toute
-/// l'interface. C'est le quatrième endroit où ce piège nous coûte.
+/// **`async` is mandatory.** A synchronous command runs on the main thread:
+/// walking multi-megabyte files there freezes the whole interface. That's the
+/// fourth place this trap has cost us.
 #[tauri::command]
 pub async fn sessions_list(
     app: tauri::AppHandle,
@@ -185,10 +185,10 @@ fn scan(root: &std::path::Path) -> Vec<PastSession> {
         return Vec::new();
     };
 
-    // **Les sous-dossiers comptent.** Claude Code range une session par le
-    // dossier d'où elle a été lancée : les gros fils de travail d'un projet
-    // vivent souvent dans `app/` ou `game/`, pas à sa racine. Ne regarder que
-    // la racine les rendait invisibles — c'est ce qui manquait à la liste.
+    // **Subfolders count.** Claude Code files a session under the folder it was
+    // launched from: a project's big work threads often live in `app/` or
+    // `game/`, not at its root. Looking only at the root made them invisible —
+    // that's what the list was missing.
     let prefix = encode(root);
     let mut out: Vec<PastSession> = dirs
         .filter_map(Result::ok)
@@ -209,15 +209,15 @@ fn scan(root: &std::path::Path) -> Vec<PastSession> {
     out
 }
 
-/// Fenêtre lue depuis la fin du fichier.
+/// The window read from the end of the file.
 ///
-/// C'est tout l'enjeu : un fil de travail fait quatre-vingt-dix mégaoctets, et
-/// on n'en veut que la fin. On se place à `taille - FENÊTRE` et on lit à partir
-/// de là — le coût ne dépend donc plus de la taille du fil.
+/// That's the whole point: a work thread runs to ninety megabytes, and we only
+/// want its end. We seek to `size - WINDOW` and read from there — so the cost
+/// no longer depends on the thread's size.
 const TAIL_WINDOW: u64 = 1_000_000;
 
-/// Si la fenêtre n'a rien donné — un seul message énorme peut la remplir — on
-/// réessaie une fois, plus large, et on s'arrête là.
+/// If the window gave nothing — a single huge message can fill it — we retry
+/// once, wider, and stop there.
 const TAIL_RETRY: u64 = 8_000_000;
 
 fn find_session(root: &std::path::Path, id: &str) -> Option<std::path::PathBuf> {
@@ -236,7 +236,7 @@ fn find_session(root: &std::path::Path, id: &str) -> Option<std::path::PathBuf> 
         .find(|p| p.is_file())
 }
 
-/// Traduit une ligne du journal en entrée de déroulé, à notre format.
+/// Turns a log line into a transcript entry, in our format.
 fn to_entries(v: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
     use serde_json::json;
 
@@ -252,7 +252,7 @@ fn to_entries(v: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
                 _ => String::new(),
             };
             let text = text.trim();
-            // Ce que l'outillage injecte n'a pas été dit par l'humain.
+            // What the tooling injects wasn't said by the human.
             if !text.is_empty() && !text.starts_with('<') {
                 out.push(json!({ "kind": "user", "text": text }));
             }
@@ -305,8 +305,8 @@ fn read_tail(path: &std::path::Path, window: u64, limit: usize) -> Vec<serde_jso
     }
 
     let mut buf = String::new();
-    // Une fenêtre coupe au milieu d'un caractère : on lit en octets et on
-    // ignore ce qui n'est pas de l'UTF-8 valide plutôt que d'échouer.
+    // A window cuts in the middle of a character: we read bytes and ignore what
+    // isn't valid UTF-8 rather than fail.
     let mut raw = Vec::new();
     if file.read_to_end(&mut raw).is_err() {
         return Vec::new();
@@ -314,7 +314,7 @@ fn read_tail(path: &std::path::Path, window: u64, limit: usize) -> Vec<serde_jso
     buf.push_str(&String::from_utf8_lossy(&raw));
 
     let mut lines: Vec<&str> = buf.lines().collect();
-    // La première ligne est tronquée dès qu'on n'a pas commencé au début.
+    // The first line is truncated as soon as we didn't start at the beginning.
     if from > 0 && !lines.is_empty() {
         lines.remove(0);
     }
@@ -331,10 +331,11 @@ fn read_tail(path: &std::path::Path, window: u64, limit: usize) -> Vec<serde_jso
     out
 }
 
-/// La fin d'une conversation reprise, pour la montrer à l'écran.
+/// The end of a resumed conversation, to show it on screen.
 ///
-/// `session/load` rend sa mémoire à l'agent mais ne rejoue rien : sans ça, on
-/// reprend un fil et l'écran reste vide alors qu'il se souvient de tout.
+/// `session/load` gives the agent its memory back but replays nothing: without
+/// this, you resume a thread and the screen stays empty while it remembers
+/// everything.
 #[tauri::command]
 pub async fn session_tail(
     store: tauri::State<'_, SharedStore>,
@@ -360,12 +361,12 @@ pub async fn session_tail(
     .map_err(|e| format!("lecture du fil interrompue : {e}"))
 }
 
-/// Supprime une session du disque.
+/// Deletes a session from disk.
 ///
-/// C'est la seule écriture qu'on s'autorise dans le stockage de Claude Code, et
-/// elle est toujours **demandée explicitement** — jamais une conséquence
-/// secondaire d'autre chose. Le dossier annexe part avec : le laisser derrière
-/// ferait un orphelin que plus rien ne rattache.
+/// It's the only write we allow ourselves in Claude Code's storage, and it is
+/// always **explicitly asked for** — never a side effect of something else. The
+/// side folder goes with it: leaving it behind would make an orphan nothing
+/// attaches to any more.
 #[tauri::command]
 pub async fn session_delete(
     store: tauri::State<'_, SharedStore>,
@@ -375,7 +376,7 @@ pub async fn session_delete(
     let Some(root) = store.lock().unwrap().get(&project_id).map(|p| p.path) else {
         return Err(format!("unknown project: {project_id}"));
     };
-    // Un identifiant de session est un UUID : rien d'autre ne doit passer.
+    // A session id is a UUID: nothing else may pass.
     if session_id.is_empty()
         || !session_id
             .chars()
@@ -389,7 +390,7 @@ pub async fn session_delete(
             return Err("session introuvable".to_string());
         };
         std::fs::remove_file(&path).map_err(|e| format!("suppression impossible : {e}"))?;
-        // `<id>/` contient les résultats d'outils et les sous-agents.
+        // `<id>/` holds tool results and subagents.
         let _ = std::fs::remove_dir_all(path.with_extension(""));
         Ok(())
     })

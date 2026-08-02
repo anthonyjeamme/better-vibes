@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CircleStop, RotateCcw, Send, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import { all, CLEAR, route } from "../lib/commands";
 import { stream, useAcpStream } from "../store/acpStream";
 import Stream from "../components/Stream";
@@ -9,18 +10,19 @@ import styles from "./Conversation.module.scss";
 const cn = getClassName(styles);
 
 /**
- * Ce que **cette** surface sait faire elle-même.
+ * What **this** surface knows how to do itself.
  *
- * Pas de `/rename` : ce fil n'a pas d'onglet, donc pas de titre à changer. La
- * liste diffère de celle des colonnes, et c'est voulu — ce qui ne doit pas
- * différer, c'est la façon d'aiguiller, et elle vit dans `lib/commands`.
+ * No `/rename`: this thread has no tab, so no title to change. The list
+ * differs from the columns', deliberately — what must not differ is the way
+ * routing works, and that lives in `lib/commands`.
  */
 const LOCAL = [CLEAR];
 
 export default function Conversation({ projectId }: { projectId: string }) {
+  const t = useT();
   const s = useAcpStream();
   const [input, setInput] = useState("");
-  /** La commande qu'on a refusé d'envoyer, s'il y en a une. */
+  /** The command we refused to send, if there is one. */
   const [refused, setRefused] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -36,9 +38,9 @@ export default function Conversation({ projectId }: { projectId: string }) {
     const text = input.trim();
     if (!text || s.status === "starting" || s.status === "dead") return;
 
-    // Cette surface n'aiguillait rien : `/clear` partait à l'agent comme du
-    // texte, alors qu'il repart de zéro dans une colonne. Même champ apparent,
-    // deux comportements — c'est le piège que la règle partagée referme.
+    // This surface routed nothing: `/clear` went to the agent as text, while it
+    // starts over in a column. The same apparent field, two behaviours — that's
+    // the trap the shared rule closes.
     const where = route(text, LOCAL, s.commands);
     if (where.to === "local") {
       setInput("");
@@ -46,7 +48,7 @@ export default function Conversation({ projectId }: { projectId: string }) {
       void stream.clear();
       return;
     }
-    // On garde le brouillon : on corrige un mot, on ne retape pas la phrase.
+    // We keep the draft: you fix a word, you don't retype the sentence.
     if (where.to === "nowhere") {
       setRefused(where.name);
       return;
@@ -54,8 +56,8 @@ export default function Conversation({ projectId }: { projectId: string }) {
 
     setInput("");
     setRefused(null);
-    // Pendant un tour, le message est du pilotage : il s'insère et reste
-    // marqué comme tel.
+    // During a turn, the message is steering: it slips in and stays marked as
+    // such.
     void stream
       .prompt(text, { steering: s.status === "busy", command: where.command })
       .catch(() => {});
@@ -64,11 +66,11 @@ export default function Conversation({ projectId }: { projectId: string }) {
   return (
     <div {...cn("Conversation")}>
       <div {...cn("stream")} ref={scroller}>
-        {s.status === "starting" && <p {...cn("meta")}>Starting the agent…</p>}
+        {s.status === "starting" && <p {...cn("meta")}>{t("conversation.starting")}</p>}
 
         {s.resumed && s.entries.length > 0 && (
           <p {...cn("meta")}>
-            <RotateCcw size={11} strokeWidth={2} /> conversation reprise
+            <RotateCcw size={11} strokeWidth={2} /> {t("conversation.resumed")}
           </p>
         )}
 
@@ -79,12 +81,17 @@ export default function Conversation({ projectId }: { projectId: string }) {
           </div>
         )}
 
-        <Stream entries={s.entries} projectId={projectId} />
+        <Stream
+          entries={s.entries}
+          projectId={projectId}
+          live={s.inFlight > 0}
+          since={s.busySince}
+        />
 
         {s.permission && (
           <div {...cn("permission")}>
             <div {...cn("permissionTitle")}>
-              Autorisation demandée
+              {t("conversation.permission")}
               {s.permission.params.toolCall?.title
                 ? ` · ${s.permission.params.toolCall.title}`
                 : ""}
@@ -109,7 +116,7 @@ export default function Conversation({ projectId }: { projectId: string }) {
                 {...cn(":btn", ":sm", ":ghost")}
                 onClick={() => stream.answerPermission(null)}
               >
-                Cancel
+                {t("common.cancel")}
               </button>
             </div>
           </div>
@@ -119,17 +126,17 @@ export default function Conversation({ projectId }: { projectId: string }) {
       <div {...cn("bar")}>
         <span {...cn("statusDot", { status: s.status })} />
         <span>
-          {s.status === "ready" && "ready"}
-          {s.status === "busy" && "working…"}
-          {s.status === "starting" && "starting"}
-          {s.status === "dead" && "agent stopped"}
+          {s.status === "ready" && t("conversation.ready")}
+          {s.status === "busy" && t("conversation.working")}
+          {s.status === "starting" && t("conversation.startingShort")}
+          {s.status === "dead" && t("conversation.dead")}
           {s.status === "idle" && "—"}
         </span>
         {s.usage.used !== undefined && s.usage.size ? (
           <span {...cn(":dim")}>
             {Math.round(s.usage.used / 1000)}k / {Math.round(s.usage.size / 1000)}k
             {s.usage.cachedRead
-              ? ` · ${Math.round(s.usage.cachedRead / 1000)}k en cache`
+              ? ` · ${t("conversation.cached", { n: Math.round(s.usage.cachedRead / 1000) })}`
               : ""}
             {s.usage.cost !== undefined && ` · ${s.usage.cost.toFixed(3)} $`}
           </span>
@@ -137,19 +144,21 @@ export default function Conversation({ projectId }: { projectId: string }) {
         {s.status === "busy" && (
           <button {...cn(":btn", ":sm", ":ghost")} onClick={() => void stream.cancel()}>
             <CircleStop size={13} strokeWidth={1.75} />
-            Stop
+            {t("conversation.stopTurn")}
           </button>
         )}
       </div>
 
-      {/* Il n'y a pas de menu de suggestions ici : le refus porte donc la
-          liste, sinon on saurait s'être trompé sans savoir quoi taper. */}
+      {/* There is no suggestion menu here: so the refusal carries the list, or
+          you'd know you got it wrong without knowing what to type. */}
       {refused && (
         <p {...cn("refused")} onClick={() => setRefused(null)}>
-          <b>{refused}</b> doesn't exist here. Known:{" "}
-          {all(LOCAL, s.commands)
-            .map((c) => c.name)
-            .join(" · ")}
+          {t("conversation.unknownCommand", {
+            name: refused,
+            list: all(LOCAL, s.commands)
+              .map((c) => c.name)
+              .join(" · "),
+          })}
         </p>
       )}
 
@@ -158,8 +167,8 @@ export default function Conversation({ projectId }: { projectId: string }) {
           value={input}
           placeholder={
             s.status === "busy"
-              ? "A turn is running — your message will join it."
-              : "Write here. Enter sends, Shift+Enter adds a line."
+              ? t("conversation.turnRunning")
+              : t("conversation.writeHere")
           }
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {

@@ -493,6 +493,7 @@ function Thread({
             projectId={projectId}
             quiet={quiet}
             live={s.inFlight > 0}
+            since={s.busySince}
           />
         </div>
       </div>

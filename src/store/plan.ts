@@ -17,18 +17,17 @@ export interface Plan {
 }
 
 /**
- * Ce qu'il reste du forfait, lu une fois pour toute l'application.
+ * What's left of the plan, read once for the whole application.
  *
- * **Le quota est de la situation, pas de la mesure.** La distinction commande
- * tout le reste : le *coût* dit ce qu'on a dépensé et n'a rien à faire hors de
- * sa modale — affiché en permanence il deviendrait un score, ce que la charte
- * §4 refuse. Le quota, lui, dit ce qu'il reste avant de ne plus pouvoir
- * travailler. C'est un état du monde au même titre que « l'API est arrêtée »
- * ou « le port 3000 est pris » (§3), et ça a donc sa place sous les yeux.
+ * **A quota is situation, not measurement.** The distinction drives everything
+ * else: *cost* says what has been spent and has no business outside its modal
+ * — shown permanently it would become a score, which charter §4 refuses. A
+ * quota says what is left before work stops. It's a state of the world in the
+ * same way as “the API is stopped” or “port 3000 is taken” (§3), so it belongs
+ * in plain sight.
  *
- * D'où ce petit magasin plutôt qu'un appel par composant : le panneau latéral
- * de chaque fenêtre et la modale regardent la même chose, et une même chose ne
- * se demande qu'une fois.
+ * Hence this small store rather than one call per component: each window's side
+ * panel and the modal look at the same thing, and one thing is asked for once.
  */
 let cached: Plan | null = null;
 let at = 0;
@@ -36,9 +35,9 @@ let inflight: Promise<Plan> | null = null;
 const listeners = new Set<(p: Plan) => void>();
 
 /**
- * Un quota bouge à l'échelle de l'heure : le relire plus souvent coûterait un
- * appel réseau pour rien. On ne **sonde** jamais non plus — pas de minuterie :
- * on relit quand quelqu'un regarde, ce qui est exactement quand ça compte.
+ * A quota moves on the scale of an hour: re-reading it more often would cost a
+ * network call for nothing. We never **poll** either — no timer: we re-read
+ * when someone looks, which is exactly when it matters.
  */
 const FRESH = 60_000;
 
@@ -48,7 +47,7 @@ export function readPlan(force = false): Promise<Plan> {
 
   inflight = invoke<Plan>("plan_read")
     .catch(
-      (): Plan => ({ tier: "", limits: [], unavailable: "lecture impossible" })
+      (): Plan => ({ tier: "", limits: [], unavailable: "unreadable" })
     )
     .then((p) => {
       cached = p;
@@ -60,7 +59,7 @@ export function readPlan(force = false): Promise<Plan> {
   return inflight;
 }
 
-/** `null` tant qu'on n'a jamais rien lu — pas encore de réponse, pas d'échec. */
+/** `null` while we've never read anything — no answer yet, not a failure. */
 export function usePlan(): Plan | null {
   const [plan, setPlan] = useState<Plan | null>(cached);
 
@@ -75,26 +74,36 @@ export function usePlan(): Plan | null {
   return plan;
 }
 
-/** Les noms du service, dits en français. Long pour la modale, court pour le
- *  panneau latéral — le même fait n'a pas la même place selon l'endroit. */
-export const LIMIT_LABELS: Record<string, [long: string, short: string]> = {
-  session: ["Session actuelle", "Session"],
-  weekly_all: ["Tous les modèles", "Semaine"],
-  weekly_scoped: ["Par modèle", "Modèle"],
+/**
+ * The service's own names, said in the reader's language.
+ *
+ * Long for the modal, short for the side panel — the same fact doesn't get the
+ * same room in a three-hundred-pixel column. Both live side by side so they
+ * can't drift apart.
+ */
+const LIMIT_KEYS: Record<string, [long: string, short: string]> = {
+  session: ["plan.session", "plan.sessionShort"],
+  weekly_all: ["plan.weekly", "plan.weeklyShort"],
+  weekly_scoped: ["plan.scoped", "plan.scopedShort"],
 };
 
-export function limitName(l: Limit, short = false): string {
+export function limitName(
+  l: Limit,
+  short = false,
+  t: (k: string) => string = (k) => k
+): string {
+  // A scope carries its own name — “Fable” — and it isn't ours to translate.
   if (l.scope) return l.scope;
-  const pair = LIMIT_LABELS[l.kind];
-  return pair ? pair[short ? 1 : 0] : l.kind;
+  const pair = LIMIT_KEYS[l.kind];
+  return pair ? t(pair[short ? 1 : 0]) : l.kind;
 }
 
 /**
- * « dans 3 h 48 min » plutôt qu'une date.
+ * “in 3 h 48 min” rather than a date.
  *
- * Ce qu'on veut savoir d'un quota, c'est **quand il repart**, et à l'échelle
- * d'une session ça se compte en heures. Au-delà d'un jour la durée cesse
- * d'être parlante et la date reprend la main.
+ * What you want to know about a quota is **when it starts over**, and on the
+ * scale of a session that's counted in hours. Past a day the duration stops
+ * being meaningful and the date takes over.
  */
 export function until(iso: string): string {
   const stamp = new Date(iso).getTime();

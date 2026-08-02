@@ -1,40 +1,40 @@
 /**
- * L'horodatage du travail. **Un seul générateur, ici.**
+ * The timestamp of work. **One generator, here.**
  *
- * Il y en avait deux — `sv-SE` pour les tâches, `fr-FR` pour les captures — et
- * les deux atterrissaient dans le même fichier : `created` en ISO, `updated` en
- * JJ/MM/AAAA. Deux formats dans un en-tête, c'est un tri qui casse et une date
- * qu'aucun lecteur ne sait comparer.
+ * There were two — `sv-SE` for tasks, `fr-FR` for captures — and both landed
+ * in the same file: `created` in ISO, `updated` in DD/MM/YYYY. Two formats in
+ * one header is a sort that breaks and a date no reader can compare.
  *
- * Le format est celui qui se trie tel quel, comme du texte : `2026-07-31T19:23:50`.
- * Heure locale — c'est celle que l'humain lit dans l'interface, et une heure
- * UTC dans un fichier qu'on relit à la main est une source d'erreur permanente.
  *
- * `sv-SE` n'est pas une coquetterie : c'est la locale dont le format court
- * *est* l'ISO. Le système sait formater dans le bon fuseau, pas nous.
+ * The format is the one that sorts as plain text: `2026-07-31T19:23:50`.
+ * Local time — it's what the human reads in the interface, and a UTC time in a
+ * file you re-read by hand is a permanent source of mistakes.
+ *
+ * `sv-SE` isn't an affectation: it's the locale whose short format *is* ISO.
+ * The system knows how to format in the right timezone, we don't.
  */
 export const stamp = () =>
   new Date().toLocaleString("sv-SE").replace(" ", "T");
 
 /**
- * Le même instant, réduit à ce qui peut servir d'identifiant de fichier.
+ * The same instant, cut down to what can serve as a file identifier.
  *
- * Dérivé du timbre plutôt que tiré au hasard : la date suffit à distinguer, et
- * elle donne en prime un classement chronologique gratuit dans le dossier.
+ * Derived from the stamp rather than drawn at random: the date is enough to
+ * tell two apart, and it gives a free chronological ordering in the folder.
  */
 export const stampId = (s: string = stamp()) =>
   s.replace(/[^0-9]/g, "");
 
 /**
- * Un titre lisible tiré d'une dictée.
+ * A readable title taken from a dictation.
  *
- * Les remarques prises à la voix arrivent en transcription brute — hésitations,
- * doubles espaces, phrases qui repartent. Tronquer à 120 signes donnait des
- * titres coupés en plein mot, et une liste de tâches qu'on ne pouvait plus
- * parcourir. On garde la première phrase, entière, et on coupe sur un mot.
+ * Remarks taken by voice arrive as raw transcription — hesitations, double
+ * spaces, sentences that start over. Truncating at 120 characters gave titles
+ * cut mid-word, and a task list you could no longer scan. We keep the first
+ * sentence, whole, and cut on a word.
  *
- * Ce n'est pas un résumé — c'en est un extrait propre. Le texte complet reste
- * dans la demande de la tâche : rien n'est perdu.
+ * This is not a summary — it's a clean excerpt of it. The full text stays in
+ * the task's request: nothing is lost.
  */
 export function shortTitle(text: string, max = 70) {
   const flat = text.replace(/\s+/g, " ").trim();

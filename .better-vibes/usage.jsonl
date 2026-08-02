@@ -1,1 +1,3 @@
 {"at":"2026-08-01T15:57:07","label":"titre","model":"claude-haiku-4-5-20251001","messages":2,"input":20,"write_5m":0,"write_1h":15962,"read":43138,"output":1094}
+{"at":"2026-08-02T20:57:15","label":"titre","model":"claude-haiku-4-5-20251001","messages":2,"input":20,"write_5m":0,"write_1h":15648,"read":43138,"output":648}
+{"at":"2026-08-02T21:09:30","label":"titre","model":"claude-haiku-4-5-20251001","messages":6,"input":56,"write_5m":0,"write_1h":25170,"read":166322,"output":2788}

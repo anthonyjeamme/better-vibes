@@ -19,11 +19,11 @@ import styles from "./TaskDetail.module.scss";
 const cn = getClassName(styles);
 
 /**
- * Écran d'arbitrage d'une tâche.
+ * A task's arbitration screen.
  *
- * Ce qu'il y a à vérifier est une **liste cochable**, jamais un paragraphe.
- * Et quand la tâche tourne, son déroulé est ici — pas besoin de basculer sur
- * la conversation pour savoir ce qui se passe.
+ * What there is to check is a **tickable list**, never a paragraph. And when
+ * the task is running, its transcript is here — no need to switch to the
+ * conversation to know what's happening.
  */
 export default function TaskDetail({
   task,
@@ -58,29 +58,34 @@ export default function TaskDetail({
     const text = steer.trim();
     if (!text) return;
     setSteer("");
-    // `steer`, pas `prompt` : le champ promettait de rejoindre le tour en
-    // cours, et il empilait en fait un second tour derrière. Voir `acp_steer`.
+    // `steer`, not `prompt`: the field promised to join the running turn, and
+    // it actually queued a second turn behind it. See `acp_steer`.
     void stream.steer(text).catch(() => {});
   };
 
   return (
-    <Modal title={task.title} subtitle={`updated ${task.updated}`} onClose={onClose}>
+    <Modal title={task.title} subtitle={t("taskDetail.updated", { when: task.updated })} onClose={onClose}>
       <div {...cn("TaskDetail")}>
         {task.request !== task.title && (
           <section>
-            <h3 {...cn("section")}>Request</h3>
+            <h3 {...cn("section")}>{t("taskDetail.request")}</h3>
             <p {...cn("body")}>{task.request}</p>
           </section>
         )}
 
         {running && (
           <section>
-            <h3 {...cn("section")}>Transcript</h3>
+            <h3 {...cn("section")}>{t("taskDetail.transcript")}</h3>
             <div {...cn("live")} ref={scroller}>
               {live.length === 0 ? (
-                <p {...cn("waiting")}>Agent starting…</p>
+                <p {...cn("waiting")}>{t("taskDetail.starting")}</p>
               ) : (
-                <Stream entries={live} projectId={projectId} />
+                <Stream
+                  entries={live}
+                  projectId={projectId}
+                  live
+                  since={s.busySince}
+                />
               )}
             </div>
 
@@ -107,21 +112,21 @@ export default function TaskDetail({
           </section>
         )}
 
-        {/* Les trois temps du compte rendu, et ils ne se ressemblent pas :
-            l'un dit ce qui s'est passé, l'autre alerte, le troisième demande
-            un geste. Trois natures d'information, trois traitements — un
-            empilement de paragraphes identiques oblige à tout lire pour
-            savoir lequel est lequel. */}
+        {/* The three movements of the report, and they don't resemble each
+            other: one says what happened, another warns, the third asks for a
+            gesture. Three natures of information, three treatments — a stack of
+            identical paragraphs forces you to read everything to know which is
+            which. */}
         {task.result && (
           <section {...cn("part", "done")}>
             <h3 {...cn("partHead")}>
               <Check size={12} strokeWidth={2.5} />
-              What was done
+              {t("taskDetail.done")}
             </h3>
-            {/* Markdown : l'agent écrit des listes, des chemins, du `code`.
-                Rendu en texte brut, tout ça devenait un pavé. */}
+            {/* Markdown: the agent writes lists, paths, `code`. Rendered as
+                plain text, all of that became a slab. */}
             <div {...cn("prose")}>
-              <Markdown>{task.result}</Markdown>
+              <Markdown projectId={projectId}>{task.result}</Markdown>
             </div>
           </section>
         )}
@@ -130,10 +135,10 @@ export default function TaskDetail({
           <section {...cn("part", "flag")}>
             <h3 {...cn("partHead")}>
               <Flag size={12} strokeWidth={2.25} />
-              Seen, not done
+              {t("taskDetail.seen")}
             </h3>
             <div {...cn("prose")}>
-              <Markdown>{task.notes}</Markdown>
+              <Markdown projectId={projectId}>{task.notes}</Markdown>
             </div>
           </section>
         )}
@@ -142,9 +147,9 @@ export default function TaskDetail({
           <section {...cn("part", "todo")}>
             <h3 {...cn("partHead")}>
               <ListChecks size={12} strokeWidth={2} />
-              To check yourself
+              {t("taskDetail.toCheck")}
               {remaining > 0 && (
-                <span {...cn("left")}>{remaining} left</span>
+                <span {...cn("left")}>{t("taskDetail.left", { count: remaining })}</span>
               )}
             </h3>
             <ul {...cn("checks")}>
@@ -167,7 +172,7 @@ export default function TaskDetail({
         {task.commit && (
           <div {...cn("commit")}>
             <GitCommitHorizontal size={13} strokeWidth={1.75} />
-            closed by <code>{task.commit}</code>
+            {t("taskDetail.closedBy")} <code>{task.commit}</code>
           </div>
         )}
 
@@ -175,7 +180,7 @@ export default function TaskDetail({
           {task.state === "en_attente" && (
             <button {...cn(":btn", ":primary")} disabled={busy} onClick={onRun}>
               <Play size={13} strokeWidth={1.75} />
-              Run
+              {t("services.run")}
             </button>
           )}
           {task.state === "a_valider" && (
@@ -184,16 +189,16 @@ export default function TaskDetail({
               onClick={onDone}
               title={
                 remaining > 0
-                  ? `${remaining} check(s) not ticked`
+                  ? t("taskDetail.notTicked", { count: remaining })
                   : undefined
               }
             >
               <Check size={13} strokeWidth={2} />
-              Approve and commit
+              {t("commit.title")}
             </button>
           )}
           <button {...cn(":btn", ":ghost")} onClick={onClose}>
-            Close
+            {t("common.close")}
           </button>
         </div>
       </div>

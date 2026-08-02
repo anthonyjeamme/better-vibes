@@ -7,21 +7,21 @@ export interface Project {
   status: ProjectStatus;
   createdAt: number;
   lastOpenedAt: number | null;
-  /** Le dossier n'existe plus sur le disque. */
+  /** The folder no longer exists on disk. */
   missing: boolean;
-  /** Teinte stable dérivée de l'id — charte §7, reconnaissable d'un coup d'œil. */
+  /** Stable hue derived from the id — charter §7, recognisable at a glance. */
   accent: number;
-  /** Le groupe où il est rangé. Vide = aucun. */
+  /** The group it's filed under. Empty = none. */
   group: string;
 }
 
 export interface OpenOutcome {
-  /** Le projet était déjà ouvert ailleurs : cette fenêtre-là a été remontée. */
+  /** The project was already open elsewhere: that window was raised instead. */
   focusedElsewhere: boolean;
   project: Project | null;
 }
 
-/** Ce que la fenêtre courante doit afficher, déduit de son label Tauri. */
+/** What the current window must show, deduced from its Tauri label. */
 export type WindowRoute =
   | { kind: "launcher" }
   | { kind: "project"; projectId: string }

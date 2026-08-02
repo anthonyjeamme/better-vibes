@@ -1,174 +1,168 @@
-# Ce qu'on retient de Hermes Agent
+# What we take from Hermes Agent
 
-Notes prises le 30 juillet 2026, à partir de la documentation de
+Notes taken on 30 July 2026, from the documentation of
 [Hermes Agent](https://hermes-agent.nousresearch.com/docs/) (Nous Research, MIT)
-et de Lightpanda.
+and of Lightpanda.
 
-On n'en a rien copié. Mais leur conception a forcé à nommer notre propre
-différence, et cinq de leurs choix sont directement transposables.
-
----
-
-## 1. La mémoire est bornée et **refuse** plutôt que de dégrader
-
-`MEMORY.md` ~800 tokens, plafond dur à 2 200 caractères. `USER.md` ~500 tokens.
-Et surtout :
-
-> La mémoire ne se compacte pas automatiquement : quand une écriture dépasserait
-> la limite, l'outil renvoie une **erreur** au lieu de supprimer silencieusement
-> des entrées.
-
-L'agent doit consolider ou retirer avant d'ajouter. **La curation devient
-obligatoire au lieu d'être optionnelle.**
-
-**Ce qu'on en fait** — le budget par niveau, et le refus d'écrire. Avec une
-vertu qu'ils n'exploitent pas : quand un fait ne rentre plus dans un domaine, la
-question n'est pas « que supprimer ? » mais **« à quel niveau ce fait est-il
-vrai ? »**. Un fait qui déborde est souvent un fait de projet mal rangé.
-
-Voir charte §3, *Décision*.
+We copied nothing from it. But their design forced us to name our own
+difference, and five of their choices transpose directly.
 
 ---
 
-## 2. L'instantané figé — la mémoire ne bouge pas en cours de session
+## 1. Memory is bounded and **refuses** rather than degrades
 
-Les entrées sont rendues dans le prompt système **au démarrage**, en bloc figé.
-Les écritures partent sur disque immédiatement mais n'apparaissent qu'à la
-session suivante. Raison affichée : préserver le cache de préfixe.
+`MEMORY.md` ~800 tokens, hard ceiling at 2,200 characters. `USER.md` ~500
+tokens. And above all:
 
-Deux leçons. **L'économie du cache dicte une décision d'architecture.** Et plus
-profondément : **la stabilité du contexte a une valeur en soi** — un contexte
-qui mute en cours de route rend le comportement irreproductible.
+> Memory doesn't compact automatically: when a write would exceed the limit, the
+> tool returns an **error** instead of silently deleting entries.
 
-**Ce qu'on en fait** — mémoire dans le prompt système, figée ; **Situation** en
-tête de tour, fraîche. La tension se résout d'elle-même une fois la distinction
-posée.
+The agent has to consolidate or remove before adding. **Curation becomes
+mandatory instead of optional.**
 
----
+**What we do with it** — the budget per level, and the refusal to write. With a
+virtue they don't exploit: when a fact no longer fits in a domain, the question
+isn't “what do I delete?” but **“at what level is this fact true?”**. A fact that
+overflows is often a project fact filed in the wrong place.
 
-## 3. « Qui possède » contre « qui observe »
-
-> Un moteur de contexte **possède** la politique de compaction de la session ;
-> un fournisseur de mémoire **observe** les tours sans rien posséder.
-
-**Ce qu'on en fait** — la même règle, généralisée : **pour chaque ressource,
-exactement un propriétaire ; tous les autres sont des observateurs.** C'est
-déjà la forme de notre invariant 6 (le superviseur possède les processus).
+See charter §3, *Decision*.
 
 ---
 
-## 4. Un mécanisme fin, plus un garde-fou grossier plus loin
+## 2. The frozen snapshot — memory doesn't move during a session
 
-Deux seuils de compression : l'agent compacte à **50 %** avec des comptes de
-tokens exacts venus de l'API ; une passerelle en amont compacte à **85 %** comme
-filet, pour ce que l'agent ne peut pas voir — une session gonflée pendant la
-nuit, par exemple.
+Entries are rendered into the system prompt **at startup**, as a frozen block.
+Writes go to disk immediately but only appear in the next session. The stated
+reason: preserving the prefix cache.
 
-**Ce qu'on en fait** — ne jamais dépendre du seul chemin intelligent. Un
-garde-fou bête, plus loin, qui rattrape ce que le mécanisme fin ne voit pas.
+Two lessons. **The economics of the cache dictate an architectural decision.**
+And more deeply: **the stability of the context has value in itself** — a context
+that mutates along the way makes behaviour irreproducible.
 
----
-
-## 5. Ce qu'ils protègent, et ce qu'ils jettent en premier
-
-Algorithme en quatre phases :
-
-1. **élaguer d'abord les résultats d'outils** de plus de 200 caractères ;
-2. **aligner les coupes** pour ne jamais séparer un appel d'outil de son
-   résultat ;
-3. **résumer le milieu** avec un modèle auxiliaire ;
-4. **réassembler** tête protégée + résumé + queue protégée.
-
-Sont protégés : le prompt système et le premier échange, les ~20 derniers
-messages, et un minimum garanti de vrais messages utilisateur non compressés.
-
-**Ce qu'on en fait** — deux choses. **La sortie d'outil est le premier gras à
-couper** : la plus volumineuse, la moins précieuse. Et le contenu de leur résumé
-structuré — **objectif, progression, décisions, fichiers concernés** — est la
-meilleure liste de champs qu'on ait pour la fiche de re-entrée.
+**What we do with it** — memory in the system prompt, frozen; the **Situation**
+at the head of a turn, fresh. The tension resolves itself once the distinction
+is made.
 
 ---
 
-## 6. Le travail de mémoire se fait en arrière-plan
+## 3. “Who owns” versus “who observes”
 
-> Une revue en arrière-plan peut périodiquement forker un agent pour enregistrer
-> mémoires et compétences après un tour, sans bloquer la réponse.
+> A context engine **owns** the session's compaction policy; a memory provider
+> **observes** the turns without owning anything.
 
-Avec un réglage `write_approval` qui soumet ces écritures à validation.
-
-**Ce qu'on en fait** — c'est le bon poste d'observation, et pas seulement pour
-le non-blocage : un agent de fond travaille sur **l'accumulation** de plusieurs
-tâches, or c'est la seule échelle où la répétition est visible. Un agent qui ne
-voit qu'un tour ne peut pas distinguer une règle d'une coïncidence ; un agent
-qui en voit vingt le peut.
-
-Il **propose**, il n'écrit pas. Trois conditions, déjà écrites en charte §3 pour
-les domaines et valables telles quelles pour la mémoire :
-
-1. il travaille sur des **mesures**, pas sur du sens ;
-2. il **propose**, il n'applique jamais ;
-3. il se déclenche sur des **indices**, pas sur une horloge — un détecteur qui
-   parle tous les jours apprend à être ignoré.
+**What we do with it** — the same rule, generalised: **for every resource,
+exactly one owner; everyone else is an observer.** That is already the shape of
+our invariant 6 (the supervisor owns the processes).
 
 ---
 
-## 7. SQLite et recherche plein texte, pas de vecteurs
+## 4. A fine mechanism, plus a coarse guard rail further out
 
-Choix assumé : FTS5 sur les transcriptions plutôt qu'une base vectorielle.
+Two compression thresholds: the agent compacts at **50%** with exact token
+counts from the API; an upstream gateway compacts at **85%** as a safety net,
+for what the agent can't see — a session that ballooned overnight, for instance.
 
-**Ce qu'on en fait** — confirmation de notre choix des fichiers dans le repo, où
-l'agent a déjà `grep`. Le jour où le volume gênera, leur réponse dit : indexer
-en plein texte, pas embarquer un moteur sémantique.
-
----
-
-## Ce qu'on ne prend pas
-
-**Leur compression de contexte.** On ne possède pas la boucle de l'agent —
-Claude Code la possède. On observe, on ne compacte pas. Cohérent avec leur
-propre distinction propriétaire/observateur.
-
-**Leur granularité de mémoire.** La leur porte sur l'utilisateur et
-l'environnement, globale à la machine. La nôtre est **par projet et par
-domaine**, dans le repo. C'est ce qui permet une injection *portée* : les
-conventions d'un domaine ne polluent pas le contexte d'un autre, donc le total
-peut croître sans qu'aucun contexte ne gonfle. Eux doivent arbitrer entre
-mémoire riche et prompt léger ; nous pas.
+**What we do with it** — never depend on the clever path alone. A dumb guard
+rail, further out, catching what the fine mechanism doesn't see.
 
 ---
 
-## La différence de fond
+## 5. What they protect, and what they throw away first
 
-Hermes gère de la **mémoire** : ce qui reste vrai. Il ne peut pas gérer de
-**situation** — ce qui est vrai maintenant — parce qu'un agent conversationnel
-n'a pas d'état du monde hors de son fil.
+A four-phase algorithm:
 
-Nous possédons les tâches, les processus, les ports, les captures. Nous sommes
-les seuls à pouvoir dire à l'agent ce qui se passe.
+1. **prune tool results first**, those over 200 characters;
+2. **align the cuts** so a tool call is never separated from its result;
+3. **summarise the middle** with a helper model;
+4. **reassemble** protected head + summary + protected tail.
 
-> **Un agent conversationnel se souvient. Cet outil sait où on en est.**
+Protected: the system prompt and the first exchange, the last ~20 messages, and
+a guaranteed minimum of real, uncompressed user messages.
+
+**What we do with it** — two things. **Tool output is the first fat to cut**: the
+bulkiest, the least precious. And the content of their structured summary —
+**objective, progress, decisions, files involved** — is the best list of fields
+we have for the re-entry record.
 
 ---
 
-## Annexe — Lightpanda, et le motif qu'on en tire
+## 6. Memory work happens in the background
 
-Navigateur sans interface écrit en Zig pour les agents : 9 à 11× plus rapide que
-Chrome, ~10-30 Mo, **aucun rendu graphique**. Hermes l'utilise comme moteur avec
-**repli automatique sur Chrome** pour ce qu'il ne sait pas faire — les captures
-d'écran notamment.
+> A background review can periodically fork an agent to record memories and
+> skills after a turn, without blocking the answer.
 
-Quatre idées transposables :
+With a `write_approval` setting that submits those writes for approval.
 
-- **Chemin rapide plus repli.** Capacité peu chère par défaut, escalade
-  uniquement pour ce qu'elle ne sait pas faire. On le fait déjà sans l'avoir
-  formulé : Haiku pour extraire les services, Sonnet pour découper.
-- **Couper plutôt qu'optimiser.** Ils n'ont pas accéléré le rendu, ils l'ont
-  supprimé. Même mouvement que nos renoncements du §8.
-- **Ne jamais inventer une interface là où un standard existe.** Ils
-  implémentent CDP et l'API Puppeteer. On a fait pareil avec ACP et MCP.
-- **Le démarrage à froid est un sujet.** Leur argument de vente. Chez nous, les
-  agents jetables paient un démarrage complet à chaque analyse et chaque
-  découpe — jamais mesuré.
+**What we do with it** — it's the right vantage point, and not only for being
+non-blocking: a background agent works on the **accumulation** of several tasks,
+and that's the only scale at which repetition is visible. An agent that sees one
+turn can't tell a rule from a coincidence; an agent that sees twenty can.
 
-Licence AGPL-3.0, contagieuse pour un usage réseau : à regarder de près si
-better-vibes devait un jour l'embarquer.
+It **proposes**, it doesn't write. Three conditions, already written in charter
+§3 for domains and valid as they stand for memory:
+
+1. it works on **measurements**, not on meaning;
+2. it **proposes**, it never applies;
+3. it fires on **evidence**, not on a clock — a detector that speaks every day
+   teaches you to ignore it.
+
+---
+
+## 7. SQLite and full-text search, no vectors
+
+A deliberate choice: FTS5 over the transcripts rather than a vector database.
+
+**What we do with it** — confirmation of our choice of files in the repository,
+where the agent already has `grep`. The day volume gets in the way, their answer
+says: index full-text, don't embed a semantic engine.
+
+---
+
+## What we don't take
+
+**Their context compression.** We don't own the agent's loop — Claude Code does.
+We observe, we don't compact. Consistent with their own owner/observer
+distinction.
+
+**Their memory granularity.** Theirs covers the user and the environment, global
+to the machine. Ours is **per project and per domain**, in the repository. That
+is what allows a *scoped* injection: one domain's conventions don't pollute
+another's context, so the total can grow without any context swelling. They have
+to trade rich memory against a light prompt; we don't.
+
+---
+
+## The underlying difference
+
+Hermes manages **memory**: what stays true. It can't manage **situation** — what
+is true now — because a conversational agent has no state of the world outside
+its thread.
+
+We own the tasks, the processes, the ports, the captures. We are the only ones
+who can tell the agent what is happening.
+
+> **A conversational agent remembers. This tool knows where things stand.**
+
+---
+
+## Appendix — Lightpanda, and the pattern we take from it
+
+A headless browser written in Zig for agents: 9 to 11× faster than Chrome,
+~10–30 MB, **no graphical rendering at all**. Hermes uses it as its engine with
+an **automatic fallback to Chrome** for what it can't do — screenshots in
+particular.
+
+Four transposable ideas:
+
+- **Fast path plus fallback.** Cheap capability by default, escalate only for
+  what it can't do. We already do it without having put it into words: Haiku to
+  extract the services, Sonnet to break work down.
+- **Cut rather than optimise.** They didn't speed up rendering, they removed it.
+  The same movement as our renunciations in §8.
+- **Never invent an interface where a standard exists.** They implement CDP and
+  the Puppeteer API. We did the same with ACP and MCP.
+- **Cold start is a subject.** Their sales pitch. Here, throwaway agents pay a
+  full start on every analysis and every breakdown — never measured.
+
+Licence AGPL-3.0, contagious for network use: worth a close look if better-vibes
+were ever to bundle it.

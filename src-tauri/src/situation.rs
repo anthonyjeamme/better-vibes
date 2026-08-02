@@ -1,35 +1,35 @@
-//! La **Situation** : ce qui est vrai maintenant.
+//! The **Situation**: what is true now.
 //!
-//! Charte §3. Ce n'est pas de la mémoire — ça ne se stocke pas, ça se dérive
-//! des fichiers de tâches et du superviseur. Donc jamais périmé, jamais à
-//! curer, jamais en contradiction avec la réalité.
+//! Charter §3. This is not memory — it isn't stored, it's derived from the task
+//! files and the supervisor. So never stale, never to be weeded, never in
+//! contradiction with reality.
 //!
-//! Un seul constructeur, deux usages : l'afficher dans le panneau technique, et
-//! l'injecter en tête de tour. **C'est le même texte** — ce que tu lis à
-//! l'écran est exactement ce que l'agent recevra.
+//! One builder, two uses: showing it in the technical panel, and injecting it
+//! at the head of a turn. **It is the same text** — what you read on screen is
+//! exactly what the agent will receive.
 
 use tauri::{AppHandle, Manager};
 
 use crate::projects::SharedStore;
 use crate::services::Supervisor;
 
-/// Combien de tâches ouvertes on nomme avant de renvoyer au dossier.
+/// How many open tasks we name before pointing at the folder.
 ///
-/// Le bloc part dans **chaque** tour : au-delà, il coûterait plus qu'il ne
-/// rapporte, et une liste qu'on ne lit plus ne sert personne.
+/// The block goes out in **every** turn: past that it would cost more than it
+/// returns, and a list nobody reads any more serves no one.
 const MAX_TASKS: usize = 12;
 
-/// Assemble le bloc de situation. Court par construction : il part dans chaque
-/// tour, pas dans un rapport.
+/// Assembles the situation block. Short by construction: it goes out in every
+/// turn, not in a report.
 pub fn build(app: &AppHandle, project_id: &str) -> String {
     let store = app.state::<SharedStore>();
     let mut out = String::new();
 
-    // --- où l'on est
+    // --- where we are
     //
-    // Sans ce repère, l'agent répond comme un chat hermétique : il redemande de
-    // quel projet on parle et ignore le vocabulaire de l'outil dans lequel il
-    // tourne. Quatre lignes suffisent à le mettre dans le bain.
+    // Without this marker, the agent answers like a hermetic chat: it asks
+    // again which project we're talking about and ignores the vocabulary of the
+    // tool it runs in. Four lines are enough to bring it in.
     if let Some(p) = store.lock().unwrap().get(project_id) {
         out.push_str(&format!(
             "Tu réponds depuis better-vibes, le poste de travail du projet « {} » ({}).\n\
@@ -42,22 +42,21 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         ));
     }
 
-    // Ce qui est vrai maintenant, dérivé à l'instant. Séparé du repère au-dessus
-    // pour pouvoir dire honnêtement « rien en cours » quand c'est le cas.
+    // What is true now, derived on the spot. Kept apart from the marker above so
+    // we can honestly say “nothing in progress” when that's the case.
     let mut state = String::new();
 
-    // --- tâches
+    // --- tasks
     //
-    // **Des identifiants, pas des compteurs.** « En attente : 3 » ne dit pas
-    // quoi : pour agir, il faut aller lire `tasks/` soi-même, ce qui est un
-    // aller-retour de plus à chaque tour. Une ligne par tâche ouverte coûte
-    // moins cher que la recherche qu'elle évite.
+    // **Identifiers, not counters.** “Waiting: 3” doesn't say which: to act you
+    // have to go and read `tasks/` yourself, which is one more round trip every
+    // turn. One line per open task costs less than the search it avoids.
     {
         use crate::tasks::TaskState::*;
 
         let tasks = crate::tasks::list_of(&store, project_id);
-        // Les tâches closes n'ont rien à faire là : elles ne demandent rien.
-        // L'ordre est celui de l'urgence, pas celui du fichier.
+        // Closed tasks have no business here: they ask for nothing. The order is
+        // urgency's, not the file's.
         let rank = |t: &crate::tasks::Task| match t.state {
             EnCours => 0,
             Bloquee => 1,
@@ -68,9 +67,9 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         let mut open: Vec<&crate::tasks::Task> = tasks.iter().filter(|t| rank(t) < 9).collect();
         open.sort_by_key(|t| rank(t));
 
-        // Le projet n'ouvre pas ses tâches : on n'en parle pas. Les annoncer
-        // sans donner les outils serait le pire des deux — l'agent saurait
-        // qu'elles existent et n'aurait aucun moyen d'y toucher.
+        // The project doesn't open its tasks: we don't mention them. Announcing
+        // them without giving the tools would be the worst of both — the agent
+        // would know they exist and have no way to touch them.
         if !open.is_empty() && crate::mcp::tasks_enabled(app, project_id) {
             state.push_str(
                 "Tâches ouvertes — n'écris jamais un fichier de tâche à la main,\n\
@@ -89,11 +88,11 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         }
     }
 
-    // --- domaines
+    // --- domains
     //
-    // Le vocabulaire avant ce qui s'en sert : sans cette liste, `task_create`
-    // demande de choisir dans un ensemble que l'agent ne connaît pas, et un
-    // domaine inventé est de toute façon jeté à l'écriture.
+    // The vocabulary before what uses it: without this list, `task_create` asks
+    // for a choice from a set the agent doesn't know, and an invented domain is
+    // thrown away on write anyway.
     if let Ok(domains) = crate::domains::domains_read(store.clone(), project_id.to_string()) {
         if !domains.is_empty() {
             state.push_str("\nZones de ce projet, à donner en `domain` quand tu crées une tâche :\n");
@@ -117,9 +116,9 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
                 .iter()
                 .zip(status.iter())
                 .map(|(s, st)| {
-                    // Une tâche ne se décrit pas comme un serveur : elle n'est
-                    // pas « arrêtée », elle a fini — et son code dit si c'est
-                    // bien fini ou mal fini.
+                    // A task doesn't describe itself like a server: it isn't
+                    // “stopped”, it has finished — and its code says whether
+                    // that ended well or badly.
                     let task = s.kind.finishes();
                     let state = if st.running {
                         if task {
@@ -141,18 +140,18 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
                     } else {
                         "arrêté".to_string()
                     };
-                    // L'identifiant est là parce que c'est lui qui sert à
-                    // appeler `service_start` : sans, l'agent doit relister
-                    // pour le retrouver.
+                    // The identifier is here because it's what `service_start`
+                    // is called with: without it, the agent has to list again
+                    // to find it.
                     let what = if task { "tâche" } else { "service" };
                     format!("{} [{}] {what} {state}", s.name, s.id)
                 })
                 .collect();
             state.push_str(&format!("Services : {}\n", line.join(" · ")));
-            // La règle, dite là où elle sera lue. La description de l'outil ne
-            // suffit pas : elle n'arrive sous les yeux qu'une fois l'outil
-            // envisagé, alors que le réflexe « pnpm dev dans un shell » se
-            // déclenche bien avant.
+            // The rule, stated where it will be read. The tool's description
+            // isn't enough: it only comes into view once the tool is being
+            // considered, whereas the “pnpm dev in a shell” reflex fires well
+            // before that.
             state.push_str(
                 "Tu ne lances aucun de ces services toi-même : passe par service_start.\n\
                  C'est le seul endroit qui sache ce qui tourne déjà — une commande shell\n\
@@ -161,37 +160,34 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         }
     }
 
-    // --- captures non traitées
+    // --- unsorted captures
     if let Ok(captures) = crate::captures::captures_list(store.clone(), project_id.to_string()) {
         if !captures.is_empty() {
             state.push_str(&format!("Captures non triées : {}\n", captures.len()));
         }
     }
 
-    // --- l'arbitre
+    // --- the arbiter
     //
-    // Certaines décisions ne se prennent pas devant l'écran où elles se
-    // présentent. Un projet à deux a souvent **un** arbitre technique, et
-    // quelqu'un d'autre — un product owner, par exemple — peut très bien
-    // conduire un agent toute la journée sans avoir à trancher un schéma de
-    // données ni un choix de bibliothèque.
+    // Some decisions aren't taken in front of the screen where they come up. A
+    // two-person project often has **one** technical arbiter, and someone else —
+    // a product owner, say — can perfectly well drive an agent all day without
+    // ever having to settle a data schema or a library choice.
     //
-    // La consigne existait déjà, mais seulement dans le prompt des retouches
-    // (`fixPrompt`) : elle disait de s'arrêter sur l'architecture. Ce qui
-    // manquait, c'est **à qui elle s'adresse** — l'agent s'arrêtait et
-    // demandait à la personne présente, qui n'est pas forcément celle qui
-    // décide.
+    // The instruction already existed, but only in the touch-up prompt
+    // (`fixPrompt`): it said to stop at architecture. What was missing is **who
+    // it is addressed to** — the agent stopped and asked the person present, who
+    // isn't necessarily the one who decides.
     //
-    // Déclarée au niveau du projet, donc versionnée : la règle est la même pour
-    // tout le monde, y compris pour l'arbitre lui-même, chez qui elle est
-    // simplement sans effet. On ne cherche pas à savoir qui tape.
+    // Declared at project level, so versioned: the rule is the same for
+    // everyone, including the arbiter themselves, for whom it simply has no
+    // effect. We don't try to know who is typing.
     {
         let settings = crate::settings::settings_read(store.clone(), project_id.to_string());
         if let Some(who) = settings.get("arbiter").map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            // Le canal dépend de ce qui est ouvert. Demander une tâche à un
-            // agent qui n'a pas l'outil serait une consigne impossible — et
-            // rien n'use plus la confiance qu'un ordre qu'on ne peut pas
-            // suivre.
+            // The channel depends on what's open. Asking an agent without the
+            // tool for a task would be an impossible instruction — and nothing
+            // wears trust down faster than an order you can't follow.
             let how = if crate::mcp::tasks_enabled(app, project_id) {
                 "Tu t'arrêtes, et tu ouvres une tâche en `bloquee` avec `task_create` puis\n\
                  `task_set_state`, contenant ce qui coince et ce que tu ferais. Elle vit\n\
@@ -217,12 +213,12 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
     out.push_str("Situation :\n");
     out.push_str(&state);
 
-    // --- notes du projet
+    // --- project notes
     //
-    // On donne **le chemin, pas le contenu**. Injecter le fichier à chaque tour
-    // le tronquait dès qu'il grossissait, coûtait des jetons même quand il
-    // n'était pas utile, et le figeait à l'instant de l'envoi. Un agent sait
-    // lire un fichier : il vaut mieux lui dire où il est.
+    // We give **the path, not the content**. Injecting the file every turn
+    // truncated it as soon as it grew, cost tokens even when it wasn't useful,
+    // and froze it at the moment of sending. An agent can read a file: better to
+    // tell it where the file is.
     if let Ok(notes) = crate::notes::read_notes(store.clone(), project_id.to_string()) {
         if !notes.trim().is_empty() {
             out.push_str(
@@ -235,8 +231,8 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
     out
 }
 
-/// **`async` obligatoire.** La situation interroge l'état réel des services,
-/// donc ouvre une connexion par port. Sur le fil principal, c'est un gel.
+/// **`async` is mandatory.** The situation queries the real state of services,
+/// so it opens one connection per port. On the main thread, that's a freeze.
 #[tauri::command]
 pub async fn situation(app: AppHandle, project_id: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || build(&app, &project_id))

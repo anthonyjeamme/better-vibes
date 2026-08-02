@@ -7,8 +7,8 @@ export type TaskState =
   | "a_valider"
   | "terminee"
   | "echouee"
-  /** L'agent s'est arrêté seul : trop gros, ou plus compliqué que prévu.
-   *  Ce n'est pas un échec, c'est une question qui attend une conversation. */
+  /** The agent stopped on its own: too big, or more complicated than expected.
+   *  That isn't a failure, it's a question waiting for a conversation. */
   | "bloquee";
 
 export interface Check {
@@ -25,36 +25,35 @@ export interface Task {
   request: string;
   result: string;
   /**
-   * Ce que l'agent a vu **sans le faire** : un problème à côté, une piste.
+   * What the agent saw **without doing it**: a problem next door, a lead.
    *
-   * Le temps qui manquait au compte rendu. « Fait » et « à vérifier » avaient
-   * leur place ; ce qui se remarque en chemin n'en avait aucune, donc se
-   * perdait. Vide est normal.
+   * The movement the report was missing. “Done” and “to check” had their place;
+   * what gets noticed along the way had none, so it was lost. Empty is normal.
    */
   notes: string;
   checks: Check[];
-  /** Le commit qui a clos la tâche — vide tant qu'elle ne l'est pas. */
+  /** The commit that closed the task — empty while it isn't closed. */
   commit: string;
-  /** Tâche parente. Vide au premier rang : une sous-tâche n'est pas une carte. */
+  /** Parent task. Empty at the top level: a subtask isn't a card. */
   parent: string;
-  /** La capture que cette sous-tâche résout, s'il y en a une. */
+  /** The capture this subtask resolves, if there is one. */
   capture: string;
-  /** Chemin relatif de la photo de l'endroit, recopié depuis la capture. */
+  /** Relative path to the shot of the spot, copied from the capture. */
   shot: string;
   /**
-   * Les zones du produit que la tâche touche. Vide est l'état normal.
+   * The areas of the product the task touches. Empty is the normal state.
    *
-   * Plusieurs, volontairement : une retouche en touche souvent deux, et ce
-   * n'est pas une raison de la scinder. Voir `docs/ordonnanceur.md`.
+   * Several, deliberately: one touch-up often affects two, and that is no
+   * reason to split it. See `docs/ordonnanceur.md`.
    */
   domain: string[];
   /**
-   * Ce que la tâche est : `bug`, `feature`, `chore`. Vide = pas classé.
+   * What the task is: `bug`, `feature`, `chore`. Empty = unclassified.
    *
-   * Un axe distinct du domaine, et qui ne doit jamais servir d'empreinte : la
-   * charte (§3) écarte « bugs / features / dette » comme découpage parce que ça
-   * ne correspond à aucune zone de fichiers. Le domaine dit *où*, la nature dit
-   * *quoi*.
+   * An axis distinct from the domain, and one that must never serve as a
+   * footprint: the charter (§3) rules out “bugs / features / debt” as a split
+   * because it maps to no area of files. The domain says *where*, the nature
+   * says *what*.
    */
   nature: string;
 }
@@ -68,7 +67,7 @@ export const tasks = {
     projectId: string,
     title: string,
     request?: string,
-    /** Rattachement : une sous-tâche, la capture qu'elle résout, sa photo. */
+    /** Attachment: a subtask, the capture it resolves, its shot. */
     link?: { parent?: string; capture?: string; shot?: string }
   ) =>
     invoke<Task>("task_create", {
@@ -104,11 +103,11 @@ export const tasks = {
   setCommit: (projectId: string, id: string, commit: string) =>
     invoke<Task>("task_set_commit", { projectId, id, commit, stamp: stamp() }),
 
-  /** Corrige la nature. Une valeur hors vocabulaire déclasse. */
+  /** Corrects the nature. A value outside the vocabulary unclassifies. */
   setNature: (projectId: string, id: string, nature: string) =>
     invoke<Task>("task_set_nature", { projectId, id, nature }),
 
-  /** Retire la tâche et ses sous-tâches. Refusé si elle est en cours. */
+  /** Removes the task and its subtasks. Refused if it is running. */
   remove: (projectId: string, id: string) =>
     invoke<void>("task_delete", { projectId, id }),
 
@@ -123,18 +122,17 @@ export const tasks = {
 };
 
 /**
- * La consigne envoyée à l'agent.
+ * The instruction sent to the agent.
  *
- * Le rendu est imposé : un résumé et une liste de vérifications, en JSON. C'est
- * l'invariant 7 — « y a-t-il quelque chose à tester ? » doit se répondre par un
- * champ, jamais par la lecture attentive d'un pavé.
+ * The output shape is imposed: a summary and a list of checks, in JSON. That's
+ * invariant 7 — “is there anything to test?” must be answered by a field, never
+ * by carefully reading a slab.
  */
 export function taskPrompt(request: string, style = ""): string {
-  // **La forme est imposée, le registre se règle.** L'une est un contrat — le
-  // fichier a des sections, l'écran a un composant par champ, et une structure
-  // qu'on peut configurer est une structure sur laquelle rien ne peut se
-  // construire. L'autre est une affaire de projet, et elle n'a aucune raison
-  // d'être la même partout.
+  // **The shape is imposed, the register is configurable.** One is a contract —
+  // the file has sections, the screen has one component per field, and a
+  // structure you can configure is a structure nothing can be built on. The
+  // other is a project matter, and has no reason to be the same everywhere.
   const register = style.trim()
     ? `\n\nRegistre attendu dans ce projet, applique-le aux trois champs : ${style.trim()}`
     : "";

@@ -1,12 +1,12 @@
-//! Services d'un projet : ce qu'on peut lancer, et le superviseur qui les tient.
+//! A project's services: what can be launched, and the supervisor holding them.
 //!
-//! Charte, invariant 6 — **rien ne s'exécute hors d'un poste**. Une autorité
-//! unique possède les processus, leurs ports, leurs logs et leur état. Un agent
-//! ne lance jamais un serveur lui-même : il demande ici.
+//! Charter, invariant 6 — **nothing runs outside a workshop**. One authority
+//! owns the processes, their ports, their logs and their state. An agent never
+//! starts a server itself: it asks here.
 //!
-//! La définition des services vit dans `<projet>/.better-vibes/services.json`,
-//! donc versionnée avec le projet (§6). L'état d'exécution, lui, est en mémoire :
-//! ce qui tourne n'est pas une donnée du repo.
+//! Service definitions live in `<project>/.better-vibes/services.json`, so
+//! versioned with the project (§6). Run state, on the other hand, is in memory:
+//! what is running is not repository data.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -24,45 +24,43 @@ const DIR: &str = ".better-vibes";
 const FILE: &str = "services.json";
 const LOG_CAP: usize = 400;
 
-/// Ce qu'une chose lançable **est**, et donc ce que « réussir » veut dire pour
-/// elle.
+/// What a launchable thing **is**, and therefore what “succeeding” means for
+/// it.
 ///
-/// Une seule forme servait aux trois, et ça produisait une information fausse :
-/// un build qui se termine bien est un processus qui meurt, donc il était
-/// rapporté comme mort avant d'être prêt.
+/// A single shape served all three, and that produced false information: a
+/// build that finishes well is a process that dies, so it was reported as dead
+/// before being ready.
 ///
-/// Trois natures, et la troisième n'est pas un raffinement de la deuxième.
+/// Three natures, and the third isn't a refinement of the second.
 ///
-/// `Build` et `Check` partagent la même mécanique — elles finissent, leur code
-/// de sortie est leur résultat — mais elles ne sont pas la même chose :
+/// `Build` and `Check` share the same mechanics — they finish, their exit code
+/// is their result — but they are not the same thing:
 ///
-/// - un **build produit un artefact** qu'on utilise ensuite. On le lance parce
-///   qu'on veut ce qu'il fabrique ;
-/// - une **vérification ne produit qu'un verdict**. On la lance pour savoir,
-///   pas pour obtenir.
+/// - a **build produces an artefact** you use afterwards. You run it because
+///   you want what it makes;
+/// - a **check produces only a verdict**. You run it to know, not to obtain.
 ///
-/// D'où leur place très différente dans une journée : on regarde ses serveurs
-/// en permanence, ses builds de temps en temps, et ses vérifications presque
-/// jamais — ce sont les agents qui les font tourner. Une seule liste à plat
-/// mettait au même niveau ce qu'on ouvre vingt fois par jour et ce qu'on ne
-/// regarde qu'en cas de doute.
+/// Hence their very different place in a day: you watch your servers all the
+/// time, your builds now and then, and your checks almost never — agents are
+/// the ones running those. A single flat list put what you open twenty times a
+/// day on the same level as what you only look at when in doubt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    /// Tourne jusqu'à ce qu'on l'arrête. Sa réussite est **un port qui
-    /// répond** ; sa mort est un échec.
+    /// Runs until stopped. Its success is **a port that answers**; its death is
+    /// a failure.
     #[default]
     Service,
-    /// Finit, et **laisse quelque chose derrière elle** : un exécutable, un
-    /// dossier `dist`, des dépendances installées.
+    /// Finishes, and **leaves something behind**: an executable, a `dist`
+    /// folder, installed dependencies.
     Build,
-    /// Finit, et ne laisse **qu'une réponse** : tests, typecheck, lint.
+    /// Finishes, and leaves **only an answer**: tests, typecheck, lint.
     Check,
 }
 
 impl Kind {
-    /// Est-ce que ça se termine tout seul ? C'est la seule question que la
-    /// mécanique pose — le reste est une affaire d'attention.
+    /// Does it end on its own? That's the only question the mechanics ask — the
+    /// rest is a matter of attention.
     pub fn finishes(self) -> bool {
         !matches!(self, Kind::Service)
     }
@@ -73,7 +71,7 @@ impl Kind {
 pub struct Service {
     pub id: String,
     pub name: String,
-    /// Dossier de lancement, relatif à la racine du projet. Vide = la racine.
+    /// Launch folder, relative to the project root. Empty = the root.
     #[serde(default)]
     pub dir: String,
     pub command: String,
@@ -83,17 +81,17 @@ pub struct Service {
     pub description: String,
     #[serde(default)]
     pub kind: Kind,
-    /// Les ressources exclusives que ce lancement retient, nommées à la main.
+    /// The exclusive resources this launch holds, named by hand.
     ///
-    /// C'est la réponse déclarative à « qu'est-ce qui peut tourner en même
-    /// temps ». Deux choses qui partagent un nom se sérialisent ; deux choses
-    /// qui n'en partagent aucun tournent en parallèle sans qu'on y pense. Les
-    /// noms sont libres et n'ont de sens que dans le projet : `target` pour le
-    /// verrou de cargo, `node_modules:app` pour un dossier d'installation.
+    /// It's the declarative answer to “what can run at the same time”. Two
+    /// things sharing a name serialise; two things sharing none run in parallel
+    /// without anyone thinking about it. The names are free-form and only mean
+    /// something within the project: `target` for cargo's lock,
+    /// `node_modules:app` for an install folder.
     ///
-    /// **On ne les devine pas.** Le §10 dit quels sont les vrais conflits sur
-    /// ce projet-ci ; un autre projet en aura d'autres. Deviner produirait des
-    /// sérialisations fantômes qu'on ne pourrait pas expliquer.
+    /// **We don't guess them.** §10 says what the real conflicts on this project
+    /// are; another project will have others. Guessing would produce phantom
+    /// serialisations nobody could explain.
     #[serde(default)]
     pub locks: Vec<String>,
 }
@@ -104,7 +102,7 @@ pub struct ServiceFile {
     pub services: Vec<Service>,
 }
 
-/// État d'exécution, rendu à l'interface.
+/// Run state, returned to the interface.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceStatus {
@@ -112,57 +110,57 @@ pub struct ServiceStatus {
     pub running: bool,
     pub pid: Option<u32>,
     pub started_at: Option<i64>,
-    /// Code de sortie du dernier arrêt, s'il s'est terminé seul.
+    /// Exit code of the last stop, if it ended on its own.
     pub last_exit: Option<i32>,
-    /// Le port répond-il ?
-    /// `None` = on ne peut pas savoir (aucun port connu) — on ne prétend pas.
-    /// `Some(false)` = démarrage en cours. `Some(true)` = prêt.
+    /// Does the port answer?
+    /// `None` = we can't know (no known port) — we don't pretend.
+    /// `Some(false)` = starting. `Some(true)` = ready.
     pub ready: Option<bool>,
-    /// Port lu dans la sortie du service, quand il n'était pas déclaré.
+    /// Port read from the service's output, when it wasn't declared.
     pub detected_port: Option<u16>,
 }
 
-/// L'adresse à laquelle joindre le service, quand elle est connaissable.
+/// The address to reach the service at, when it is knowable.
 ///
-/// L'agent la déduisait — « port 3000, donc `http://localhost:3000` ». Ça marche
-/// jusqu'au jour où ça ne marche pas, et c'est précisément l'information qu'il
-/// veut transmettre à l'humain ou passer à un navigateur : la deviner n'est pas
-/// acceptable pour ça.
+/// The agent used to infer it — “port 3000, so `http://localhost:3000`”. That
+/// works until the day it doesn't, and this is precisely the information it
+/// wants to pass to the human or hand to a browser: guessing isn't acceptable
+/// for that.
 pub fn url_of(service: &Service, detected: Option<u16>) -> Option<String> {
-    // Même ordre que pour le sondage, et pour la même raison : l'adresse qu'on
-    // transmet doit être celle où le service écoute vraiment, pas celle où on
-    // avait prévu qu'il écoute.
+    // Same order as for probing, and for the same reason: the address we pass on
+    // must be the one the service really listens on, not the one we planned for
+    // it.
     detected
         .or(service.port)
         .map(|p| format!("http://localhost:{p}"))
 }
 
-/// Ce qu'un démarrage a **vraiment** donné.
+/// What a start **really** gave.
 ///
-/// Un `service_start` qui rend la main tout de suite oblige l'appelant à
-/// sonder en boucle, chaque sondage étant un aller-retour complet. Pire : les
-/// trois issues — prêt, mort au boot, trop lent — sont indiscernables sans
-/// verdict, donc un échec ressemble à de la lenteur jusqu'au bout du délai.
+/// A `service_start` that returns immediately forces the caller to poll in a
+/// loop, each poll being a full round trip. Worse: the three outcomes — ready,
+/// died at boot, too slow — are indistinguishable without a verdict, so a
+/// failure looks like slowness until the timeout runs out.
 pub enum Ready {
-    /// Service : le port répond.
+    /// Service: the port answers.
     Ready,
-    /// Service : le processus est mort avant d'être prêt.
+    /// Service: the process died before being ready.
     Failed(Option<i32>),
-    /// **Tâche** : elle est allée au bout. `0` est une réussite — c'est tout
-    /// l'objet de la distinction, une tâche qui se termine n'est pas une panne.
+    /// **Task**: it went all the way. `0` is a success — that's the whole point
+    /// of the distinction, a task that finishes isn't a failure.
     Done(i32),
-    /// Toujours vivant, toujours muet, délai écoulé.
+    /// Still alive, still silent, time's up.
     Timeout,
-    /// Lancé, mais aucun port à sonder : on ne prétend pas savoir.
+    /// Launched, but no port to probe: we don't pretend to know.
     Unverifiable,
 }
 
-/// Combien de temps on laisse à un service sans port déclaré pour en annoncer
-/// un dans sa sortie. Au-delà, il n'en aura pas : attendre le délai complet
-/// pour ça ferait payer une minute à un service qui va très bien.
+/// How long we give a service with no declared port to announce one in its
+/// output. Past that it won't have one: waiting the full timeout for that would
+/// charge a minute to a service that is perfectly fine.
 const PORT_GRACE: Duration = Duration::from_secs(3);
 
-/// Attend un verdict. **Jamais sur le fil principal** — c'est une attente.
+/// Waits for a verdict. **Never on the main thread** — this is a wait.
 pub fn wait_ready(
     sup: &Supervisor,
     project_id: &str,
@@ -174,9 +172,9 @@ pub fn wait_ready(
         let mut st = status_of(sup, project_id, vec![service.clone()]);
         let st = st.remove(0);
 
-        // Une tâche ne se juge que sur sa fin. Passer par le test de port lui
-        // ferait rendre « mort avant d'être prêt » pour un build réussi — le
-        // défaut qu'on répare ici.
+        // A task is judged only on its ending. Putting it through the port test
+        // would make it report “died before being ready” for a successful build
+        // — the very flaw we're fixing here.
         if service.kind.finishes() {
             if !st.running {
                 return Ready::Done(st.last_exit.unwrap_or(-1));
@@ -204,9 +202,9 @@ pub fn wait_ready(
     }
 }
 
-/// Un processus vivant ne veut pas dire un serveur prêt : un `vite` met une
-/// seconde, un build Rust plusieurs minutes. La seule vérité vérifiable, c'est
-/// que le port accepte une connexion.
+/// A live process doesn't mean a ready server: a `vite` takes a second, a Rust
+/// build several minutes. The only checkable truth is that the port accepts a
+/// connection.
 fn port_answers(port: u16) -> bool {
     use std::net::{Ipv4Addr, SocketAddr, TcpStream};
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
@@ -216,18 +214,17 @@ fn port_answers(port: u16) -> bool {
 struct Running {
     child: Child,
     started_at: i64,
-    /// Ce que ce lancement retient, et son nom pour pouvoir le dire.
+    /// What this launch holds, and its name so we can say it.
     ///
-    /// **Les verrous vivent ici et nulle part ailleurs.** Un registre séparé
-    /// se désynchronise dès qu'un processus meurt d'une façon qu'on n'a pas
-    /// prévue ; porté par l'entrée, un verrou est relâché exactement quand
-    /// elle disparaît — arrêt demandé, mort constatée, fermeture de l'app.
-    /// Il ne peut pas fuir.
+    /// **Locks live here and nowhere else.** A separate registry falls out of
+    /// sync the moment a process dies in a way we didn't foresee; carried by the
+    /// entry, a lock is released exactly when the entry disappears — stop asked
+    /// for, death observed, app closed. It can't leak.
     locks: Vec<String>,
     name: String,
 }
 
-/// Qui retient quoi. `None` si la ressource est libre.
+/// Who holds what. `None` if the resource is free.
 fn holder<'a>(
     running: &'a HashMap<String, Running>,
     project_id: &str,
@@ -241,29 +238,29 @@ fn holder<'a>(
     })
 }
 
-/// Ce qu'un départ a donné. **Un refus n'est pas une erreur** : « ça tourne
-/// déjà » et « la ressource est prise » sont des états du monde, que l'appelant
-/// doit pouvoir montrer plutôt que traiter comme une panne.
+/// What a start gave. **A refusal isn't an error**: “it's already running” and
+/// “the resource is taken” are states of the world, which the caller must be
+/// able to show rather than treat as a failure.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase", tag = "outcome")]
 pub enum Start {
     Started,
-    /// Cette chose-là tourne déjà.
+    /// This particular thing is already running.
     AlreadyRunning,
-    /// Une autre tient une ressource dont celle-ci a besoin.
+    /// Another one holds a resource this one needs.
     Blocked {
         lock: String,
         by_id: String,
         by_name: String,
-        /// Depuis quand, pour pouvoir dire « depuis deux minutes ».
+        /// Since when, so we can say “for two minutes”.
         since: i64,
     },
 }
 
-/// Constate les morts et libère ce qu'elles retenaient.
+/// Observes deaths and releases what they were holding.
 ///
-/// Appelé avant toute décision : un verrou tenu par un processus déjà mort
-/// bloquerait tout le monde jusqu'au prochain sondage de l'interface.
+/// Called before any decision: a lock held by an already-dead process would
+/// block everyone until the interface's next poll.
 fn reap(running: &mut HashMap<String, Running>, exits: &mut HashMap<String, i32>) {
     let dead: Vec<(String, i32)> = running
         .iter_mut()
@@ -281,20 +278,19 @@ fn reap(running: &mut HashMap<String, Running>, exits: &mut HashMap<String, i32>
 #[derive(Default)]
 pub struct Supervisor {
     running: Mutex<HashMap<String, Running>>,
-    /// Dernier code de sortie observé, par clé.
+    /// Last observed exit code, by key.
     exits: Mutex<HashMap<String, i32>>,
-    /// Logs conservés après l'arrêt, pour pouvoir lire ce qui a cassé.
+    /// Logs kept after the stop, so you can read what broke.
     logs: Mutex<HashMap<String, Arc<Mutex<Vec<String>>>>>,
-    /// Port **observé** dans la sortie du service, par clé.
+    /// Port **observed** in the service's output, by key.
     ///
-    /// Beaucoup d'outils n'écrivent leur port nulle part dans la config : Next,
-    /// Vite et consorts l'annoncent au démarrage. Plutôt que de le deviner —
-    /// l'analyseur a interdiction d'inventer — ou de le faire saisir à la main,
-    /// on le lit là où il est vrai.
+    /// Many tools write their port nowhere in the config: Next, Vite and friends
+    /// announce it at startup. Rather than guess it — the analyser is forbidden
+    /// from inventing — or make someone type it in, we read it where it's true.
     detected: Mutex<HashMap<String, Arc<Mutex<Option<u16>>>>>,
 }
 
-/// Repère `http://localhost:3000` ou `http://127.0.0.1:5173` dans une ligne.
+/// Spots `http://localhost:3000` or `http://127.0.0.1:5173` in a line.
 fn sniff_port(line: &str) -> Option<u16> {
     for host in ["localhost:", "127.0.0.1:", "0.0.0.0:"] {
         if let Some(i) = line.find(host) {
@@ -334,16 +330,16 @@ fn file_path(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
     Ok(project_root(store, project_id)?.join(DIR).join(FILE))
 }
 
-// -------------------------------------------------------------- définition
+// -------------------------------------------------------------- definition
 
-/// Lecture interne, appelable depuis un autre module — la commande n'est
-/// qu'une façade dessus.
+/// Internal read, callable from another module — the command is only a
+/// facade over it.
 pub fn read(store: &SharedStore, project_id: &str) -> Result<Vec<Service>, String> {
     let path = file_path(store, project_id)?;
     match std::fs::read_to_string(&path) {
         Ok(raw) => serde_json::from_str::<ServiceFile>(&raw)
             .map(|f| f.services)
-            .map_err(|e| format!("services.json illisible : {e}")),
+            .map_err(|e| format!("services.json is unreadable: {e}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(format!("cannot read: {e}")),
     }
@@ -372,13 +368,13 @@ pub fn services_write(
     std::fs::write(&path, raw).map_err(|e| format!("cannot write: {e}"))
 }
 
-// ---------------------------------------------------------------- analyse
+// ----------------------------------------------------------------- analysis
 
-/// Modèle de l'analyse.
-/// Haiku a été essayé : trop juste, il a manqué un sous-projet entier sur un
-/// dépôt à plusieurs racines. L'exhaustivité prime ici, parce qu'un service
-/// oublié est invisible — l'humain ne peut pas promouvoir ce qu'on ne lui
-/// montre pas, alors qu'une proposition en trop coûte un clic.
+/// The analysis model.
+/// Haiku was tried: too tight, it missed a whole subproject on a repository
+/// with several roots. Exhaustiveness wins here, because a forgotten service is
+/// invisible — the human can't promote what they aren't shown, whereas one
+/// proposal too many costs a click.
 const ANALYZE_MODEL: &str = "sonnet";
 
 const ANALYZE_PROMPT: &str = r#"Analyse ce projet et identifie TOUT ce qui est lançable, de deux natures :
@@ -417,7 +413,8 @@ Réponds UNIQUEMENT avec un bloc ```json, sans aucun texte avant ni après :
 ]}
 ```"#;
 
-/// Extrait le premier objet JSON d'une réponse, avec ou sans clôture markdown.
+/// Extracts the first JSON object from an answer, with or without a markdown
+/// fence.
 fn extract_json(text: &str) -> Option<&str> {
     let start = text.find('{')?;
     let end = text.rfind('}')?;
@@ -428,29 +425,29 @@ fn extract_json(text: &str) -> Option<&str> {
     }
 }
 
-/// Demande à un agent jetable ce qu'on peut lancer.
-/// Ne modifie rien : la proposition revient à l'interface, l'humain promeut
-/// (charte §1).
+/// Asks a throwaway agent what can be launched.
+/// Changes nothing: the proposal comes back to the interface, the human
+/// promotes (charter §1).
 ///
-/// `async` + `spawn_blocking` : une commande Tauri **synchrone** s'exécute sur
-/// le thread principal, donc une analyse de plusieurs minutes gelait toute la
-/// fenêtre. Le travail bloquant part sur un fil dédié.
+/// `async` + `spawn_blocking`: a **synchronous** Tauri command runs on the main
+/// thread, so an analysis taking several minutes froze the whole window. The
+/// blocking work goes off to a dedicated thread.
 #[tauri::command]
 pub async fn services_analyze(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Vec<Service>, String> {
-    // Le verrou est relâché avant toute attente : rien ne doit être tenu
-    // pendant les minutes d'analyse.
+    // The lock is released before any wait: nothing must be held during the
+    // minutes of analysis.
     let cwd = {
         let root = project_root(&store, &project_id)?;
         root.to_string_lossy().to_string()
     };
 
-    // Haiku suffit : c'est de l'extraction dans des fichiers de configuration,
-    // pas du raisonnement. Et la proposition passe de toute façon devant
-    // l'humain avant d'être retenue (charte §1), donc une erreur coûte un clic.
+    // Haiku is enough: this is extraction from configuration files, not
+    // reasoning. And the proposal goes past the human before being kept anyway
+    // (charter §1), so a mistake costs a click.
     let handle = app.clone();
     let answer = tauri::async_runtime::spawn_blocking(move || {
         crate::acp::oneshot(
@@ -463,7 +460,7 @@ pub async fn services_analyze(
         )
     })
     .await
-    .map_err(|e| format!("analyse interrompue : {e}"))??;
+    .map_err(|e| format!("analysis interrupted: {e}"))??;
 
     let raw = extract_json(&answer)
         .ok_or_else(|| format!("unusable answer from the agent:\n{answer}"))?;
@@ -473,12 +470,12 @@ pub async fn services_analyze(
         .map_err(|e| format!("proposition illisible ({e}) :\n{raw}"))
 }
 
-// -------------------------------------------------------------- exécution
+// ---------------------------------------------------------------- execution
 
-/// **`async` obligatoire.** Cette commande ouvre une connexion TCP par service
-/// pour savoir si son port répond, avec 150 ms d'attente chacune — et
-/// l'interface l'appelle **toutes les 2,5 secondes**. Synchrone, c'était un
-/// gel du fil principal deux fois par seconde en moyenne.
+/// **`async` is mandatory.** This command opens one TCP connection per service
+/// to find out whether its port answers, waiting 150 ms each — and the
+/// interface calls it **every 2.5 seconds**. Synchronous, that was a main
+/// thread freeze twice a second on average.
 #[tauri::command]
 pub async fn services_status(
     app: tauri::AppHandle,
@@ -501,8 +498,8 @@ pub fn status_of(
     let mut running = sup.running.lock().unwrap();
     let mut exits = sup.exits.lock().unwrap();
 
-    // Un processus peut être mort sans qu'on l'ait demandé : on le constate ici
-    // plutôt que de maintenir un fil de surveillance.
+    // A process can be dead without us asking: we observe it here rather than
+    // keep a watchdog thread.
     reap(&mut running, &mut exits);
 
     services
@@ -517,11 +514,11 @@ pub fn status_of(
                 .unwrap()
                 .get(&k)
                 .and_then(|cell| *cell.lock().unwrap());
-            // **Le port observé prime sur le port déclaré**, et l'inverse était
-            // un défaut. Le déclaré est une intention, l'observé est un fait :
-            // quand Vite ou Next se rabat sur 3001 parce que 3000 est pris,
-            // sonder 3000 fait répondre *quelqu'un d'autre* — on annonçait
-            // « prêt » et on donnait l'adresse du voisin.
+            // **The observed port wins over the declared port**, and the
+            // opposite was a flaw. The declared one is an intention, the
+            // observed one is a fact: when Vite or Next falls back to 3001
+            // because 3000 is taken, probing 3000 gets *someone else* to answer
+            // — we announced “ready” and gave the neighbour's address.
             let effective = detected.or(service.port);
 
             match running.get(&k) {
@@ -548,12 +545,12 @@ pub fn status_of(
         .collect()
 }
 
-/// Manque-t-il les dépendances ? Si oui, rend le service d'installation à
-/// lancer — un service comme un autre, donc supervisé, journalisé, arrêtable.
+/// Are the dependencies missing? If so, returns the install service to run — a
+/// service like any other, so supervised, logged, stoppable.
 ///
-/// Préparer l'environnement est le travail du **poste**, pas de l'agent : c'est
-/// mécanique, déterministe, et ça n'a rien à faire dans une conversation. Mais
-/// ça touche au réseau et au disque, donc on ne le déclenche jamais tout seul.
+/// Preparing the environment is the **workshop's** job, not the agent's: it is
+/// mechanical, deterministic, and has no business in a conversation. But it
+/// touches the network and the disk, so we never trigger it on our own.
 #[tauri::command]
 pub fn service_install_plan(
     store: tauri::State<'_, SharedStore>,
@@ -571,8 +568,8 @@ pub fn service_install_plan(
         return Ok(None);
     }
 
-    // Le gestionnaire se déduit du fichier de verrouillage, pas d'une
-    // préférence : c'est celui avec lequel le projet a été construit.
+    // The package manager is derived from the lock file, not from a preference:
+    // it's the one the project was built with.
     let command = if cwd.join("pnpm-lock.yaml").is_file() {
         "pnpm install"
     } else if cwd.join("yarn.lock").is_file() {
@@ -583,14 +580,14 @@ pub fn service_install_plan(
         "npm install"
     };
 
-    // **L'installation appartient au dossier, pas au service.** Trois services
-    // dans `app/` partagent un seul `node_modules` : les nommer d'après leur
-    // appelant en fabriquait trois, donc trois installations concurrentes — et
-    // le §10 dit qu'elles se corrompent l'une l'autre. Une seule identité par
-    // dossier, et le verrou pour ce que l'identité ne couvre pas.
+    // **The install belongs to the folder, not to the service.** Three services
+    // in `app/` share a single `node_modules`: naming them after their caller
+    // made three, so three concurrent installs — and §10 says they corrupt one
+    // another. One identity per folder, and the lock for what identity doesn't
+    // cover.
     let dir = service.dir.trim().trim_matches(['/', '\\']).to_string();
     let slug: String = if dir.is_empty() {
-        "racine".into()
+        "root".into()
     } else {
         dir.chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -599,7 +596,7 @@ pub fn service_install_plan(
 
     Ok(Some(Service {
         id: format!("install--{slug}"),
-        name: format!("Dépendances · {}", if dir.is_empty() { "racine" } else { &dir }),
+        name: format!("Dependencies · {}", if dir.is_empty() { "root" } else { &dir }),
         command: command.to_string(),
         port: None,
         description: String::new(),
@@ -609,8 +606,8 @@ pub fn service_install_plan(
     }))
 }
 
-/// **`async` obligatoire.** Lancer un service crée un processus et prépare ses
-/// fichiers de log.
+/// **`async` is mandatory.** Starting a service creates a process and prepares
+/// its log files.
 #[tauri::command]
 pub async fn service_start(
     app: AppHandle,
@@ -623,7 +620,7 @@ pub async fn service_start(
         start_of(&app, &store, &sup, &project_id, service)
     })
     .await
-    .map_err(|e| format!("lancement interrompu : {e}"))?
+    .map_err(|e| format!("launch interrupted: {e}"))?
 }
 
 pub fn start_of(
@@ -635,8 +632,8 @@ pub fn start_of(
 ) -> Result<Start, String> {
     let k = key(&project_id, &service.id);
 
-    /// Ce qui interdit de partir, s'il y a quelque chose. Sous verrou tenu par
-    /// l'appelant : le constat et la réservation doivent être indivisibles.
+    /// What forbids starting, if anything does. Under a lock held by the
+    /// caller: observing and reserving must be indivisible.
     fn refusal(
         running: &HashMap<String, Running>,
         project_id: &str,
@@ -656,8 +653,8 @@ pub fn start_of(
         })
     }
 
-    // Premier examen, avant de lancer quoi que ce soit : dans le cas courant il
-    // évite un processus créé pour rien. Il ne suffit pas — voir plus bas.
+    // First examination, before launching anything: in the common case it avoids
+    // a process created for nothing. It isn't enough — see below.
     {
         let mut running = sup.running.lock().unwrap();
         let mut exits = sup.exits.lock().unwrap();
@@ -674,7 +671,7 @@ pub fn start_of(
         root_for_logs.join(service.dir.trim())
     };
     if !cwd.is_dir() {
-        return Err(format!("dossier introuvable : {}", cwd.display()));
+        return Err(format!("folder not found: {}", cwd.display()));
     }
 
     let mut cmd = shell_command(&service.command);
@@ -685,26 +682,26 @@ pub fn start_of(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("lancement impossible : {e}"))?;
+        .map_err(|e| format!("cannot launch: {e}"))?;
     crate::jobs::adopt(&child);
 
-    // Les tuyaux sont détachés **avant** la réservation : l'enfant part ensuite
-    // dans la carte, et on ne peut plus rien lui prendre. Le noyau tamponne ce
-    // qu'il écrit entre-temps, donc rien ne se perd.
+    // The pipes are detached **before** the reservation: the child then goes
+    // into the map, and nothing can be taken from it any more. The kernel
+    // buffers what it writes in the meantime, so nothing is lost.
     let out = child.stdout.take();
     let err = child.stderr.take();
 
-    // Deuxième examen, et c'est lui qui compte : le constat et l'inscription
-    // ont lieu sous le **même** verrou, donc rien ne peut s'intercaler entre
-    // « la ressource est libre » et « je la retiens ». Sans ça, deux départs
-    // simultanés passaient tous les deux.
+    // Second examination, and it's the one that counts: observing and recording
+    // happen under the **same** lock, so nothing can slip between “the resource
+    // is free” and “I'm holding it”. Without that, two simultaneous starts both
+    // went through.
     //
-    // Le prix est un processus lancé puis tué, dans le cas rare où l'on perd la
-    // course. C'est sans conséquence : on le tue avant qu'il ait rien fait, et
-    // cargo comme pnpm prennent de toute façon leur propre verrou.
-    // En cas de perte, l'enfant nous est **rendu** plutôt que laissé dans la
-    // carte : aller l'y rechercher par sa clé tuerait celui qui tient déjà la
-    // place, pas le nôtre.
+    // The price is a process started then killed, in the rare case where we lose
+    // the race. It's harmless: we kill it before it has done anything, and cargo
+    // and pnpm take their own lock anyway.
+    // When we lose, the child is **handed back** to us rather than left in the
+    // map: going to fetch it by its key would kill the one already holding the
+    // place, not ours.
     let lost: Option<(Start, Child)> = {
         let mut running = sup.running.lock().unwrap();
         let mut exits = sup.exits.lock().unwrap();
@@ -728,8 +725,8 @@ pub fn start_of(
         }
     };
 
-    // Hors du verrou : `kill_tree` attend `taskkill`, et le §10 interdit de
-    // tenir un verrou partagé pendant une opération longue.
+    // Outside the lock: `kill_tree` waits for `taskkill`, and §10 forbids
+    // holding a shared lock during a long operation.
     if let Some((state, mut child)) = lost {
         kill_tree(&mut child);
         return Ok(state);
@@ -739,8 +736,8 @@ pub fn start_of(
     let file = prepare_log_file(&root_for_logs, &service.id);
     let detected: Arc<Mutex<Option<u16>>> = Arc::new(Mutex::new(None));
 
-    // Les logs sont une source de preuve (charte §3) : en mémoire pour
-    // l'affichage immédiat, sur disque pour tout le reste.
+    // Logs are a source of evidence (charter §3): in memory for immediate
+    // display, on disk for everything else.
     if let Some(out) = out {
         pipe_into(
             BufReader::new(out),
@@ -769,8 +766,8 @@ pub fn start_of(
     Ok(Start::Started)
 }
 
-/// **`async` obligatoire.** L'arrêt passe par `taskkill /T`, donc un
-/// sous-processus qu'on attend.
+/// **`async` is mandatory.** Stopping goes through `taskkill /T`, so a
+/// subprocess we wait on.
 #[tauri::command]
 pub async fn service_stop(
     app: AppHandle,
@@ -814,8 +811,8 @@ pub fn service_logs(
         .unwrap_or_default()
 }
 
-/// Tout couper — appelé à la fermeture de l'application.
-/// Aucun service ne survit à l'app (invariant 6).
+/// Cut everything — called when the application closes.
+/// No service outlives the app (invariant 6).
 pub fn shutdown(sup: &Supervisor) {
     let mut running = sup.running.lock().unwrap();
     for (_, mut r) in running.drain() {
@@ -823,7 +820,7 @@ pub fn shutdown(sup: &Supervisor) {
     }
 }
 
-// ------------------------------------------------------------------ interne
+// -------------------------------------------------------------------- internal
 
 fn shell_command(command: &str) -> Command {
     #[cfg(windows)]
@@ -854,7 +851,7 @@ fn pipe_into(
             if detected.lock().unwrap().is_none() {
                 if let Some(port) = sniff_port(&line) {
                     *detected.lock().unwrap() = Some(port);
-                    log::info!("[service {k}] port observé : {port}");
+                    log::info!("[service {k}] port seen: {port}");
                 }
             }
             {
@@ -864,8 +861,8 @@ fn pipe_into(
                 }
                 guard.push(line.clone());
             }
-            // Le fichier est le vrai support : un agent le lit et le filtre
-            // avec ses propres outils, et il survit à l'arrêt de l'app.
+            // The file is the real support: an agent reads it and filters it
+            // with its own tools, and it survives the app being stopped.
             if let Some(f) = &file {
                 use std::io::Write;
                 let mut f = f.lock().unwrap();
@@ -876,18 +873,18 @@ fn pipe_into(
     });
 }
 
-/// `<projet>/.better-vibes/logs/<service>.log`
+/// `<project>/.better-vibes/logs/<service>.log`
 ///
-/// Dans le projet pour que l'agent y accède par un chemin relatif naturel, mais
-/// **hors de git** : c'est de la sortie d'exécution, pas de l'état de travail.
+/// Inside the project so the agent reaches it by a natural relative path, but
+/// **outside git**: this is execution output, not work state.
 fn prepare_log_file(root: &Path, service_id: &str) -> Option<Arc<Mutex<std::fs::File>>> {
     let dir = root.join(DIR).join("logs");
     std::fs::create_dir_all(&dir).ok()?;
     crate::projects::ensure_ignore(root);
 
     let path = dir.join(format!("{service_id}.log"));
-    // Un lancement écrase le précédent, mais on garde le run d'avant : c'est
-    // souvent celui qui a planté qu'on veut relire.
+    // A launch overwrites the previous one, but we keep the run before that:
+    // it's often the one that crashed you want to re-read.
     if path.exists() {
         let _ = std::fs::rename(&path, dir.join(format!("{service_id}.prev.log")));
     }
@@ -895,9 +892,9 @@ fn prepare_log_file(root: &Path, service_id: &str) -> Option<Arc<Mutex<std::fs::
     std::fs::File::create(&path).ok().map(|f| Arc::new(Mutex::new(f)))
 }
 
-/// Tuer le parent ne suffit pas : un `pnpm dev` lance vite, qui lance node.
-/// Sans l'arbre entier on accumule des serveurs fantômes qui squattent les
-/// ports — on l'a vécu trois fois pendant la construction de cette app.
+/// Killing the parent isn't enough: a `pnpm dev` starts vite, which starts node.
+/// Without the whole tree you accumulate ghost servers squatting ports — we've
+/// lived it three times while building this app.
 fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     {

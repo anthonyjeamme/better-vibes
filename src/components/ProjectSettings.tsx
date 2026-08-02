@@ -8,18 +8,32 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import Modal from "./Modal";
 import styles from "./ProjectSettings.module.scss";
 
 const cn = getClassName(styles);
 
 /**
- * Ce qui n'a pas sa place dans le dépôt.
+ * `like this` inside a translated sentence becomes a <code> element.
  *
- * Le §6 dit que le travail vit dans des fichiers versionnés. Un secret n'est
- * pas du travail : le versionner reviendrait à le publier. Il va donc dans le
- * coffre du système, et **il n'en ressort jamais** — cet écran sait seulement
- * s'il y en a un.
+ * The alternative was to cut the sentence into three strings around the markup,
+ * which is exactly what a translator cannot reassemble: word order isn't the
+ * same in every language. The sentence stays whole in the catalogue, and the
+ * backticks travel with it.
+ */
+function code(sentence: string) {
+  return sentence
+    .split(/`([^`]+)`/)
+    .map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
+}
+
+/**
+ * What has no place in the repository.
+ *
+ * §6 says work lives in versioned files. A secret is not work: versioning it
+ * would mean publishing it. So it goes into the system vault, and **it never
+ * comes back out** — this screen only knows whether there is one.
  */
 export default function ProjectSettings({
   projectId,
@@ -28,16 +42,17 @@ export default function ProjectSettings({
   projectId: string;
   onClose: () => void;
 }) {
+  const t = useT();
   const [present, setPresent] = useState<boolean | null>(null);
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [lang, setLang] = useState("");
-  /** Qui tranche les décisions structurelles. Vide = personne, tout se décide ici. */
+  /** Who settles structural decisions. Empty = nobody, it's all decided here. */
   const [arbiter, setArbiter] = useState("");
-  /** Le registre des comptes rendus. La forme, elle, ne se regle pas. */
+  /** The register for reports. The shape itself isn't configurable. */
   const [report, setReport] = useState("");
-  /** Les taches sont-elles ouvertes a l agent ? Eteint par defaut. */
+  /** Are tasks open to the agent? Off by default. */
   const [tasks, setTasks] = useState("");
   const [browser, setBrowser] = useState("internal");
 
@@ -95,8 +110,8 @@ export default function ProjectSettings({
 
   return (
     <Modal
-      title="Project settings"
-      subtitle="What can't live in the repository."
+      title={t("projectSettings.title")}
+      subtitle={t("projectSettings.subtitle")}
       onClose={onClose}
     >
       <div {...cn("ProjectSettings")}>
@@ -105,17 +120,14 @@ export default function ProjectSettings({
             <KeyRound size={12} strokeWidth={1.75} />
             DeepInfra
           </h3>
-          <p {...cn("hint")}>
-            Transcribes voice notes taken in the preview. Stored in the system
-            vault, never in the repository.
-          </p>
+          <p {...cn("hint")}>{t("projectSettings.deepinfraHint")}</p>
 
           {present && (
             <div {...cn("stored")}>
               <Check size={13} strokeWidth={2.5} />
-              A key is stored for this project.
+              {t("projectSettings.keyStored")}
               <button {...cn("clear")} onClick={() => void clear()}>
-                remove
+                {t("projectSettings.removeKey")}
               </button>
             </div>
           )}
@@ -125,7 +137,7 @@ export default function ProjectSettings({
               type="password"
               spellCheck={false}
               autoComplete="off"
-              placeholder={present ? "replace the key…" : "DeepInfra API key"}
+              placeholder={t(present ? "projectSettings.replaceKey" : "projectSettings.apiKey")}
               value={value}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => {
@@ -152,16 +164,13 @@ export default function ProjectSettings({
         <section>
           <h3 {...cn("section")}>
             <Globe size={12} strokeWidth={1.75} />
-            Opening a service
+            {t("projectSettings.opening")}
           </h3>
-          <p {...cn("hint")}>
-            What a double-click on a service does. The preview lets you annotate
-            the page by voice; your browser keeps your extensions and sessions.
-          </p>
+          <p {...cn("hint")}>{t("projectSettings.openingHint")}</p>
           <div {...cn("choices")}>
             {[
-              { id: "internal", label: "Built-in preview" },
-              { id: "external", label: "System browser" },
+              { id: "internal", label: t("projectSettings.internal") },
+              { id: "external", label: t("projectSettings.external") },
             ].map((o) => (
               <button
                 key={o.id}
@@ -180,18 +189,14 @@ export default function ProjectSettings({
         <section>
           <h3 {...cn("section")}>
             <Languages size={12} strokeWidth={1.75} />
-            Spoken language
+            {t("projectSettings.spoken")}
           </h3>
-          <p {...cn("hint")}>
-            Two-letter code — <code>fr</code>, <code>en</code>, <code>pt</code>…
-            Empty to auto-detect. Setting it stops transcription from switching
-            language mid-sentence.
-          </p>
+          <p {...cn("hint")}>{code(t("projectSettings.spokenHint"))}</p>
           <div {...cn("field")}>
             <input
               spellCheck={false}
               autoComplete="off"
-              placeholder="auto-detect"
+              placeholder={t("projectSettings.autoDetect")}
               maxLength={5}
               value={lang}
               onChange={(e) => setLang(e.target.value)}
@@ -200,19 +205,15 @@ export default function ProjectSettings({
           </div>
         </section>
 
-        {/* Éteint par défaut : une conversation reste une conversation. On
-            ouvre les tâches à l'agent quand on en veut, pas avant. */}
+        {/* Off by default: a conversation stays a conversation. We open tasks
+            to the agent when we want them, not before. */}
         <section>
-          <h3 {...cn("section")}>Tasks</h3>
-          <p {...cn("hint")}>
-            Whether the agent can create and update tasks on its own. Off, a
-            conversation stays a conversation. Running a task from the board
-            works either way.
-          </p>
+          <h3 {...cn("section")}>{t("tasks.title")}</h3>
+          <p {...cn("hint")}>{t("projectSettings.tasksHint")}</p>
           <div {...cn("choices")}>
             {[
-              { id: "", label: "Conversations only" },
-              { id: "on", label: "Agent can use tasks" },
+              { id: "", label: t("projectSettings.conversationsOnly") },
+              { id: "on", label: t("projectSettings.agentTasks") },
             ].map((o) => (
               <button
                 key={o.id || "off"}
@@ -228,21 +229,18 @@ export default function ProjectSettings({
           </div>
         </section>
 
-        {/* Un projet à deux a souvent un seul arbitre technique. Le déclarer
-            n'enlève de droit à personne : c'est une consigne à l'agent, pas
-            une permission — et elle est sans effet pour l'arbitre lui-même. */}
+        {/* A two-person project often has a single technical arbiter. Declaring
+            one takes no right away from anyone: it's an instruction to the
+            agent, not a permission — and it has no effect for the arbiter
+            themselves. */}
         <section>
-          <h3 {...cn("section")}>Technical arbiter</h3>
-          <p {...cn("hint")}>
-            Who decides architecture, dependencies, data model. Named, the agent
-            stops at those questions instead of deciding. Empty, everything is
-            decided here.
-          </p>
+          <h3 {...cn("section")}>{t("projectSettings.arbiter")}</h3>
+          <p {...cn("hint")}>{t("projectSettings.arbiterHint")}</p>
           <div {...cn("field")}>
             <input
               spellCheck={false}
               autoComplete="off"
-              placeholder="nobody — decide here"
+              placeholder={t("projectSettings.nobody")}
               maxLength={60}
               value={arbiter}
               onChange={(e) => setArbiter(e.target.value)}
@@ -251,21 +249,18 @@ export default function ProjectSettings({
           </div>
         </section>
 
-        {/* La **forme** d'un compte rendu n'est pas réglable — l'écran a un
-            composant par champ, et une structure configurable est une
-            structure sur laquelle rien ne peut se construire. Le registre,
-            lui, n'a aucune raison d'être le même partout. */}
+        {/* The **shape** of a report isn't configurable — the screen has one
+            component per field, and a configurable structure is a structure
+            nothing can be built on. The register, on the other hand, has no
+            reason to be the same everywhere. */}
         <section>
-          <h3 {...cn("section")}>Report style</h3>
-          <p {...cn("hint")}>
-            How the agent writes task reports. The three sections don't change,
-            only the wording.
-          </p>
+          <h3 {...cn("section")}>{t("projectSettings.report")}</h3>
+          <p {...cn("hint")}>{t("projectSettings.reportHint")}</p>
           <div {...cn("field")}>
             <input
               spellCheck={false}
               autoComplete="off"
-              placeholder="default: factual, citing the files touched"
+              placeholder={t("projectSettings.reportDefault")}
               maxLength={400}
               value={report}
               onChange={(e) => setReport(e.target.value)}

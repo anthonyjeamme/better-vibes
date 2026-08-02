@@ -12,18 +12,18 @@ export interface Choice {
 }
 
 /**
- * Choisir une valeur dans une liste.
+ * Choosing a value from a list.
  *
- * **Pas un `<select>`.** Le natif est le seul élément de formulaire que le
- * système dessine lui-même : il ignore le thème, sa liste s'ouvre avec les
- * couleurs de l'OS, et rien n'est réglable. Un écran sombre entier avec une
- * liste blanche qui surgit au milieu, c'est la seule chose qui trahisse qu'on
- * n'est pas dans une application native.
+ * **Not a `<select>`.** The native one is the only form element the system
+ * draws itself: it ignores the theme, its list opens in the OS's colours, and
+ * nothing is adjustable. A whole dark screen with a white list popping up in
+ * the middle is the one thing that gives away that you aren't in a native
+ * application.
  *
- * On réutilise donc le menu de la maison — celui du clic droit — qui sait déjà
- * se placer au curseur, ne jamais sortir de l'écran, se fermer à l'échappement
- * et se rendre dans un portail. Il n'ouvrait que sur le clic droit ; c'est le
- * même menu, sur un clic gauche.
+ * So we reuse the house menu — the right-click one — which already knows how to
+ * place itself at the cursor, never leave the screen, close on escape and
+ * render into a portal. It only opened on right-click; this is the same menu,
+ * on a left-click.
  */
 export default function Select({
   value,
@@ -40,8 +40,9 @@ export default function Select({
 }) {
   const items: ContextMenuItem[] = options.map((o) => ({
     label: o.name,
-    // La coche marque l'actuel plutôt qu'un fond coloré : dans une liste de
-    // dix modèles, on cherche « lequel est pris », pas « lequel est joli ».
+    // The tick marks the current one rather than a coloured background: in a
+    // list of ten models, you're looking for “which is taken”, not “which is
+    // pretty”.
     icon:
       o.value === value ? (
         <Check size={12} strokeWidth={2.5} />
@@ -60,7 +61,7 @@ export default function Select({
         {...cn("Select").merge(className)}
         title={title}
         onClick={open}
-        // Le clic droit ouvre la même chose : deux gestes, une réponse.
+        // Right-click opens the same thing: two gestures, one answer.
         onContextMenu={open}
       >
         <span {...cn("label")}>{current?.name ?? value}</span>

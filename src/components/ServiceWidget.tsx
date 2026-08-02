@@ -30,12 +30,12 @@ function toStatus(row: StatusRow | undefined): Status {
 }
 
 /**
- * Widget vivant d'un service, affiché dans la conversation quand l'agent agit
- * dessus.
+ * A service's live widget, shown in the conversation when the agent acts on
+ * it.
  *
- * Le modèle produit des données, le client produit l'affichage : plutôt qu'une
- * ligne « outil exécuté » à déchiffrer, on montre l'état réel, et il évolue
- * sous les yeux — démarrage qui pulse, puis vert.
+ * The model produces data, the client produces the display: rather than an
+ * “tool executed” line to decipher, we show the real state, and it moves
+ * under your eyes — starting pulses, then green.
  */
 export default function ServiceWidget({
   projectId,
@@ -66,7 +66,7 @@ export default function ServiceWidget({
         if (!alive) return;
         setRow(status.find((s) => s.id === serviceId));
       } catch {
-        // Un widget muet vaut mieux qu'un widget qui hurle.
+        // A silent widget beats a widget that shouts.
       }
     };
 

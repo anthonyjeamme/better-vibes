@@ -1,938 +1,915 @@
-# Charte
+# Charter
 
-Document de référence du projet. On tranche les décisions contre ce texte.
-Il n'est pas figé : on l'amende explicitement, on ne le contourne pas en silence.
+The project's reference document. Decisions are settled against this text.
+It is not frozen: we amend it explicitly, we never work around it in silence.
 
-Dernière révision : 31 juillet 2026.
-
----
-
-## 0. Contexte
-
-Projet d'exploration. Objectif assumé : innover sur la forme que doit prendre un
-poste de travail de développement à l'ère des agents, pas livrer un produit.
-
-Le déclencheur concret : sur un éditeur de jeu complexe (Tauri/React), le travail
-se fait aujourd'hui dans trois chats parallèles — *HUD editor*, *level editor*,
-*petits bugs / QoL*. Le temps ne se perd pas dans le code. Il se perd à décider
-**dans quel chat écrire la prochaine tâche**, à se rappeler où on en était, et à
-craindre que deux chats éditent la même chose.
-
-Un fichier texte de notes en vrac sert de file d'attente. C'est le composant le
-plus efficace du système actuel, parce qu'il ne coûte rien.
+Last revised: 31 July 2026.
 
 ---
 
-## 1. Thèse
+## 0. Context
 
-> **L'attention humaine est la seule ressource rare.**
+An exploration project. Stated goal: to innovate on the shape a development
+workstation should take in the age of agents — not to ship a product.
+
+The concrete trigger: on a complex game editor (Tauri/React), work happens today
+across three parallel chats — *HUD editor*, *level editor*, *small bugs / QoL*.
+Time isn't lost in the code. It's lost deciding **which chat to write the next
+task in**, remembering where things stood, and fearing that two chats will edit
+the same thing.
+
+A scratch text file serves as the queue. It's the most effective component of
+the current system, because it costs nothing.
+
+---
+
+## 1. Thesis
+
+> **Human attention is the only scarce resource.**
 >
-> Elle se dépense en amont, sur l'intention, et sur ce qui n'est pas
-> automatisable. Jamais sur du transport d'information, jamais sur du routage.
+> It is spent up front, on intent, and on what cannot be automated. Never on
+> ferrying information around, never on routing.
 
-Trois corollaires, dont tout le reste découle.
+Three corollaries, from which everything else follows.
 
-**On valide l'intention, pas le diff.** Relire cinq lignes d'intention *avant*
-coûte cent fois moins cher que relire quatre cents lignes de diff *après*. Le
-point de contrôle humain se déplace en amont. C'est la sortie du goulot de
-vérification — pas en relisant plus vite, en relisant plus tôt.
+**We validate intent, not the diff.** Reading five lines of intent *beforehand*
+costs a hundred times less than reading four hundred lines of diff *afterwards*.
+The human checkpoint moves upstream. That is the way out of the review
+bottleneck — not by reading faster, by reading earlier.
 
-**On demande des tâches, pas des conversations.** Le routage entre chats existe
-uniquement parce que le contexte est enfermé dans les chats, ce qui les rend
-non-fongibles. Le contexte remonte au projet ; les exécutants redeviennent
-interchangeables ; la question « lequel connaît le mieux ? » n'a plus d'objet.
-Un chat long n'est pas plus compétent, il est plus contaminé.
+**We ask for tasks, not conversations.** Routing between chats exists only
+because context is locked inside the chats, which makes them non-fungible. Move
+the context up to the project and the workers become interchangeable again; the
+question "which one knows best?" no longer has an object. A long chat isn't more
+competent, it's more contaminated.
 
-**La machine propose, l'humain promeut.** Geste unique, répété partout : mémoire,
-domaines, empreintes, cadrage de tâches. Rien de structurant ne s'auto-installe.
-C'est la digue contre la dérive — une taxonomie auto-maintenue devient de la
-bouillie en trois semaines.
+**The machine proposes, the human promotes.** One gesture, repeated everywhere:
+memory, domains, footprints, task framing. Nothing structural installs itself.
+This is the dam against drift — a self-maintained taxonomy turns to mush in
+three weeks.
 
-Avec son critère d'application, qui dit *quand* la machine a le droit d'agir
-seule :
+With its test for application, which says *when* the machine may act alone:
 
-> **On automatise ce qui se rattrape d'un clic, jamais ce qui se paie en travail
-> perdu.**
+> **We automate what a single click undoes, never what is paid for in lost
+> work.**
 
-C'est une asymétrie de coût, pas un principe de précaution. Une suggestion
-manquée coûte un clic ; une action erronée coûte du travail réel et la confiance
-dans l'outil. Trois cas déjà tranchés par cette seule règle : ne pas archiver un
-projet tout seul, ne pas lancer une installation de dépendances tout seul, ne
-jamais annuler tout seul une tâche en cours.
+This is a cost asymmetry, not a precautionary principle. A missed suggestion
+costs one click; a wrong action costs real work and the trust placed in the
+tool. Three cases already settled by this rule alone: never archive a project on
+its own, never launch a dependency install on its own, never cancel a running
+task on its own.
 
-Et une précision qui empêche d'en faire une ascèse :
+And a clarification that keeps it from becoming asceticism:
 
-> **Notre affaire est de gérer l'attention, pas de la réduire.**
+> **Our business is to manage attention, not to reduce it.**
 
-Une longue liste qu'on parcourt avec plaisir est de l'attention **choisie** ; un
-bouton rafraîchir est de l'attention **volée**. Le test n'est jamais la quantité
-affichée, c'est de savoir qui a décidé de la dépenser. Corollaire, à opposer à
-nos propres principes quand ils dérapent : **une règle qui retire un plaisir est
-une mauvaise règle**, même parfaitement cohérente.
+A long list you enjoy scrolling is **chosen** attention; a refresh button is
+**stolen** attention. The test is never how much is displayed, it's who decided
+to spend it. Corollary, to be held against our own principles when they overrun:
+**a rule that removes a pleasure is a bad rule**, however coherent.
 
 ---
 
-## 2. Deux modes, un seul flux
+## 2. Two modes, one flow
 
-**Mode conversation** — penser. Brainstorm, questions, exploration d'archi,
-« pourquoi ça marche comme ça ». La sortie d'une conversation, ce sont des
-**tâches**. C'est le geste central du produit.
+**Conversation mode** — thinking. Brainstorming, questions, architecture
+exploration, "why does it work this way". The output of a conversation is
+**tasks**. This is the product's central gesture.
 
-**Mode atelier** — exécuter. Une file, des états, des exécutants anonymes. On ne
-parle pas à un agent : on pose du travail.
+**Workshop mode** — doing. A queue, states, anonymous workers. You don't talk to
+an agent: you put work down.
 
-La liaison va dans les deux sens. Une tâche ambiguë **remonte en question** et
-atterrit comme une demande d'arbitrage, jamais comme un diff hors sujet.
+The link runs both ways. An ambiguous task **comes back up as a question** and
+lands as a request for a ruling, never as an off-target diff.
 
-L'erreur des outils actuels est d'écraser les deux modes dans une seule boîte de
-chat. Les deux en sortent médiocres.
+The mistake of today's tools is to collapse both modes into a single chat box.
+Both come out mediocre.
 
-### Celui qui a compris rédige, un autre exécute
+### Whoever understood writes it down, someone else executes
 
-Aujourd'hui, l'agent avec qui on vient de réfléchir se met immédiatement à
-éditer. On perd deux choses d'un coup : **l'interlocuteur** — il est parti
-travailler, on ne peut plus penser à voix haute — et **la trace**, puisque ce
-qu'on a compris reste dans le fil et s'évapore. Tout est maintenant-ou-jamais.
-C'est une cause directe des trois chats parallèles du §0.
+Today, the agent you've just been thinking with starts editing immediately. Two
+things are lost at once: **the interlocutor** — it has gone off to work, you can
+no longer think out loud — and **the record**, since what you understood stays
+in the thread and evaporates. Everything is now-or-never. This is a direct cause
+of the three parallel chats in §0.
 
-La séparation n'est donc pas une contrainte à supprimer, c'est le moment utile :
-**devoir passer la main force à articuler.** Si le même agent enchaîne, rien
-n'est jamais écrit, l'accord reste implicite, invérifiable, et perdu demain.
+The separation is therefore not a constraint to remove, it's the useful moment:
+**having to hand over forces you to articulate.** If the same agent carries
+straight on, nothing is ever written, the agreement stays implicit, unverifiable,
+and lost tomorrow.
 
-> **La tâche est le compte-rendu de la conversation.**
+> **The task is the minutes of the conversation.**
 
-Raison plus terre-à-terre : une longue discussion est pleine d'options
-abandonnées et de pistes rejetées. Un agent qui exécute en lisant tout ça rouvre
-des choses tranchées ou implémente une variante qu'on a écartée. **Le contexte
-qui sert à explorer nuit à exécuter.**
+A more down-to-earth reason: a long discussion is full of abandoned options and
+rejected paths. An agent that executes after reading all of it reopens settled
+questions or implements a variant you'd ruled out. **The context that helps you
+explore hurts you when executing.**
 
-Ce n'est pas « l'agent qui converse ne fait rien » : c'est lui qui a compris,
-donc c'est lui qui **rédige** les tâches — il est le seul à pouvoir le faire
-bien. Il les propose, l'humain enlève, ajuste, valide. Si transformer une
-discussion en cinq tâches demandait cinq briefs écrits à la main, personne ne le
-ferait : l'invariant 4 s'applique ici aussi.
+This is not "the conversing agent does nothing": it's the one that understood,
+so it's the one that **writes** the tasks — it's the only one that can do it
+well. It proposes them, the human removes, adjusts, validates. If turning a
+discussion into five tasks required five hand-written briefs, nobody would do
+it: invariant 4 applies here too.
 
-**Fork ou nouvelle session ?** Les deux, mais pas au même titre. Une conversation
-produit deux choses de nature différente : du **savoir** — ce qu'on a appris du
-code, les fichiers déjà lus — et des **décisions**. Le savoir peut s'hériter, un
-fork démarre à chaud et réutilise le cache de préfixe. Les décisions, elles,
-s'écrivent.
+**Fork or new session?** Both, but not on the same footing. A conversation
+produces two things of different natures: **knowledge** — what was learned about
+the code, the files already read — and **decisions**. Knowledge can be
+inherited; a fork starts warm and reuses the prefix cache. Decisions get
+written down.
 
-> **Le brief écrit dans la tâche est la vérité ; le fork n'est qu'un confort.**
+> **The brief written in the task is the truth; the fork is only a comfort.**
 
-Si une tâche ne fonctionne qu'après un fork, ce n'est pas une tâche, c'est une
-continuation : ni rejouable demain, ni reprenable après un redémarrage, ni
-lisible par un humain.
+If a task only works after a fork, it isn't a task, it's a continuation: not
+replayable tomorrow, not resumable after a restart, not readable by a human.
 
-Une échappatoire, sinon la règle devient une cérémonie : **si ça prend plus
-longtemps que la conversation, c'est une tâche.** Une correction d'une ligne se
-fait sur place.
+One escape hatch, otherwise the rule becomes ceremony: **if it takes longer than
+the conversation, it's a task.** A one-line correction is made on the spot.
 
-**Les tâches issues du fil restent visibles à côté du fil.** Passer la main n'est
-supportable que si l'on voit ce qu'on a passé. La conversation garde donc en
-marge la liste des tâches qu'elle a produites, avec leur état. Ce n'est pas un
-tableau de bord : c'est **le référent partagé qui rend le raccourci possible**.
-« Et celle du HUD, ça donne quoi ? » n'est compréhensible que si la chose est là,
-sous les yeux des deux — même exigence que le focus au §3. Une référence insérée
-dans le fil porte la tâche elle-même — son brief, son état, son résultat — jamais
-son titre recopié en texte.
+**Tasks born from a thread stay visible beside the thread.** Handing over is
+only bearable if you can see what you handed over. The conversation therefore
+keeps, in its margin, the list of tasks it produced, with their state. This is
+not a dashboard: it's **the shared referent that makes shorthand possible**.
+"And the HUD one, how's that going?" only makes sense if the thing is there, in
+front of both parties — the same requirement as focus in §3. A reference
+inserted into the thread carries the task itself — its brief, its state, its
+result — never its title copied out as text.
 
-Le retour se tire, il ne se pousse pas : une tâche qui se termine change d'état
-dans la marge, elle ne s'invite pas dans la conversation en cours (§7).
+Feedback is pulled, never pushed: a task that finishes changes state in the
+margin, it does not invite itself into the conversation in progress (§7).
 
-### La conversation a plusieurs portes
+### A conversation has several doors
 
-Ce qui précède décrit la **sortie** d'une conversation. Il lui faut aussi une
-entrée, sinon elle reste un lieu où l'on se rend — et c'est l'humain qui porte le
-contexte jusqu'à elle : « à propos du commit 4780425… ». C'est la taxe de
-re-entrée du §8, payée chez nous.
+The above describes a conversation's **exit**. It also needs an entrance,
+otherwise it stays a place you travel to — and it's the human who carries the
+context there: "about commit 4780425…". That's the re-entry tax of §8, paid at
+home.
 
-Donc **tout élément affiché peut ouvrir une conversation** : un commit, un
-fichier, une capture, une tâche, un avertissement, un log. Avec deux niveaux, et
-le second se gagne :
+So **any displayed element can open a conversation**: a commit, a file, a
+capture, a task, a warning, a log. With two levels, and the second one is
+earned:
 
-- **la question** — un coup, posée sur l'objet, répondue sur place. Pas de
-  session, pas de fil, ça ne laisse rien. C'est ce dont on a besoin la plupart
-  du temps ;
-- **la conversation** — quand la réponse ouvre quelque chose, on **promeut**
-  l'échange, en emportant l'objet et les questions déjà posées.
+- **the question** — one shot, asked on the object, answered on the spot. No
+  session, no thread, it leaves nothing behind. This is what's needed most of
+  the time;
+- **the conversation** — when the answer opens something up, you **promote** the
+  exchange, carrying the object and the questions already asked with it.
 
-Encore le geste unique du §1 : la machine propose, l'humain promeut. Capture →
-tâche, mémoire locale → mémoire globale, question → conversation.
+Again the single gesture from §1: the machine proposes, the human promotes.
+Capture → task, local memory → global memory, question → conversation.
 
-**L'objet voyage, jamais son titre.** Une question sur un commit emporte son
-diff ; sur un fichier, son chemin et son volume ; sur un avertissement, le
-fichier qu'il nomme. Sinon on recopie du contexte à la main, c'est-à-dire qu'on
-revient au point de départ.
+**The object travels, never its title.** A question about a commit carries its
+diff; about a file, its path and its size; about a warning, the file it names.
+Otherwise you're copying context by hand, which is to say you're back where you
+started.
 
-#### Pourquoi plusieurs conversations ne nous ramènent pas au §0
+#### Why several conversations don't take us back to §0
 
-Le mal des trois chats parallèles n'a jamais été leur **nombre**, c'était leur
-**non-fongibilité** : chacun détenait ce que les autres n'avaient pas, donc il
-fallait choisir où écrire. Le §1 le dit déjà — le routage n'existe que parce que
-le contexte est enfermé dans les chats.
+The affliction of the three parallel chats was never their **number**, it was
+their **non-fungibility**: each held what the others didn't, so you had to
+choose where to write. §1 already says it — routing exists only because context
+is locked inside the chats.
 
-Or ce motif est démonté : la situation est injectée, les notes sont injectées,
-les mémoires et le travail vivent dans des fichiers du dépôt. D'où l'invariant
-qui remplace toute limite de nombre :
+That pattern is now dismantled: the situation is injected, the notes are
+injected, memories and work live in files in the repository. Hence the invariant
+that replaces any limit on number:
 
-> **Une conversation ne détient jamais rien en exclusivité.**
+> **A conversation never holds anything exclusively.**
 
-Tant qu'il tient, les conversations peuvent être aussi nombreuses et aussi
-localisées qu'on veut. Tout ce qu'on a construit — situation, notes, domaines,
-fichiers — n'a d'ailleurs de sens que pour les rendre **jetables**.
+As long as it holds, conversations can be as numerous and as local as you like.
+Everything we've built — situation, notes, domains, files — only makes sense in
+order to make them **disposable**.
 
-Et ça règle la friction fondatrice mieux qu'un fil unique : on ne demande plus
-jamais « dans quelle conversation j'écris ça ? », puisque la réponse est toujours
-« ici, là où je suis ». **La localité est la règle de routage**, et elle ne coûte
-aucune décision.
+And this settles the founding friction better than a single thread would: you
+never again ask "which conversation do I write this in?", since the answer is
+always "here, where I am". **Locality is the routing rule**, and it costs no
+decision.
 
-D'où la forme :
+Hence the shape:
 
-- **une conversation est éphémère par défaut** — on parle là où on est, ça ne
-  laisse rien, et c'est très bien ;
-- **ce qui mérite de survivre est promu** — en tâche, en décision, en mémoire.
-  Ça monte d'un cran et quitte l'endroit où c'était dit.
+- **a conversation is ephemeral by default** — you talk where you are, it leaves
+  nothing behind, and that's fine;
+- **what deserves to survive is promoted** — into a task, a decision, a memory.
+  It moves up a level and leaves the place where it was said.
 
-Le risque change alors de nature, et il faut le nommer : ce n'est plus le
-routage, c'est la **perte** — quelque chose de dit dans une conversation locale,
-qui comptait, et que personne n'a promu. Le remède est déjà écrit : la récolte de
-fin de conversation. Elle cesse simplement d'être un confort.
+The risk then changes nature, and it must be named: it's no longer routing, it's
+**loss** — something said in a local conversation, that mattered, and that
+nobody promoted. The remedy is already written: the end-of-conversation harvest.
+It simply stops being a convenience.
 
 ---
 
-## 3. Les sept objets
+## 3. The seven objects
 
-### Domaine
+### Domain
 
-Une zone du produit. *HUD editor*, *level editor*, et une voie de débordement
-pour le divers — reproduction fidèle de l'organisation réelle, pas une
-abstraction inventée.
+An area of the product. *HUD editor*, *level editor*, and an overflow lane for
+the rest — a faithful reproduction of the real organisation, not an invented
+abstraction.
 
-Porte : ses fichiers, sa mémoire et ses décisions, ses tests, ses tâches.
+Carries: its files, its memory and decisions, its tests, its tasks.
 
-**Le domaine est l'empreinte.** C'est le pivot de tout le système : deux tâches
-de domaines différents tournent en parallèle sans qu'on y pense, deux tâches du
-même domaine se sérialisent. L'organisation humaine et la sécurité technique
-sont le même découpage — on n'a pas à choisir.
+**The domain is the footprint.** This is the pivot of the whole system: two
+tasks from different domains run in parallel without anyone thinking about it,
+two tasks from the same domain are serialised. The human organisation and the
+technical safety are the same division — we don't have to choose.
 
-Le domaine sert aussi à **se concentrer** : voir tout, ou ne voir qu'un module.
-Ces deux usages — l'attention et le conflit — sont arrivés séparément et
-désignent le même objet. D'où le critère de légitimité :
+The domain also serves to **focus**: see everything, or see only one module.
+These two uses — attention and conflict — arrived separately and name the same
+object. Hence the legitimacy test:
 
-> **Une catégorie n'est légitime que si elle est à la fois un lieu de l'attention
-> et un lieu du code.**
+> **A category is legitimate only if it is both a place of attention and a place
+> in the code.**
 
-Ce test élimine des découpages qui semblent naturels et ruineraient le système.
-*Bugs / features / dette* est un lieu de l'attention mais ne correspond à aucune
-zone de fichiers : inutilisable comme empreinte, donc aucun parallélisme
-possible. *HUD editor / level editor* passe les deux.
+This test rules out divisions that seem natural and would wreck the system.
+*Bugs / features / debt* is a place of attention but corresponds to no file
+area: unusable as a footprint, therefore no parallelism possible. *HUD editor /
+level editor* passes both.
 
-#### Les domaines dérivent, donc ils s'entretiennent
+#### Domains drift, so they need maintenance
 
-Un découpage juste aujourd'hui devient faux à mesure que le code bouge. Une revue
-de fond surveille cette dérive, à **trois conditions** — sans elles, c'est la
-taxonomie auto-maintenue qu'on s'interdit :
+A division that's right today becomes wrong as the code moves. A background
+review watches for that drift, on **three conditions** — without them, it's the
+self-maintained taxonomy we forbid ourselves:
 
-1. **elle travaille sur des mesures, pas sur du sens.** Les fichiers touchés par
-   chaque tâche close sont connus : si les tâches d'un domaine touchent
-   régulièrement les fichiers d'un autre, la dérive est un **fait**, calculable
-   sans modèle. Le modèle n'intervient que pour nommer et formuler ;
-2. **elle propose, elle n'applique jamais** — scinder, fusionner, déplacer une
-   tâche : en signal, comme le reste ;
-3. **elle se déclenche sur des indices, pas sur une horloge.** Un détecteur qui
-   parle tous les jours apprend à être ignoré. Après une tâche close, s'il y a
-   matière.
+1. **it works on measurements, not on meaning.** The files touched by each
+   closed task are known: if one domain's tasks regularly touch another's files,
+   the drift is a **fact**, computable without a model. The model only steps in
+   to name and phrase it;
+2. **it proposes, it never applies** — split, merge, move a task: as a signal,
+   like everything else;
+3. **it fires on evidence, not on a clock.** A detector that speaks every day
+   teaches you to ignore it. After a closed task, if there's anything to say.
 
-Corollaire à assumer : **une mémoire par domaine ne vaut que si les domaines sont
-stables.** Redécouper oblige à déplacer les mémoires — coût réel, et argument de
-plus pour que la création d'un domaine soit un acte délibéré.
+A corollary to own: **per-domain memory is only worth it if domains are
+stable.** Re-dividing forces memories to be moved — a real cost, and one more
+argument for making the creation of a domain a deliberate act.
 
-### Tâche
+### Task
 
-Unité de travail. Peut avoir des sous-tâches. Appartient à un domaine, porte une
-empreinte, et **porte obligatoirement sa méthode de preuve**.
+A unit of work. May have subtasks. Belongs to a domain, carries a footprint, and
+**must carry its method of proof**.
 
-La capture d'une tâche est gratuite : une ligne mal écrite, sans domaine, sans
-rien, est acceptée telle quelle. Le raffinage vient après. Toute friction à la
-capture ramène l'utilisateur à son fichier texte dans la semaine.
+Capturing a task is free: a badly written line, no domain, nothing else, is
+accepted as is. Refinement comes later. Any friction at capture sends the user
+back to their text file within the week.
 
-**La décomposition est le point le plus critique du système.** C'est le seul
-endroit où une intention floue devient des unités exécutables, et tout ce qui
-suit en hérite : l'empreinte donc le parallélisme, la progression donc la
-clôture, le cadrage donc la qualité. Une mauvaise découpe empoisonne la chaîne
-entière et aucun mécanisme en aval ne la rattrape.
+**Decomposition is the most critical point in the system.** It is the only place
+where a vague intent becomes executable units, and everything downstream
+inherits from it: the footprint hence parallelism, progress hence closure,
+framing hence quality. A bad split poisons the entire chain and no downstream
+mechanism recovers from it.
 
-**Frontière des sous-tâches**, à tenir strictement :
+**The subtask boundary**, to be held strictly:
 
-- *légitime* — le parent est un **objectif** dont la progression doit être
-  lisible : « refonte de l'inspector, 3 sur 7 » ;
-- *illégitime* — ce sont les étapes internes d'exécution de l'agent : lire le
-  fichier, modifier le composant, lancer les tests. C'est son plan, pas ton
-  travail.
+- *legitimate* — the parent is a **goal** whose progress must be readable:
+  "inspector rework, 3 of 7";
+- *illegitimate* — these are the agent's internal execution steps: read the
+  file, edit the component, run the tests. That's its plan, not your work.
 
-Le test : **une sous-tâche doit pouvoir être close indépendamment et vouloir dire
-quelque chose pour l'humain.** Si on ne saurait pas quoi vérifier à sa fin, c'est
-une étape, pas une tâche. Sans cette règle, la décomposition déverse le plan
-interne de l'agent sur le tableau — quarante lignes à suivre, et retour au
-babysitting qu'on voulait supprimer.
+The test: **a subtask must be closable independently and must mean something to
+the human.** If you wouldn't know what to check when it ends, it's a step, not a
+task. Without this rule, decomposition dumps the agent's internal plan onto the
+board — forty lines to follow, and back to the babysitting we set out to remove.
 
-### Compréhension
+### Understanding
 
-Le rituel formalisé — ce qui se fait aujourd'hui à la main dans chaque chat :
-contextualiser, vérifier que l'agent a compris, vérifier que sa proposition n'est
-pas à côté de la plaque, lâcher.
+The formalised ritual — what is done by hand today in every chat: give context,
+check the agent understood, check its proposal isn't off the mark, let go.
 
-Avant toute exécution, l'agent rend, en lecture seule : ce que j'ai compris, ce
-que je vais toucher, comment je prouverai que c'est bon, ce dont je ne suis pas
-sûr. L'humain valide ou corrige **en un geste**.
+Before any execution, the agent returns, read-only: what I understood, what I'm
+going to touch, how I'll prove it's right, what I'm unsure about. The human
+validates or corrects **in one gesture**.
 
-C'est le seul écran qui a le droit d'être léché. Tout le reste est de la
-plomberie. C'est là qu'est la valeur ajoutée humaine, donc c'est là qu'il faut
-mettre le soin.
+This is the only screen allowed to be polished. Everything else is plumbing.
+This is where the human adds value, so this is where the care goes.
 
-### Preuve
+### Proof
 
-Une tâche ne se termine pas sans preuve. Deux natures, toutes deux légitimes :
+A task doesn't end without proof. Two kinds, both legitimate:
 
-- **Automatique** — test, build, lint, repro d'un bug, absence d'erreur dans les
-  logs. Règle dure : **l'agent ne remonte pas avant que ce soit vert.** Il boucle
-  seul. C'est ce qui retire l'humain du chemin critique.
-- **Humaine** — le ressenti, le visuel, le game feel. Irréductible sur un éditeur
-  de jeu. Ce n'est pas un échec du système : `validation humaine requise` est un
-  état permanent et légitime.
+- **Automatic** — test, build, lint, bug repro, absence of errors in the logs.
+  Hard rule: **the agent doesn't come back before it's green.** It loops on its
+  own. That's what takes the human off the critical path.
+- **Human** — the feel, the look, the game feel. Irreducible on a game editor.
+  This isn't a failure of the system: `human validation required` is a permanent
+  and legitimate state.
 
-Conséquence contre-intuitive mais réaliste : **le harnais de validation compte
-plus que la couverture de tests.** Les tests couvrent la surface de régression ;
-ils ne diront jamais si un HUD est lisible en combat. Donc quand une tâche passe
-en validation humaine, le système lance ce qu'il faut, met l'humain devant le bon
-écran, indique quoi regarder et montre l'avant/après. Un clic, on tranche, ça
-repart. On ne relit pas du code : on regarde le jeu.
+A counter-intuitive but realistic consequence: **the validation harness matters
+more than test coverage.** Tests cover the regression surface; they will never
+tell you whether a HUD is readable in combat. So when a task moves to human
+validation, the system launches whatever is needed, puts the human in front of
+the right screen, says what to look at and shows before/after. One click, you
+rule, it moves on. You don't read code: you look at the game.
 
-#### La restitution est structurée, jamais de la prose
+#### The report is structured, never prose
 
-Défaut majeur de l'existant, et c'est ce qui fait le plus mal au quotidien :
-l'agent s'arrête, il y a bien quelque chose à tester, mais c'est **noyé dans un
-message long, dense et illisible**. L'information la plus importante du cycle est
-enfouie dans un paragraphe. Il faut la relire trois fois pour en extraire une
-liste que l'agent aurait dû produire directement.
+A major flaw in what exists, and the one that hurts most day to day: the agent
+stops, there really is something to test, but it's **buried in a long, dense,
+unreadable message**. The most important information in the cycle is hidden in a
+paragraph. You have to read it three times to extract a list the agent should
+have produced directly.
 
-Donc une tâche ne rend jamais un texte. Elle rend des **champs** :
+So a task never returns text. It returns **fields**:
 
-- ce qui a changé — fichiers touchés, une phrase ;
-- preuve automatique — commandes lancées, résultat, vert ou rouge ;
-- **à tester par toi** — une liste ordonnée, une ligne = une action + un résultat
-  attendu, cochable. Vide si rien à tester, et le dire explicitement ;
-- ce dont je ne suis pas sûr ;
-- questions bloquantes.
+- what changed — files touched, one sentence;
+- automatic proof — commands run, result, green or red;
+- **for you to test** — an ordered list, one line = one action + one expected
+  result, checkable. Empty if there's nothing to test, and say so explicitly;
+- what I'm unsure about;
+- blocking questions.
 
-« Y a-t-il quelque chose à tester ? » doit être répondu par **un champ**, pas par
-une lecture attentive. Un champ vide est une réponse, une prose ambiguë n'en est
-pas une.
+"Is there anything to test?" must be answered by **a field**, not by careful
+reading. An empty field is an answer; ambiguous prose is not.
 
-D'où le principe général, qui vaut pour toute l'application :
+Hence the general principle, which holds for the whole application:
 
-> **Le modèle produit des données. Le client produit l'affichage.**
+> **The model produces data. The client produces the display.**
 
-Pas de markdown déversé dans une bulle. Des composants : une liste de tests
-cochable, un diff, un tableau de fichiers, un état de build. C'est ce qui rend
-l'information scannable au lieu d'illisible — et c'est possible précisément parce
-qu'on impose un schéma en sortie.
+No markdown dumped into a bubble. Components: a checkable list of tests, a diff,
+a table of files, a build state. That's what makes information scannable instead
+of unreadable — and it's possible precisely because we impose an output schema.
 
-### Décision
+### Decision
 
-Mémoire de projet. Une session *propose* une entrée (« on utilise X parce que
-Y »), l'humain la **promeut** de locale à globale, et elle est ensuite injectée
-dans le contexte de son domaine.
+Project memory. A session *proposes* an entry ("we use X because Y"), the human
+**promotes** it from local to global, and it is then injected into its domain's
+context.
 
-C'est la fin du « je réexplique la même contrainte pour la cinquième fois ». Et
-c'est l'étape de validation qui fait la différence : la mémoire automatique est
-précisément ce qui échoue partout ailleurs.
+This is the end of "I'm explaining the same constraint for the fifth time". And
+it's the validation step that makes the difference: automatic memory is
+precisely what fails everywhere else.
 
-#### Quatre couches, et une injection portée
+#### Four layers, and a scoped injection
 
-| niveau | contenu | injecté |
+| level | contents | injected |
 |---|---|---|
-| **utilisateur** | comment on veut qu'on travaille — rare, très stable | toujours |
-| **projet** | conventions transverses, décisions d'architecture | toujours |
-| **domaine** | ce qui n'est vrai qu'ici | seulement si la tâche y est |
-| **traces** | tâches, captures, logs | jamais en entier, cherchables |
+| **user** | how we want to be worked with — rare, very stable | always |
+| **project** | cross-cutting conventions, architecture decisions | always |
+| **domain** | what is only true here | only if the task is in it |
+| **traces** | tasks, captures, logs | never in full, searchable |
 
-L'injection **portée par le domaine** est ce qui distingue ce modèle des mémoires
-d'agent classiques, toujours globales et toujours présentes. Les conventions d'un
-domaine n'ont rien à faire dans le contexte d'une tâche d'un autre. Conséquence :
-le total peut croître avec le nombre de domaines **sans jamais gonfler un seul
-contexte** — le découpage fait le tri à notre place, exactement comme il le fait
-pour le parallélisme.
+The injection **scoped by domain** is what sets this model apart from classic
+agent memories, always global and always present. One domain's conventions have
+no business in the context of another's task. Consequence: the total can grow
+with the number of domains **without ever inflating a single context** — the
+division does the sorting for us, exactly as it does for parallelism.
 
-#### Bornée, et qui refuse plutôt que de dégrader
+#### Bounded, and refusing rather than degrading
 
-Chaque niveau a un budget. Quand une écriture le dépasserait, on **renvoie une
-erreur** au lieu de supprimer silencieusement des entrées : il faut consolider ou
-retirer avant d'ajouter.
+Each level has a budget. When a write would exceed it, we **return an error**
+instead of silently dropping entries: you must consolidate or remove before
+adding.
 
-Une mémoire non bornée n'est pas une mémoire, **c'est un journal** — plus rien n'y
-est saillant, donc plus rien n'y sert. Et une mémoire bornée rend la promotion
-*rare*, donc signifiante ; une mémoire infinie la rend gratuite, donc sans valeur.
+An unbounded memory isn't a memory, **it's a log** — nothing stands out any
+more, so nothing is of use. And a bounded memory makes promotion *rare*, hence
+meaningful; an infinite memory makes it free, hence worthless.
 
-Le refus a une seconde vertu, inattendue : quand un fait ne rentre plus dans un
-domaine, la question n'est pas « que supprimer ? » mais **« à quel niveau ce fait
-est-il vrai ? »**. Un fait qui déborde est souvent un fait de projet mal rangé. Et
-un fait vrai dans deux domaines **monte au projet, il ne se duplique pas** — sinon
-on réintroduit la taxe de double représentation du §8.
+The refusal has a second, unexpected virtue: when a fact no longer fits in a
+domain, the question isn't "what do I delete?" but **"at what level is this fact
+true?"**. A fact that overflows is often a project fact filed in the wrong
+place. And a fact true in two domains **moves up to the project, it doesn't get
+duplicated** — otherwise we reintroduce the double-representation tax of §8.
 
 ### Situation
 
-Ce qui est vrai **maintenant** : deux tâches en cours, une qui attend validation,
-le site qui répond sur 3000, l'API arrêtée, trois captures non triées, et le
-domaine sur lequel l'humain est concentré.
+What is true **right now**: two tasks running, one waiting for validation, the
+site answering on 3000, the API stopped, three unsorted captures, and the domain
+the human is focused on.
 
-**La situation n'est pas de la mémoire, et la distinction est notre différence la
-plus nette avec les agents conversationnels.** Un agent de conversation n'a pas
-d'état du monde hors de son fil. Nous possédons les tâches, les processus, les
-ports, les captures — nous sommes les seuls à pouvoir dire à l'agent ce qui se
-passe.
+**Situation is not memory, and the distinction is our sharpest difference from
+conversational agents.** A conversation agent has no state of the world outside
+its thread. We own the tasks, the processes, the ports, the captures — we are
+the only ones able to tell the agent what is going on.
 
-Propriété qui change tout : **la situation ne se stocke pas, elle se dérive.** Elle
-se recalcule depuis les fichiers de tâches et le superviseur. Elle ne peut donc
-jamais être périmée, ni contredire la réalité, ni avoir besoin d'être curée. Une
-mémoire ment quand on oublie de la mettre à jour ; une situation, jamais.
+A property that changes everything: **situation isn't stored, it's derived.** It
+is recomputed from the task files and the supervisor. It therefore can never be
+stale, nor contradict reality, nor need curating. A memory lies when you forget
+to update it; a situation, never.
 
-**Où l'injecter.** La mémoire va dans le prompt système, figée au démarrage de
-session — ce qui préserve le cache de préfixe. La situation, elle, doit être
-fraîche à chaque tour : elle va donc **en tête du tour**, dans le message, où la
-mise en cache n'a de toute façon pas lieu. Quinze lignes suffisent, et l'agent
-cesse de demander « quel service ? », « quelle page ? », « c'est lancé ? ».
+**Where to inject it.** Memory goes in the system prompt, frozen at session
+start — which preserves the prefix cache. The situation must be fresh every
+turn: it therefore goes **at the head of the turn**, inside the message, where
+caching doesn't happen anyway. Fifteen lines are enough, and the agent stops
+asking "which service?", "which page?", "is it running?".
 
-> **Un agent conversationnel se souvient. Cet outil sait où on en est.**
+> **A conversational agent remembers. This tool knows where things stand.**
 
-#### Le focus n'est pas l'état de la machine
+#### Focus is not the state of the machine
 
-Ce qui précède décrit l'état du poste : ce qui tourne, ce qui attend. Ça ne dit
-pas **sur quoi l'attention est réellement posée**. Le focus, lui, se dérive des
-actions réelles — densité et récence des commits, tâches ouvertes, captures
-écrites — et répond à trois questions : sur quoi on travaille, à quel stade (le
-rapport entre commits de fonctionnalité et commits de correction le dit assez
-bien), et ce qui est resté ouvert.
+The above describes the state of the workstation: what's running, what's
+waiting. It doesn't say **what attention is actually on**. Focus is derived from
+real actions — density and recency of commits, open tasks, captures written —
+and answers three questions: what we're working on, at what stage (the ratio of
+feature commits to fix commits says it well enough), and what has been left
+open.
 
-Le test n'est pas « l'information est-elle affichée » mais :
+The test isn't "is the information displayed" but:
 
-> **Est-ce que je peux parler par raccourcis et être compris ?**
+> **Can I speak in shorthand and be understood?**
 
-*Ça*, *là*, *on*, *ce truc*. Le bloc injecté doit se lire comme ce que sait un
-collègue présent dans la pièce, jamais comme un tableau de bord. Un agent qui
-perd ses réflexes de chat hermétique — « de quel projet parlez-vous ? » — est le
-seul résultat qui compte ici.
+*That*, *there*, *we*, *this thing*. The injected block must read like what a
+colleague in the room knows, never like a dashboard. An agent that loses its
+sealed-chat reflexes — "which project are you talking about?" — is the only
+result that counts here.
 
-**Les faits sont toujours vrais et gratuits ; la prose est générée.** On affiche
-donc la description à côté des faits dont elle sort, jamais à leur place. Une
-prose qui déraille se rattrape en regardant la colonne d'à côté.
+**Facts are always true and free; prose is generated.** So we display the
+description next to the facts it comes from, never in their place. Prose that
+goes off the rails is caught by looking at the column beside it.
 
-#### Ce que l'agent sait doit être visible
+#### What the agent knows must be visible
 
-Une ligne discrète au-dessus du champ de saisie, qui énumère ce que l'agent a en
-tête. À une condition stricte : **elle ne liste que ce qui est réellement
-injecté.** Une ligne qui promet plus que ce qui part est pire que pas de ligne du
-tout — on parlerait par raccourcis en se croyant compris.
+A discreet line above the input field, listing what the agent has in mind. On
+one strict condition: **it lists only what is actually injected.** A line that
+promises more than what is sent is worse than no line at all — you'd be speaking
+in shorthand believing you were understood.
 
-### Poste d'exécution
+### Workbench
 
-Porte un checkout, un cache de build, une plage de ports, des process supervisés,
-et le droit d'occuper l'écran de l'humain. **Rare, et alloué.**
+Carries a checkout, a build cache, a port range, supervised processes, and the
+right to occupy the human's screen. **Scarce, and allocated.**
 
-Distinction fondatrice : **écrire est presque gratuit, exécuter est cher.** Un
-agent qui édite du texte n'a besoin de rien — on peut en avoir six. Mais un build
-Rust prend un verrou, un serveur de dev prend un port, l'éditeur prend le GPU, et
-une validation humaine prend l'écran et les yeux.
+Founding distinction: **writing is nearly free, executing is expensive.** An
+agent editing text needs nothing — you can have six. But a Rust build takes a
+lock, a dev server takes a port, the editor takes the GPU, and a human
+validation takes the screen and the eyes.
 
-Donc l'ordonnanceur gère **deux pools distincts** : des checkouts, nombreux et
-bon marché ; des postes d'exécution, rares. D'où un état de tâche qui tombe
-gratuitement : *en attente d'un poste*.
+So the scheduler manages **two distinct pools**: checkouts, plentiful and cheap;
+workbenches, scarce. Hence a task state that falls out for free: *waiting for a
+workbench*.
 
-Le **domaine** répond à « qui a le droit d'écrire ici ». Le **poste** répond à
-« qui a le droit de tourner maintenant ». Deux questions, deux mécanismes, un
-seul ordonnanceur.
+The **domain** answers "who may write here". The **workbench** answers "who may
+run right now". Two questions, two mechanisms, one scheduler.
 
-**L'agent ne prépare pas l'environnement, le poste le fait.** Installer des
-dépendances, construire, lancer, allouer un port : c'est mécanique et
-déterministe, donc ça n'a rien à faire dans une conversation — on paierait des
-tokens pour un `npm install` et on perdrait la trace de qui a fait quoi. L'agent
-écrit du code et rend des preuves ; le poste fournit un terrain qui marche.
+**The agent doesn't prepare the environment, the workbench does.** Installing
+dependencies, building, launching, allocating a port: it's mechanical and
+deterministic, so it has no business in a conversation — we'd be paying tokens
+for an `npm install` and losing track of who did what. The agent writes code and
+returns proofs; the workbench provides ground that works.
 
 ---
 
-## 4. Cycle de vie, clôture et seuils
+## 4. Lifecycle, closure and thresholds
 
 ```
-   capturée
-      │            (gribouillis accepté tel quel)
+   captured
+      │            (scribble accepted as is)
       ▼
-   cadrée ─────────────────► question ──┐
-      │   compréhension          ▲      │  (ambiguë : remonte en
-      │   à valider              └──────┘   mode conversation)
+   framed ─────────────────► question ──┐
+      │   understanding          ▲      │  (ambiguous: goes back up
+      │   to validate            └──────┘   into conversation mode)
       ▼
-   prête ──► en attente de poste ──► en cours
+   ready ──► waiting for a bench ──► running
                                         │
-                                        ├──► bloquée
+                                        ├──► blocked
                                         ▼
-                                     prouvée
+                                      proven
                                         │
                      ┌──────────────────┴──────────────────┐
                      ▼                                     ▼
-            preuve automatique                  validation humaine requise
+             automatic proof                   human validation required
                      │                                     │
                      └──────────────────┬──────────────────┘
                                         ▼
-                                    intégrée
+                                    integrated
 ```
 
-L'intégration est un acte humain. Toujours.
+Integration is a human act. Always.
 
-**La validation n'est pas binaire.** Le moment où l'on valide est le plus fertile
-du cycle : on est devant le produit, en train de le regarder pour de vrai. Il en
-sort trois choses à la fois — ça va, ça ne va pas, *et j'ai remarqué huit autres
-trucs au passage*. L'écran de validation doit donc offrir, à côté de « terminé » :
-**rouvrir**, et **verser ce qu'on a vu d'autre**, qui repart en capture puis en
-décomposition. Une validation qui ne sait dire que oui ou non fait perdre la
-récolte la plus riche.
+**Validation is not binary.** The moment of validation is the most fertile in
+the cycle: you're in front of the product, actually looking at it. Three things
+come out of it at once — this is fine, this isn't, *and I noticed eight other
+things along the way*. So the validation screen must offer, next to "done":
+**reopen**, and **pour in what else you saw**, which goes back out as a capture
+and then into decomposition. A validation that can only say yes or no loses the
+richest harvest.
 
-### Clôture et progression
+### Closure and progress
 
-En jonglant, **rien ne finit visiblement**. Les choses se dissolvent : on passe
-au sujet suivant et le précédent s'évapore sans qu'aucun moment ne marque « c'est
-terminé ». D'où la sensation de patauger même quand on avance réellement, et la
-difficulté à répondre à « où j'en suis ? ».
+When juggling, **nothing visibly ends**. Things dissolve: you move to the next
+subject and the previous one evaporates without any moment marking "this is
+finished". Hence the feeling of wading even when you're genuinely moving
+forward, and the difficulty of answering "where am I?".
 
-Il ne manque pas une couche de jeu. Il manque **la ponctuation**. La machine à
-états a un état terminal ; on ne le célèbre jamais. Quatre éléments, par ordre de
-rapport valeur/effort :
+What's missing isn't a game layer. It's **punctuation**. The state machine has a
+terminal state; we never celebrate it. Four elements, in order of value for
+effort:
 
-- **Le journal du jour** — la liste de ce qui a réellement été clos, en ajout
-  seul, déduite des transitions d'état, donc sans aucune saisie. Une liste de
-  **choses**, jamais un nombre : « 4 tâches closes aujourd'hui » est déjà une
-  mesure. Et ces entrées restent **consultables** — pouvoir rouvrir ce que
-  c'était, ce qui a changé, la preuve qui l'a close. Une case cochée ne procure
-  rien ; un travail qu'on peut reregarder, si.
-- **Le geste de clôture** — une marque brève et délibérée à la validation. Une
-  seconde. Aujourd'hui une tâche terminée *disparaît* d'une colonne, ce qui est
-  l'inverse d'un accomplissement.
-- **La progression d'un objectif** — une grande tâche et ses sous-tâches, dont
-  l'avancement est **déduit** de ce qui est clos, jamais auto-déclaré. « Il reste
-  4 sous-tâches sur 7 » décrit l'état du *travail*, pas une performance : c'est
-  une orientation, pas un score.
-- **Le bilan de fin de session** — à la fermeture : ce qui a bougé pendant que tu
-  étais là, énuméré. Ça ferme la boucle au lieu de la laisser pendre.
+- **The day's log** — the list of what was actually closed, append-only, derived
+  from state transitions, hence requiring no input at all. A list of **things**,
+  never a number: "4 tasks closed today" is already a measurement. And those
+  entries stay **consultable** — being able to reopen what it was, what changed,
+  the proof that closed it. A ticked box gives you nothing; work you can look at
+  again does.
+- **The closing gesture** — a brief, deliberate mark at validation. One second.
+  Today a finished task *disappears* from a column, which is the opposite of an
+  accomplishment.
+- **A goal's progress** — a large task and its subtasks, whose advancement is
+  **derived** from what is closed, never self-declared. "4 subtasks left out of
+  7" describes the state of the *work*, not a performance: it's an orientation,
+  not a score.
+- **The end-of-session summary** — on closing: what moved while you were here,
+  enumerated. It closes the loop instead of leaving it dangling.
 
-La règle qui les tient ensemble :
+The rule that holds them together:
 
-> **On ne mesure pas la personne. On montre le travail fini.**
+> **We don't measure the person. We show finished work.**
 
-Le raisonnement est celui de la motivation : dès qu'un chiffre apparaît, il
-devient l'objet du désir à la place du travail — motivation extrinsèque. On
-optimise le nombre, pas la chose. Et le jour où le nombre stagne (période
-difficile, tâche longue, semaine coupée), la mesure devient punitive alors
-qu'elle prétendait encourager. La satisfaction doit venir de la chose finie
-elle-même.
+The reasoning is about motivation: as soon as a number appears, it becomes the
+object of desire in place of the work — extrinsic motivation. You optimise the
+number, not the thing. And the day the number stalls (a hard patch, a long task,
+an interrupted week), the measurement becomes punitive while claiming to
+encourage. Satisfaction must come from the finished thing itself.
 
-D'où la ligne de partage :
+Hence the dividing line:
 
-- **jamais de mesure de la personne** — score, vélocité, total du jour, série,
-  niveaux, badges, classements. Une série punit l'absence et transforme l'outil
-  en obligation ;
-- **description de l'état du travail autorisée** — ce qu'il reste à faire sur un
-  objectif répond à « où j'en suis », pas à « combien j'ai produit ».
+- **never a measurement of the person** — score, velocity, daily total, streak,
+  levels, badges, leaderboards. A streak punishes absence and turns the tool
+  into an obligation;
+- **describing the state of the work is allowed** — what's left on a goal
+  answers "where am I", not "how much have I produced".
 
-Et surtout : **ne jamais mesurer l'activité** — messages envoyés, tâches lancées,
-agents occupés. C'est le piège de l'outillage agentique, chiffré au §1 : +98 % de
-PR produites pour environ +12 % de valeur livrée. Un outil qui félicite d'avoir
-lancé beaucoup entraîne à lancer beaucoup. Un outil qui ne compte que les
-clôtures entraîne à finir.
+And above all: **never measure activity** — messages sent, tasks launched,
+agents busy. This is the trap of agentic tooling, quantified in §1: +98 % of PRs
+produced for roughly +12 % of value delivered. A tool that congratulates you for
+launching a lot trains you to launch a lot. A tool that counts only closures
+trains you to finish.
 
-### Les trois seuils
+### The three thresholds
 
-La clôture d'une tâche n'est qu'un cas particulier. Il y a trois moments où
-l'humain lève la tête :
+Closing a task is only one special case. There are three moments when the human
+looks up:
 
-| seuil | déclenché par | question | registre |
+| threshold | triggered by | question | register |
 |---|---|---|---|
-| **reprise** | l'écart depuis la dernière activité | je reprends quoi ? | état |
-| **bascule** | la fin d'une tâche | je continue ou je change ? | arbitrage |
-| **arrêt** | un geste — fermer, ou le demander | qu'est-ce qui a fait la journée ? | récit |
+| **resume** | the gap since last activity | what do I pick back up? | state |
+| **switch** | the end of a task | do I continue or change? | ruling |
+| **stop** | a gesture — closing, or asking for it | what made the day? | narrative |
 
-Ce ne sont pas trois fonctionnalités : **c'est un seul état, lu trois fois.** La
-matière est la même — tâches à valider, modifications non commitées, commits non
-poussés, captures non triées, commits récents, tâche en cours. Seul le cadrage
-change. La convergence est d'ailleurs le signe que l'objet est juste : la fiche
-de reprise, la situation et le journal du jour avaient été pensés séparément et
-désignent la même chose.
+These aren't three features: **it's a single state, read three times.** The
+material is the same — tasks to validate, uncommitted changes, unpushed commits,
+unsorted captures, recent commits, running task. Only the framing changes. The
+convergence is in fact the sign that the object is right: the resume card, the
+situation and the day's log had been thought out separately and name the same
+thing.
 
-D'où la règle générale :
+Hence the general rule:
 
-> **On parle sur les seuils, jamais pendant le flux.**
+> **We speak at the thresholds, never during the flow.**
 
-**Le moment ne se déduit pas de l'horloge.** « Matin » ne veut pas dire huit
-heures : une reprise se reconnaît à l'interruption qui l'a précédée, à deux
-heures du matin comme à neuf. Et l'arrêt ne se devine pas du tout — c'est un
-geste. On n'a pas le droit de demander « tu t'arrêtes ? ».
+**The moment isn't derived from the clock.** "Morning" doesn't mean eight
+o'clock: a resumption is recognised by the interruption that preceded it, at two
+in the morning as much as at nine. And stopping can't be guessed at all — it's a
+gesture. We are not allowed to ask "are you stopping?".
 
-Le registre commande la forme, et l'ignorer rendrait la même donnée nuisible aux
-deux bouts. À la reprise on cherche de **l'envie** : donc le fil de la veille, pas
-la dette de la veille, et surtout pas un tri par urgence. À l'arrêt on cherche un
-**sentiment** : donc pas l'inventaire de ce qui traîne, mais **une chose closable,
-ou rien** — avec le droit explicite de dire *la journée est déjà bonne, voilà ce
-que tu as fait*. À vingt-deux heures, inventer une tâche pour finir en beauté est
-l'inverse d'un service rendu.
+The register dictates the form, and ignoring it would make the same data harmful
+at both ends. At resumption we're looking for **appetite**: so yesterday's
+thread, not yesterday's debt, and above all not a sort by urgency. At stopping
+we're looking for a **feeling**: so not the inventory of what's lying around,
+but **one closable thing, or nothing** — with the explicit right to say *the day
+is already a good one, here's what you did*. At ten at night, inventing a task to
+finish on a high is the opposite of a service rendered.
 
-**La bascule se règle, elle ne s'infère pas.** Un projet — ou une tâche — est en
-*exploration* ou en *consolidation*, et c'est **déclaré**. En exploration, la fin
-d'une tâche propose les ouvertures voisines : s'éloigner du sujet est une
-méthode, faire autre chose donne des idées, et l'outil doit la servir au lieu de
-ramener au rang. En consolidation, elle propose ce qui reste pour clore ce
-sujet-là, et rien d'autre. Deviner à la place de l'humain ferait de l'outil un
-juge de sa façon de travailler.
+**Switching is configured, not inferred.** A project — or a task — is in
+*exploration* or in *consolidation*, and that is **declared**. In exploration,
+the end of a task proposes the neighbouring openings: wandering off-topic is a
+method, doing something else gives you ideas, and the tool must serve that
+instead of marching you back into line. In consolidation, it proposes what's
+left to close that subject, and nothing else. Guessing on the human's behalf
+would make the tool a judge of how they work.
 
-Ce qui referme une boucle : les ouvertures qu'on laisse volontairement derrière
-soi **sont des captures**. Le geste de clôture demande donc « qu'est-ce que ça a
-ouvert ? » — déjà prévu au titre de la validation non binaire — et ce qu'on sème
-en finissant devient le carburant horizontal de la fois suivante.
+What closes a loop: the openings you deliberately leave behind **are captures**.
+The closing gesture therefore asks "what did this open up?" — already planned
+under non-binary validation — and what you sow while finishing becomes the
+lateral fuel for next time.
 
-Enfin, **la fin d'une conversation est un seuil aussi** : elle produit des tâches
-(§2). Chaque unité de travail se termine par une récolte. C'est la même forme
-partout.
+Finally, **the end of a conversation is a threshold too**: it produces tasks
+(§2). Every unit of work ends with a harvest. It's the same shape everywhere.
 
-### Désir et entretien
+### Desire and upkeep
 
-Deux choses sans rapport se confondent facilement sous le mot « reste à faire » :
+Two unrelated things easily get confused under the words "left to do":
 
-- **ce qui attire** — la longue liste de features et d'idées. C'est un horizon,
-  ça donne des buts, et la voir se raccourcir est un plaisir en soi ;
-- **ce qui réclame** — non commité, non poussé, non trié, à valider. De
-  l'entretien, pas des buts.
+- **what draws you in** — the long list of features and ideas. It's a horizon,
+  it gives you goals, and watching it shorten is a pleasure in itself;
+- **what demands of you** — uncommitted, unpushed, unsorted, to validate.
+  Upkeep, not goals.
 
-Les confondre mène à cacher la liste pour « protéger l'attention », ce qui
-retirerait précisément ce qui donne envie d'ouvrir l'outil. Donc :
+Confusing them leads to hiding the list to "protect attention", which would
+remove precisely what makes you want to open the tool. So:
 
-> **La liste n'est jamais masquée, jamais raccourcie, jamais triée à la place de
-> l'humain.**
+> **The list is never hidden, never shortened, never sorted on the human's
+> behalf.**
 
-Elle est entière et disponible aux trois seuils. Le moment ne change que **la
-ligne dite au-dessus**, jamais ce qui est accessible en dessous.
+It is complete and available at all three thresholds. The moment changes only
+**the line said above it**, never what is reachable below.
 
-Et puisque le plaisir vient de la voir se vider, **il faut voir ce qui en est
-sorti** : les tâches closes restent visibles, groupées par jour, en bas de la
-même liste. Le journal du jour n'est donc pas une vue séparée — **c'est le bas de
-la liste.**
-
----
-
-## 5. Les invariants
-
-C'est ce qui fait un système plutôt qu'une todo-list.
-
-1. **Aucune tâche ne s'exécute sans compréhension validée.**
-2. **Aucune tâche ne se termine sans preuve.**
-3. **Deux tâches d'empreintes qui se recoupent ne tournent jamais en parallèle.**
-   On n'arbitre pas les conflits : on les empêche. Les branches sont le filet de
-   sécurité (annuler, relire isolément, rejouer), pas la solution au conflit.
-4. **La capture ne coûte rien.**
-5. **Plafond dur de tâches en vol.** Sans ça, on remplace « jongler avec trois
-   chats » par « crouler sous quinze diffs à valider ». Ce serait une régression.
-6. **Rien ne s'exécute hors d'un poste.** Aucun agent ne lance de process en
-   direct — il demande au superviseur. Sinon : process orphelins, ports squattés
-   par des serveurs morts, et un agent incapable de savoir si ce qui tourne est
-   le sien.
-7. **Rien n'arrive en prose libre.** Toute restitution est structurée et rendue
-   par le client. Ce qu'il y a à tester est un champ, jamais un paragraphe à
-   déchiffrer.
-8. **Celui qui a compris rédige, un autre exécute.** Une conversation ne se met
-   pas au travail : elle produit des tâches qui portent leur brief. Ce qui n'est
-   pas écrit dans la tâche n'existe pas.
+And since the pleasure comes from watching it empty, **you must see what came
+out of it**: closed tasks stay visible, grouped by day, at the bottom of the
+same list. The day's log is therefore not a separate view — **it is the bottom
+of the list.**
 
 ---
 
-## 6. Le travail vit dans des fichiers
+## 5. The invariants
 
-**Décision d'architecture, prise, contraignante :** l'état du travail — domaines,
-tâches, décisions, empreintes — vit dans des fichiers **dans le repo**,
-versionnés par git, lisibles et éditables à la main.
+This is what makes a system rather than a to-do list.
 
-Pas dans une base planquée dans un dossier d'application.
-
-Conséquences voulues :
-
-- l'historique des décisions suit les branches ;
-- n'importe quel agent peut participer sans passer par notre UI ;
-- aucune prison dans notre propre outil ;
-- le fichier texte de notes en vrac est littéralement la version 0 du format.
-
-C'est ce qui mérite le nom de protocole. Et il faut être précis sur le mot : ce
-n'est pas un protocole réseau, c'est **un modèle de données, une machine à états
-et des invariants**. ACP standardise déjà *client ↔ agent* ; ce qui manque, et
-qui est notre couche, c'est *client ↔ travail*.
-
-### Le superviseur
-
-Autorité unique sur tout ce qui tourne. Possède les process, leur cycle de vie,
-leurs ports, leurs logs, leur santé, et le worktree d'où ils tournent.
-
-Exposé à l'agent par des outils explicites : lister les services et leur état
-**réel**, démarrer sur un poste donné, arrêter, redémarrer, lire les logs depuis
-un instant T, interroger la santé.
-
-Deux bénéfices non anticipés, à exploiter :
-
-- **les logs sont une source de preuve** — « le serveur a démarré, aucune erreur
-  pendant le parcours » est vérifiable par l'agent seul ;
-- **les crashs se rebouclent** — le serveur meurt après un changement, la preuve
-  échoue, l'agent repart au travail sans avoir dérangé personne.
-
-Aucun port en dur, nulle part. Chaque poste reçoit une plage, injectée par
-variables d'environnement.
+1. **No task runs without validated understanding.**
+2. **No task ends without proof.**
+3. **Two tasks with overlapping footprints never run in parallel.** We don't
+   arbitrate conflicts: we prevent them. Branches are the safety net (undo,
+   review in isolation, replay), not the answer to conflict.
+4. **Capture costs nothing.**
+5. **A hard cap on in-flight tasks.** Without it, we replace "juggling three
+   chats" with "drowning under fifteen diffs to validate". That would be a
+   regression.
+6. **Nothing runs outside a workbench.** No agent launches a process directly —
+   it asks the supervisor. Otherwise: orphaned processes, ports squatted by dead
+   servers, and an agent unable to tell whether what's running is its own.
+7. **Nothing arrives as free prose.** Every report is structured and rendered by
+   the client. What there is to test is a field, never a paragraph to decipher.
+8. **Whoever understood writes it down, someone else executes.** A conversation
+   doesn't set to work: it produces tasks that carry their brief. What isn't
+   written in the task doesn't exist.
 
 ---
 
-## 7. Ce que la philosophie impose à l'interface
+## 6. Work lives in files
 
-Elle n'est pas libre : elle découle. Quatre surfaces, et une seule par défaut.
+**An architecture decision, taken, binding:** the state of the work — domains,
+tasks, decisions, footprints — lives in files **in the repository**, versioned
+by git, readable and editable by hand.
 
-**L'écran par défaut n'est pas une conversation, c'est ce qui attend l'humain.**
-Trié par « qui est bloqué sur moi ». On ne choisit plus où regarder — le système
-le dit.
+Not in a database tucked away in an application folder.
+
+Intended consequences:
+
+- the history of decisions follows the branches;
+- any agent can take part without going through our UI;
+- no prison inside our own tool;
+- the scratch text file is literally version 0 of the format.
+
+This is what deserves the name protocol. And we must be precise about the word:
+this isn't a network protocol, it's **a data model, a state machine and
+invariants**. ACP already standardises *client ↔ agent*; what's missing, and
+what is our layer, is *client ↔ work*.
+
+### The supervisor
+
+Sole authority over everything that runs. Owns the processes, their lifecycle,
+their ports, their logs, their health, and the worktree they run from.
+
+Exposed to the agent through explicit tools: list the services and their **real**
+state, start on a given workbench, stop, restart, read the logs from a given
+moment, query health.
+
+Two unanticipated benefits, to be exploited:
+
+- **logs are a source of proof** — "the server started, no errors during the
+  run" is verifiable by the agent alone;
+- **crashes loop back** — the server dies after a change, the proof fails, the
+  agent goes back to work without having disturbed anyone.
+
+No hard-coded port, anywhere. Each workbench receives a range, injected through
+environment variables.
+
+---
+
+## 7. What the philosophy imposes on the interface
+
+It isn't free: it follows. Four surfaces, and only one by default.
+
+**The default screen is not a conversation, it's what is waiting for the human.**
+Sorted by "who is blocked on me". You no longer choose where to look — the
+system says.
 
 ```
-┌─ better-vibes ─────────────────────── éditeur de jeu ─┐
-│                                                       │
-│  TON TOUR  (3)                                        │
-│  ◆ cadrage à valider   HUD · barre de vie clignote    │
-│  ◆ à tester            LEVEL · snap sur la grille     │
-│  ◆ question            HUD · quel comportement si… ?   │
-│                                                       │
-│  EN COURS  (2)                    ── postes ──────    │
-│  ▸ HUD    refonte inspector    ▓  1 · build (LEVEL)   │
-│  ▸ LEVEL  undo/redo            ░  2 · libre           │
-│                                                       │
-│  EN ATTENTE  (4)          plafond en vol : 5 / 6      │
-│  ○ QoL   raccourci dupliquer     ⚠ empreinte HUD      │
-│  ○ QoL   tooltip tronqué                              │
-│                                                       │
-│  [ + capture ]                          [ conversation ]
-└───────────────────────────────────────────────────────┘
+┌─ better-vibes ─────────────────────── game editor ─┐
+│                                                    │
+│  YOUR TURN  (3)                                    │
+│  ◆ framing to validate  HUD · health bar flickers  │
+│  ◆ to test              LEVEL · snap to grid       │
+│  ◆ question             HUD · what happens if… ?   │
+│                                                    │
+│  RUNNING  (2)                  ── benches ──────   │
+│  ▸ HUD    inspector rework  ▓  1 · build (LEVEL)   │
+│  ▸ LEVEL  undo/redo         ░  2 · free            │
+│                                                    │
+│  WAITING  (4)             in-flight cap: 5 / 6     │
+│  ○ QoL   duplicate shortcut   ⚠ HUD footprint      │
+│  ○ QoL   truncated tooltip                         │
+│                                                    │
+│  [ + capture ]                     [ conversation ]│
+└────────────────────────────────────────────────────┘
 ```
 
-Les trois autres surfaces :
+The three other surfaces:
 
-- **la compréhension** — l'écran soigné. Cinq lignes, deux touches : valider,
-  corriger ;
-- **le harnais de validation** — écran scindé : à gauche la liste des tests à
-  réaliser, cochable, une ligne par action attendue ; à droite la chose elle-même,
-  lancée et prête (l'éditeur, la page, l'écran concerné). On coche en regardant.
-  Verdict au bout. Jamais un pavé de texte à décoder avant de savoir quoi faire ;
-- **la conversation** — accessible, jamais par défaut. On y pense, on en sort des
-  tâches, et celles-ci restent visibles en marge du fil (§2).
+- **understanding** — the polished screen. Five lines, two keys: validate,
+  correct;
+- **the validation harness** — a split screen: on the left the list of tests to
+  perform, checkable, one line per expected action; on the right the thing
+  itself, launched and ready (the editor, the page, the screen concerned). You
+  tick as you look. Verdict at the end. Never a wall of text to decode before
+  knowing what to do;
+- **the conversation** — reachable, never by default. You think there, tasks
+  come out of it, and those stay visible in the margin of the thread (§2).
 
-### Un résultat asynchrone ne confisque jamais l'écran
+### An asynchronous result never confiscates the screen
 
-Conséquence directe du parallélisme : les résultats arrivent quand ils arrivent,
-presque toujours pendant qu'on fait autre chose. Une interface qui se réécrit
-sous les yeux décide à la place de l'humain du moment où il doit s'en occuper —
-exactement le défaut qu'on reproche aux outils actuels.
+A direct consequence of parallelism: results arrive when they arrive, almost
+always while you're doing something else. An interface that rewrites itself
+before your eyes decides on the human's behalf when they must deal with it —
+exactly the flaw we hold against today's tools.
 
-La forme est donc **en deux temps**, toujours :
+The shape is therefore **in two beats**, always:
 
-1. **un signal discret qui attend** — en jaune, la couleur de *ton tour*, à
-   l'endroit concerné, sans rien déplacer ;
-2. **une surface dédiée quand l'humain choisit d'y aller** — une modale, qui met
-   en mono-tâche pour l'arbitrage.
+1. **a discreet signal that waits** — in yellow, the colour of *your turn*, at
+   the place concerned, without moving anything;
+2. **a dedicated surface when the human chooses to go there** — a modal, which
+   puts you single-tasking for the ruling.
 
-La modale n'est pas un pis-aller : le moment de l'arbitrage est précisément celui
-où l'attention vaut quelque chose, et il mérite qu'on isole tout le reste.
+The modal isn't a fallback: the moment of a ruling is precisely when attention
+is worth something, and it deserves everything else to be isolated.
 
-Corollaire : **rien ne s'ouvre tout seul.** Une analyse qui se termine, une tâche
-qui se conclut, un agent qui pose une question — tous produisent un marqueur,
-jamais une fenêtre surgissante.
+Corollary: **nothing opens by itself.** An analysis that finishes, a task that
+concludes, an agent that asks a question — all produce a marker, never a popup.
 
-Et les deux anti-règles, qui valent mieux que dix maquettes :
+And the two anti-rules, worth more than ten mockups:
 
-**On ne déverse jamais des logs bruts à l'écran en appelant ça de
-l'observabilité.** Ce qui compte est toujours : ce qui a changé, ce qui tourne,
-ce qui casse, ce qui attend un arbitrage.
+**We never dump raw logs on the screen and call it observability.** What matters
+is always: what changed, what's running, what's breaking, what's waiting for a
+ruling.
 
-**On ne déverse jamais un message d'agent tel quel.** Chaque champ du rendu a son
-composant. Une liste de tests est une liste de cases à cocher, pas un paragraphe
-en markdown. Si on se retrouve à lire pour trouver l'information, c'est que le
-client n'a pas fait son travail.
+**We never dump an agent's message as is.** Every field of the output has its
+component. A list of tests is a list of checkboxes, not a paragraph of markdown.
+If you find yourself reading to find the information, the client hasn't done its
+job.
 
-Une fenêtre OS = un projet. Position, layout, fichiers ouverts appartiennent au
-projet : on rouvre et on est physiquement là où on s'était arrêté. Les humains
-naviguent par lieu. Et des noms et couleurs stables par tâche, parce que c'est ce
-qui rend douze choses reconnaissables d'un coup d'œil.
+One OS window = one project. Position, layout, open files belong to the project:
+you reopen and you are physically where you left off. Humans navigate by place.
+And stable names and colours per task, because that's what makes twelve things
+recognisable at a glance.
 
-### Aucun geste n'attend le disque
+### No gesture waits for the disk
 
-Un demi-quart de seconde entre un clic et son effet ne se lit pas comme une
-lenteur : ça se lit comme un doute. On regarde si le clic a été pris, on
-recommence parfois, et pendant ce temps on a lâché ce qu'on était en train de
-penser. C'est le même vol d'attention que la fenêtre qui s'ouvre toute seule,
-en plus insidieux parce qu'il est trop court pour qu'on sache le nommer. Toute
-la thèse de cet outil est de protéger l'attention ; la micro-attente la ronge
-là où on ne la surveille pas.
+A quarter of a second between a click and its effect doesn't read as slowness:
+it reads as doubt. You look to see whether the click registered, sometimes you
+do it again, and meanwhile you've dropped what you were thinking about. It's the
+same theft of attention as the window that opens by itself, more insidious
+because it's too brief to name. The whole thesis of this tool is to protect
+attention; the micro-wait eats it where nobody is watching.
 
-Donc : **l'écran change au geste, le disque suit après.** On écrit l'état
-localement, on lance l'appel sans l'attendre, et on ne se sert pas de ce qu'il
-renvoie.
+So: **the screen changes on the gesture, the disk follows after.** We write the
+state locally, fire the call without awaiting it, and don't use what it returns.
 
-Ça ne vaut que pour les gestes **qui ne peuvent pas être refusés** — fermer,
-renommer, colorer, réordonner, ouvrir un onglet : au bout il n'y a qu'une
-écriture de fichier, pas un arbitrage. Un geste qui peut échouer d'une façon
-qui nous regarde — pousser sur un dépôt, démarrer un service, lire une session
-qu'on n'a pas encore — garde son attente, et cette attente-là se montre.
+This holds only for gestures **that cannot be refused** — closing, renaming,
+colouring, reordering, opening a tab: at the end there's only a file write, not
+a ruling. A gesture that can fail in a way that concerns us — pushing to a
+repository, starting a service, reading a session we haven't read yet — keeps
+its wait, and that wait is shown.
 
-Le prix est explicite : le client doit connaître la règle que le serveur
-applique, puisqu'il en affiche le résultat avant de l'avoir demandé. Une règle
-en deux exemplaires est une dette ; on la paie ici volontiers, et on la marque
-dans le code des deux côtés.
+The price is explicit: the client must know the rule the server applies, since
+it displays the result before having asked for it. A rule in two copies is a
+debt; we pay it here willingly, and we mark it in the code on both sides.
 
-Corollaire côté Rust : une commande qui bloque son fil est une micro-attente en
-puissance. Voir §10.
+Corollary on the Rust side: a command that blocks its thread is a micro-wait
+waiting to happen. See §10.
 
-### Une attente ne se cache jamais dans une autre fenêtre
+### A wait never hides in another window
 
-L'inverse exact de la micro-attente, et pire : l'attente qu'on ne voit pas.
-Zed, une fenêtre qui ne répond plus, dix minutes perdues — la cause était un
-sélecteur de fichiers ouvert **dans une autre fenêtre Zed**, hors du champ de
-vision. Rien n'était cassé, rien ne le disait.
+The exact inverse of the micro-wait, and worse: the wait you can't see. Zed, a
+window that stopped responding, ten minutes lost — the cause was a file picker
+open **in another Zed window**, out of sight. Nothing was broken, nothing said
+so.
 
-Nos sélecteurs natifs sont hors de cause : ils tournent hors du fil principal et
-sans fenêtre parente, donc ils ne bloquent personne. Mais la forme du piège nous
-guette ailleurs, car nous avons exactement ce qu'il faut pour le reproduire :
-**une fenêtre par projet**, et des choses qui attendent une réponse humaine —
-une permission d'agent, une modale de poussée, un `ask`.
+Our native pickers are in the clear: they run off the main thread and without a
+parent window, so they block nobody. But the shape of the trap lies in wait
+elsewhere, because we have exactly what it takes to reproduce it: **one window
+per project**, and things that wait for a human answer — an agent permission, a
+push modal, an `ask`.
 
-La règle est donc : **ce qui attend une réponse doit être visible depuis
-l'endroit où l'on constate le blocage.** Deux façons de la tenir, dans cet
-ordre : ne pas bloquer (c'est presque toujours possible — §7, un résultat
-asynchrone ne confisque jamais l'écran) ; et à défaut, dire *où* est l'attente,
-depuis la fenêtre qui la subit. Un logiciel figé sans explication est le seul
-état qu'on ne s'autorise pas.
+The rule is therefore: **whatever waits for an answer must be visible from the
+place where the block is noticed.** Two ways to hold it, in this order: don't
+block (it's almost always possible — §7, an asynchronous result never
+confiscates the screen); and failing that, say *where* the wait is, from the
+window suffering it. Software frozen with no explanation is the one state we
+don't allow ourselves.
 
 ---
 
-## 8. Renoncements
+## 8. Renunciations
 
-Assumés. Les rouvrir demande d'amender ce document.
+Owned. Reopening them requires amending this document.
 
-- **Pas d'éditeur de code.** Des années de travail (LSP, tree-sitter, debugger,
-  extensions) sur un terrain déjà gagné par Zed, JetBrains et VS Code. « Ouvrir
-  ce fichier dans mon éditeur » est une feature d'une heure. On construit le
-  poste de pilotage, pas l'atelier.
-- **Pas de gestion de projet.** Ni sprints, ni estimations, ni assignation, ni
-  burndown. Priorité, dépendance, empreinte. Rien d'autre. Au-delà on construit
-  Jira, et c'est la mort du projet.
+- **No code editor.** Years of work (LSP, tree-sitter, debugger, extensions) on
+  ground already won by Zed, JetBrains and VS Code. "Open this file in my
+  editor" is a one-hour feature. We're building the cockpit, not the workshop.
+- **No project management.** No sprints, no estimates, no assignment, no
+  burndown. Priority, dependency, footprint. Nothing else. Beyond that we're
+  building Jira, and that's the death of the project.
 
-  La formulation exacte du partage : **planifier n'est pas exécuter.** Un outil
-  de gestion sert à planifier et à rendre des comptes à d'autres. Celui-ci sert à
-  exécuter. La friction ressentie ne vient pas de ce que les deux existent, elle
-  vient de la traduction faite à la main entre les deux.
+  The exact formulation of the divide: **planning is not doing.** A management
+  tool serves to plan and to report to others. This one serves to do. The
+  friction people feel doesn't come from both existing, it comes from the
+  translation done by hand between the two.
 
-  D'où la tentation de la « one app », et ses deux lectures. **Le piège** : une
-  application qui possède tout — tâches, éditeur, navigateur, terminal, suivi.
-  On y réécrit médiocrement ce qui existe ailleurs et l'ordonnanceur ne voit
-  jamais le jour. **La bonne lecture** : posséder la *colonne vertébrale* — le
-  modèle du travail — et laisser le reste s'y brancher. C'est déjà la décision
-  du §6 : le travail vit dans des fichiers du repo, lisibles par quiconque.
+  Hence the temptation of the "one app", and its two readings. **The trap**: an
+  application that owns everything — tasks, editor, browser, terminal, tracking.
+  You rewrite badly what exists elsewhere and the scheduler never sees the light
+  of day. **The right reading**: own the *backbone* — the model of the work — and
+  let the rest plug into it. That's already the decision of §6: work lives in
+  files in the repository, readable by anyone.
 
-  > **Une seule source de vérité, plusieurs vues, jamais de double saisie.**
+  > **One single source of truth, several views, never double entry.**
 
-  Le jour où un tiers devra voir le travail, on produira une vue pour son outil.
-  Elle sera une **projection** générée depuis la colonne vertébrale, jamais une
-  seconde source tenue à jour à la main.
+  The day a third party needs to see the work, we'll produce a view for their
+  tool. It will be a **projection** generated from the backbone, never a second
+  source kept up to date by hand.
 
-  Les trois taxes que ça supprime, et qu'aucune fusion d'applications ne
-  supprime : le **routage** (décider où va une chose), la **double
-  représentation** (être soi-même le mécanisme de synchronisation), la
-  **re-entrée** (recharger le contexte à chaque frontière).
-- **Pas de taxonomie automatique non validée.**
-- **Pas de chat comme écran principal.**
-- **Pas de lock-in modèle.** ACP, donc l'agent est remplaçable.
-
----
-
-## 9. Tensions non résolues
-
-À garder ouvertes et visibles, pas à maquiller.
-
-**Le coût de validation contre la motivation d'origine.** L'invariant 1 dit qu'on
-valide chaque compréhension. Avec vingt tâches, on valide vingt compréhensions —
-on a remplacé une corvée par une autre. Piste : un seuil de risque. Empreinte
-petite, preuve automatique, domaine bien connu → auto-cadrage, ça part seul. Large
-ou sensible → passage devant l'humain. Reste à définir « faible risque » sans
-pifomètre. **Pas de réponse solide à ce jour ; c'est probablement la prochaine
-vraie question.**
-
-**Domaines longs contre tâches jetables.** Les domaines accumulent de la mémoire
-et connaissent leur terrain, mais une mémoire longue dérive et se heurte aux
-limites de contexte. Testable : est-ce que « compaction + décisions promues » tient
-sur trois semaines ?
-
-**Le plafond réel de parallélisme.** Sur ce projet, un seul serveur de dev peut
-tenir un port donné et les builds Rust se sérialisent sur le verrou de `target`.
-Le vrai plafond est probablement de 1 à 2 postes d'exécution, pour 3 à 6
-checkouts. À mesurer, pas à supposer — ça change le centre de gravité du produit.
+  The three taxes this removes, and that no merging of applications removes:
+  **routing** (deciding where a thing goes), **double representation** (being
+  the synchronisation mechanism yourself), **re-entry** (reloading the context
+  at every boundary).
+- **No unvalidated automatic taxonomy.**
+- **No chat as the main screen.**
+- **No model lock-in.** ACP, so the agent is replaceable.
 
 ---
 
-## 10. Notes techniques à ne pas réapprendre
+## 9. Unresolved tensions
 
-**Worktrees.** `git worktree add` duplique réellement les fichiers de travail sur
-le disque, mais **pas** l'historique git (un seul object database, partagé) et
-**pas** les fichiers ignorés. Le coût n'est donc pas les sources — quelques Mo —
-mais `node_modules` et `src-tauri/target` (2 à 5 Go en debug, plusieurs minutes à
-froid). Une branche ne peut être checkoutée que dans un seul worktree : une
-branche = un poste.
+To be kept open and visible, not papered over.
 
-Parades : `CARGO_TARGET_DIR` partagé en absolu (cargo pose un verrou fichier, donc
-sûr — les builds concurrents se mettent en file, ce qui est exactement le
-comportement voulu), ou `target/` par worktree plus **sccache**. Pour le JS,
-**pnpm** et son store global en hardlinks. **Ne jamais symlinker un `node_modules`
-entre worktrees** : deux installs concurrents le corrompent.
+**The cost of validation against the original motivation.** Invariant 1 says we
+validate every understanding. With twenty tasks, you validate twenty
+understandings — we've replaced one chore with another. A lead: a risk
+threshold. Small footprint, automatic proof, well-known domain → self-framing, it
+goes on its own. Large or sensitive → past the human. It remains to define "low
+risk" without guesswork. **No solid answer to date; this is probably the next
+real question.**
 
-Préférer un **pool de worktrees persistants** qui font tourner les branches à des
-worktrees jetables — changer de branche est instantané quelle que soit la taille
-du repo, et les caches de build survivent d'une tâche à l'autre.
+**Long-lived domains against disposable tasks.** Domains accumulate memory and
+know their ground, but a long memory drifts and runs into context limits.
+Testable: does "compaction + promoted decisions" hold up over three weeks?
 
-**Windows.** Tuer un process laisse vivre ses enfants : il faut des Job Objects,
-sinon les process fantômes seront le bug numéro 1 du superviseur. Et exclure le
-dossier des worktrees de Defender — trois copies de `target/` analysées à chaque
-écriture, ça se voit énormément sur des builds Rust.
-
-**Le fil principal de Tauri.** Une commande `#[tauri::command]` déclarée sans
-`async` s'exécute sur le fil principal, qui est la boucle d'événements de la
-fenêtre : tout ce qu'elle attend, la fenêtre entière l'attend avec elle. Le
-piège n'est pas théorique, il a été payé deux fois. La deuxième : `kill_tree`
-lance `taskkill /T /F` et l'attend — une demi-seconde — dans `acp_stop`, non
-`async` ; fermer un onglet gelait donc toute l'application. Personne n'attend un
-cadavre : on retire l'agent de la carte et on détache la mise à mort.
-
-Corollaire moins visible : ne jamais tenir un verrou partagé pendant une
-opération longue. Le `Mutex` de la carte des agents est celui de *toutes* les
-conversations ; tuer un process en le tenant fait attendre les autres pour
-quelqu'un qui n'existe déjà plus.
-
-**ACP.** JSON-RPC 2.0 en line-delimited JSON sur stdio, le client spawn l'agent
-en sous-processus ; le client fournit FS, terminal, diffs et permissions. Claude
-Code n'est **pas** natif ACP : il passe par l'adaptateur
-`@zed-industries/claude-code-acp`. **À spiker avant toute UI** : ce qui traverse
-réellement l'adaptateur (permissions, diffs, plan mode, skills, slash commands).
-Le support des agents distants est WIP dans la spec.
+**The real ceiling on parallelism.** On this project, only one dev server can
+hold a given port and Rust builds serialise on the `target` lock. The real
+ceiling is probably 1 to 2 workbenches, for 3 to 6 checkouts. To be measured,
+not assumed — it changes the product's centre of gravity.
 
 ---
 
-## 11. Le mot juste
+## 10. Technical notes not to relearn
 
-Ce n'est pas un IDE. Le nom est un piège de cadrage.
+**Worktrees.** `git worktree add` really does duplicate the working files on
+disk, but **not** the git history (a single shared object database) and **not**
+ignored files. The cost isn't the sources — a few MB — but `node_modules` and
+`src-tauri/target` (2 to 5 GB in debug, several minutes cold). A branch can only
+be checked out in one worktree: one branch = one workbench.
 
-C'est un **atelier** : des établis anonymes sur lesquels on pose du travail, un
-ordonnanceur qui empêche deux ouvriers de raboter la même planche, et un contrôle
-qualité où l'humain ne vient que pour ce que la machine ne peut pas juger.
+Countermeasures: a shared absolute `CARGO_TARGET_DIR` (cargo takes a file lock,
+so it's safe — concurrent builds queue up, which is exactly the behaviour we
+want), or a per-worktree `target/` plus **sccache**. For JS, **pnpm** and its
+global hardlinked store. **Never symlink a `node_modules` between worktrees**:
+two concurrent installs corrupt it.
 
-On ne parle pas à des agents. On tient un atelier.
+Prefer a **pool of persistent worktrees** that cycle branches through them over
+disposable worktrees — switching branch is instant whatever the size of the
+repository, and build caches survive from one task to the next.
+
+**Windows.** Killing a process leaves its children alive: you need Job Objects,
+otherwise phantom processes will be the supervisor's number one bug. And exclude
+the worktree folder from Defender — three copies of `target/` scanned on every
+write shows up enormously on Rust builds.
+
+**Tauri's main thread.** A `#[tauri::command]` declared without `async` runs on
+the main thread, which is the window's event loop: whatever it awaits, the whole
+window awaits with it. The trap isn't theoretical, it has been paid for twice.
+The second time: `kill_tree` runs `taskkill /T /F` and awaits it — half a second
+— inside `acp_stop`, which isn't `async`; closing a tab therefore froze the
+entire application. Nobody waits for a corpse: we remove the agent from the map
+and detach the killing.
+
+A less visible corollary: never hold a shared lock during a long operation. The
+`Mutex` on the agent map is the one for *all* conversations; killing a process
+while holding it makes the others wait on someone who no longer exists.
+
+**ACP.** JSON-RPC 2.0 as line-delimited JSON over stdio; the client spawns the
+agent as a subprocess; the client supplies FS, terminal, diffs and permissions.
+Claude Code is **not** natively ACP: it goes through the
+`@zed-industries/claude-code-acp` adapter. **To spike before any UI**: what
+actually crosses the adapter (permissions, diffs, plan mode, skills, slash
+commands). Support for remote agents is WIP in the spec.
+
+---
+
+## 11. The right word
+
+This isn't an IDE. The name is a framing trap.
+
+It's a **workshop**: anonymous benches you put work down on, a scheduler that
+stops two workers from planing the same plank, and a quality check where the
+human only comes in for what the machine cannot judge.
+
+We don't talk to agents. We run a workshop.

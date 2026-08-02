@@ -1,242 +1,237 @@
-# L'ordonnanceur
+# The scheduler
 
-**Rien de ceci n'est construit.** Note de conception du 1er août 2026. Elle fixe
-la répartition des rôles entre le code et le modèle, parce que se tromper là
-coûte cher et ne se voit pas tout de suite.
+**None of this is built.** A design note from 1 August 2026. It fixes the
+division of roles between the code and the model, because getting that wrong is
+expensive and doesn't show straight away.
 
-## L'état des lieux
+## Where things stand
 
-Le domaine est, dans la charte (§3), « le pivot de tout le système » : c'est
-l'empreinte qui décide de ce qui peut tourner en parallèle. Aujourd'hui il
-n'existe qu'à moitié : `domains.json` est lu par `domains_read` et affiché dans
-la modale Technique. **La tâche n'a pas de champ domaine**, rien ne route, et
-l'application n'écrit jamais ce fichier.
+The domain is, in the charter (§3), “the pivot of the whole system”: it's the
+footprint that decides what can run in parallel. Today it only half exists:
+`domains.json` is read by `domains_read` and shown in the Technique modal. **A
+task has no domain field**, nothing routes, and the application never writes that
+file.
 
-Et surtout, il n'y a **pas d'ordonnanceur** — `jobs.rs` est l'affaire des Job
-Objects de Windows, pas de l'allocation. Le mode séance exécute les tâches
-strictement une à une. Le « poste d'exécution » n'existe pas non plus.
+And above all, there is **no scheduler** — `jobs.rs` is about Windows Job
+Objects, not about allocation. Session mode runs tasks strictly one at a time.
+The “execution station” doesn't exist either.
 
-Autrement dit : construire les domaines aujourd'hui, ce serait tailler la clé
-d'une porte qui n'est pas posée.
+In other words: building domains today would be cutting the key to a door that
+hasn't been hung.
 
-## Ce qu'un ordonnanceur est, et n'est pas
+## What a scheduler is, and isn't
 
-L'image naturelle est celle d'**une conversation de fond qui répartit les
-tâches**. Elle est à moitié juste, et la moitié fausse est celle qui coûte.
+The natural image is that of **a background conversation distributing the
+tasks**. It's half right, and the wrong half is the one that costs.
 
-**Répartir n'est pas un problème de jugement, c'est un problème de
-comptabilité.** Qui tient quel verrou, qui a le port, qui est le prochain dans
-la file : ça se calcule. Le confier à un modèle, c'est payer des jetons à chaque
-décision, obtenir deux réponses différentes pour un même état, ne rien pouvoir
-tester — et surtout se tromper d'une façon qui **corrompt** : deux agents dans
-les mêmes fichiers.
+**Distributing isn't a problem of judgement, it's a problem of bookkeeping.**
+Who holds which lock, who has the port, who is next in the queue: that can be
+computed. Handing it to a model means paying tokens on every decision, getting
+two different answers for the same state, being unable to test anything — and
+above all being wrong in a way that **corrupts**: two agents in the same files.
 
-La charte le dit déjà, à propos du poste d'exécution : *« installer des
-dépendances, construire, lancer, allouer un port : c'est mécanique et
-déterministe, donc ça n'a rien à faire dans une conversation. »* C'était écrit
-pour un `npm install`. C'est plus vrai encore pour l'allocation.
+The charter already says it, about the execution station: *“installing
+dependencies, building, launching, allocating a port: that is mechanical and
+deterministic, so it has no business in a conversation.”* That was written for an
+`npm install`. It's even truer for allocation.
 
-**Mais il y a bien un modèle dans la boucle, en amont, et il fait autre chose.**
-Il ne répartit pas, il **qualifie** : de quel domaine relève cette tâche ?
-quelle empreinte va-t-elle toucher ? est-ce une tâche ou deux ? est-elle prête à
-partir, ou faut-il d'abord la cadrer ? Ça, aucun code ne le fera.
+**But there is indeed a model in the loop, upstream, and it does something
+else.** It doesn't distribute, it **qualifies**: which domain does this task
+belong to? what footprint will it touch? is this one task or two? is it ready to
+go, or does it need framing first? No code will ever do that.
 
-D'où la règle qui tient tout le reste :
+Hence the rule that holds all the rest:
 
-> **Le modèle propose, le code alloue. Le modèle ne tient jamais un verrou.**
+> **The model proposes, the code allocates. The model never holds a lock.**
 
-## La primitive existe déjà — dans les services
+## The primitive already exists — in the services
 
-`services.rs` porte un champ `locks` : des noms de ressources exclusives,
-déclarés à la main. Deux choses qui partagent un nom se sérialisent ; deux
-choses qui n'en partagent aucun tournent en parallèle. `refusal()` l'applique
-pour de bon — un lancement qui heurte un verrou tenu est refusé, en nommant le
-coupable.
+`services.rs` carries a `locks` field: names of exclusive resources, declared by
+hand. Two things sharing a name serialise; two things sharing none run in
+parallel. `refusal()` enforces it for real — a launch that hits a held lock is
+refused, naming the culprit.
 
-C'est **exactement** la primitive dont les tâches ont besoin. La version tâche,
-c'est la même forme, où le nom du verrou est le domaine.
+That is **exactly** the primitive tasks need. The task version is the same
+shape, where the lock's name is the domain.
 
-Une nuance à ne pas rater : pour un service, la contention se **refuse** (« ce
-dossier est pris »). Pour une tâche, elle doit se **mettre en file** — ce qui
-donne gratuitement l'état que la charte annonçait, *en attente d'un poste*. Même
-primitive, réponse opposée à la collision.
+One nuance not to miss: for a service, contention is **refused** (“that folder
+is taken”). For a task, it must be **queued** — which gives us for free the state
+the charter announced, *waiting for a station*. Same primitive, opposite answer
+to a collision.
 
-## Qui qualifie une tâche, et quand
+## Who qualifies a task, and when
 
-C'est la question qui décide de la forme du reste. Deux chemins de création
-existent aujourd'hui : la conversation, et le navigateur — où l'on pointe un
-élément, on parle, et la tâche part sans qu'on ait rien cliqué.
+That's the question that decides the shape of the rest. Two creation paths exist
+today: the conversation, and the browser — where you point at an element, you
+speak, and the task goes out with nothing clicked.
 
-**Pas l'humain, pas à la capture.** Le premier état du cycle de vie est
-« capturée — gribouillis accepté tel quel ». Demander une catégorie à ce
-moment-là détruit le seul geste vraiment rapide de l'outil, et fait payer un
-classement à quelque chose qui sera peut-être jeté.
+**Not the human, and not at capture time.** The first state of the lifecycle is
+“captured — scribble accepted as it is”. Asking for a category at that moment
+destroys the only genuinely fast gesture in the tool, and charges a filing fee on
+something that may be thrown away.
 
-**Pas un modèle à la capture non plus**, et c'est moins évident. Une tâche qui
-dort dans la file n'a besoin d'aucun domaine : personne n'alloue rien pour elle.
-Qualifier tôt, c'est décider avec le moins d'information qu'on aura jamais — une
-phrase — puis laisser la réponse dormir trois semaines dans un fichier sans que
-personne ne la confronte à quoi que ce soit.
+**Not a model at capture time either**, and that's less obvious. A task sleeping
+in the queue needs no domain: nobody is allocating anything for it. Qualifying
+early means deciding with the least information you'll ever have — one sentence —
+then letting the answer sleep for three weeks in a file with nobody confronting
+it with anything.
 
-**Donc : à la sortie de file, au moment où l'on demande « est-ce que ça peut
-tourner maintenant ? ».** Trois raisons, et elles vont ensemble :
+**So: on the way out of the queue, at the moment you ask “can this run now?”.**
+Three reasons, and they go together:
 
-1. **c'est le moment où l'on en sait le plus.** Entre-temps la tâche a pu être
-   cadrée, discutée, scindée ;
-2. **c'est un moment qui coûte déjà.** Démarrer une tâche ouvre un tour d'agent ;
-   une qualification là-dedans est invisible, alors qu'une à chaque capture
-   taxerait le geste le plus rapide de l'application ;
-3. **c'est le seul moment où se tromper se voit.** L'allocateur confronte
-   immédiatement la réponse à ce qui tourne réellement.
+1. **it's the moment you know the most.** In the meantime the task may have been
+   framed, discussed, split;
+2. **it's a moment that already costs.** Starting a task opens an agent turn; a
+   qualification inside that is invisible, whereas one at every capture would tax
+   the fastest gesture in the application;
+3. **it's the only moment where being wrong shows.** The allocator immediately
+   confronts the answer with what is actually running.
 
-**Mais on enregistre à la capture tout ce qui serait perdu.** Le navigateur sait
-des choses que la prose ne rattrapera pas : l'adresse, le sélecteur, le libellé
-de l'élément, la photo. C'est déjà écrit dans la capture (`url`, `spot`,
-`data`). La qualification les lira. **La capture consigne les indices, la sortie
-de file décide.**
+**But at capture time we record everything that would otherwise be lost.** The
+browser knows things prose won't recover: the address, the selector, the
+element's label, the shot. That's already written in the capture (`url`, `spot`,
+`data`). Qualification will read them. **The capture records the evidence, the
+exit from the queue decides.**
 
-## Une tâche tient plusieurs domaines
+## A task holds several domains
 
-L'objection qui tue la version simple : **une même page impacte souvent
-plusieurs choses.** Sur Frame & Flow, une retouche ajoute en même temps dans le
-resolver et dans l'éditeur. Un domaine par tâche demanderait de tout prévoir à
-l'avance, ce qui est exactement ce qu'on ne peut pas faire.
+The objection that kills the simple version: **one page often affects several
+things.** On Frame & Flow, a touch-up adds to the resolver and to the editor at
+the same time. One domain per task would require foreseeing everything in
+advance, which is exactly what we can't do.
 
-La primitive n'a jamais dit ça : `locks` est un `Vec<String>`, un service en
-tient déjà plusieurs. Une tâche tient `{resolver, editor}`, et l'arithmétique
-reste juste — contre `{hud}` elle est parallèle, contre `{resolver}` elle est
-sérialisée.
+The primitive never said that: `locks` is a `Vec<String>`, a service already
+holds several. A task holds `{resolver, editor}`, and the arithmetic stays right
+— against `{hud}` it's parallel, against `{resolver}` it's serialised.
 
-D'où le principe :
+Hence the principle:
 
-> **La tâche est l'unité d'intention, pas l'unité d'empreinte.** On la scinde
-> parce que ce sont deux intentions, jamais parce que l'ordonnanceur préférerait.
+> **A task is the unit of intent, not the unit of footprint.** You split it
+> because they are two intents, never because the scheduler would prefer it.
 
-Laisser la comptabilité dicter le découpage du travail humain, c'est
-l'abstraction inventée que la charte s'interdit (§3).
+Letting the bookkeeping dictate how human work is divided is the invented
+abstraction the charter forbids itself (§3).
 
-### Le verrou n'est pas une barrière de sécurité
+### A lock isn't a safety barrier
 
-C'est le point qu'il ne faut pas se rater, parce qu'il décide de tout le niveau
-d'exigence.
+That's the point not to get wrong, because it decides the whole level of rigour
+required.
 
-La charte prévoit **un checkout par tâche** — « des checkouts, nombreux et bon
-marché » (§3). Deux agents qui écrivent le même fichier dans deux worktrees ne
-se corrompent pas : ils produisent un **conflit de merge**, c'est-à-dire un
-événement normal, visible et rattrapable. Git est déjà l'arbitre.
+The charter provides for **one checkout per task** — “checkouts, many and cheap”
+(§3). Two agents writing the same file in two worktrees don't corrupt each
+other: they produce a **merge conflict**, that is, a normal, visible, recoverable
+event. Git is already the arbiter.
 
-Le verrou de domaine n'empêche donc pas une corruption : il **évite un merge
-coûteux**. C'est une heuristique, pas une garantie — et une heuristique a le
-droit de se tromper. C'est précisément ce qui achète la souplesse : si le verrou
-protégeait, il faudrait prédire juste, donc tout prévoir à l'avance.
+So a domain lock doesn't prevent corruption: it **avoids an expensive merge**.
+It's a heuristic, not a guarantee — and a heuristic is allowed to be wrong. That
+is precisely what buys the flexibility: if the lock protected, you would have to
+predict correctly, so foresee everything in advance.
 
-### L'allocateur décide avant, et n'intervient plus
+### The allocator decides beforehand, and doesn't intervene again
 
-Un agent qui découvre en cours de route qu'il touche un autre domaine **ne se
-fait pas arrêter**. On élargit en silence si c'est libre, on note sinon, et le
-commit dira la vérité à la fin.
+An agent that discovers along the way that it is touching another domain **does
+not get stopped**. We widen silently if it's free, we note it otherwise, and the
+commit will tell the truth at the end.
 
-Interrompre un tour déjà payé est le pire moment possible : une session Claude
-Code coûte plusieurs milliers de jetons rien qu'à s'ouvrir. Le seul vrai point
-de décision est **avant** le démarrage ; après, l'allocateur observe, il ne
-police pas.
+Interrupting a turn already paid for is the worst possible moment: a Claude Code
+session costs several thousand tokens just to open. The only real decision point
+is **before** starting; after that, the allocator observes, it doesn't police.
 
-### Le mode séance est le mauvais endroit où chercher du parallélisme
+### Session mode is the wrong place to look for parallelism
 
-Deux raisons, et la seconde est la vraie.
+Two reasons, and the second is the real one.
 
-Les remarques d'une séance sont **corrélées par construction** — même page,
-souvent même code. Elles se sérialiseraient de toute façon.
+A session's remarks are **correlated by construction** — same page, often same
+code. They would serialise anyway.
 
-Et surtout : **on regarde la page.** Une séance est une conversation avec
-l'écran. Si trois corrections atterrissent en même temps, on ne peut plus
-attribuer ce qu'on voit, et le commit par remarque — posé exprès pour avoir un
-retour arrière par remarque — perd son sens. La sérialisation en séance n'est
-pas une contrainte d'ordonnancement, c'est une **exigence d'attention**. Elle
-resterait même si la machine disait que c'est sûr.
+And above all: **you're looking at the page.** A session is a conversation with
+the screen. If three fixes land at once, you can no longer attribute what you
+see, and the commit-per-remark — put there on purpose so there's a way back per
+remark — loses its meaning. Serialising in a session isn't a scheduling
+constraint, it's a **requirement of attention**. It would remain even if the
+machine said it was safe.
 
-Le gain de l'ordonnanceur est **entre les sources** : une séance sur une page,
-une tâche née d'une conversation, une remarque sur une autre page. Jamais à
-l'intérieur d'une séance.
+The scheduler's gain is **between sources**: a session on one page, a task born
+of a conversation, a remark on another page. Never inside a session.
 
-## La boucle se referme toute seule
+## The loop closes itself
 
-L'empreinte est une **prédiction** quand on ordonnance, mais c'est un **fait**
-une fois la tâche close : le commit dit exactement quels fichiers ont été
-touchés, et `Task.commit` l'enregistre déjà.
+The footprint is a **prediction** when you schedule, but it's a **fact** once the
+task is closed: the commit says exactly which files were touched, and
+`Task.commit` already records it.
 
-On prédit, on alloue, on observe, on corrige. Sans modèle pour la partie
-mesurable — la charte l'a déjà écrit dans « les domaines dérivent » : *« les
-fichiers touchés par chaque tâche close sont connus […] la dérive est un fait,
-calculable sans modèle. »* Posé là pour surveiller le découpage, ça sert aussi à
-noter la qualité des prédictions.
+We predict, we allocate, we observe, we correct. With no model for the
+measurable part — the charter already wrote it in “domains derive”: *“the files
+touched by each closed task are known […] drift is a fact, computable without a
+model.”* Put there to watch how work is divided, it also serves to score the
+quality of the predictions.
 
-## Le cas nul est le cas normal
+## The null case is the normal case
 
-**Zéro domaine déclaré doit marcher.** Un projet sans `domains.json` a un seul
-domaine implicite : tout se sérialise, rien ne casse, et l'on n'a rien perdu
-qu'un parallélisme qu'on n'avait pas. La charte dit qu'« un domaine se gagne » ;
-le code doit donc traiter l'absence comme l'état par défaut, jamais comme une
-configuration manquante.
+**Zero declared domains must work.** A project with no `domains.json` has a
+single implicit domain: everything serialises, nothing breaks, and you've lost
+nothing but a parallelism you didn't have. The charter says “a domain is
+earned”; so the code must treat absence as the default state, never as a missing
+configuration.
 
-## Le voir à l'écran : une étiquette, pas un groupe
+## Seeing it on screen: a label, not a group
 
-La question se pose vite — regrouper la liste des tâches par domaine, ou les
-étiqueter ? **Étiqueter.** Et pour une raison structurelle, pas de goût.
+The question comes up fast — group the task list by domain, or label it?
+**Label.** And for a structural reason, not a matter of taste.
 
-**Une tâche tient plusieurs domaines.** Un groupe demande que chaque élément
-appartienne à exactement un groupe ; `{resolver, editor}` n'a pas de place. Il
-faudrait le dupliquer dans deux groupes, ou élire un domaine principal qui
-n'existe pas. La question est réglée avant même de parler d'ergonomie.
+**A task holds several domains.** A group requires each item to belong to
+exactly one group; `{resolver, editor}` has no place. You'd have to duplicate it
+into two groups, or elect a main domain that doesn't exist. The question is
+settled before ergonomics is even mentioned.
 
-**Et l'écran a déjà un axe.** Sa question est « qu'est-ce qui m'attend »,
-triée par qui est bloqué (§7). Regrouper par domaine éparpille l'urgence sur
-cinq groupes, et l'écran cesse de répondre à sa propre question.
+**And the screen already has an axis.** Its question is “what is waiting for
+me”, sorted by who is blocked (§7). Grouping by domain scatters urgency across
+five groups, and the screen stops answering its own question.
 
-La charte avait d'ailleurs déjà tranché, dans la maquette du §7 — le domaine y
-est un **préfixe de ligne**, jamais un groupe :
+The charter had in fact already settled it, in §7's mockup — the domain is a
+**line prefix** there, never a group:
 
 ```
-◆ cadrage à valider   HUD · barre de vie clignote
-◆ à tester            LEVEL · snap sur la grille
+◆ framing to approve   HUD · health bar flickers
+◆ to test              LEVEL · snap to grid
 ```
 
-Et le texte dit « voir tout, **ou ne voir qu'un module** » : c'est un filtre.
+And the text says “see everything, **or see only one module**”: it's a filter.
 
-Donc : **un axe (l'urgence), une lentille (le domaine).** Une étiquette discrète
-sur chaque ligne, qui suffit à regrouper mentalement à l'intérieur d'un état, et
-un filtre pour ne plus voir que le HUD quand on travaille sur le HUD.
+So: **one axis (urgency), one lens (the domain).** A discreet label on every
+row, enough to group mentally inside a state, and a filter to see nothing but the
+HUD when you're working on the HUD.
 
-Deux détails qui en découlent :
+Two details that follow:
 
-- **une couleur stable par domaine.** La charte le dit déjà ailleurs — « des
-  noms et couleurs stables, parce que c'est ce qui rend douze choses
-  reconnaissables d'un coup d'œil ». Une étiquette de plus à lire ne vaut rien ;
-  une couleur qu'on reconnaît sans lire vaut beaucoup ;
-- **au-delà de deux domaines**, on montre le premier et un compte. Une ligne de
-  tâche qui porte quatre étiquettes ne se lit plus, et c'est de toute façon le
-  signe d'une tâche à scinder — pour de bonnes raisons, cette fois.
+- **a stable colour per domain.** The charter says it elsewhere already —
+  “stable names and colours, because that's what makes twelve things
+  recognisable at a glance”. One more label to read is worth nothing; a colour
+  you recognise without reading is worth a lot;
+- **past two domains**, we show the first and a count. A task row carrying four
+  labels stops reading, and it's the sign of a task to split anyway — for good
+  reasons, this time.
 
-C'est la moitié du domaine qui **ne demande aucun ordonnanceur** : un champ, une
-étiquette, un filtre. Faisable bien avant le reste, et utile tout de suite.
+That's the half of the domain that **needs no scheduler at all**: a field, a
+label, a filter. Doable well before the rest, and useful straight away.
 
-État actuel : la liste des tâches est plate, triée par état (`ORDER` dans
-`Workspace.tsx`). Aucun domaine nulle part.
+Current state: the task list is flat, sorted by state (`ORDER` in
+`Workspace.tsx`). No domain anywhere.
 
-## Ce qui reste ouvert
+## What stays open
 
-- **Qui écrit `domains.json`** ? Aujourd'hui personne, et le module dit « on lit,
-  on n'écrit jamais : les domaines se décident à la main ». Est-ce que ça tient
-  quand un projet en gagne un cinquième ?
-- **Qu'est-ce qui prend un verrou** : le domaine seul, ou le domaine plus des
-  ressources nommées comme pour les services (le verrou de cargo, un dossier
-  d'installation) ? Les deux se ressemblent assez pour être le même mécanisme.
-- **Le poste d'exécution** — la seconde moitié, « qui a le droit de *tourner*
-  maintenant ». Distincte du domaine, qui répond à « qui a le droit d'*écrire*
-  ici ». Rien n'est écrit là-dessus au-delà de la charte.
-- **Une tâche qualifiée à tort** : on la corrige, on la rejoue, on la signale ?
-- **Qui pose l'étiquette sur une tâche existante ?** La qualification arrive à
-  la sortie de file, donc une tâche en attente n'a pas encore de domaine — et
-  c'est justement à l'écran qu'on voudrait le voir. Soit on qualifie plus tôt
-  pour l'affichage seulement, soit on assume des lignes sans étiquette tant que
-  rien n'a démarré. Non tranché.
+- **Who writes `domains.json`?** Today nobody, and the module says “we read, we
+  never write: domains are decided by hand”. Does that hold when a project earns
+  a fifth one?
+- **What takes a lock**: the domain alone, or the domain plus named resources as
+  for services (cargo's lock, an install folder)? The two are similar enough to
+  be the same mechanism.
+- **The execution station** — the second half, “who is allowed to *run* now”.
+  Distinct from the domain, which answers “who is allowed to *write* here”.
+  Nothing is written about it beyond the charter.
+- **A task qualified wrongly**: do we correct it, replay it, flag it?
+- **Who puts the label on an existing task?** Qualification happens on the way
+  out of the queue, so a waiting task has no domain yet — and that's precisely
+  where you'd want to see it on screen. Either we qualify earlier for display
+  only, or we accept rows with no label until something has started. Not
+  settled.

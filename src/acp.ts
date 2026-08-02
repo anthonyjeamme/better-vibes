@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-/** Une notification brute de l'agent, retransmise telle quelle par Rust. */
+/** A raw notification from the agent, forwarded as it came by Rust. */
 export interface AcpNotification {
   method: string;
   params: {
@@ -35,35 +35,35 @@ export interface TurnEnd {
   ok: boolean;
   result?: { stopReason?: string; usage?: Record<string, number> };
   error?: unknown;
-  /** Ce que l'agent a dit pendant le tour — le tour est auto-suffisant. */
+  /** What the agent said during the turn — the turn is self-sufficient. */
   text?: string;
 }
 
 /**
- * La conversation par défaut d'un projet.
+ * A project's default conversation.
  *
- * Tout ce qui n'est pas une colonne — une tâche lancée depuis l'atelier, une
- * question posée sur un log — parle à celle-là.
+ * Everything that isn't a column — a task launched from the workshop, a
+ * question asked about a log — talks to that one.
  */
 export const MAIN = "main";
 
 /**
- * À quoi sert un fil.
+ * What a thread is for.
  *
- * `MAIN` porte les exécutions — résolution de tâche, séance, question posée sur
- * un log. Ça ressemble à une conversation, mais ça n'en est pas une : personne
- * n'y répond, et on n'y revient jamais. Les colonnes, elles, sont de vrais
- * échanges. La distinction se décide **ici**, par construction, plutôt que de
- * demander à chaque appelant de la déclarer — il oublierait.
+ * `MAIN` carries executions — task resolution, a session, a question asked
+ * about a log. It looks like a conversation, but it isn't one: nobody answers,
+ * and you never come back to it. Columns, on the other hand, are real
+ * exchanges. The distinction is decided **here**, by construction, rather than
+ * asking every caller to declare it — they would forget.
  */
 const kindOf = (conversation: string) =>
   conversation === MAIN ? "work" : "conversation";
 
 /**
- * Un agent **par conversation**.
+ * One agent **per conversation**.
  *
- * Chaque message porte donc sa destination, et chaque événement dit d'où il
- * vient : sans ça, trois colonnes afficheraient le même déroulé.
+ * So every message carries its destination, and every event says where it came
+ * from: without that, three columns would show the same transcript.
  */
 export interface Addressed<T> {
   conversation: string;
@@ -79,8 +79,8 @@ export const acp = {
     }),
 
   /**
-   * `bare` envoie le texte seul, sans la situation en tête. Réservé aux
-   * commandes : elles ne sont reconnues qu'en début de message.
+   * `bare` sends the text alone, with no situation at the head. Reserved for
+   * commands: they are only recognised at the start of a message.
    */
   prompt: (
     projectId: string,
@@ -95,7 +95,7 @@ export const acp = {
   stop: (projectId: string, conversation: string) =>
     invoke<void>("acp_stop", { projectId, conversation }),
 
-  /** Nouvelle session : c'est le vrai « repartir de zéro ». */
+  /** A new session: this is the real “start over”. */
   reset: (projectId: string, conversation: string) =>
     invoke<void>("acp_reset", { projectId, conversation }),
 
@@ -129,11 +129,11 @@ export const acp = {
     ),
 
   /**
-   * Un lancement direct a été refusé, parce qu'un service déclaré le fait déjà.
+   * A direct launch was refused, because a declared service already does it.
    *
-   * Le protocole ne laisse pas un refus porter de message : la règle est écrite
-   * dans la situation, et cet évènement sert à le **dire à l'humain**, qui sinon
-   * verrait une commande échouer sans raison visible.
+   * The protocol doesn't let a refusal carry a message: the rule is written in
+   * the situation, and this event exists to **tell the human**, who would
+   * otherwise see a command fail for no visible reason.
    */
   onRedirect: (
     cb: (conversation: string, r: { serviceId: string; serviceName: string }) => void
@@ -143,7 +143,7 @@ export const acp = {
       (e) => cb(e.payload.conversation, e.payload)
     ),
 
-  /** L'agent pose une question et attend : voir l'outil `ask`. */
+  /** The agent asks a question and waits: see the `ask` tool. */
   onAsk: (cb: (conversation: string, a: Ask) => void): Promise<UnlistenFn> =>
     listen<Ask & { conversation: string }>("acp://ask", (e) =>
       cb(e.payload.conversation, e.payload)

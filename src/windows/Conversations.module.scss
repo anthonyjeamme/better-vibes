@@ -106,7 +106,7 @@
   border-radius: 10px;
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
-  box-shadow: 0 12px 28px rgb(0 0 0 / 55%);
+  box-shadow: 0 12px 28px var(--shadow);
 }
 
 // Assez grandes pour être visées sans soin : on choisit une couleur, on ne
@@ -237,7 +237,7 @@
   }
 
   &.completed {
-    color: var(--text-soft);
+    color: var(--text-muted);
     text-decoration: line-through;
     .bullet {
       background: currentColor;
@@ -275,7 +275,7 @@
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--surface-1);
-  color: var(--text-soft);
+  color: var(--text-muted);
   font: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -353,7 +353,7 @@
 
   &:hover {
     border-color: var(--n-600);
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
 }
 
@@ -378,7 +378,7 @@
   background: var(--surface-1);
   font-size: 12px;
   line-height: 1.45;
-  color: var(--text-soft);
+  color: var(--text-muted);
 
   span {
     flex: 1;
@@ -416,125 +416,6 @@
 // n'est pas cosmétique : un élément qui enveloppe tout le déroulé est un
 // élément dont on peut observer la hauteur. C'est ce qui permet de se tenir au
 // bas du fil sans rien savoir de ce qui le fait grandir.
-.stack {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-// Les commandes se proposent au-dessus du champ, pas dans une modale : on est
-// en train d'écrire, on ne doit pas changer de lieu pour choisir.
-// Discret et non cliquable : c'est un constat, pas une invitation à remonter.
-.trimmed {
-  margin: 0 0 4px;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--text-faint);
-  text-align: center;
-}
-
-.waiting {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--text-faint);
-}
-
-// Une quarantaine de commandes annoncées : sans plafond, la liste chasse la
-// conversation hors de l'écran. Elle se plafonne et défile chez elle.
-.commands {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  max-height: 240px;
-  overflow-y: auto;
-  border-top: 1px solid var(--border);
-}
-
-// Le jaune de « ton tour » : rien n'est cassé, on s'est trompé de mot et le
-// brouillon attend d'être corrigé. Surtout pas la couleur d'erreur — l'agent
-// n'a rien reçu, il n'y a pas eu de panne.
-.refused {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 6px 10px;
-  border-top: 1px solid var(--border);
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--warn);
-  cursor: pointer;
-
-  b {
-    font-family: var(--mono);
-    font-weight: 400;
-  }
-}
-
-.micError {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 6px 10px;
-  border-top: 1px solid var(--border);
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--danger);
-  cursor: pointer;
-}
-
-.listening {
-  color: var(--danger);
-}
-
-.command {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  padding: 5px 10px;
-  background: transparent;
-  border: 0;
-  text-align: left;
-  // Une ligne par commande, toujours : un nom qui passe à la ligne casse
-  // l'alignement de toute la liste et la rend illisible.
-  white-space: nowrap;
-
-  &:hover,
-  &.on {
-    background: var(--surface-2);
-  }
-}
-
-.cname {
-  flex: 0 0 auto;
-  min-width: 116px;
-  font-family: var(--mono);
-  font-size: 11.5px;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.chint {
-  flex: 1;
-  min-width: 0;
-  font-size: 11px;
-  color: var(--text-faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-// Les réglages du tour à venir, sous le champ. Discrets : on les change
-// rarement, et ils ne doivent pas concurrencer ce qu'on écrit.
-.knobs {
-  flex: 0 0 auto;
-  display: flex;
-  gap: 6px;
-  padding: 0 8px 8px;
-}
-
-.compose {
-  border-top: 0;
-}
-
 .att {
   position: relative;
   flex: 0 0 auto;
@@ -545,7 +426,7 @@
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--surface-1);
-  color: var(--text-soft);
+  color: var(--text-muted);
   font: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -623,7 +504,7 @@
 
   &:hover {
     border-color: var(--n-600);
-    color: var(--text-soft);
+    color: var(--text-muted);
   }
 }
 
@@ -648,7 +529,7 @@
   background: var(--surface-1);
   font-size: 12px;
   line-height: 1.45;
-  color: var(--text-soft);
+  color: var(--text-muted);
 
   span {
     flex: 1;

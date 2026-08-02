@@ -1,17 +1,17 @@
-//! La preuve visuelle.
+//! Visual evidence.
 //!
-//! Un sélecteur pourrit quand le code bouge, des coordonnées pourrissent quand
-//! la mise en page bouge. **Une image ne pourrit pas** — elle reste exactement
-//! ce que l'humain avait sous les yeux au moment où il a parlé.
+//! A selector rots when the code moves, coordinates rot when the layout moves.
+//! **An image doesn't rot** — it stays exactly what the human had in front of
+//! them when they spoke.
 //!
-//! Et pour tout ce qui est visuel — c'est mal aligné, ça déborde, c'est illisible
-//! — l'image *est* le contenu : aucune phrase ne la remplace.
+//! And for anything visual — it's misaligned, it overflows, it's unreadable —
+//! the image *is* the content: no sentence replaces it.
 //!
-//! Deux règles tenues ici :
-//!   - **on rogne sur l'élément**, jamais la page entière. Une pleine page pèse
-//!     dix fois plus pour dire dix fois moins, et le dépôt garde tout à jamais ;
-//!   - une capture dit ce qui était vrai **à ce moment-là**. Elle est datée, et
-//!     rien ne la présente comme l'état courant.
+//! Two rules held here:
+//!   - **we crop to the element**, never the whole page. A full page weighs ten
+//!     times more to say ten times less, and the repository keeps it forever;
+//!   - a capture says what was true **at that moment**. It is dated, and
+//!     nothing presents it as the current state.
 
 use std::path::PathBuf;
 
@@ -20,16 +20,16 @@ use image::{ImageEncoder, ImageFormat};
 const DIR: &str = ".better-vibes";
 const SUB: &str = "captures";
 
-/// Marge autour de l'élément, en pixels physiques. Un bouton rogné au ras de
-/// son bord ne se resitue pas : il faut voir ce qu'il y a autour.
+/// Margin around the element, in physical pixels. A button cropped flush with
+/// its edge can't be placed again: you need to see what's around it.
 const MARGIN: i64 = 24;
 
-/// Côté maximal de l'image écrite. Au-delà on réduit — un élément plein écran
-/// n'a pas besoin d'être archivé en pleine résolution.
+/// Maximum side of the written image. Beyond that we scale down — a full-screen
+/// element doesn't need archiving at full resolution.
 const MAX_SIDE: u32 = 1400;
 
-/// Rogne l'écran sur un rectangle et écrit le PNG. Rend le chemin relatif à la
-/// racine du projet, tel qu'il ira dans le fichier de captures.
+/// Crops the screen to a rectangle and writes the PNG. Returns the path
+/// relative to the project root, as it will go into the captures file.
 pub fn grab(
     root: &std::path::Path,
     stamp_slug: &str,
@@ -42,8 +42,8 @@ pub fn grab(
         return Err("rectangle vide".into());
     }
 
-    // Le moniteur qui contient le point visé, pas le principal : sur deux
-    // écrans, la fenêtre n'est pas forcément sur celui de gauche.
+    // The monitor holding the target point, not the primary one: on two
+    // screens, the window isn't necessarily on the left-hand one.
     let monitors = xcap::Monitor::all().map_err(|e| format!("unreadable screens: {e}"))?;
     let monitor = monitors
         .into_iter()
@@ -60,7 +60,7 @@ pub fn grab(
         .capture_image()
         .map_err(|e| format!("capture impossible : {e}"))?;
 
-    // Coordonnées écran -> coordonnées image, marge comprise, puis bornage.
+    // Screen coordinates -> image coordinates, margin included, then clamped.
     let (iw, ih) = (shot.width() as i64, shot.height() as i64);
     let left = (x - ox - MARGIN).clamp(0, iw.saturating_sub(1));
     let top = (y - oy - MARGIN).clamp(0, ih.saturating_sub(1));

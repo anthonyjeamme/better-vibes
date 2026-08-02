@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { NotebookPen, X } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import Notes from "./Notes";
 import styles from "./NotesDock.module.scss";
 
@@ -11,23 +12,22 @@ const MIN = 240;
 const MAX = 900;
 
 /**
- * Le bloc-notes, tiré du côté plutôt qu'empilé dans la colonne.
+ * The scratch pad, pulled out from the side rather than stacked in the column.
  *
- * Il était coincé sous les services et le dépôt, à hauteur fixe, dans une
- * colonne qui n'était pas la sienne : on écrit des notes en pensant, pas en
- * surveillant ce qui tourne. Et un bloc qu'on ne peut pas agrandir décourage
- * d'écrire plus de trois lignes — or la capture ne doit rien coûter
- * (invariant 4).
+ * It was wedged under the services and the repository, at a fixed height, in a
+ * column that wasn't its own: you write notes while thinking, not while
+ * watching what's running. And a pad you can't enlarge discourages writing more
+ * than three lines — yet capturing must cost nothing (invariant 4).
  *
- * Il devient donc une surface qu'on appelle et qui se range : un bouton en bas,
- * un panneau par-dessus, une largeur qu'on tire. Rien ne s'ouvre tout seul (§7),
- * et le panneau ne repousse rien puisqu'il flotte.
+ * So it becomes a surface you call up and put away: a button at the bottom, a
+ * panel over the top, a width you drag. Nothing opens on its own (§7), and the
+ * panel pushes nothing around since it floats.
  *
- * **La largeur se retient, l'ouverture non.** Une taille est une préférence
- * qu'on règle une fois ; un panneau ouvert au lancement recouvrirait le travail
- * sans qu'on l'ait demandé.
+ * **The width is remembered, being open isn't.** A size is a preference you set
+ * once; a panel open at launch would cover the work without being asked.
  */
 export default function NotesDock({ projectId }: { projectId: string }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(
     () => Number(localStorage.getItem("notes:width")) || 360
@@ -41,12 +41,12 @@ export default function NotesDock({ projectId }: { projectId: string }) {
     return () => document.removeEventListener("keydown", esc, true);
   }, [open]);
 
-  // Le suivi vit sur la fenêtre le temps du geste : sur la poignée seule, un
-  // mouvement rapide sort de ses cinq pixels et le tirage se décroche.
+  // Tracking lives on the window for the duration of the gesture: on the handle
+  // alone, a quick movement leaves its five pixels and the drag comes loose.
   useEffect(() => {
     const move = (e: PointerEvent) => {
       if (!drag.current) return;
-      // On tire vers la gauche pour élargir : le panneau est collé à droite.
+      // You drag left to widen: the panel is stuck to the right.
       const next = drag.current.from + (drag.current.x - e.clientX);
       setWidth(Math.min(MAX, Math.max(MIN, next)));
     };
@@ -55,7 +55,7 @@ export default function NotesDock({ projectId }: { projectId: string }) {
       drag.current = null;
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
-      // Le disque suit le geste, il ne le précède pas.
+      // The disk follows the gesture, it doesn't lead it.
       setWidth((w) => {
         localStorage.setItem("notes:width", String(w));
         return w;
@@ -74,17 +74,17 @@ export default function NotesDock({ projectId }: { projectId: string }) {
       <button
         {...cn("trigger", { on: open })}
         onClick={() => setOpen((v) => !v)}
-        title="Project scratch notes"
+        title={t("notes.trigger")}
       >
         <NotebookPen size={12} strokeWidth={1.75} />
-        Notes
+        {t("notes.title")}
       </button>
 
       {open &&
         createPortal(
           <aside {...cn("Dock")} style={{ width }}>
-            {/* La poignée est sur le bord gauche parce que c'est le seul bord
-                libre : les trois autres touchent la fenêtre. */}
+            {/* The handle is on the left edge because it's the only free one: the
+                other three touch the window. */}
             <div
               {...cn("grip")}
               role="separator"
@@ -98,11 +98,11 @@ export default function NotesDock({ projectId }: { projectId: string }) {
             />
             <div {...cn("head")}>
               <NotebookPen size={12} strokeWidth={1.75} />
-              Notes
+              {t("notes.title")}
               <button
                 {...cn(":icon", "close")}
                 onClick={() => setOpen(false)}
-                aria-label="Close"
+                aria-label={t("common.close")}
               >
                 <X size={13} strokeWidth={1.75} />
               </button>

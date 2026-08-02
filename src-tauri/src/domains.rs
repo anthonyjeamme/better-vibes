@@ -1,10 +1,10 @@
-//! Lecture des domaines d'un projet.
+//! Reading a project's domains.
 //!
-//! `domains.json` déclare l'**empreinte** (des chemins, pour l'ordonnanceur) et
-//! pointe vers la **mémoire** (de la prose, pour l'agent). Deux consommateurs,
-//! deux formats, un seul fichier de déclaration.
+//! `domains.json` declares the **footprint** (paths, for the scheduler) and
+//! points at the **memory** (prose, for the agent). Two consumers, two
+//! formats, one declaration file.
 //!
-//! On lit, on n'écrit jamais : les domaines se décident à la main.
+//! We read, we never write: domains are decided by hand.
 
 use std::path::PathBuf;
 
@@ -42,11 +42,10 @@ pub struct Domain {
     pub paths: Vec<String>,
     pub note: String,
     pub budget: usize,
-    /// Contenu de la mémoire. Vide si le fichier n'existe pas.
+    /// The memory's content. Empty if the file doesn't exist.
     pub memory: String,
-    /// Taille réelle — dérivée, jamais écrite dans le fichier : ce qui est
-    /// écrit dans une mémoire est injecté, et une mémoire n'a pas à se décrire
-    /// elle-même.
+    /// The real size — derived, never written into the file: what is written in
+    /// a memory gets injected, and a memory has no business describing itself.
     pub size: usize,
 }
 
@@ -61,11 +60,11 @@ fn dir(store: &SharedStore, project_id: &str) -> Option<PathBuf> {
     )
 }
 
-/// Les identifiants déclarés, et rien d'autre.
+/// The declared identifiers, and nothing else.
 ///
-/// Sert à **fermer le vocabulaire** : ce qui n'est pas là-dedans n'est pas un
-/// domaine. Renvoie une liste vide quand le projet n'en déclare aucun — ce
-/// n'est pas une configuration manquante, c'est l'état par défaut.
+/// Serves to **close the vocabulary**: what isn't in there isn't a domain.
+/// Returns an empty list when the project declares none — that isn't a missing
+/// configuration, it's the default state.
 pub fn ids(store: &SharedStore, project_id: &str) -> Vec<String> {
     let Some(dir) = dir(store, project_id) else {
         return Vec::new();
@@ -88,8 +87,8 @@ pub fn domains_read(
 
     let raw = match std::fs::read_to_string(dir.join("domains.json")) {
         Ok(s) => s,
-        // Pas de domaines déclarés : ce n'est pas une erreur, c'est un projet
-        // qui n'en a pas encore besoin. Un domaine se gagne.
+        // No declared domains: that isn't an error, it's a project that doesn't
+        // need any yet. A domain is earned.
         Err(_) => return Ok(Vec::new()),
     };
 

@@ -1,17 +1,17 @@
 /**
- * Le compte rendu d'une tâche, extrait du texte d'un tour.
+ * A task's report, extracted from the text of a turn.
  *
- * Isolé ici parce que c'est une fonction **pure** : elle prend du texte, elle
- * rend un objet. Dans `tasks.ts` elle voisinait des appels Tauri, donc on ne
- * pouvait pas l'exercer sans une fenêtre — et c'est exactement le genre de code
- * qu'on veut pouvoir éprouver sur vingt cas en une seconde.
+ * Isolated here because it is a **pure** function: it takes text, it returns
+ * an object. In `tasks.ts` it sat next to Tauri calls, so it couldn't be
+ * exercised without a window — and this is exactly the kind of code you want
+ * to be able to try on twenty cases in a second.
  */
 export interface Report {
-  /** Ce qui a été fait. */
+  /** What was done. */
   resume: string;
-  /** Ce qui a été vu sans être fait. Vide est le cas courant. */
+  /** What was seen without being done. Empty is the common case. */
   notes: string;
-  /** Ce qu'il reste à vérifier soi-même. */
+  /** What is left for you to check yourself. */
   checks: string[];
 }
 
@@ -30,27 +30,27 @@ function shape(raw: string): Report | null {
 }
 
 /**
- * **On découpe sur la clôture, pas sur les accolades.**
+ * **We split on the fence, not on the braces.**
  *
- * Le premier découpage allait du dernier `{` au dernier `}`. Ça marche tant
- * qu'aucune valeur ne contient d'accolade — c'est-à-dire jamais, dès qu'un
- * agent cite du code, et on lui demande précisément de citer les fichiers
- * touchés. La tranche démarrait au milieu d'une chaîne, `JSON.parse` échouait,
- * et tout retombait en prose dans « Rendu » : `notes` et `checks`
- * disparaissaient sans un mot.
+ * The first split went from the last `{` to the last `}`. That works as long
+ * as no value contains a brace — which is to say never, the moment an agent
+ * quotes code, and we ask it precisely to quote the files it touched. The
+ * slice started mid-string, `JSON.parse` failed, and everything fell back to
+ * prose under “Result”: `notes` and `checks` vanished without a word.
  *
- * Trois tentatives, de la plus sûre à la plus permissive. L'ancienne reste en
- * dernier, pour ne rien casser de ce qui marchait déjà.
+ *
+ * Three attempts, from the safest to the most permissive. The old one stays
+ * last, so nothing that already worked breaks.
  */
 export function parseReport(text: string): Report | null {
-  // 1. Le dernier bloc ```json fermé — c'est ce que le prompt demande.
+  // 1. The last closed ```json block — that's what the prompt asks for.
   const fenced = [...text.matchAll(/```json\s*([\s\S]*?)```/g)];
   for (let i = fenced.length - 1; i >= 0; i--) {
     const found = shape(fenced[i][1]);
     if (found) return found;
   }
 
-  // 2. Un bloc clôturé sans langue, s'il ressemble à un objet.
+  // 2. A fenced block with no language, if it looks like an object.
   const any = [...text.matchAll(/```[a-z]*\s*([\s\S]*?)```/g)];
   for (let i = any.length - 1; i >= 0; i--) {
     if (any[i][1].trim().startsWith("{")) {
@@ -59,7 +59,7 @@ export function parseReport(text: string): Report | null {
     }
   }
 
-  // 3. Faute de clôture : l'ancien découpage, qui vaut mieux que rien.
+  // 3. No fence at all: the old split, which beats nothing.
   const start = text.lastIndexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end <= start) return null;

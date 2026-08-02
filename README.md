@@ -1,73 +1,85 @@
 # better-vibes
 
-Une tour de contrôle pour piloter des agents. Pas un IDE — voir
-[`docs/CHARTE.md`](docs/CHARTE.md), le document de référence : on tranche les
-décisions contre ce texte.
+A control tower for driving agents. Not an IDE — see
+[`docs/CHARTE.md`](docs/CHARTE.md), the reference document: decisions are settled
+against that text.
 
-Tu ne pilotes pas, tu autorises et tu sépares. La ressource rare n'est pas le
-calcul, c'est ton attention.
+You don't drive, you authorise and you separate. The scarce resource isn't
+compute, it's your attention.
 
-> L'attention humaine est la seule ressource rare.
+> Human attention is the only scarce resource.
 
-## État : squelette
+## What exists
 
-Ce qui existe vraiment :
+- **one OS window per project** — the starting point of the whole project: being
+  able to put one project per virtual desktop;
+- **a persistent project registry**: active / archived, detection of folders
+  that have disappeared, archiving suggestions the human promotes with one click
+  (never automatic — charter §1);
+- **conversations**, in frames and tabs: each column drives its own Claude Code
+  session over ACP, resumes it on reopening, and holds its own transcript;
+- **a service supervisor**: dev / build / check, locks, logs, real state — and
+  the agent goes through it rather than starting a server in a shell (§6);
+- **a preview**, which is a project browser: you point at an element, you speak,
+  and the remark becomes a task with its context attached;
+- **tasks** in files in the repository, git, usage, the Claude plan's quota.
 
-- **une fenêtre OS par projet** — le point de départ de tout le projet, pouvoir
-  mettre un projet par bureau virtuel ;
-- **un registre de projets** persistant : actifs / archivés / épinglés, détection
-  des dossiers disparus, suggestions d'archivage que l'humain promeut d'un clic
-  (jamais automatiques — charte §1) ;
-- **la coquille de l'atelier** (charte §7) : les trois voies *Ton tour · En cours ·
-  En attente*, les postes d'exécution, les domaines, le plafond en vol.
+What doesn't exist yet: the **scheduler** and the execution stations (see
+[`docs/ordonnanceur.md`](docs/ordonnanceur.md)) — tasks run one at a time, and
+domains are declared but route nothing.
 
-Ce qui n'existe pas encore, et qu'il ne faut pas croire en regardant l'écran :
-l'atelier tourne sur des **données de démonstration** (`src/demo.ts`, désactivable
-par la case en haut à droite). Il n'y a ni agent, ni ordonnanceur, ni empreintes,
-ni superviseur, ni ACP.
-
-## Lancer
+## Running it
 
 ```sh
 pnpm install
 pnpm tauri dev
 ```
 
-Prérequis : Node, pnpm, Rust, et WebView2 (fourni avec Windows 11).
+Prerequisites: Node, pnpm, Rust, WebView2 (shipped with Windows 11), and
+**Claude Code installed** — we don't bundle it, see `src-tauri/src/acp.rs`.
 
-## Où est quoi
+## Where things are
 
 ```
-docs/CHARTE.md         le document de référence
-docs/consommation.md   ce que l'outil dépense, et comment on le sait
-docs/hermes.md         ce qu'on retient de Hermes Agent, et ce qu'on écarte
+docs/CHARTE.md          the reference document
+docs/consommation.md    what the tool spends, and how we know
+docs/services.md        what can be launched, and what never runs together
+docs/ordonnanceur.md    design note: the scheduler (not built)
+docs/plugins.md         design note: plugins (not built)
+docs/hermes.md          what we take from Hermes Agent, and what we don't
 src/
-  windows/Launcher.tsx l'accueil : la liste des projets
-  windows/Workspace.tsx la coquille de l'atelier
-  demo.ts              données de démo — à supprimer dès que le modèle existe
-  ipc.ts               la frontière avec Rust, typée
+  windows/Launcher.tsx      the home screen: the project list
+  windows/Conversations.tsx frames, tabs, and the agent's thread
+  windows/Workspace.tsx     the workshop: tasks and approvals
+  windows/Preview.tsx       the project browser and voice annotation
+  store/acpStream.ts        one agent state per conversation
+  i18n/                     English is the source, French mirrors it
+  ipc.ts                    the boundary with Rust, typed
 src-tauri/src/
-  projects.rs          registre des projets (état de l'app)
-  windows.rs           une fenêtre = un projet
+  acp.rs                the ACP client — one agent per conversation
+  mcp.rs                what the agent may know and may do
+  services.rs           the supervisor: processes, ports, locks, logs
+  tasks.rs              one file per task, in the project's repository
+  situation.rs          what is true now, injected at the head of a turn
+  projects.rs           the project registry (application state)
+  windows.rs            one window = one project
 ```
 
-Le label de la fenêtre Tauri porte la route : `launcher`, ou `project:<id>`. Pas
-de routeur, pas d'état partagé entre fenêtres.
+The Tauri window's label carries the route: `launcher`, or `project:<id>`. No
+router, no shared state between windows.
 
-## Une distinction à ne pas perdre
+## A distinction not to lose
 
-Le registre des projets vit dans le dossier de config de l'application — c'est
-l'état *de l'app*, la liste des dossiers qu'elle connaît.
+The project registry lives in the application's config folder — that's the state
+*of the app*, the list of folders it knows about.
 
-L'état du **travail** — domaines, tâches, décisions, empreintes — vivra dans des
-fichiers **dans le repo de chaque projet**, versionnés par git (charte §6). Ce
-n'est pas la même chose et ça ne doit jamais se mélanger.
+The state of the **work** — domains, tasks, decisions, footprints — lives in
+files **in each project's repository**, versioned by git (charter §6). It isn't
+the same thing and the two must never mix.
 
-## Prochaines étapes
+## Language
 
-1. **Spiker l'adaptateur ACP** (`@zed-industries/claude-code-acp`) : savoir ce qui
-   traverse réellement — permissions, diffs, plan mode, skills. Tant qu'on ne sait
-   pas, la couche compréhension est de la spéculation. C'est le point le plus
-   dérisquant.
-2. Le modèle de travail sur disque : domaines, tâches, décisions.
-3. L'écran de **compréhension** — le seul qui a le droit d'être léché.
+The interface speaks English and French, and switches with no restart: top-left
+menu → **Language**. English is the source (`src/i18n/en.ts`), French mirrors it
+key for key; a key missing from French falls back to English rather than showing
+its path.

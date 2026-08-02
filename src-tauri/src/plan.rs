@@ -1,29 +1,29 @@
-//! Ce qu'il reste du forfait Claude.
+//! What's left of the Claude plan.
 //!
-//! Rien à voir avec `usage`, et les deux ne doivent surtout pas se mélanger :
+//! Nothing to do with `usage`, and the two must above all not be mixed up:
 //!
-//! - `usage` mesure **ce que ce projet a coûté**, en dollars, depuis le disque.
-//!   C'est un fait local, définitif, qui n'a besoin de personne ;
-//! - ici on lit **ce qu'il reste avant de ne plus pouvoir travailler**. Ça ne
-//!   se calcule pas, ça se demande, et ça concerne le compte entier — tous
-//!   projets, y compris le terminal.
+//! - `usage` measures **what this project cost**, in dollars, from disk. It's a
+//!   local fact, final, needing nobody;
+//! - here we read **what's left before work stops**. That can't be computed,
+//!   it has to be asked, and it covers the whole account — every project,
+//!   terminal included.
 //!
-//! D'où deux commandes séparées, deux appels séparés, deux sections séparées à
-//! l'écran. Si celle-ci échoue, la mesure locale reste entière.
+//! Hence two separate commands, two separate calls, two separate sections on
+//! screen. If this one fails, the local measurement stays whole.
 //!
-//! ## Ce que ça engage
+//! ## What it commits us to
 //!
-//! On lit le jeton OAuth du compte dans le stockage de Claude Code et on
-//! interroge Anthropic avec — exactement l'appel que Claude Code fait pour son
-//! `/usage`, sur le compte de l'utilisateur, depuis sa machine. Rien ne part
-//! ailleurs, rien n'est journalisé, et **on n'écrit jamais** dans le stockage de
-//! Claude Code : un jeton périmé rend une section vide, il ne se rafraîchit pas
-//! tout seul — rafraîchir voudrait dire réécrire ses identifiants.
+//! We read the account's OAuth token from Claude Code's storage and query
+//! Anthropic with it — exactly the call Claude Code makes for its `/usage`, on
+//! the user's account, from their machine. Nothing goes anywhere else, nothing
+//! is logged, and **we never write** into Claude Code's storage: an expired
+//! token leaves a section empty, it doesn't refresh itself — refreshing would
+//! mean rewriting their credentials.
 //!
-//! L'adresse n'est pas publiée. Elle peut donc changer sans prévenir, et c'est
-//! la raison de la règle qui suit : **en cas de doute, on n'affiche rien.** Un
-//! quota faux est pire qu'un quota absent, parce qu'il répond « oui » à « est-ce
-//! que je peux continuer à travailler ? ».
+//! The address isn't published. So it can change without warning, and that is
+//! the reason for the rule that follows: **when in doubt, we show nothing.** A
+//! wrong quota is worse than a missing one, because it answers “yes” to “can I
+//! keep working?”.
 
 use std::time::Duration;
 
@@ -34,35 +34,40 @@ const ENDPOINT: &str = "https://api.anthropic.com/api/oauth/usage";
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limit {
-    /// `session`, `weekly_all`, `weekly_scoped`… Tel que le service le nomme :
-    /// une valeur inconnue s'affichera sous son nom brut plutôt que de
-    /// disparaître.
+    /// `session`, `weekly_all`, `weekly_scoped`… As the service names it: an
+    /// unknown value will show under its raw name rather than disappear.
     pub kind: String,
-    /// `session` ou `weekly` — ce qui permet de les regrouper à l'écran sans
-    /// connaître la liste des `kind`.
+    /// `session` or `weekly` — which lets us group them on screen without
+    /// knowing the list of `kind`s.
     pub group: String,
     pub percent: f64,
-    /// `normal`, et ce que le service voudra bien inventer d'autre.
+    /// `normal`, and whatever else the service cares to invent.
     pub severity: String,
     pub resets_at: String,
-    /// Le périmètre quand la limite n'est pas générale — « Fable ».
+    /// The scope when the limit isn't general — “Fable”.
     pub scope: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
-    /// Le palier, rendu lisible : « Max (20x) ».
+    /// The tier, made readable: “Max (20x)”.
     pub tier: String,
     pub limits: Vec<Limit>,
-    /// Pourquoi il n'y a rien à montrer, quand c'est le cas. On le dit : une
-    /// section vide sans explication se lit comme une panne de l'application.
+    /// **A code, never a sentence.**
+    ///
+    /// §3 says it: the model produces data, the client produces the display —
+    /// and a translatable sentence **is** display. Returning “session expired”
+    /// from here would lock the application into one language and force us to
+    /// translate in two languages instead of one.
+    ///
+    /// The values are the keys of `i18n/en.ts`, section `plan`.
     pub unavailable: Option<String>,
 }
 
-/// Le palier tel qu'on le lit dans les identifiants, rendu comme Claude Code
-/// l'affiche. Un palier inconnu est rendu tel quel — on ne perd pas
-/// l'information sous prétexte qu'on ne sait pas la traduire.
+/// The tier as read from the credentials, rendered the way Claude Code shows
+/// it. An unknown tier is returned as it came — we don't lose the information
+/// on the grounds that we can't translate it.
 fn tier_label(tier: &str, subscription: &str) -> String {
     match tier {
         "default_claude_max_20x" => "Max (20x)".into(),
@@ -84,23 +89,23 @@ fn fetch() -> Plan {
     let mut out = Plan::default();
 
     let Some(home) = crate::sessions::home() else {
-        out.unavailable = Some("dossier personnel introuvable".into());
+        out.unavailable = Some("noHome".into());
         return out;
     };
     let Ok(raw) = std::fs::read_to_string(home.join(".claude").join(".credentials.json")) else {
-        out.unavailable = Some("aucune session Claude Code sur cette machine".into());
+        out.unavailable = Some("noSession".into());
         return out;
     };
     let Ok(creds) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        out.unavailable = Some("identifiants illisibles".into());
+        out.unavailable = Some("unreadable".into());
         return out;
     };
     let Some(oauth) = creds.get("claudeAiOauth") else {
-        out.unavailable = Some("pas de compte Claude connecté".into());
+        out.unavailable = Some("noAccount".into());
         return out;
     };
 
-    // Le palier est sur le disque : il s'affiche même si l'appel échoue.
+    // The tier is on disk: it shows even if the call fails.
     out.tier = tier_label(
         oauth
             .get("rateLimitTier")
@@ -113,20 +118,20 @@ fn fetch() -> Plan {
     );
 
     let Some(token) = oauth.get("accessToken").and_then(serde_json::Value::as_str) else {
-        out.unavailable = Some("pas de jeton d'accès".into());
+        out.unavailable = Some("noToken".into());
         return out;
     };
 
-    // **On ne rafraîchit pas.** Le jeton de rafraîchissement est là, mais s'en
-    // servir voudrait dire réécrire les identifiants de Claude Code — et on
-    // n'écrit jamais dans son stockage. Périmé, on le dit ; l'utilisateur
-    // relance Claude Code et ça repart.
+    // **We do not refresh.** The refresh token is right there, but using it
+    // would mean rewriting Claude Code's credentials — and we never write into
+    // its storage. Expired, we say so; the user restarts Claude Code and it
+    // picks up again.
     let expires = oauth
         .get("expiresAt")
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(0) as u128;
     if expires > 0 && expires < now_ms() {
-        out.unavailable = Some("session Claude expirée — relance Claude Code".into());
+        out.unavailable = Some("expired".into());
         return out;
     }
 
@@ -142,30 +147,30 @@ fn fetch() -> Plan {
         .header("anthropic-beta", "oauth-2025-04-20")
         .call()
     else {
-        out.unavailable = Some("Anthropic injoignable".into());
+        out.unavailable = Some("unreachable".into());
         return out;
     };
 
     let status = resp.status();
     let Ok(text) = resp.body_mut().read_to_string() else {
-        out.unavailable = Some("réponse illisible".into());
+        out.unavailable = Some("badAnswer".into());
         return out;
     };
     if !status.is_success() {
-        out.unavailable = Some(format!("Anthropic a répondu {status}"));
+        out.unavailable = Some("unreachable".into());
         return out;
     }
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
-        out.unavailable = Some("réponse illisible".into());
+        out.unavailable = Some("badAnswer".into());
         return out;
     };
 
-    // On lit `limits`, pas les champs nommés à côté : ce tableau se décrit
-    // lui-même, donc une limite qui apparaîtra demain s'affichera sans qu'on
-    // touche à ce fichier. C'est aussi ce qui permet de ne rien inventer quand
-    // la forme change — la liste est vide, la section ne s'affiche pas.
+    // We read `limits`, not the fields named beside it: that array describes
+    // itself, so a limit that appears tomorrow will show without us touching
+    // this file. It's also what lets us invent nothing when the shape changes —
+    // the list is empty, the section doesn't show.
     let Some(list) = v.get("limits").and_then(serde_json::Value::as_array) else {
-        out.unavailable = Some("format de réponse inattendu".into());
+        out.unavailable = Some("badAnswer".into());
         return out;
     };
 
@@ -193,16 +198,16 @@ fn fetch() -> Plan {
     }
 
     if out.limits.is_empty() {
-        out.unavailable = Some("aucune limite rapportée".into());
+        out.unavailable = Some("noLimits".into());
     }
     out
 }
 
-/// **`async` obligatoire.** Un appel réseau sur le fil principal gèle la
-/// fenêtre entière le temps qu'il réponde (charte §10).
+/// **`async` is mandatory.** A network call on the main thread freezes the
+/// whole window until it answers (charter §10).
 #[tauri::command]
 pub async fn plan_read() -> Result<Plan, String> {
     tauri::async_runtime::spawn_blocking(fetch)
         .await
-        .map_err(|e| format!("lecture du forfait interrompue : {e}"))
+        .map_err(|e| format!("reading plan usage was interrupted: {e}"))
 }

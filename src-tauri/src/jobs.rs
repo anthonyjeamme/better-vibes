@@ -1,15 +1,14 @@
-//! Aucun processus ne survit à l'application.
+//! No process outlives the application.
 //!
-//! Charte, invariant 6. Tuer proprement à la fermeture ne suffit pas : si
-//! l'application meurt brutalement — recompilation en développement, plantage,
-//! gestionnaire des tâches — le code d'arrêt ne s'exécute jamais et les enfants
-//! deviennent orphelins. On en a compté neuf en une après-midi, avec des ports
-//! squattés par des serveurs que plus personne ne revendiquait.
+//! Charter, invariant 6. Killing cleanly on shutdown isn't enough: if the
+//! application dies abruptly — a rebuild in development, a crash, the task
+//! manager — the shutdown code never runs and the children are orphaned. We
+//! counted nine in one afternoon, with ports squatted by servers nobody
+//! claimed any more.
 //!
-//! La seule chose qui résiste à un kill brutal est un **Job Object** : le
-//! système d'exploitation tue lui-même les processus rattachés quand le dernier
-//! descripteur du job se ferme — c'est-à-dire quand notre processus disparaît,
-//! quelle qu'en soit la manière.
+//! The only thing that survives a hard kill is a **Job Object**: the operating
+//! system itself kills the attached processes when the job's last handle
+//! closes — that is, when our process disappears, however it does.
 
 #[cfg(windows)]
 mod imp {
@@ -23,11 +22,11 @@ mod imp {
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
-    /// Le job vit aussi longtemps que le processus : on ne ferme jamais son
-    /// descripteur volontairement.
+    /// The job lives as long as the process: we never close its handle on
+    /// purpose.
     struct Job(HANDLE);
 
-    // Le descripteur est utilisé en lecture seule par l'API Win32.
+    // The handle is used read-only by the Win32 API.
     unsafe impl Send for Job {}
     unsafe impl Sync for Job {}
 
@@ -47,7 +46,7 @@ mod imp {
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             );
             if ok.is_err() {
-                log::warn!("[jobs] limite du job refusée : {ok:?}");
+                log::warn!("[jobs] job limit refused: {ok:?}");
                 return None;
             }
             Some(Job(handle))
@@ -56,7 +55,7 @@ mod imp {
         .map(|j| j.0)
     }
 
-    /// Rattache un processus au job de l'application.
+    /// Attaches a process to the application's job.
     pub fn adopt(child: &Child) {
         use std::os::windows::io::AsRawHandle;
 
@@ -64,7 +63,7 @@ mod imp {
         let handle = HANDLE(child.as_raw_handle() as _);
         unsafe {
             if let Err(e) = AssignProcessToJobObject(job, handle) {
-                // Pas bloquant : on garde le nettoyage explicite comme filet.
+                // Not fatal: explicit cleanup stays as the safety net.
                 log::warn!("[jobs] rattachement impossible (pid {}) : {e}", child.id());
             }
         }
@@ -75,8 +74,7 @@ mod imp {
 mod imp {
     use std::process::Child;
 
-    /// Sur les autres systèmes, le nettoyage explicite reste la seule voie
-    /// pour l'instant.
+    /// On other systems, explicit cleanup is still the only way for now.
     pub fn adopt(_child: &Child) {}
 }
 

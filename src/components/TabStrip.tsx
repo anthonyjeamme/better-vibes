@@ -20,6 +20,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { Pencil, X } from "lucide-react";
 import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import styles from "./TabStrip.module.scss";
 
 const cn = getClassName(styles);
@@ -27,9 +28,9 @@ const cn = getClassName(styles);
 export interface TabItem {
   id: string;
   label: string;
-  /** Ce qu'on pose avant le libellé — une pastille de couleur, par exemple. */
+  /** What we put before the label — a colour dot, for instance. */
   lead?: ReactNode;
-  /** Ce qu'on pose après, avant la croix. */
+  /** What we put after, before the cross. */
   trail?: ReactNode;
   title?: string;
 }
@@ -51,11 +52,12 @@ function Tab({
   onSelect: () => void;
   onClose: () => void;
   onRename?: (label: string) => void;
-  /** Ce que l'appelant ajoute : dupliquer, mettre en favori… */
+  /** What the caller adds: duplicate, bookmark… */
   extra?: ContextMenuItem[];
   onCloseOthers?: () => void;
   onCloseRight?: () => void;
 }) {
+  const t = useT();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: item.id });
 
@@ -79,12 +81,12 @@ function Tab({
   };
 
   /**
-   * Le menu de l'onglet, dans l'ordre où on y pense.
+   * The tab's menu, in the order you think of it.
    *
-   * Nommer d'abord — c'est le geste qu'on vient chercher ici. Ce que l'appelant
-   * ajoute ensuite, parce que c'est propre à ce qu'il montre. Et fermer en
-   * dernier, derrière un séparateur : ce sont les seules entrées irréversibles
-   * de la liste, elles ne doivent pas se trouver sous le curseur par hasard.
+   * Naming first — it's the gesture you come here for. What the caller adds
+   * next, because it is specific to what it shows. And closing last, behind a
+   * separator: those are the only irreversible entries in the list, they must
+   * not end up under the cursor by accident.
    */
   const menu: ContextMenuItem[] = [
     ...(onRename
@@ -101,31 +103,31 @@ function Tab({
       ? ([
           "separator",
           {
-            label: "Close",
+            label: t("common.close"),
             icon: <X size={12} strokeWidth={1.75} />,
             onSelect: onClose,
           },
           ...(onCloseOthers
-            ? [{ label: "Close others", onSelect: onCloseOthers }]
+            ? [{ label: t("app.closeOthers"), onSelect: onCloseOthers }]
             : []),
           ...(onCloseRight
-            ? [{ label: "Close tabs to the right", onSelect: onCloseRight }]
+            ? [{ label: t("app.closeRight"), onSelect: onCloseRight }]
             : []),
         ] as ContextMenuItem[])
       : []),
   ];
 
-  // Le gestionnaire est posé sur l'onglet lui-même, sans élément intercalé :
-  // `@dnd-kit` borne le glissement au rectangle du parent, et un parent en
-  // `display: contents` n'en a pas.
+  // The handler is put on the tab itself, with no element in between:
+  // `@dnd-kit` bounds the drag to the parent's rectangle, and a parent in
+  // `display: contents` has none.
   const { open: openMenu, portal } = useContextMenu(menu);
 
-  // Le champ remplace le libellé sur place, à la largeur de l'onglet : la
-  // rangée ne se réorganise pas sous les doigts au moment où on écrit.
+  // The field replaces the label in place, at the tab's width: the row doesn't
+  // reorganise under your fingers as you type.
   //
-  // **Après les hooks, jamais avant.** Un retour anticipé placé plus haut
-  // sautait `useContextMenu` le temps du renommage : l'ordre des hooks changeait
-  // d'un rendu à l'autre, ce qu'aucun compilateur ne signale ici.
+  // **After the hooks, never before.** An early return placed higher up skipped
+  // `useContextMenu` while renaming: the order of hooks changed from one render
+  // to the next, which no compiler flags here.
   if (editing) {
     return (
       <div ref={setNodeRef} {...cn("tab", { on })}>
@@ -153,8 +155,8 @@ function Tab({
       style={{ transform: CSS.Translate.toString(transform), transition }}
       title={item.title}
       onContextMenu={openMenu}
-      // Clic molette : ferme l'onglet. Le réflexe est universel et il coûte
-      // moins qu'une croix à viser.
+      // Middle click: closes the tab. The reflex is universal and it costs less
+      // than aiming at a cross.
       onAuxClick={(e) => {
         if (e.button === 1 && closable) {
           e.preventDefault();
@@ -164,16 +166,16 @@ function Tab({
       {...attributes}
       {...listeners}
     >
-      {/* Ce qui précède le libellé ne doit pas déclencher un glissement : on
-          y clique pour autre chose. */}
+      {/* What precedes the label must not start a drag: you click it for
+          something else. */}
       {item.lead && (
         <span {...cn("slotLead")} onPointerDown={(e) => e.stopPropagation()}>
           {item.lead}
         </span>
       )}
 
-      {/* Double-clic pour nommer : le geste de tous les gestionnaires de
-          fichiers, donc rien à apprendre. */}
+      {/* Double-click to name: the gesture of every file manager, so nothing to
+          learn. */}
       <button
         {...cn("pick")}
         onClick={onSelect}
@@ -198,7 +200,7 @@ function Tab({
       {closable && (
         <button
           {...cn("close")}
-          aria-label="Close tab"
+          aria-label={t("app.closeTab")}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
@@ -214,12 +216,11 @@ function Tab({
 }
 
 /**
- * Une rangée d'onglets, partout la même.
+ * A row of tabs, the same everywhere.
  *
- * Le navigateur et les conversations en partagent l'implémentation : glisser
- * pour réordonner, clic molette pour fermer, croix au survol. Deux rangées
- * d'onglets qui se comporteraient différemment dans la même application
- * seraient un piège — on n'apprend un geste qu'une fois.
+ * The browser and the conversations share its implementation: drag to reorder,
+ * middle click to close, cross on hover. Two rows of tabs behaving differently
+ * in the same application would be a trap — you only learn a gesture once.
  */
 export default function TabStrip({
   items,
@@ -240,25 +241,25 @@ export default function TabStrip({
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
   onReorder: (id: string, to: number) => void;
-  /** Absent = pas de renommage : le double-clic ne fait alors rien. */
+  /** Absent = no renaming: the double-click then does nothing. */
   onRename?: (id: string, label: string) => void;
   /**
-   * Ce que l'appelant ajoute au menu d'un onglet.
+   * What the caller adds to a tab's menu.
    *
-   * La rangée sait fermer et renommer — ça vaut partout. Elle ne sait pas
-   * dupliquer une page ni la mettre en favori : ça ne veut rien dire pour une
-   * conversation. D'où ce point d'extension plutôt qu'un menu qui saurait tout
-   * de tout le monde.
+   * The row knows how to close and rename — that holds everywhere. It doesn't
+   * know how to duplicate a page or bookmark it: that means nothing for a
+   * conversation. Hence this extension point rather than a menu that would know
+   * everything about everyone.
    */
   menuOf?: (id: string) => ContextMenuItem[];
-  /** Double-clic dans le vide de la rangée : le réflexe de tout navigateur. */
+  /** Double-click in the row's empty space: every browser's reflex. */
   onCreate?: () => void;
-  /** Les actions du bout de rangée : nouvel onglet, scinder… */
+  /** The end-of-row actions: new tab, split… */
   children?: ReactNode;
   className?: string;
 }) {
-  // Un seuil de déplacement, sinon un simple clic devient un glissement et
-  // l'onglet ne se sélectionne plus.
+  // A movement threshold, or a simple click becomes a drag and the tab no
+  // longer selects.
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } })
   );
@@ -274,18 +275,18 @@ export default function TabStrip({
     <DndContext
       sensors={sensors}
       collisionDetection={closestCenter}
-      // Horizontal, et **jamais hors du conteneur** : un onglet qu'on traîne
-      // au-delà de la rangée se dessine par-dessus le reste de l'écran.
+      // Horizontal, and **never outside the container**: a tab dragged past the
+      // row draws itself over the rest of the screen.
       modifiers={[restrictToHorizontalAxis, restrictToParentElement]}
       onDragEnd={onDragEnd}
     >
       <div {...cn("TabStrip").merge(className)}>
-        {/* Les onglets défilent, les actions non : elles restent atteignables
-            même avec quinze onglets ouverts. */}
+        {/* The tabs scroll, the actions don't: they stay reachable even with
+            fifteen tabs open. */}
         <div
           {...cn("list")}
-          // Seulement dans le vide : un double-clic **sur** un onglet renomme
-          // ou sélectionne, il ne doit pas en créer un de plus.
+          // Only in the empty space: a double-click **on** a tab renames or
+          // selects, it must not create one more.
           onDoubleClick={(e) => {
             if (onCreate && e.target === e.currentTarget) onCreate();
           }}
@@ -306,9 +307,9 @@ export default function TabStrip({
                   onRename ? (label) => onRename(t.id, label) : undefined
                 }
                 extra={menuOf?.(t.id)}
-                // Proposées seulement quand elles ont quelque chose à fermer :
-                // une entrée grisée occupe la même place et ne dit rien de
-                // plus que son absence.
+                // Offered only when they have something to close: a greyed-out
+                // entry takes the same room and says nothing more than its
+                // absence.
                 onCloseOthers={
                   items.length > 1
                     ? () =>

@@ -1,27 +1,27 @@
-//! L'aperçu : un **navigateur du projet**, pas une iframe.
+//! The preview: a **project browser**, not an iframe.
 //!
-//! Ce n'est pas un navigateur de confort : c'est le harnais de validation
-//! (charte §7). Une iframe ne pouvait pas le porter — toute page qui envoie
-//! `X-Frame-Options` refuse de s'y charger. Et un aperçu qui n'affiche que les
-//! pages consentant à être encadrées n'est pas un aperçu.
+//! This isn't a browser for comfort: it's the validation harness (charter §7).
+//! An iframe couldn't carry it — any page sending `X-Frame-Options` refuses to
+//! load in one. And a preview that only shows pages consenting to be framed
+//! isn't a preview.
 //!
-//! La fenêtre porte donc **notre webview en plein cadre**, et par-dessus, dans
-//! la zone de contenu, **une webview par onglet** — dont une seule est visible.
+//! So the window carries **our webview across the whole frame**, and on top of
+//! it, in the content area, **one webview per tab** — only one of them visible.
 //!
-//! Pourquoi des onglets : parce que tous appartiennent au projet. C'est la
-//! différence entre une fenêtre d'aperçu et un poste de travail — on ne mélange
-//! plus le staging du client avec quarante pages sans rapport.
+//! Why tabs: because they all belong to the project. That's the difference
+//! between a preview window and a workshop — you no longer mix the client's
+//! staging with forty unrelated pages.
 //!
-//! Deux contreparties assumées :
-//!   - une webview native ne suit pas le flux CSS. C'est notre interface qui
-//!     mesure le trou et **dit** ses dimensions, à chaque redimensionnement ;
-//!   - un onglet inactif reste **vivant**. C'est tout l'intérêt d'un onglet — on
-//!     y revient et le formulaire est encore rempli — et ça se paie en mémoire.
+//! Two accepted trade-offs:
+//!   - a native webview doesn't follow the CSS flow. It's our interface that
+//!     measures the hole and **states** its dimensions, on every resize;
+//!   - an inactive tab stays **alive**. That's the whole point of a tab — you
+//!     come back and the form is still filled in — and it is paid for in memory.
 //!
-//! La page ne peut pas nous parler par IPC : Tauri l'interdit aux origines
-//! distantes, et c'est très bien. Le script injecté passe par le serveur HTTP
-//! local, ce qui a un effet secondaire heureux — le même script marchera dans
-//! une extension de navigateur, où l'IPC n'existera pas non plus.
+//! The page can't talk to us over IPC: Tauri forbids that to remote origins,
+//! and rightly so. The injected script goes through the local HTTP server,
+//! which has a happy side effect — the same script will work in a browser
+//! extension, where IPC won't exist either.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -32,12 +32,19 @@ use tauri::{
     LogicalSize, Manager, WebviewUrl,
 };
 
-/// Fond de fenêtre = `--surface-0`. Sans ça, WebView2 peint du blanc avant le
-/// premier rendu.
-const BG: tauri::window::Color = tauri::window::Color(14, 14, 14, 255);
+/// The preview window's background, before its webview exists. Same reason and
+/// same source as in `windows.rs`: the theme is read from disk, since at this
+/// point there is no interface to ask.
+fn bg(app: &AppHandle) -> tauri::window::Color {
+    if crate::prefs::get(app, "theme") == "light" {
+        tauri::window::Color(241, 241, 244, 255)
+    } else {
+        tauri::window::Color(14, 14, 14, 255)
+    }
+}
 
-/// Hauteur présumée de notre chrome au premier rendu. L'interface corrige dès
-/// qu'elle a mesuré — ce n'est qu'un point de départ pour éviter un saut.
+/// Presumed height of our chrome at the first render. The interface corrects it
+/// as soon as it has measured — this is only a starting point to avoid a jump.
 const CHROME_H: f64 = 78.0;
 
 const ANNOTATE: &str = include_str!("../scripts/annotate.js");
@@ -49,30 +56,30 @@ pub fn chrome_label(label: &str) -> String {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tab {
-    /// L'étiquette de sa webview. Sert d'identité — elle ne se réutilise jamais.
+    /// Its webview's label. Serves as identity — it is never reused.
     pub id: String,
     pub url: String,
-    /// Le `<title>` de la page, remonté par le script injecté. Seule la page le
-    /// connaît.
+    /// The page's `<title>`, reported by the injected script. Only the page knows
+    /// it.
     pub title: String,
-    /// Le nom donné à **cet onglet-ci**, et qui meurt avec lui.
+    /// The name given to **this tab**, which dies with it.
     ///
-    /// Volontairement volatile, et volontairement distinct du nom d'un favori.
-    /// Deux onglets peuvent tenir la même page pour éprouver deux choses — un
-    /// panier vide et un panier plein — et c'est justement là qu'on a besoin de
-    /// les distinguer du regard. Un nom rangé sur l'adresse leur donnerait à
-    /// tous les deux le même, ce qui est l'inverse du service rendu.
+    /// Deliberately volatile, and deliberately distinct from a bookmark's name.
+    /// Two tabs can hold the same page to try two things — an empty basket and
+    /// a full one — and that's precisely where you need to tell them apart by
+    /// eye. A name filed under the address would give both the same one, which
+    /// is the opposite of the service rendered.
     ///
-    /// Il n'est écrit nulle part : ce qui ne survit pas à l'onglet n'a rien à
-    /// faire dans le projet.
+    /// It is written nowhere: what doesn't outlive the tab has no business in
+    /// the project.
     pub name: String,
-    /// Onglet neuf : **il n'a pas de webview**.
+    /// A fresh tab: **it has no webview**.
     ///
-    /// C'est ce qui permet à notre accueil de s'afficher sans rien de plus :
-    /// notre chrome occupe déjà toute la fenêtre, les pages sont posées
-    /// par-dessus. Pas de page posée, et le trou qu'on réservait à la page
-    /// devient une surface à nous. Un onglet d'accueil se matérialise à la
-    /// première adresse qu'on lui donne — il ne reste jamais un cas à part.
+    /// That's what lets our home screen show with nothing more: our chrome
+    /// already fills the whole window, pages are laid on top. No page laid on
+    /// it, and the hole we reserved for the page becomes a surface of ours. A
+    /// home tab materialises at the first address given to it — it never stays a
+    /// special case.
     pub home: bool,
 }
 
@@ -81,9 +88,9 @@ struct Tabs {
     list: Vec<Tab>,
     active: usize,
     next: usize,
-    /// Une fenêtre d'aperçu appartient à un projet et à un seul. Le retenir ici
-    /// évite de le redemander à l'interface au moment de matérialiser un
-    /// accueil, alors qu'il n'a pas changé depuis l'ouverture.
+    /// A preview window belongs to one project and one only. Keeping it here
+    /// avoids asking the interface again when materialising a home tab, when it
+    /// hasn't changed since opening.
     project: String,
 }
 
@@ -92,12 +99,12 @@ fn registry() -> &'static Mutex<HashMap<String, Tabs>> {
     T.get_or_init(Default::default)
 }
 
-/// Les marges entre le bord de la fenêtre et la page, en points logiques.
+/// The margins between the window edge and the page, in logical points.
 ///
-/// On garde les **marges**, pas le rectangle : elles ne dépendent pas de la
-/// taille de la fenêtre. Redimensionner devient un simple calcul, sans attendre
-/// que l'interface ait mesuré et répondu — sinon la page traîne d'un
-/// aller-retour derrière le curseur pendant tout le glissement.
+/// We keep the **margins**, not the rectangle: they don't depend on the window's
+/// size. Resizing becomes a simple computation, without waiting for the
+/// interface to measure and answer — otherwise the page drags one round trip
+/// behind the cursor for the whole drag.
 #[derive(Clone, Copy, Default)]
 struct Insets {
     left: f64,
@@ -126,7 +133,7 @@ fn set_rect(wv: &tauri::webview::Webview, x: f64, y: f64, w: f64, h: f64) {
     });
 }
 
-/// L'onglet visible d'une fenêtre.
+/// A window's visible tab.
 fn active_of(app: &AppHandle, label: &str) -> Result<tauri::webview::Webview, String> {
     let id = {
         let reg = registry().lock().unwrap();
@@ -149,7 +156,7 @@ fn snapshot(label: &str) -> (Vec<Tab>, usize) {
     }
 }
 
-/// La liste a changé : l'interface la redessine.
+/// The list has changed: the interface redraws it.
 fn announce(app: &AppHandle, label: &str) {
     let (list, active) = snapshot(label);
     let _ = app.emit_to(
@@ -159,12 +166,12 @@ fn announce(app: &AppHandle, label: &str) {
     );
 }
 
-/// Recale chrome et onglets sur la taille courante de la fenêtre.
+/// Realigns chrome and tabs on the window's current size.
 ///
-/// **Un enfant ajouté par `add_child` garde les dimensions qu'on lui a
-/// données.** Il ne suit pas la fenêtre : sans ce recalage, agrandir laissait
-/// notre chrome à sa taille d'origine, donc son DOM ne recevait jamais de
-/// `resize`, donc plus rien ne bougeait.
+/// **A child added by `add_child` keeps the dimensions it was given.** It
+/// doesn't follow the window: without this realignment, maximising left our
+/// chrome at its original size, so its DOM never received a `resize`, so
+/// nothing moved any more.
 fn relayout(app: &AppHandle, label: &str) {
     let Some(window) = app.get_window(label) else {
         return;
@@ -203,13 +210,13 @@ fn relayout(app: &AppHandle, label: &str) {
                 h - i.top - i.bottom,
             );
         } else {
-            // Masqué, pas détruit : on y revient et la page est intacte.
+            // Hidden, not destroyed: you come back and the page is intact.
             let _ = wv.hide();
         }
     }
 }
 
-/// Encodage minimal suffisant pour un paramètre de requête.
+/// The minimal encoding sufficient for a query parameter.
 fn q(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
@@ -221,10 +228,10 @@ fn q(s: &str) -> String {
         .collect()
 }
 
-/// Ouvre un onglet **vide** — notre accueil — et le rend actif.
+/// Opens an **empty** tab — our home screen — and makes it active.
 ///
-/// Rien à construire : un onglet sans webview *est* l'accueil. Tout ce qui suit
-/// (mise en page, sélection, fermeture) le traite comme les autres.
+/// Nothing to build: a tab with no webview *is* the home screen. Everything
+/// that follows (layout, selection, closing) treats it like the others.
 fn open_home(app: &AppHandle, label: &str, project_id: &str) -> Result<String, String> {
     let id = {
         let mut reg = registry().lock().unwrap();
@@ -250,11 +257,11 @@ fn open_home(app: &AppHandle, label: &str, project_id: &str) -> Result<String, S
     Ok(id)
 }
 
-/// Pose la webview d'un onglet et la branche sur la fenêtre.
+/// Lays a tab's webview down and wires it to the window.
 ///
-/// Partagé par l'ouverture directe et par la matérialisation d'un accueil : les
-/// deux doivent produire exactement le même onglet, script injecté compris.
-/// Écrire ça deux fois, c'est se garantir qu'un jour l'un des deux n'aura plus
+/// Shared by direct opening and by materialising a home tab: both must produce
+/// exactly the same tab, injected script included. Writing this twice is a
+/// guarantee that one day one of the two will have lost the annotation.
 /// l'annotation.
 fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -> Result<(), String> {
     let window = app
@@ -274,8 +281,8 @@ fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -
         .parse()
         .map_err(|e| format!("adresse illisible : {e}"))?;
 
-    // La barre d'adresse suit la page, pas l'inverse : c'est la page qui dit où
-    // elle est allée, y compris quand c'est un lien qui l'a menée.
+    // The address bar follows the page, not the other way round: it's the page
+    // that says where it went, including when a link took it there.
     let notify = app.clone();
     let win = label.to_string();
     let me = id.to_string();
@@ -295,21 +302,21 @@ fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -
                     true
                 });
 
-    // **Un pot de cookies par projet.**
+    // **One cookie jar per project.**
     //
-    // Sans ça il n'y en a qu'un pour toute l'application, et deux projets
-    // servis sur le même port — `localhost:3000` est la norme, pas
-    // l'exception — partagent leurs sessions. On se connecte en admin sur le
-    // staging de l'un, on ouvre l'autre, et on y est « déjà connecté ». Rien ne
-    // casse, rien ne le dit : le pire genre de piège (charte §7).
+    // Without it there is only one for the whole application, and two projects
+    // served on the same port — `localhost:3000` is the norm, not the exception
+    // — share their sessions. You log in as admin on one's staging, open the
+    // other, and you're “already logged in”. Nothing breaks, nothing says so:
+    // the worst kind of trap (charter §7).
     //
-    // Tauri indexe ses contextes web par ce chemin : les onglets d'un même
-    // projet le partagent, ceux d'un autre projet en ont un neuf. Le prix est
-    // un arbre de processus navigateur par projet ouvert, ce qui va avec le
-    // principe d'une fenêtre par projet.
+    // Tauri indexes its web contexts by this path: the tabs of one project
+    // share it, those of another get a fresh one. The price is one browser
+    // process tree per open project, which goes with the one-window-per-project
+    // principle.
     //
-    // Ces dossiers ne sont jamais nettoyés — ils tiennent aussi le cache, qui
-    // n'est pas petit. À surveiller le jour où l'on aura vingt projets.
+    // These folders are never cleaned — they also hold the cache, which isn't
+    // small. Worth watching the day we have twenty projects.
     if let Ok(dir) = app.path().app_local_data_dir() {
         builder = builder.data_directory(dir.join("browser").join(slug(project_id)));
     }
@@ -324,9 +331,8 @@ fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -
     Ok(())
 }
 
-/// Un identifiant de projet réduit à ce qui fait un nom de dossier ou
-/// d'étiquette de fenêtre. Le même des deux côtés, pour qu'on puisse relier une
-/// fenêtre à son pot de cookies en les regardant.
+/// A project id reduced to what makes a folder name or a window label. The same
+/// on both sides, so a window can be tied to its cookie jar by looking at them.
 fn slug(project_id: &str) -> String {
     project_id
         .chars()
@@ -334,7 +340,7 @@ fn slug(project_id: &str) -> String {
         .collect()
 }
 
-/// Ouvre un onglet dans une fenêtre existante et le rend actif.
+/// Opens a tab in an existing window and makes it active.
 fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Result<String, String> {
     let id = {
         let mut reg = registry().lock().unwrap();
@@ -377,14 +383,14 @@ pub async fn open_preview(
         return Err(format!("address refused: {url}"));
     }
 
-    // Une fenêtre d'aperçu **par projet**, pas par adresse : c'est ce qui donne
-    // un navigateur du projet plutôt qu'une fenêtre de plus à chaque page.
+    // One preview window **per project**, not per address: that's what gives a
+    // project browser rather than one more window for every page.
     let label = format!("preview-{}", slug(&project_id));
 
     if let Some(w) = app.get_window(&label) {
         let _ = w.unminimize();
         let _ = w.set_focus();
-        // Fenêtre déjà là : l'adresse demandée devient un onglet de plus.
+        // Window already there: the requested address becomes one more tab.
         spawn_tab(&app, &label, &url, &project_id)?;
         return Ok(());
     }
@@ -401,7 +407,7 @@ pub async fn open_preview(
         .inner_size(1180.0, 860.0)
         .min_inner_size(520.0, 360.0)
         .decorations(false)
-        .background_color(BG)
+        .background_color(bg(&app))
         .center()
         .build()
         .map_err(|e| e.to_string())?;
@@ -415,7 +421,7 @@ pub async fn open_preview(
         )
         .map_err(|e| e.to_string())?;
 
-    // Les enfants ne suivent pas la fenêtre : on les recale nous-mêmes.
+    // Children don't follow the window: we realign them ourselves.
     let watcher = app.clone();
     let watched = label.clone();
     window.on_window_event(move |event| {
@@ -435,16 +441,16 @@ pub async fn open_preview(
     Ok(())
 }
 
-// ---------------------------------------------------------------- onglets
+// ------------------------------------------------------------------- tabs
 
 #[tauri::command]
 pub fn preview_tabs(label: String) -> Vec<Tab> {
     snapshot(&label).0
 }
 
-/// **`async` obligatoire.** Créer une webview depuis une commande synchrone
-/// bloque le fil principal sous Windows : la fenêtre naît blanche et gelée, ou
-/// rien ne se passe du tout. On l'a déjà payé une fois.
+/// **`async` is mandatory.** Creating a webview from a synchronous command
+/// blocks the main thread on Windows: the window is born white and frozen, or
+/// nothing happens at all. We've paid for that once already.
 #[tauri::command]
 pub async fn preview_tab_open(
     app: AppHandle,
@@ -452,10 +458,10 @@ pub async fn preview_tab_open(
     url: String,
     project_id: String,
 ) -> Result<String, String> {
-    // Une adresse vide n'est pas une erreur : c'est la demande d'un onglet
-    // neuf. Ouvrir sur l'accueil plutôt que de recopier la page courante est ce
-    // qui distingue « un onglet de plus » de « la même chose en double » —
-    // personne n'ouvre un onglet pour relire ce qu'il a déjà sous les yeux.
+    // An empty address isn't an error: it's the request for a fresh tab.
+    // Opening on the home screen rather than copying the current page is what
+    // makes “one more tab” different from “the same thing twice” — nobody opens
+    // a tab to re-read what they already have in front of them.
     if url.trim().is_empty() {
         return open_home(&app, &label, &project_id);
     }
@@ -500,13 +506,13 @@ pub fn preview_tab_close(app: AppHandle, label: String, id: String) -> Result<()
         tabs.list.is_empty()
     };
 
-    // Le dernier onglet emporte la fenêtre, comme dans un navigateur. Le geste
-    // n'a rien d'ambigu : fermer la dernière page, c'est avoir fini de
-    // regarder. Refuser la fermeture, comme on le faisait, laissait une fenêtre
-    // qu'on ne pouvait plus vider et dont on ne comprenait pas la résistance.
+    // The last tab takes the window with it, as in a browser. The gesture isn't
+    // ambiguous: closing the last page means you've finished looking. Refusing
+    // to close, as we did, left a window you couldn't empty and whose
+    // resistance you didn't understand.
     //
-    // Fermer la fenêtre emporte ses webviews : rien à fermer une par une, et
-    // `Destroyed` vide le registre au passage.
+    // Closing the window takes its webviews with it: nothing to close one by
+    // one, and `Destroyed` empties the registry along the way.
     if emptied {
         if let Some(w) = app.get_window(&label) {
             let _ = w.close();
@@ -522,10 +528,10 @@ pub fn preview_tab_close(app: AppHandle, label: String, id: String) -> Result<()
     Ok(())
 }
 
-/// Réordonne les onglets.
+/// Reorders the tabs.
 ///
-/// L'ordre vit ici avec le reste : le glissement dans l'interface n'est qu'un
-/// geste, la liste reste la seule vérité.
+/// The order lives here with the rest: dragging in the interface is only a
+/// gesture, the list stays the only truth.
 #[tauri::command]
 pub fn preview_tab_move(app: AppHandle, label: String, id: String, to: usize) -> Result<(), String> {
     {
@@ -544,8 +550,8 @@ pub fn preview_tab_move(app: AppHandle, label: String, id: String, to: usize) ->
             return Ok(());
         }
 
-        // L'actif est suivi par son identité, pas par son rang : déplacer un
-        // onglet ne doit jamais en activer un autre.
+        // The active tab is tracked by identity, not by rank: moving a tab must
+        // never activate another one.
         let active_id = tabs.list.get(tabs.active).map(|t| t.id.clone());
         let moved = tabs.list.remove(from);
         tabs.list.insert(to, moved);
@@ -559,11 +565,11 @@ pub fn preview_tab_move(app: AppHandle, label: String, id: String, to: usize) ->
     Ok(())
 }
 
-/// Le nom qu'on donne à un onglet. Vide = on le rend à ce que la page dit.
+/// The name given to a tab. Empty = give it back to what the page says.
 ///
-/// Il ne va nulle part sur le disque : c'est **cet onglet-ci** qu'on nomme, et
-/// il n'existera plus demain. Nommer un lieu durablement, c'est renommer un
-/// favori — l'autre geste, l'autre objet.
+/// It goes nowhere on disk: it's **this tab** you're naming, and it won't exist
+/// tomorrow. Naming a place durably means renaming a bookmark — the other
+/// gesture, the other object.
 #[tauri::command]
 pub fn preview_tab_rename(app: AppHandle, label: String, id: String, name: String) {
     {
@@ -577,7 +583,7 @@ pub fn preview_tab_rename(app: AppHandle, label: String, id: String, name: Strin
     announce(&app, &label);
 }
 
-/// Le titre, remonté par la page : elle seule connaît son `<title>`.
+/// The title, reported by the page: it alone knows its `<title>`.
 #[tauri::command]
 pub fn preview_tab_title(app: AppHandle, label: String, id: String, title: String) {
     {
@@ -591,10 +597,10 @@ pub fn preview_tab_title(app: AppHandle, label: String, id: String, title: Strin
     announce(&app, &label);
 }
 
-// ------------------------------------------------------------- l'onglet actif
+// --------------------------------------------------------------- the active tab
 
-/// L'interface a mesuré le trou : on y met la page, et on retient les marges
-/// pour refaire le calcul seuls au prochain redimensionnement.
+/// The interface has measured the hole: we put the page in it, and keep the
+/// margins to redo the computation alone on the next resize.
 #[tauri::command]
 pub fn preview_bounds(
     app: AppHandle,
@@ -618,24 +624,24 @@ pub fn preview_bounds(
             );
         }
     }
-    // Un accueil n'a pas de page à placer, et ce n'est pas une anomalie : on
-    // retient quand même les marges, elles serviront à la première adresse.
+    // A home tab has no page to place, and that isn't an anomaly: we keep the
+    // margins anyway, they'll serve for the first address.
     if let Ok(wv) = active_of(&app, &label) {
         set_rect(&wv, x, y, width, height);
     }
     Ok(())
 }
 
-/// Emmène l'onglet actif à cette adresse.
+/// Takes the active tab to this address.
 ///
-/// **`async` obligatoire** depuis qu'un accueil peut avoir à se matérialiser :
-/// cela crée une webview, et le faire depuis une commande synchrone gèle le fil
-/// principal sous Windows (voir `preview_tab_open`).
+/// **`async` is mandatory** since a home tab may have to materialise: that
+/// creates a webview, and doing it from a synchronous command freezes the main
+/// thread on Windows (see `preview_tab_open`).
 #[tauri::command]
 pub async fn preview_navigate(app: AppHandle, label: String, url: String) -> Result<(), String> {
-    // Un accueil n'a pas de page à emmener : il en prend une. Après quoi c'est
-    // un onglet comme les autres, au même rang, avec la même identité — on ne
-    // le voit pas se fermer et se rouvrir.
+    // A home tab has no page to take: it takes one. After which it's a tab like
+    // the others, at the same rank, with the same identity — you don't see it
+    // close and reopen.
     let materialize = {
         let reg = registry().lock().unwrap();
         let tabs = reg
@@ -669,18 +675,17 @@ pub async fn preview_navigate(app: AppHandle, label: String, url: String) -> Res
         .map_err(|e| e.to_string())
 }
 
-/// Donne le clavier à la page.
+/// Gives the keyboard to the page.
 ///
-/// Les webviews sont des surfaces distinctes : cliquer un bouton de notre barre
-/// laisse le clavier chez nous, donc `Alt` n'arrivait jamais dans la page.
+/// Webviews are distinct surfaces: clicking a button in our bar leaves the
+/// keyboard with us, so `Alt` never reached the page.
 #[tauri::command]
 pub fn preview_focus(app: AppHandle, label: String) -> Result<(), String> {
     active_of(&app, &label)?.set_focus().map_err(|e| e.to_string())
 }
 
-/// Arme ou désarme la couche d'annotation. Tant que c'est éteint, `Alt` reste
-/// la touche du navigateur : on ne confisque pas un raccourci sans qu'on l'ait
-/// demandé.
+/// Arms or disarms the annotation layer. While it's off, `Alt` stays the
+/// browser's key: we don't confiscate a shortcut without being asked.
 #[tauri::command]
 pub fn preview_annotate(app: AppHandle, label: String, on: bool) -> Result<(), String> {
     active_of(&app, &label)?
@@ -690,8 +695,9 @@ pub fn preview_annotate(app: AppHandle, label: String, on: bool) -> Result<(), S
         .map_err(|e| e.to_string())
 }
 
-/// Le niveau du micro, poussé dans la page pendant l'enregistrement. C'est ce
-/// qui rend un micro muet visible — un témoin qui tourne seul ne prouve rien.
+/// The microphone level, pushed into the page while recording. That's what
+/// makes a mute microphone visible — an indicator spinning alone proves
+/// nothing.
 #[tauri::command]
 pub fn preview_level(app: AppHandle, label: String, level: f64) -> Result<(), String> {
     active_of(&app, &label)?
@@ -736,11 +742,11 @@ pub fn preview_history(app: AppHandle, label: String, action: String) -> Result<
     active_of(&app, &label)?.eval(js).map_err(|e| e.to_string())
 }
 
-/// Photographie l'élément désigné, tel qu'il est à l'instant du geste.
+/// Photographs the designated element, as it is at the moment of the gesture.
 ///
-/// Le rectangle arrive en pixels CSS relatifs à la page. Le traduire en
-/// coordonnées d'écran demande trois additions, et c'est là qu'est le travail :
-/// position de la fenêtre, marges de notre chrome, facteur d'échelle.
+/// The rectangle arrives in CSS pixels relative to the page. Translating it
+/// into screen coordinates takes three additions, and that's where the work is:
+/// window position, our chrome's margins, scale factor.
 #[tauri::command]
 pub async fn preview_shot(
     app: AppHandle,
@@ -783,8 +789,8 @@ pub async fn preview_shot(
     let sw = width * scale;
     let sh = height * scale;
 
-    // Un horodatage lisible fait un nom de fichier lisible : on retrouve la
-    // capture dans le dossier sans passer par l'application.
+    // A readable timestamp makes a readable file name: you find the capture in
+    // the folder without going through the application.
     let slug: String = stamp
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })

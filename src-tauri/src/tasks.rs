@@ -1,30 +1,30 @@
-//! Tâches.
+//! Tasks.
 //!
-//! **Un fichier par tâche**, `.better-vibes/tasks/<id>.md`, dans le repo (§6).
-//! Le choix du fichier par tâche n'est pas cosmétique : le jour où plusieurs
-//! agents travaillent en parallèle, un fichier unique serait un point de
-//! contention garanti. Là, chacun écrit le sien.
+//! **One file per task**, `.better-vibes/tasks/<id>.md`, in the repo (§6). One
+//! file per task isn't cosmetic: the day several agents work in parallel, a
+//! single file would be a guaranteed point of contention. This way, each writes
+//! its own.
 //!
-//! Format volontairement lisible et éditable à la main :
+//! A format deliberately readable and editable by hand:
 //!
 //! ```md
 //! ---
 //! id: 20260730-184233
-//! title: Corriger le clignotement de la barre de vie
+//! title: Fix the health bar flicker
 //! state: a_valider
 //! created: 2026-07-30T18:42:33
 //! updated: 2026-07-30T18:51:02
 //! ---
 //!
-//! ## Demande
+//! ## Request
 //! …
 //!
-//! ## Rendu
+//! ## Result
 //! …
 //!
-//! ## À vérifier
-//! - [ ] ouvrir l'éditeur, descendre sous 20 % de vie
-//! - [x] vérifier que la barre ne clignote plus
+//! ## To check
+//! - [ ] open the editor, drop below 20% health
+//! - [x] check the bar no longer flickers
 //! ```
 
 use std::path::PathBuf;
@@ -44,24 +44,23 @@ pub enum TaskState {
     AValider,
     Terminee,
     Echouee,
-    /// L'agent s'est arrêté de lui-même : trop gros, ou plus compliqué que
-    /// prévu. Ce n'est **pas** un échec — c'est une question posée à l'humain,
-    /// et elle attend une conversation, pas une relance.
+    /// The agent stopped of its own accord: too big, or more complicated than
+    /// expected. That is **not** a failure — it's a question put to the human,
+    /// and it's waiting for a conversation, not a retry.
     Bloquee,
 }
 
-/// L'horodatage du travail, dans le seul format qu'on écrive.
+/// The timestamp of work, in the only format we write.
 ///
-/// Le même que côté interface (`src/lib/stamp.ts`) : trié tel quel comme du
-/// texte, en heure locale — c'est celle que l'humain lit. Il y avait deux
-/// générateurs et deux formats dans un même en-tête ; il n'y en a plus qu'un
-/// de chaque côté de la frontière.
+/// The same as on the interface side (`src/lib/stamp.ts`): sorts as plain text,
+/// in local time — the one the human reads. There were two generators and two
+/// formats in the same header; now there is one on each side of the border.
 pub fn now_stamp() -> String {
     chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string()
 }
 
-/// L'identifiant d'une tâche : la date réduite à ses chiffres. Elle suffit à
-/// distinguer, et elle classe le dossier chronologiquement sans rien de plus.
+/// A task's identifier: the date reduced to its digits. It's enough to tell
+/// them apart, and it orders the folder chronologically with nothing more.
 pub fn new_id() -> String {
     now_stamp().chars().filter(char::is_ascii_digit).collect()
 }
@@ -105,80 +104,79 @@ pub struct Task {
     pub state: TaskState,
     pub created: String,
     pub updated: String,
-    /// Ce qui a été demandé, tel quel.
+    /// What was asked, as it was asked.
     pub request: String,
-    /// Le récapitulatif rendu par l'agent.
+    /// The summary returned by the agent.
     pub result: String,
-    /// Ce que l'agent a **vu sans le faire** : un problème à côté, une piste,
-    /// une dette aperçue en passant.
+    /// What the agent **saw without doing**: a problem next door, a lead, a
+    /// debt noticed in passing.
     ///
-    /// Le troisième temps d'un compte rendu, et celui qui manquait. « Ce qui a
-    /// été fait » et « ce qu'il faut vérifier » avaient chacun leur place ;
-    /// tout ce qui se remarquait en chemin n'en avait aucune, donc se perdait.
-    /// C'est pourtant souvent ce qui a le plus de valeur, parce que personne ne
-    /// le retrouvera autrement.
+    /// The third movement of a report, and the one that was missing. “What was
+    /// done” and “what to check” each had their place; everything noticed along
+    /// the way had none, so it was lost. Yet it's often what has the most
+    /// value, because nobody will find it any other way.
     ///
-    /// Vide est normal : la plupart des tâches ne signalent rien.
+    /// Empty is normal: most tasks report nothing.
     #[serde(default)]
     pub notes: String,
-    /// Ce qu'il reste à vérifier soi-même.
+    /// What is left for you to check yourself.
     pub checks: Vec<Check>,
-    /// Le commit qui a clos la tâche. Vide tant qu'elle ne l'est pas.
-    /// C'est ce qui rend la clôture consultable : un hash mène au diff.
+    /// The commit that closed the task. Empty while it isn't closed.
+    /// That's what makes the closure consultable: a hash leads to a diff.
     #[serde(default)]
     pub commit: String,
-    /// Identifiant de la tâche parente. Vide pour une tâche de premier rang.
+    /// The parent task's id. Empty for a top-level task.
     ///
-    /// Pas d'arbre en mémoire ni de fichier d'index : la parenté est une ligne
-    /// dans l'en-tête, et la hiérarchie se reconstruit à la lecture. Un fichier
-    /// par tâche reste vrai, et deux agents ne se marchent pas dessus.
+    /// No tree in memory and no index file: parenthood is one line in the
+    /// header, and the hierarchy is rebuilt on read. One file per task stays
+    /// true, and two agents don't tread on each other.
     #[serde(default)]
     pub parent: String,
-    /// Horodatage de la capture que cette sous-tâche résout. Vide sinon.
+    /// Timestamp of the capture this subtask resolves. Empty otherwise.
     ///
-    /// C'est ce lien qui permet de montrer l'avancement **sur la page**, à
-    /// l'endroit dont la remarque parlait.
+    /// That link is what lets us show progress **on the page**, at the spot the
+    /// remark was about.
     #[serde(default)]
     pub capture: String,
-    /// Chemin relatif de la photo de l'endroit, recopié depuis la capture.
+    /// Relative path to the shot of the spot, copied from the capture.
     ///
-    /// La tâche portait l'horodatage de la capture et rien d'autre : pour
-    /// retrouver l'image il fallait le reformater et espérer tomber sur le bon
-    /// nom de fichier — un lien qu'aucun lecteur ne pouvait résoudre. Le chemin
-    /// est ici parce qu'il est **connu au moment où on l'écrit**.
+    /// The task carried the capture's timestamp and nothing else: to find the
+    /// image you had to reformat it and hope to land on the right file name — a
+    /// link no reader could resolve. The path is here because it is **known at
+    /// the moment we write it**.
     #[serde(default)]
     pub shot: String,
-    /// Les zones du produit que cette tâche touche (`domains.json`).
+    /// The areas of the product this task touches (`domains.json`).
     ///
-    /// **Plusieurs, et c'est le point.** Une même retouche ajoute souvent dans
-    /// deux endroits à la fois ; un domaine unique obligerait à scinder la
-    /// tâche pour satisfaire la comptabilité, alors que la tâche est l'unité
-    /// d'**intention**, pas d'empreinte. Voir `docs/ordonnanceur.md`.
+    /// **Several, and that's the point.** One touch-up often adds in two places
+    /// at once; a single domain would force splitting the task to satisfy the
+    /// bookkeeping, when a task is the unit of **intent**, not of footprint. See
+    /// `docs/ordonnanceur.md`.
     ///
-    /// Vide est l'état normal : un projet sans domaines déclarés marche, et une
-    /// tâche née avant qu'ils existent reste lisible.
+    /// Empty is the normal state: a project with no declared domains works, and
+    /// a task born before they existed stays readable.
     #[serde(default)]
     pub domain: Vec<String>,
-    /// Ce que la tâche **est** : `bug`, `feature`, `chore`. Vide = pas classé.
+    /// What the task **is**: `bug`, `feature`, `chore`. Empty = unclassified.
     ///
-    /// Un second axe, et surtout **pas un domaine** : la charte (§3) écarte
-    /// explicitement « bugs / features / dette » comme découpage, parce que ça
-    /// ne correspond à aucune zone de fichiers et ne peut donc pas servir
-    /// d'empreinte. Ça ne doit jamais nourrir l'ordonnanceur. Le domaine dit
-    /// *où*, la nature dit *quoi*.
+    /// A second axis, and above all **not a domain**: the charter (§3)
+    /// explicitly rules out “bugs / features / debt” as a split, because it maps
+    /// to no area of files and therefore can't serve as a footprint. It must
+    /// never feed the scheduler. The domain says *where*, the nature says
+    /// *what*.
     ///
-    /// Le vocabulaire est **fermé et dans le code**, pas configurable : trois
-    /// valeurs se lisent d'un coup d'œil, dix redeviennent la taxonomie
-    /// auto-entretenue qu'on s'interdit. Et l'absence tient lieu de « autre » —
-    /// une case « divers » se remplit toujours de tout.
+    /// The vocabulary is **closed and in the code**, not configurable: three
+    /// values are read at a glance, ten become the self-maintaining taxonomy we
+    /// forbid ourselves. And absence stands for “other” — a “misc” box always
+    /// fills up with everything.
     #[serde(default)]
     pub nature: String,
 }
 
-/// Les seules natures admises. Tout le reste est jeté à l'écriture.
+/// The only accepted natures. Everything else is dropped on write.
 pub const NATURES: [&str; 3] = ["bug", "feature", "chore"];
 
-// ------------------------------------------------------------------ fichier
+// -------------------------------------------------------------------- file
 
 fn dir(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
     let root = store
@@ -340,12 +338,12 @@ fn parse(raw: &str) -> Option<Task> {
     })
 }
 
-/// Les tâches ont bougé.
+/// The tasks have moved.
 ///
-/// Elles vivent dans des fichiers, et **plusieurs fenêtres les regardent** :
-/// l'atelier, l'aperçu, demain autre chose. Sans ce signal, une tâche créée
-/// depuis le navigateur n'apparaissait nulle part ailleurs jusqu'au prochain
-/// rechargement — le tableau mentait sans le savoir.
+/// They live in files, and **several windows watch them**: the workshop, the
+/// preview, tomorrow something else. Without this signal, a task created from
+/// the browser appeared nowhere else until the next reload — the board lied
+/// without knowing it.
 fn notify(app: &tauri::AppHandle) {
     use tauri::Emitter;
     let _ = app.emit("tasks://changed", ());
@@ -364,14 +362,14 @@ fn load(store: &SharedStore, project_id: &str, id: &str) -> Result<Task, String>
     parse(&raw).ok_or_else(|| format!("unreadable task: {id}"))
 }
 
-// -------------------------------------------------------------- décomposition
+// ----------------------------------------------------------- decomposition
 
-/// La consigne de découpe.
+/// The breakdown instruction.
 ///
-/// C'est le point le plus critique du système : tout ce qui suit hérite de la
-/// qualité de ce découpage. D'où trois règles explicites — une intention par
-/// tâche, les rétractations respectées, et surtout **pas les étapes internes
-/// d'exécution**, qui transformeraient le tableau en plan d'agent.
+/// It's the most critical point of the system: everything that follows inherits
+/// the quality of this breakdown. Hence three explicit rules — one intent per
+/// task, retractions respected, and above all **not the internal steps of
+/// execution**, which would turn the board into an agent's plan.
 const DECOMPOSE_PROMPT: &str = r#"Voici des notes prises en vrac par un développeur pendant qu'il utilisait son produit. Découpe-les en tâches.
 
 Règles impératives :
@@ -407,8 +405,8 @@ struct ProposedList {
     tasks: Vec<Proposed>,
 }
 
-/// Découpe un texte en vrac en tâches **proposées**. N'écrit rien : c'est
-/// l'humain qui promeut (§1).
+/// Breaks scratch text into **proposed** tasks. Writes nothing: the human is
+/// the one who promotes (§1).
 #[tauri::command]
 pub async fn tasks_decompose(
     app: tauri::AppHandle,
@@ -428,14 +426,14 @@ pub async fn tasks_decompose(
 
     let prompt = format!("{DECOMPOSE_PROMPT}{text}");
 
-    // Pas le modèle le moins cher : découper est un jugement, pas une
-    // extraction. C'est l'endroit où la qualité compte le plus.
+    // Not the cheapest model: breaking work down is a judgement, not an
+    // extraction. It's where quality matters most.
     let handle = app.clone();
     let answer = tauri::async_runtime::spawn_blocking(move || {
         crate::acp::oneshot(
             &handle,
             &cwd,
-            "découpe",
+            "breakdown",
             &prompt,
             Some("sonnet"),
             std::time::Duration::from_secs(240),
@@ -453,11 +451,10 @@ pub async fn tasks_decompose(
         .map_err(|e| format!("unreadable breakdown ({e}):\n{answer}"))
 }
 
-// ----------------------------------------------------------------- commandes
+// ---------------------------------------------------------------- commands
 
-/// **`async`** : un projet qui vit accumule des centaines de fichiers de
-/// tâches, tous relus à chaque changement. Ça n'a rien à faire sur le fil
-/// principal.
+/// **`async`**: a living project accumulates hundreds of task files, all
+/// re-read on every change. That has no business on the main thread.
 #[tauri::command]
 pub async fn tasks_list(
     store: tauri::State<'_, SharedStore>,
@@ -469,7 +466,7 @@ pub async fn tasks_list(
         .map_err(|e| format!("reading the tasks was interrupted: {e}"))
 }
 
-/// Lecture interne, pour les appelants qui tournent déjà hors du fil principal.
+/// Internal read, for callers already running off the main thread.
 pub fn list_of(store: &SharedStore, project_id: &str) -> Vec<Task> {
     dir(store, project_id).map(|d| list_in(&d)).unwrap_or_default()
 }
@@ -486,7 +483,7 @@ fn list_in(dir: &std::path::Path) -> Vec<Task> {
         .filter_map(|raw| parse(&raw))
         .collect();
 
-    // Le plus récemment touché d'abord : c'est ce qu'on regarde.
+    // Most recently touched first: that's what you look at.
     out.sort_by(|a, b| b.updated.cmp(&a.updated));
     out
 }
@@ -515,7 +512,7 @@ pub fn task_create(
 
     let task = Task {
         id,
-        // Un titre court pour la carte, la demande complète en dessous.
+        // A short title for the card, the full request below.
         title: title.lines().next().unwrap_or(title).chars().take(120).collect(),
         state: TaskState::EnAttente,
         created: stamp.clone(),
@@ -528,8 +525,8 @@ pub fn task_create(
         parent: parent.unwrap_or_default(),
         capture: capture.clone().unwrap_or_default(),
         shot: shot.unwrap_or_default(),
-        // Créée depuis l'interface, sans agent dans la boucle : elle attend sa
-        // qualification. Voir `docs/ordonnanceur.md`.
+        // Created from the interface, with no agent in the loop: it's waiting to
+        // be qualified. See `docs/ordonnanceur.md`.
         domain: Vec::new(),
         nature: String::new(),
     };
@@ -538,15 +535,15 @@ pub fn task_create(
     Ok(task)
 }
 
-// ------------------------------------------------------- lot issu de captures
+// ------------------------------------------------------ batch from captures
 
-/// Un titre par remarque, plus un pour le lot — **en un seul appel**.
+/// One title per remark, plus one for the batch — **in a single call**.
 ///
-/// Les remarques sont dictées : ce sont des transcriptions brutes, avec
-/// hésitations et phrases coupées. Les tronquer à 120 signes donnait des titres
-/// comme « Sur le truc de fond, il y a un problème. En fait, c'est des teals »,
-/// coupés en plein mot, et quatre tâches nommées « Séance sur ». Une liste de
-/// tâches illisible n'est plus une liste de tâches.
+/// Remarks are dictated: they are raw transcriptions, with hesitations and cut
+/// sentences. Truncating them at 120 characters gave titles like “About the
+/// background thing, there's a problem. Actually it's teals”, cut mid-word, and
+/// four tasks named “Session on”. An unreadable task list is no longer a task
+/// list.
 const NAME_PROMPT: &str = r#"Voici des remarques prises à la voix par un développeur en regardant une page de son produit.
 
 Rends EXACTEMENT une ligne par élément, dans cet ordre :
@@ -560,11 +557,11 @@ Exemples de bons titres de lot : "Retouches sur la page Tarifs", "Ajustements du
 Les remarques :
 "#;
 
-/// Transforme un lot de captures en **une** tâche et ses sous-tâches.
+/// Turns a batch of captures into **one** task and its subtasks.
 ///
-/// Le geste de l'humain est un clic ; la tâche est un sous-produit, pas un
-/// formulaire. C'est ce qui permet de garder tout ce qu'une tâche apporte —
-/// empreinte, progression, clôture par un commit — sans lui faire payer une
+/// The human's gesture is a click; the task is a by-product, not a form. That's
+/// what lets us keep everything a task brings — footprint, progress, closure by
+/// a commit — without charging an ounce of organisational work for it.
 /// once de travail d'organisation.
 #[tauri::command]
 pub async fn captures_resolve(
@@ -589,8 +586,8 @@ pub async fn captures_resolve(
             .to_string()
     };
 
-    // Un titre est un jugement léger : on le demande, mais on ne bloque pas le
-    // geste dessus. À défaut, le chemin de la page fait un nom honnête.
+    // A title is a light judgement: we ask for it, but we don't block the
+    // gesture on it. Failing that, the page's path makes an honest name.
     let listing = items
         .iter()
         .map(|(_, text)| format!("- {text}"))
@@ -614,8 +611,8 @@ pub async fn captures_resolve(
     .and_then(Result::ok)
     .unwrap_or_default();
 
-    // Le titrage est un jugement léger : on le demande, on ne bloque pas le
-    // geste dessus. Chaque ligne manquante retombe sur son défaut.
+    // Titling is a light judgement: we ask for it, we don't block the gesture
+    // on it. Each missing line falls back on its default.
     let clean = |l: &str| l.trim().trim_matches('"').trim().to_string();
     let mut lines = answer
         .lines()
@@ -634,8 +631,8 @@ pub async fn captures_resolve(
         format!("Retouches sur {path}")
     });
 
-    // L'endroit est connu **ici** : les captures sont encore lisibles. Après la
-    // boucle elles seront consommées, et le lien serait perdu.
+    // The spot is known **here**: the captures are still readable. After the
+    // loop they will be consumed, and the link would be lost.
     let shots: std::collections::HashMap<String, String> =
         crate::captures::captures_list(store.clone(), project_id.clone())
             .unwrap_or_default()
@@ -672,8 +669,8 @@ pub async fn captures_resolve(
     for (i, (capture, text)) in items.into_iter().enumerate() {
         let child = Task {
             id: format!("{base}-{i}"),
-            // Le résumé quand il est venu, le verbatim tronqué sinon. Le
-            // verbatim complet reste dans `request` : rien n'est perdu.
+            // The summary when it came, the truncated verbatim otherwise. The
+            // full verbatim stays in `request`: nothing is lost.
             title: child_titles.get(i).cloned().unwrap_or_else(|| {
                 text.lines().next().unwrap_or(&text).chars().take(90).collect()
             }),
@@ -688,8 +685,8 @@ pub async fn captures_resolve(
             parent: parent.id.clone(),
             shot: shots.get(&capture).cloned().unwrap_or_default(),
             capture,
-            // Une remarque dictée sur une page n'a pas d'agent sous la main au
-            // moment où elle est dite : elle attend. Voir `docs/ordonnanceur.md`.
+            // A remark dictated on a page has no agent to hand at the moment it
+            // is said: it waits. See `docs/ordonnanceur.md`.
             domain: Vec::new(),
             nature: String::new(),
         };
@@ -701,10 +698,10 @@ pub async fn captures_resolve(
     Ok(out)
 }
 
-/// Corrige la nature. L'agent devine, l'humain tranche.
+/// Corrects the nature. The agent guesses, the human settles.
 ///
-/// Hors vocabulaire, on **déclasse** au lieu de refuser : passer une valeur
-/// inconnue est la façon la plus simple d'effacer une étiquette fausse.
+/// Outside the vocabulary we **unclassify** rather than refuse: passing an
+/// unknown value is the simplest way to erase a wrong label.
 #[tauri::command]
 pub fn task_set_nature(
     app: tauri::AppHandle,
@@ -725,18 +722,17 @@ pub fn task_set_nature(
     Ok(task)
 }
 
-/// Retire une tâche, et ses sous-tâches avec elle.
+/// Removes a task, and its subtasks with it.
 ///
-/// **Supprimer plutôt qu'un état « annulée ».** Le vocabulaire d'états est
-/// fermé et court exprès ; une valeur de plus allongerait toutes les listes
-/// pour toujours au profit d'un cas rare. Et le fichier est dans le dépôt :
-/// supprimer n'est pas détruire, `git log` l'a encore. Si c'est la *décision*
-/// qui compte — « on a dit non, parce que » —, la bonne forme existe déjà :
-/// clore en `terminee` avec un rendu qui l'explique.
+/// **Delete rather than a “cancelled” state.** The state vocabulary is closed
+/// and short on purpose; one more value would lengthen every list forever for
+/// the sake of a rare case. And the file is in the repository: deleting isn't
+/// destroying, `git log` still has it. If it's the *decision* that matters —
+/// “we said no, because” — the right form already exists: close it as
+/// `terminee` with a result that explains why.
 ///
-/// Les sous-tâches partent avec la parente : orphelines, elles ne seraient plus
-/// des cartes (le tableau ne montre que le premier rang) et deviendraient des
-/// fichiers que plus rien n'affiche.
+/// Subtasks go with the parent: orphaned, they would no longer be cards (the
+/// board only shows the top level) and would become files nothing displays.
 #[tauri::command]
 pub fn task_delete(
     app: tauri::AppHandle,
@@ -745,8 +741,8 @@ pub fn task_delete(
     id: String,
 ) -> Result<(), String> {
     let task = load(&store, &project_id, &id)?;
-    // On ne retire pas un fichier sous les pieds d'un agent qui écrit dedans :
-    // son `task_set_result` échouerait en silence, et le tour serait perdu.
+    // We don't pull a file from under an agent that is writing into it: its
+    // `task_set_result` would fail silently, and the turn would be lost.
     if task.state == TaskState::EnCours {
         return Err("a running task cannot be deleted".into());
     }
@@ -766,8 +762,8 @@ pub fn task_delete(
     Ok(())
 }
 
-/// Attache le commit qui a clos la tâche. Les deux se retrouvent dans les deux
-/// sens : le fichier porte le hash, le message de commit porte l'identifiant.
+/// Attaches the commit that closed the task. The two find each other both ways:
+/// the file carries the hash, the commit message carries the id.
 #[tauri::command]
 pub fn task_set_commit(
     app: tauri::AppHandle,
@@ -803,15 +799,15 @@ pub fn task_set_state(
     Ok(task)
 }
 
-// ------------------------------------------------------------- pour l'agent
+// ------------------------------------------------------------- for the agent
 //
-// L'agent écrivait ces fichiers **à la main** : frontmatter reconstitué de
-// mémoire, vocabulaire d'états deviné. Une machine à états que rien ne fait
-// respecter dérive au premier fichier écrit, et la dérive est silencieuse —
-// on ne s'en aperçoit qu'en lisant. Ces fonctions sont la seule porte.
+// The agent used to write these files **by hand**: frontmatter rebuilt from
+// memory, state vocabulary guessed. A state machine nothing enforces drifts on
+// the first file written, and the drift is silent — you only notice it by
+// reading. These functions are the only door.
 
-/// Crée une tâche. Identifiant et horodatage sont **produits ici**, jamais
-/// fournis : c'est ce qui garantit qu'ils sont uniformes.
+/// Creates a task. Id and timestamp are **produced here**, never supplied:
+/// that's what guarantees they are uniform.
 pub fn create_of(
     app: &tauri::AppHandle,
     store: &SharedStore,
@@ -827,11 +823,11 @@ pub fn create_of(
         return Err("task with no title".into());
     }
 
-    // **On ne garde que ce qui est déclaré.** L'agent choisit dans le
-    // vocabulaire du projet ; un domaine inventé serait une étiquette que
-    // personne ne peut relier à quoi que ce soit, et une empreinte fausse le
-    // jour où elle servira à ordonnancer. Le filtre est ici plutôt que dans
-    // l'appelant : c'est la seule porte par laquelle une tâche naît.
+    // **We keep only what is declared.** The agent chooses from the project's
+    // vocabulary; an invented domain would be a label nobody can relate to
+    // anything, and a wrong footprint the day it's used for scheduling. The
+    // filter is here rather than in the caller: this is the only door a task is
+    // born through.
     let declared = crate::domains::ids(store, project_id);
     let domain: Vec<String> = domain
         .into_iter()
@@ -839,9 +835,9 @@ pub fn create_of(
         .filter(|d| declared.iter().any(|k| k == d))
         .collect();
 
-    // Même règle pour la nature, sur un vocabulaire fixé dans le code : hors
-    // liste, on ne classe pas. Une valeur qu'on garderait « au cas où » finit
-    // par créer une catégorie que personne n'a décidée.
+    // Same rule for the nature, over a vocabulary fixed in the code: outside the
+    // list, we don't classify. A value kept “just in case” ends up creating a
+    // category nobody decided on.
     let nature = nature
         .map(|n| n.trim().to_lowercase())
         .filter(|n| NATURES.contains(&n.as_str()))
@@ -872,7 +868,7 @@ pub fn create_of(
     Ok(task)
 }
 
-/// Change l'état d'une tâche, en refusant tout ce qui n'est pas un état connu.
+/// Changes a task's state, refusing anything that isn't a known state.
 pub fn set_state_of(
     app: &tauri::AppHandle,
     store: &SharedStore,
@@ -901,9 +897,9 @@ pub fn set_state_of(
     Ok(task)
 }
 
-/// Écrit le rendu et bascule en attente de validation. **Ce n'est pas la
-/// tâche qui se déclare terminée** : elle se déclare finie de son côté, et
-/// c'est l'humain qui clôt.
+/// Writes the result and switches to awaiting approval. **It isn't the task
+/// that declares itself finished**: it declares itself done on its side, and
+/// the human is the one who closes it.
 pub fn set_result_of(
     app: &tauri::AppHandle,
     store: &SharedStore,
@@ -927,14 +923,14 @@ pub fn set_result_of(
     Ok(task)
 }
 
-/// Lit une tâche entière.
+/// Reads a whole task.
 pub fn get_of(store: &SharedStore, project_id: &str, id: &str) -> Result<Task, String> {
     load(store, project_id, id)
 }
 
-/// Écrit le récapitulatif de l'agent et passe la tâche en attente de
-/// validation. Le rendu est **structuré** : un résumé, et une liste de
-/// vérifications — jamais un pavé de prose (invariant 7).
+/// Writes the agent's summary and moves the task to awaiting approval. The
+/// result is **structured**: a summary, and a list of checks — never a slab of
+/// prose (invariant 7).
 #[tauri::command]
 pub fn task_set_result(
     app: tauri::AppHandle,
@@ -944,9 +940,9 @@ pub fn task_set_result(
     result: String,
     checks: Vec<String>,
     stamp: String,
-    // `Option` et non `String` : l'aperçu appelle cette commande sans lui, et
-    // Tauri refuserait l'appel entier pour un argument manquant. Un compte
-    // rendu sans rien à signaler est le cas courant, pas une omission.
+    // `Option` and not `String`: the preview calls this command without it, and
+    // Tauri would refuse the whole call over a missing argument. A report with
+    // nothing to flag is the common case, not an omission.
     notes: Option<String>,
 ) -> Result<Task, String> {
     let mut task = load(&store, &project_id, &id)?;

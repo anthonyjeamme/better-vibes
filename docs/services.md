@@ -1,96 +1,93 @@
-# Services et tâches
+# Services and tasks
 
-Ce qu'on peut lancer, qui a le droit de tourner, et pourquoi certaines choses
-ne tournent jamais ensemble.
+What can be launched, what is allowed to run, and why some things never run
+together.
 
-Code : `src-tauri/src/services.rs` (le superviseur), `src-tauri/src/mcp.rs`
-(l'accès de l'agent), `src-tauri/src/acp.rs` (la digue),
-`src/components/Services.tsx`. Définitions dans
-`<projet>/.better-vibes/services.json`, versionnées avec le projet (§6).
+Code: `src-tauri/src/services.rs` (the supervisor), `src-tauri/src/mcp.rs` (the
+agent's access), `src-tauri/src/acp.rs` (the dam),
+`src/components/Services.tsx`. Definitions in
+`<project>/.better-vibes/services.json`, versioned with the project (§6).
 
 ---
 
-## 1. Trois natures, pas une
+## 1. Three natures, not one
 
-Une seule forme servait aux trois, et ça produisait une information **fausse**.
+A single shape served all three, and that produced **false** information.
 
 | | `service` | `build` | `check` |
 |---|---|---|---|
-| ce que c'est | serveur de dev, application, worker | compilation, bundle, installation | tests, typecheck, lint |
-| ça finit ? | non | oui | oui |
-| réussir, c'est | **un port qui répond** | **un code de sortie nul** | **un code de sortie nul** |
-| ça laisse | un processus vivant | **un artefact** qu'on utilise ensuite | **une réponse**, rien d'autre |
-| sa mort est | un échec | le résultat | le résultat |
-| on le regarde | en permanence | de temps en temps | presque jamais |
+| what it is | dev server, application, worker | compilation, bundle, install | tests, typecheck, lint |
+| does it finish? | no | yes | yes |
+| succeeding means | **a port that answers** | **a zero exit code** | **a zero exit code** |
+| it leaves | a live process | **an artefact** you use afterwards | **an answer**, nothing else |
+| its death is | a failure | the result | the result |
+| you watch it | all the time | now and then | almost never |
 
-`build` et `check` partagent toute leur mécanique — d'où `Kind::finishes()`, la
-seule question que le superviseur ait à poser. Ce qui les sépare n'est pas
-technique : **un build produit quelque chose qu'on veut, une vérification rend
-un verdict qu'on consulte.** C'est ce qui leur donne des places très
-différentes dans une journée, et c'est aussi ce qui range l'installation des
-dépendances du côté des builds — elle produit `node_modules`.
+`build` and `check` share all their mechanics — hence `Kind::finishes()`, the
+only question the supervisor has to ask. What separates them isn't technical:
+**a build produces something you want, a check returns a verdict you consult.**
+That's what gives them very different places in a day, and it's also what files
+dependency installation on the build side — it produces `node_modules`.
 
-### Ce que ça change à l'écran
+### What that changes on screen
 
-Une bande de trois boutons — **Dev · Build · Check** — et on ne regarde qu'une
-nature à la fois. Empilées, elles se noyaient : ce qu'on ouvre vingt fois par
-jour se retrouvait au même rang que ce qu'on ne consulte qu'en cas de doute.
+A strip of three buttons — **Dev · Build · Check** — and you only look at one
+nature at a time. Stacked, they drowned each other: what you open twenty times a
+day ended up on the same level as what you only consult when in doubt.
 
-Même forme que le sélecteur de mode, volontairement : c'est un changement de
-point de vue sur la même colonne, pas une navigation, et le geste s'apprend une
-seule fois.
+The same shape as the mode switch, deliberately: it's a change of point of view
+on the same column, not navigation, and the gesture is learnt once.
 
-**Filtrer n'est pas cacher.** Le §4 interdit de raccourcir une liste à la place
-de l'humain ; ce qui est interdit, c'est de retirer l'accès. Les trois natures
-restent visibles en permanence, à la même place, à un clic. Une nature vide
-garde son bouton, éteint — sa place ne bouge donc jamais, et l'absence se lit
-sans qu'on ait à la chiffrer. Le choix se retient par projet : on rouvre là où
-on s'était arrêté (§7).
+**Filtering isn't hiding.** §4 forbids shortening a list in the human's place;
+what is forbidden is removing access. The three natures stay permanently
+visible, in the same place, one click away. An empty nature keeps its button,
+switched off — so its place never moves, and absence is read without having to
+count it. The choice is remembered per project: you reopen where you left off
+(§7).
 
-Pas de compteur sur les boutons : un nombre qui ne change presque jamais
-n'apprend rien et se relit à chaque coup d'œil.
+No counter on the buttons: a number that hardly ever changes teaches nothing and
+gets re-read at every glance.
 
-Le défaut que ça répare : `wait_ready` testait « le processus est-il encore
-vivant ? » en premier. Un build qui se termine bien est un processus qui meurt —
-il était donc rapporté *« s'est arrêté avant d'être prêt (code 0) »*. Un succès
-annoncé comme une panne.
+The flaw this fixes: `wait_ready` tested “is the process still alive?” first. A
+build that finishes well is a process that dies — so it was reported as *“stopped
+before being ready (code 0)”*. A success announced as a failure.
 
-> **Une chose qui finit n'est pas une chose qui est tombée.**
+> **A thing that finishes isn't a thing that fell over.**
 
-Conséquences dans le code : `Ready::Done(code)` pour les tâches, où `0` est une
-réussite ; `wait_ready` ne regarde jamais le port d'une tâche ; la situation
-injectée dit « tâche réussie » et non « service arrêté ».
+Consequences in the code: `Ready::Done(code)` for tasks, where `0` is a success;
+`wait_ready` never looks at a task's port; the injected situation says “task
+succeeded” and not “service stopped”.
 
 ---
 
-## 2. « Ça build déjà » — un état, pas une erreur
+## 2. “It's already building” — a state, not an error
 
-`start_of` rendait `Err("« X » is already running")`. Un refus remontait donc
-comme une panne, dans le bandeau rouge, à côté des vraies.
+`start_of` returned `Err("“X” is already running")`. So a refusal came back as a
+failure, in the red banner, next to the real ones.
 
-Il rend maintenant un `Start` :
+It now returns a `Start`:
 
-| | ce que ça veut dire |
+| | what it means |
 |---|---|
-| `Started` | c'est parti |
-| `AlreadyRunning` | cette chose-là tourne déjà. Rien n'a été relancé. |
-| `Blocked { lock, byId, byName, since }` | **une autre** tient une ressource dont celle-ci a besoin |
+| `Started` | off it goes |
+| `AlreadyRunning` | this particular thing is already running. Nothing was restarted. |
+| `Blocked { lock, byId, byName, since }` | **another one** holds a resource this one needs |
 
-Ce ne sont pas des échecs, ce sont des états du monde — et ils s'affichent là où
-on a cliqué, en jaune, la couleur de *ton tour*. Rien n'est cassé : quelque
-chose attend.
+These aren't failures, they are states of the world — and they show where you
+clicked, in yellow, the colour of *your turn*. Nothing is broken: something is
+waiting.
 
-L'agent reçoit la même chose en clair : *« X n'a PAS été lancé : Y retient la
-ressource Z depuis 2 min. Attends qu'elle se libère, ou arrête Y d'abord. »*
-Qui bloque, depuis quand, et les deux issues possibles.
+The agent gets the same thing in plain words: *“X was NOT started: Y has held
+resource Z for 2 min. Wait for it to be released, or stop Y first.”* Who is
+blocking, since when, and the two possible ways out.
 
 ---
 
-## 3. Les verrous — la réponse déclarative à « ensemble ou pas »
+## 3. Locks — the declarative answer to “together or not”
 
-Un service déclare `locks: []`, une liste de noms libres. **Deux choses qui
-partagent un nom ne tournent jamais en même temps ; deux choses qui n'en
-partagent aucun tournent en parallèle sans qu'on y pense.**
+A service declares `locks: []`, a list of free-form names. **Two things sharing
+a name never run at the same time; two things sharing none run in parallel
+without anyone thinking about it.**
 
 ```json
 { "id": "build", "command": "cargo build", "kind": "build", "locks": ["target"] }
@@ -98,142 +95,140 @@ partagent aucun tournent en parallèle sans qu'on y pense.**
 { "id": "web",   "command": "pnpm dev",    "kind": "service", "locks": [] }
 ```
 
-Ici les deux commandes cargo se sérialisent — le §10 dit que cargo pose de toute
-façon son propre verrou sur `target/`, mais *nous* ne le savions pas, donc
-l'interface montrait deux builds « en cours » dont un attendait sans le dire. Le
-serveur web, lui, part quand il veut.
+Here the two cargo commands serialise — §10 says cargo takes its own lock on
+`target/` anyway, but *we* didn't know that, so the interface showed two builds
+“running” one of which was waiting without saying so. The web server, meanwhile,
+starts whenever it likes.
 
-**On ne devine jamais un verrou.** Le §10 décrit les conflits réels de *ce*
-projet ; un autre en aura d'autres. Un verrou inventé sérialise du travail qui
-pouvait aller en parallèle, et personne ne comprend pourquoi. L'analyse ne
-propose un verrou que si le conflit est vérifiable dans les fichiers, et laisse
-`[]` sinon.
+**We never guess a lock.** §10 describes the real conflicts of *this* project;
+another will have others. An invented lock serialises work that could have gone
+in parallel, and nobody understands why. The analysis only proposes a lock when
+the conflict is verifiable in the files, and leaves `[]` otherwise.
 
-Les verrous sont **affichés** sur chaque service, en pastille. Sans ça, une
-sérialisation ressemble à une lenteur inexpliquée.
+Locks are **shown** on every service, as a chip. Without that, serialising looks
+like unexplained slowness.
 
-### Ils ne peuvent pas fuir
+### They can't leak
 
-Un verrou n'a pas de registre à lui : il est porté par l'entrée du processus
-dans la carte des choses qui tournent. Il est donc relâché exactement quand elle
-disparaît — arrêt demandé, mort constatée, fermeture de l'application. Un
-registre séparé se désynchroniserait à la première mort qu'on n'a pas prévue.
+A lock has no registry of its own: it is carried by the process's entry in the
+map of running things. So it is released exactly when that entry disappears —
+stop asked for, death observed, application closed. A separate registry would
+fall out of sync on the first death we didn't foresee.
 
-`reap()` constate les morts avant toute décision : sans ça, un verrou tenu par
-un processus déjà mort bloquerait tout le monde jusqu'au prochain sondage de
-l'interface.
+`reap()` observes deaths before any decision: without it, a lock held by an
+already-dead process would block everyone until the interface's next poll.
 
-### Constat et réservation sont indivisibles
+### Observing and reserving are indivisible
 
-Deux départs simultanés — un clic humain et un appel de l'agent — passaient tous
-les deux : chacun constatait la ressource libre avant que l'autre ne la prenne.
+Two simultaneous starts — a human click and a call from the agent — both went
+through: each observed the resource free before the other took it.
 
-Le départ se fait donc en deux examens. Le premier, avant de lancer, évite un
-processus créé pour rien dans le cas courant. Le second a lieu **sous le même
-verrou que l'inscription**, donc rien ne peut s'intercaler. Si on perd la course
-à ce moment-là, l'enfant nous est **rendu** pour qu'on le tue — aller le
-rechercher dans la carte par sa clé tuerait celui qui tient déjà la place.
+So starting happens in two examinations. The first, before launching, avoids a
+process created for nothing in the common case. The second happens **under the
+same lock as the recording**, so nothing can slip in between. If we lose the race
+at that point, the child is **handed back** to us so we can kill it — going to
+fetch it from the map by its key would kill the one already holding the place.
 
-Le prix est un processus lancé puis tué dans un cas rare. `kill_tree` a lieu
-hors du verrou : il attend `taskkill`, et le §10 interdit de tenir un verrou
-partagé pendant une opération longue.
+The price is a process started then killed in a rare case. `kill_tree` happens
+outside the lock: it waits for `taskkill`, and §10 forbids holding a shared lock
+during a long operation.
 
 ---
 
-## 4. Le port observé prime sur le port déclaré
+## 4. The observed port wins over the declared port
 
-C'était l'inverse, et c'était faux. Le port déclaré est une **intention**, le
-port lu dans la sortie du service est un **fait**.
+It was the other way round, and it was wrong. The declared port is an
+**intention**, the port read from the service's output is a **fact**.
 
-Quand Vite ou Next se rabat sur 3001 parce que 3000 est pris, sonder 3000 fait
-répondre *quelqu'un d'autre* : on annonçait « prêt » et on donnait l'adresse du
-voisin. Même ordre pour `url_of` — l'adresse qu'on transmet doit être celle où
-le service écoute vraiment.
-
----
-
-## 5. Une installation appartient au dossier, pas au service
-
-`service_install_plan` nommait l'installation d'après son appelant. Trois
-services dans `app/` produisaient trois installations pour un seul
-`node_modules` — et le §10 dit qu'elles se corrompent l'une l'autre.
-
-L'identité vient maintenant du dossier (`install--app`), et un verrou
-`node_modules:app` couvre ce que l'identité ne couvre pas.
+When Vite or Next falls back to 3001 because 3000 is taken, probing 3000 gets
+*someone else* to answer: we announced “ready” and gave the neighbour's address.
+Same order for `url_of` — the address we pass on must be the one the service
+really listens on.
 
 ---
 
-## 6. La digue, et sa porosité
+## 5. An install belongs to the folder, not to the service
 
-`declared_service_in` refuse qu'un agent lance à la main une commande déclarée.
-Le tort à prévenir n'est pas le même selon la nature :
+`service_install_plan` named the install after its caller. Three services in
+`app/` produced three installs for a single `node_modules` — and §10 says they
+corrupt one another.
 
-- **un service se reconnaît en sous-chaîne.** `pnpm dev --host` squatte le même
-  port que `pnpm dev` : il doit passer par le superviseur lui aussi ;
-- **une tâche se reconnaît à l'identique.** Il n'y a pas de port à squatter, et
-  une variante est une autre commande — intercepter `cargo build --release`
-  pour le rediriger vers `cargo build` lançait *autre chose* que ce qui était
-  demandé.
-
-Un `cd quelque/part &&` de tête est retiré avant comparaison : c'est du
-positionnement, pas la commande.
-
-**Ce qui reste ouvert, et qu'il faut savoir :** le refus ne se déclenche que sur
-`session/request_permission`. Si la permission est déjà acquise ou n'est pas
-demandée, la commande part sans passer par nous. La digue tient par le prompt de
-permission, pas par le système de fichiers.
+The identity now comes from the folder (`install--app`), and a lock
+`node_modules:app` covers what the identity doesn't.
 
 ---
 
-## 7. Éditer, et le clic droit
+## 6. The dam, and how porous it is
 
-Rien ne permettait d'écrire une définition à la main : tout venait de l'analyse,
-et corriger une commande demandait d'ouvrir `services.json` dans un éditeur. Or
-`kind` et `locks` sont précisément ce que l'analyse ne peut que **proposer** —
-le §1 dit que l'humain promeut, encore faut-il qu'il puisse corriger.
+`declared_service_in` refuses to let an agent launch a declared command by hand.
+The harm to prevent isn't the same for each nature:
 
-Clic droit sur un bloc : lancer ou arrêter, relancer, voir la sortie, ouvrir
-l'adresse, copier la commande, dupliquer, éditer, supprimer. Trois d'entre elles
-n'existaient nulle part ailleurs :
+- **a service is recognised by substring.** `pnpm dev --host` squats the same
+  port as `pnpm dev`: it too must go through the supervisor;
+- **a task is recognised exactly.** There is no port to squat, and a variant is
+  another command — intercepting `cargo build --release` to redirect it to
+  `cargo build` ran *something other* than what was asked for.
 
-- **relancer** n'était offert qu'à l'agent, par MCP ;
-- **copier la commande** couvre le seul cas qu'on ne saura jamais faire à sa
-  place — la coller dans un terminal ;
-- **dupliquer** rend une variante déclarable sans ressaisir nature, dossier et
-  verrous : `cargo build --release` à côté de `cargo build`.
+A leading `cd some/where &&` is stripped before comparing: that's positioning,
+not the command.
 
-Deux règles dans le formulaire :
-
-- **l'identifiant ne s'édite pas.** C'est lui qui relie une définition à ce qui
-  tourne, à ses logs et à son état ; le changer sous un processus vivant
-  l'orphelinerait. Il se dérive du nom à la création, et ne bouge plus ;
-- **le port disparaît dès que la nature n'est pas `service`.** Un port sur un
-  build ferait sonder une adresse que personne n'écoutera.
-
-Et **supprimer arrête d'abord**. Retirer la définition d'une chose qui tourne
-laisserait un processus vivant que plus rien ne nomme — ni l'interface ni le
-superviseur ne sauraient l'arrêter, et il squatterait son port jusqu'à la
-fermeture de l'application. C'est l'orphelin du §10, par une autre porte.
+**What stays open, and must be known:** the refusal only fires on
+`session/request_permission`. If permission is already granted or isn't asked
+for, the command goes out without passing through us. The dam holds by the
+permission prompt, not by the file system.
 
 ---
 
-## 8. Ce qui manque encore
+## 7. Editing, and the right-click
 
-Le **poste d'exécution** de la charte §3 n'existe pas. Les verrous en sont la
-version pauvre : ils empêchent deux choses de tourner ensemble, mais ils ne
-savent pas *attendre*.
+Nothing let you write a definition by hand: everything came from the analysis,
+and fixing a command meant opening `services.json` in an editor. Yet `kind` and
+`locks` are precisely what the analysis can only **propose** — §1 says the human
+promotes, but they still have to be able to correct.
 
-- **pas de file d'attente.** Un refus renvoie la charge à l'appelant : c'est à
-  l'humain ou à l'agent de réessayer. Le §3 dit que l'état *en attente d'un
-  poste* tombe gratuitement une fois les pools là — il n'est pas là ;
-- **pas de pool de checkouts**, donc pas de worktrees, donc deux tâches du même
-  domaine ne peuvent pas travailler côte à côte ;
-- **pas de plage de ports injectée.** Chaque service porte son port en dur dans
-  sa commande ou sa config ; le §6 veut qu'un poste en reçoive une plage par
-  variables d'environnement ;
-- **les verrous sont saisis à la main.** L'analyse en propose, l'humain promeut
-  — c'est conforme au §1, mais rien ne détecte une dérive : deux services qui se
-  mettent à se marcher dessus après un changement de code ne le diront pas.
+Right-click on a block: start or stop, restart, view the output, open the
+address, copy the command, duplicate, edit, delete. Three of them existed
+nowhere else:
 
-Tout ça se posera **sur** les verrous plutôt qu'à leur place : un poste est un
-détenteur de ressources, et c'est déjà ce que le superviseur sait exprimer.
+- **restart** was only offered to the agent, over MCP;
+- **copy the command** covers the one case we'll never be able to do in your
+  place — pasting it into a terminal;
+- **duplicate** makes a variant declarable without retyping nature, folder and
+  locks: `cargo build --release` next to `cargo build`.
+
+Two rules in the form:
+
+- **the identifier isn't editable.** It's what ties a definition to what is
+  running, to its logs and to its state; changing it under a live process would
+  orphan it. It is derived from the name at creation, and never moves again;
+- **the port disappears as soon as the nature isn't `service`.** A port on a
+  build would probe an address nobody will listen on.
+
+And **deleting stops first**. Removing the definition of something that is
+running would leave a live process nothing names any more — neither the
+interface nor the supervisor would know how to stop it, and it would squat its
+port until the application closes. It's §10's orphan, through another door.
+
+---
+
+## 8. What is still missing
+
+The **execution station** of charter §3 doesn't exist. Locks are its poor
+version: they stop two things running together, but they don't know how to
+*wait*.
+
+- **no queue.** A refusal hands the load back to the caller: it's up to the
+  human or the agent to retry. §3 says the *waiting for a station* state falls
+  out for free once the pools are there — they aren't;
+- **no pool of checkouts**, so no worktrees, so two tasks in the same domain
+  can't work side by side;
+- **no injected port range.** Every service carries its port hard-coded in its
+  command or its config; §6 wants a station to receive a range through
+  environment variables;
+- **locks are typed by hand.** The analysis proposes some, the human promotes —
+  that's consistent with §1, but nothing detects drift: two services that start
+  treading on each other after a code change won't say so.
+
+All of that will sit **on top of** the locks rather than replace them: a station
+is a holder of resources, and that is already what the supervisor knows how to
+express.

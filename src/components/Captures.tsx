@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { stamp } from "../lib/stamp";
 import { Check, Inbox, Scissors, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import Modal from "./Modal";
 import styles from "./Captures.module.scss";
 
@@ -20,11 +21,10 @@ interface Proposed {
 }
 
 /**
- * Ce qu'on a observé, en attente d'être découpé.
+ * What was observed, waiting to be broken down.
  *
- * Les captures étaient écrites mais aveugles : le fichier grossissait sans que
- * l'app ne les remontre jamais. Une capture n'a de valeur que si elle peut
- * devenir du travail.
+ * Captures were written but blind: the file grew without the app ever showing
+ * them again. A capture is only worth something if it can become work.
  */
 export default function Captures({
   projectId,
@@ -33,6 +33,7 @@ export default function Captures({
   projectId: string;
   onCreated: () => void;
 }) {
+  const t = useT();
   const [list, setList] = useState<Capture[]>([]);
   const [working, setWorking] = useState<string | null>(null);
   const [proposals, setProposals] = useState<Proposed[] | null>(null);
@@ -73,7 +74,7 @@ export default function Captures({
   return (
     <div {...cn(":panel", "Captures")}>
       <div {...cn(":panel-title")}>
-        Captures
+        {t("captures.title")}
         {list.length > 0 && <span {...cn("count")}>{list.length}</span>}
       </div>
 
@@ -85,25 +86,23 @@ export default function Captures({
       )}
 
       {list.length === 0 && (
-        <p {...cn("empty")}>
-          Nothing captured yet. Use the button below, or capture from a preview.
-        </p>
+        <p {...cn("empty")}>{t("captures.none")}</p>
       )}
 
-      {/* Le résultat attend, il ne s'impose pas. */}
+      {/* The result waits, it doesn't impose itself. */}
       {proposals && !open && (
         <button {...cn("pending")} onClick={() => setOpen(true)}>
           <Inbox size={13} strokeWidth={1.75} />
           {proposals.length > 0
-            ? `${proposals.length} proposed task${proposals.length > 1 ? "s" : ""}`
-            : "Rien à découper"}
+            ? t("captures.pending", { count: proposals.length })
+            : t("captures.nothing")}
         </button>
       )}
 
       {proposals && open && (
         <Modal
-          title="Proposed tasks"
-          subtitle="Tick what you keep. Nothing is created until you confirm."
+          title={t("captures.proposed")}
+          subtitle={t("captures.proposedHint")}
           onClose={() => setOpen(false)}
         >
           <Decomposition
@@ -137,7 +136,7 @@ export default function Captures({
               <span {...cn("stamp")}>{c.stamp}</span>
               <button
                 {...cn(":icon")}
-                title="Break into tasks"
+                title={t("captures.breakDown")}
                 disabled={working !== null}
                 onClick={() => void decompose(c)}
               >
@@ -154,7 +153,7 @@ export default function Captures({
   );
 }
 
-/** Les identifiants restent triables et lisibles ; on les espace d'une seconde. */
+/** Ids stay sortable and readable; we space them one second apart. */
 let last = 0;
 function newId(): string {
   const base = Number(
@@ -173,6 +172,7 @@ function Decomposition({
   onAccept: (kept: Proposed[]) => void;
   onCancel: () => void;
 }) {
+  const t = useT();
   const [picked, setPicked] = useState<Set<number>>(
     () => new Set(items.map((_, i) => i))
   );
@@ -225,10 +225,10 @@ function Decomposition({
           onClick={() => onAccept(items.filter((_, i) => picked.has(i)))}
         >
           <Check size={13} strokeWidth={2} />
-          Créer {picked.size} tâche{picked.size > 1 ? "s" : ""}
+          {t("captures.create", { count: picked.size })}
         </button>
         <button {...cn(":btn", ":sm", ":ghost")} onClick={onCancel}>
-          Dismiss
+          {t("common.dismiss")}
         </button>
       </div>
     </div>

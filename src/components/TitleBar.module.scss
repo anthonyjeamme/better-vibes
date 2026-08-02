@@ -9,7 +9,7 @@
   // sombre, pour que l'onglet actif ressorte et se lie à sa page.
   &.frame {
     height: calc(var(--tb-height) + 4px);
-    background: var(--n-950);
+    background: var(--frame);
     border-bottom: 0;
   }
 }
@@ -41,7 +41,7 @@
   padding: 0 5px;
   border-radius: 20px;
   background: var(--warn);
-  color: var(--n-1000);
+  color: var(--on-state);
   font-size: 10px;
   font-weight: 700;
 }
@@ -99,7 +99,7 @@
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 3px;
-  box-shadow: 0 10px 30px rgb(0 0 0 / 55%);
+  box-shadow: 0 10px 30px var(--shadow);
   z-index: 100;
 }
 
@@ -109,6 +109,49 @@
   height: 1px;
   margin: 4px 6px;
   background: var(--border);
+}
+
+// One row, two halves — not two menu items.
+//
+// A menu row is a verb: you press it and something happens. These two aren't,
+// they are a state: one of them is already true. Framing them together says
+// so without a word, and puts the answer where the question is.
+.theme {
+  display: flex;
+  gap: 2px;
+  // No top margin: the menu's own padding is what holds it off the edge, the
+  // same as it does for a first row.
+  margin: 0 2px 1px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--surface-0);
+}
+
+.themeOpt {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+
+  &:hover {
+    color: var(--text);
+  }
+
+  // Filled, not outlined: in a row of two, an outline reads as “available”
+  // just as much as “on”.
+  &.on {
+    background: var(--surface-3);
+    color: var(--text);
+  }
 }
 
 .item {

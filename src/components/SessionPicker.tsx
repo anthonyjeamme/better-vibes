@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { MessageSquarePlus, NotebookPen, RotateCcw, Trash2 } from "lucide-react";
 import ContextMenu from "./ContextMenu";
 import getClassName from "../lib/classname";
+import { translate, useT } from "../i18n";
 import styles from "./SessionPicker.module.scss";
 
 const cn = getClassName(styles);
@@ -13,23 +14,22 @@ export interface PastSession {
   title: string;
   preview: string;
   size: number;
-  /** `cli` = ouverte au terminal, `sdk` = ouverte depuis better-vibes. */
+  /** `cli` = opened in the terminal, `sdk` = opened from better-vibes. */
   origin: string;
   /**
-   * `conversation`, `work`, ou vide quand le fil ne vient pas de nous.
+   * `conversation`, `work`, or empty when the thread doesn't come from us.
    *
-   * Un fil de `work` — résolution de tâche, séance, titrage — n'a pas
-   * d'interlocuteur : on ne le propose pas à la reprise.
+   * A `work` thread — task resolution, a session, titling — has no
+   * interlocutor: we don't offer it for resuming.
    */
   kind: string;
 }
 
 /**
- * Le poids du fil.
+ * The thread's weight.
  *
- * C'est le repère qui distingue une grosse session de travail d'un échange de
- * deux messages — et celui qu'on utilise soi-même pour les reconnaître dans
- * `claude --resume`.
+ * It's the marker that tells a big work session from a two-message exchange —
+ * and the one you use yourself to recognise them in `claude --resume`.
  */
 function weight(bytes: number) {
   if (bytes > 1_000_000) return `${Math.round(bytes / 1_000_000)} Mo`;
@@ -37,26 +37,26 @@ function weight(bytes: number) {
   return `${bytes} o`;
 }
 
-/** « il y a 3 h », plutôt qu'une date à décoder. */
+/** “3 h ago”, rather than a date to decode. */
 function ago(stamp: string) {
   const t = Number(stamp);
   if (!Number.isFinite(t)) return "";
   const min = Math.round((Date.now() - t) / 60000);
-  if (min < 2) return "just now";
-  if (min < 60) return `${min}m ago`;
+  if (min < 2) return translate("time.justNow");
+  if (min < 60) return translate("time.minutes", { n: min });
   const h = Math.round(min / 60);
-  if (h < 24) return `${h}h ago`;
+  if (h < 24) return translate("time.hours", { n: h });
   const d = Math.round(h / 24);
-  return d === 1 ? "yesterday" : `${d}d ago`;
+  return d === 1 ? translate("time.yesterday") : translate("time.days", { n: d });
 }
 
 /**
- * Ce qu'affiche un onglet neuf, tant qu'on n'a pas choisi.
+ * What a fresh tab shows, until you've chosen.
  *
- * **Dans le cadre, pas dans une modale** : l'onglet existe déjà, il attend
- * simplement de savoir quoi ouvrir. Rien n'est bloqué pendant que la liste se
- * lit — les autres conversations continuent, et celle-ci propose déjà de
- * repartir de zéro avant même d'avoir fini de chercher.
+ * **In the frame, not in a modal**: the tab already exists, it's simply
+ * waiting to know what to open. Nothing is blocked while the list is read —
+ * the other conversations carry on, and this one already offers to start over
+ * before it has even finished looking.
  */
 export default function SessionPicker({
   projectId,
@@ -66,10 +66,11 @@ export default function SessionPicker({
 }: {
   projectId: string;
   onFresh: () => void;
-  /** Cet onglet portera le bloc-notes du projet, pas un agent. */
+  /** This tab will carry the project's scratch pad, not an agent. */
   onNotes: () => void;
   onResume: (session: PastSession) => void;
 }) {
+  const t = useT();
   const [past, setPast] = useState<PastSession[] | null>(null);
   const [all, setAll] = useState(false);
 
@@ -80,19 +81,19 @@ export default function SessionPicker({
   }, [projectId]);
 
   /**
-   * Supprimer une session, pour de bon.
+   * Deleting a session, for good.
    *
-   * On retire la ligne tout de suite plutôt que de relire la liste : elle est
-   * longue à établir, et l'effet doit être immédiat. Si l'effacement échoue,
-   * la ligne revient au prochain affichage — la vérité reste le disque.
+   * We remove the row straight away rather than re-read the list: it's slow to
+   * build, and the effect must be immediate. If the deletion fails, the row
+   * comes back on the next display — the disk stays the truth.
    */
   const remove = (id: string) => {
     setPast((l) => (l ?? []).filter((s) => s.id !== id));
     void invoke("session_delete", { projectId, sessionId: id }).catch(() => {});
   };
 
-  // Ce qu'on montre, et ce qu'on retient. Un fil d'execution reste accessible
-  // — il a parfois la trace qu'on cherche — mais il ne s'impose pas.
+  // What we show, and what we hold back. An execution thread stays reachable —
+  // it sometimes holds the trace you're after — but it doesn't impose itself.
   const work = (past ?? []).filter((s) => s.kind === "work");
   const shown = all ? (past ?? []) : (past ?? []).filter((s) => s.kind !== "work");
 
@@ -101,30 +102,28 @@ export default function SessionPicker({
       <div {...cn("choices")}>
         <button {...cn("fresh")} onClick={onFresh}>
           <MessageSquarePlus size={15} strokeWidth={1.75} />
-          New conversation
+          {t("conversation.fresh")}
         </button>
 
-        {/* Les notes ne sont pas une conversation, mais elles s'ouvrent au même
-            endroit : un onglet est un lieu de travail, pas forcément un fil.
-            Elles héritent alors de tout ce que les onglets savent déjà faire —
-            réordonner, scinder, garder leur place au redémarrage. */}
+        {/* Notes aren't a conversation, but they open in the same place: a tab
+            is a place of work, not necessarily a thread. They then inherit
+            everything tabs already know how to do — reorder, split, keep their
+            place across a restart. */}
         <button {...cn("fresh", "notes")} onClick={onNotes}>
           <NotebookPen size={15} strokeWidth={1.75} />
-          Project notes
+          {t("conversation.notes")}
         </button>
       </div>
 
       <h3 {...cn("section")}>
         <RotateCcw size={12} strokeWidth={1.75} />
-        Resume
+        {t("conversation.resume")}
       </h3>
 
-      {past === null && <p {...cn("hint")}>Reading sessions…</p>}
+      {past === null && <p {...cn("hint")}>{t("usage.reading")}</p>}
 
       {past !== null && shown.length === 0 && (
-        <p {...cn("hint")}>
-          No earlier conversation in this folder.
-        </p>
+        <p {...cn("hint")}>{t("session.noEarlier")}</p>
       )}
 
       {shown.length > 0 && (
@@ -134,7 +133,7 @@ export default function SessionPicker({
               key={s.id}
               options={[
                 {
-                  label: "Delete this session",
+                  label: t("session.delete"),
                   icon: <Trash2 size={12} strokeWidth={1.75} />,
                   danger: true,
                   onSelect: () => remove(s.id),
@@ -148,10 +147,15 @@ export default function SessionPicker({
                 )}
                 <span {...cn("meta")}>
                   {ago(s.started)} · {weight(s.size)}
-                  {/* `claude --resume` ne montre que les sessions du terminal :
-                      sans ce repère, les deux listes semblent se contredire. */}
-                  {s.origin === "cli" && <span {...cn("tag")}>terminal</span>}
-                  {s.kind === "work" && <span {...cn("tag")}>execution</span>}
+                  {/* `claude --resume` only shows terminal sessions: without
+                      this marker the two lists look like they contradict
+                      each other. */}
+                  {s.origin === "cli" && (
+                    <span {...cn("tag")}>{t("usage.kindTerminal")}</span>
+                  )}
+                  {s.kind === "work" && (
+                    <span {...cn("tag")}>{t("usage.kindWork")}</span>
+                  )}
                 </span>
               </button>
             </ContextMenu>
@@ -162,8 +166,8 @@ export default function SessionPicker({
       {work.length > 0 && (
         <button {...cn("more")} onClick={() => setAll((v) => !v)}>
           {all
-            ? "Hide execution threads"
-            : `Show execution threads too (${work.length})`}
+            ? t("session.hideWork")
+            : t("session.showWork", { count: work.length })}
         </button>
       )}
     </div>

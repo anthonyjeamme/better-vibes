@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Eye, EyeOff, FileWarning, Plus, RotateCw, Trash2 } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import { parse, serialise, type Row } from "../lib/dotenv";
 import Modal from "./Modal";
 import styles from "./EnvEdit.module.scss";
@@ -15,17 +16,16 @@ interface EnvFile {
 }
 
 /**
- * Les variables d'environnement d'un **dossier**.
+ * A **folder's** environment variables.
  *
- * Pas d'un service : trois services peuvent partager un `dir`, donc un seul
- * `.env`. Le clic droit sur un service reste l'entrée — c'est là qu'on y pense
- * — mais ce qu'il ouvre est identifié par le dossier.
+ * Not a service's: three services can share a `dir`, so a single `.env`.
+ * Right-clicking a service stays the way in — that's where you think of it —
+ * but what it opens is identified by the folder.
  *
- * En lignes plutôt qu'en texte : c'est ce qui remplace vraiment `nano`.
- * Ajouter, renommer, supprimer sans risquer la faute de frappe dans une ligne
- * qu'on ne relit pas. Le texte brut reste à un clic, parce qu'un fichier qu'on
- * ne sait pas découper serait sinon **inéditable** — pire que l'éditeur qu'on
- * remplace.
+ * In rows rather than as text: that's what really replaces `nano`. Add, rename,
+ * delete without risking a typo in a line you don't re-read. The raw text stays
+ * one click away, because a file we can't split would otherwise be
+ * **uneditable** — worse than the editor we're replacing.
  */
 export default function EnvEdit({
   projectId,
@@ -35,13 +35,14 @@ export default function EnvEdit({
   onRestart,
 }: {
   projectId: string;
-  /** Relatif à la racine du projet. Vide = la racine. */
+  /** Relative to the project root. Empty = the root. */
   dir: string;
   onClose: () => void;
-  /** Ce qui tourne depuis ce dossier, et ne verra rien tant qu'on ne relance pas. */
+  /** What runs from this folder, and will see nothing until restarted. */
   restartable: { id: string; name: string }[];
   onRestart: (id: string) => void;
 }) {
+  const t = useT();
   const [files, setFiles] = useState<EnvFile[] | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -105,8 +106,8 @@ export default function EnvEdit({
 
   return (
     <Modal
-      title="Environment"
-      subtitle={dir ? `${dir.replace(/[\\/]+$/, "")}/` : "project root"}
+      title={t("env.title")}
+      subtitle={dir ? `${dir.replace(/[\\/]+$/, "")}/` : t("env.projectRoot")}
       onClose={onClose}
       wide
     >
@@ -114,12 +115,12 @@ export default function EnvEdit({
         {error && <p {...cn("error")}>{error}</p>}
 
         {files?.length === 0 && (
-          <p {...cn("hint")}>No env variable file found.</p>
+          <p {...cn("hint")}>{t("env.none")}</p>
         )}
 
         {files && files.length > 0 && (
           <>
-            {/* Ce qu'on a trouvé, jamais ce qu'on aurait supposé. */}
+            {/* What we found, never what we would have assumed. */}
             <div {...cn("files")}>
               {files.map((f) => (
                 <button
@@ -133,13 +134,13 @@ export default function EnvEdit({
               ))}
             </div>
 
-            {/* La seule erreur de cette page qui coûte de l'argent. Elle se
-                dit en jaune : rien n'est cassé, mais ça demande une décision. */}
+            {/* The only mistake on this page that costs money. It's said in
+                yellow: nothing is broken, but it calls for a decision. */}
             {file?.tracked && (
               <p {...cn("tracked")}>
                 <FileWarning size={13} strokeWidth={1.75} />
                 <span>
-                  <b>{file.name}</b> is tracked by git.
+                  {t("env.tracked", { name: file.name })}
                 </span>
               </p>
             )}
@@ -169,15 +170,15 @@ export default function EnvEdit({
                       {...cn("value")}
                       value={r.value}
                       spellCheck={false}
-                      // Masquée par défaut : cet écran finit dans des captures
-                      // et dans l'aperçu. Une clé en clair en permanence finit
-                      // par en sortir.
+                      // Hidden by default: this screen ends up in captures and in
+                      // the preview. A key permanently in the clear eventually
+                      // gets out.
                       type={shown.has(r.key) ? "text" : "password"}
                       onChange={(e) => edit(i, { value: e.target.value })}
                     />
                     <button
                       {...cn(":icon")}
-                      title={shown.has(r.key) ? "Hide" : "Reveal"}
+                      title={t(shown.has(r.key) ? "env.hide" : "env.reveal")}
                       onClick={() => reveal(r.key)}
                     >
                       {shown.has(r.key) ? (
@@ -188,7 +189,7 @@ export default function EnvEdit({
                     </button>
                     <button
                       {...cn(":icon", ":danger")}
-                      title="Remove"
+                      title={t("common.remove")}
                       onClick={() => {
                         setRows((rs) => rs.filter((_, n) => n !== i));
                         setDirty(true);
@@ -208,19 +209,18 @@ export default function EnvEdit({
                   }}
                 >
                   <Plus size={13} strokeWidth={2} />
-                  Add variable
+                  {t("env.add")}
                 </button>
               </div>
             )}
 
-            {/* Un `.env` modifié sous un serveur déjà démarré ne fait rien.
-                Tout le monde s'y fait prendre, et on est le seul à savoir
-                qu'il tourne. */}
+            {/* A `.env` changed under an already-started server does nothing.
+                Everyone gets caught by it, and we're the only ones who know
+                it's running. */}
             {saved && restartable.length > 0 && (
               <p {...cn("restart")}>
                 <span>
-                  {restartable.map((s) => s.name).join(", ")} won't pick this up
-                  until restarted.
+                  {t("env.stale", { names: restartable.map((s) => s.name).join(", ") })}
                 </span>
                 {restartable.map((s) => (
                   <button
@@ -229,7 +229,7 @@ export default function EnvEdit({
                     onClick={() => onRestart(s.id)}
                   >
                     <RotateCw size={12} strokeWidth={2} />
-                    Restart {s.name}
+                    {t("env.restart", { name: s.name })}
                   </button>
                 ))}
               </p>
@@ -239,19 +239,19 @@ export default function EnvEdit({
               <button
                 {...cn(":btn", ":sm", ":ghost")}
                 onClick={() => {
-                  // On garde ce qui est à l'écran en passant d'une vue à
-                  // l'autre : basculer ne doit jamais perdre une saisie.
+                  // We keep what's on screen when moving from one view to the
+                  // other: switching must never lose an entry.
                   if (!raw) setText(serialise(text, rows));
                   else setRows(parse(text));
                   setRaw((v) => !v);
                 }}
               >
-                {raw ? "By variable" : "Raw text"}
+                {t(raw ? "env.byVariable" : "env.raw")}
               </button>
               <span {...cn("spacer")} />
-              {saved && !dirty && <span {...cn("ok")}>saved</span>}
+              {saved && !dirty && <span {...cn("ok")}>{t("common.saved")}</span>}
               <button {...cn(":btn")} disabled={!dirty} onClick={() => void save()}>
-                Save
+                {t("common.save")}
               </button>
             </div>
           </>

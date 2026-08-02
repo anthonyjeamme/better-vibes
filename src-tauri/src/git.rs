@@ -1,17 +1,17 @@
-//! Git : ce qui rend une clôture consultable.
+//! Git: what makes a closure consultable.
 //!
-//! Une tâche « terminée » n'est qu'un mot dans un fichier. Un commit est un
-//! **artefact inspectable** — on peut le rouvrir, le lire, le défaire.
+//! A “finished” task is only a word in a file. A commit is an **inspectable
+//! artefact** — you can reopen it, read it, undo it.
 //!
-//! Trois règles tenues ici :
-//!   - c'est l'application qui commite, jamais l'agent ;
-//!   - au moment de la validation humaine, jamais à la fin d'un tour ;
-//!   - on ne commite que ce qui a été **montré**.
+//! Three rules held here:
+//!   - the application commits, never the agent;
+//!   - at the moment of human approval, never at the end of a turn;
+//!   - we only commit what has been **shown**.
 //!
-//! Et une réalité qu'on ne peut pas supposer : **un projet contient N dépôts**.
-//! Un dossier de travail peut n'être pas versionné et contenir trente dépôts,
-//! parfois imbriqués. Le dépôt propriétaire d'un fichier est donc *le plus
-//! profond qui le contient*, et tout ici raisonne par dépôt.
+//! And one reality we can't assume away: **a project holds N repositories**. A
+//! working folder may not be versioned itself and hold thirty repositories,
+//! sometimes nested. The repository owning a file is therefore *the deepest one
+//! containing it*, and everything here reasons per repository.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::projects::SharedStore;
 
-/// Profondeur de recherche des dépôts. Au-delà, on considère qu'on est dans des
-/// données, pas dans du code.
+/// How deep we look for repositories. Past that we assume we're in data, not in
+/// code.
 const MAX_DEPTH: usize = 4;
 
 const SKIP: &[&str] = &[
@@ -40,20 +40,20 @@ const SKIP: &[&str] = &[
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
-    /// Code court de `git status --porcelain` : `M`, `A`, `??`, `D`…
+    /// Short code from `git status --porcelain`: `M`, `A`, `??`, `D`…
     pub status: String,
-    /// Chemin relatif **au dépôt**.
+    /// Path relative **to the repository**.
     pub path: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Repo {
-    /// Chemin relatif à la racine du projet. Vide = la racine elle-même.
+    /// Path relative to the project root. Empty = the root itself.
     pub path: String,
     pub name: String,
     pub branch: String,
-    /// Commits en avance sur la branche distante. `null` si aucun suivi.
+    /// Commits ahead of the remote branch. `null` if there's no tracking.
     pub ahead: Option<u32>,
     pub changes: Vec<Change>,
 }
@@ -67,7 +67,8 @@ fn root(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("unknown project: {project_id}"))
 }
 
-/// Le dossier d'un dépôt du projet. `repo` vide désigne la racine.
+/// The folder of one of the project's repositories. An empty `repo` means
+/// the root.
 fn cwd_of(store: &SharedStore, project_id: &str, repo: &str) -> Result<PathBuf, String> {
     let root = root(store, project_id)?;
     Ok(if repo.is_empty() {
@@ -99,8 +100,8 @@ fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// Trouve tous les dépôts, y compris imbriqués : un dépôt à l'intérieur d'un
-/// autre est un dépôt à part entière, et c'est lui qui possède ses fichiers.
+/// Finds every repository, nested ones included: a repository inside another is
+/// a repository in its own right, and it's the one that owns its files.
 fn discover(root: &Path, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if dir.join(".git").exists() {
         out.push(dir.to_path_buf());
@@ -131,7 +132,7 @@ fn parse_changes(raw: &str) -> Vec<Change> {
             let (code, path) = l.split_at(2);
             Change {
                 status: code.trim().to_string(),
-                // Les renommages s'écrivent « ancien -> nouveau » : on garde la cible.
+                // Renames are written “old -> new”: we keep the target.
                 path: path
                     .trim()
                     .rsplit(" -> ")
@@ -145,17 +146,17 @@ fn parse_changes(raw: &str) -> Vec<Change> {
         .collect()
 }
 
-/// Dernier état connu par projet, pour peindre le panneau tout de suite.
+/// The last known state per project, to paint the panel straight away.
 ///
-/// Ce n'est pas de la mémoire : c'est le résultat d'une dérivation, gardé le
-/// temps d'en refaire une. Il s'affiche donc, mais il est remplacé dès que le
-/// vrai état arrive — jamais gardé faute de mieux.
+/// This isn't memory: it's the result of a derivation, kept just long enough to
+/// do another. So it shows, but it is replaced the moment the real state
+/// arrives — never kept for want of better.
 fn repos_cache() -> &'static Mutex<HashMap<String, Vec<Repo>>> {
     static C: OnceLock<Mutex<HashMap<String, Vec<Repo>>>> = OnceLock::new();
     C.get_or_init(Default::default)
 }
 
-/// Le dernier état connu, immédiatement. Vide si on n'a jamais regardé.
+/// The last known state, immediately. Empty if we've never looked.
 #[tauri::command]
 pub fn git_repos_cached(project_id: String) -> Vec<Repo> {
     repos_cache()
@@ -170,7 +171,7 @@ fn scan_repos(root: &Path) -> Vec<Repo> {
     let mut dirs = Vec::new();
     discover(root, root, 0, &mut dirs);
 
-    // Le plus profond d'abord : c'est l'ordre qui sert à attribuer un fichier.
+    // Deepest first: that's the order used to attribute a file.
     dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
 
     dirs.into_iter()
@@ -208,12 +209,13 @@ fn scan_repos(root: &Path) -> Vec<Repo> {
         .collect()
 }
 
-/// État de tous les dépôts du projet. Les dépôts sans rien à signaler sont
-/// conservés — c'est ce qui permet d'afficher « rien à commiter » honnêtement.
+/// The state of every repository in the project. Repositories with nothing to
+/// report are kept — that's what lets us honestly say “nothing to commit”.
 ///
-/// **`async` obligatoire.** Une commande Tauri synchrone s'exécute sur le fil
-/// principal : sur un projet à trente dépôts, ce parcours plus trois
-/// sous-processus par dépôt gelait tout le reste — services, notes, rendu.
+/// **`async` is mandatory.** A synchronous Tauri command runs on the main
+/// thread: on a project with thirty repositories, this walk plus three
+/// subprocesses per repository froze everything else — services, notes,
+/// rendering.
 #[tauri::command]
 pub async fn git_repos(
     store: tauri::State<'_, SharedStore>,
@@ -231,7 +233,7 @@ pub async fn git_repos(
     Ok(repos)
 }
 
-/// Commite dans **un** dépôt. Les chemins sont relatifs à ce dépôt.
+/// Commits into **one** repository. Paths are relative to that repository.
 #[tauri::command]
 pub async fn git_commit(
     store: tauri::State<'_, SharedStore>,
@@ -250,8 +252,8 @@ pub async fn git_commit(
         add.extend(paths.iter().map(String::as_str));
         git(&cwd, &add)?;
 
-        // `--only` : on ne commite que ce qu'on vient d'ajouter, même si l'index
-        // contenait déjà autre chose.
+        // `--only`: we commit only what we've just added, even if the index
+        // already held something else.
         let mut commit: Vec<&str> = vec!["commit", "--only", "-m", &message, "--"];
         commit.extend(paths.iter().map(String::as_str));
         git(&cwd, &commit)?;
@@ -273,8 +275,8 @@ pub struct Commit {
     pub subject: String,
 }
 
-/// L'historique d'un dépôt. C'est ce qui rend une clôture réellement
-/// consultable : un hash ne sert à rien si on ne peut pas le rouvrir.
+/// A repository's history. This is what makes a closure genuinely consultable:
+/// a hash is useless if you can't reopen it.
 #[tauri::command]
 pub async fn git_log(
     store: tauri::State<'_, SharedStore>,
@@ -286,7 +288,7 @@ pub async fn git_log(
     let n = format!("-{}", limit.unwrap_or(40));
 
     tauri::async_runtime::spawn_blocking(move || {
-        // Un séparateur improbable vaut mieux qu'un format à parser finement.
+        // An unlikely separator beats a format that needs careful parsing.
         let raw = git(
             &cwd,
             &["log", &n, "--date=short", "--format=%h\u{1f}%ad\u{1f}%an\u{1f}%s"],
@@ -309,8 +311,8 @@ pub async fn git_log(
     .map_err(|e| format!("lecture de l'historique interrompue : {e}"))?
 }
 
-/// Le contenu d'un commit : résumé des fichiers puis le diff.
-/// Tronqué — un diff énorme n'aide personne à l'écran, et surtout pas un agent.
+/// A commit's content: a summary of the files, then the diff.
+/// Truncated — a huge diff helps nobody on screen, least of all an agent.
 #[tauri::command]
 pub async fn git_show(
     store: tauri::State<'_, SharedStore>,
@@ -344,9 +346,9 @@ pub async fn git_show(
     .map_err(|e| format!("lecture du commit interrompue : {e}"))?
 }
 
-/// L'ampleur de ce qui part. **Comptée ici, jamais écrite par le modèle** — un
-/// résumé qui annonçait « cent commits » pour soixante-quatorze a suffi à
-/// trancher : un nombre ne sort pas d'un agent.
+/// The size of what's going out. **Counted here, never written by the model** —
+/// a summary announcing “a hundred commits” for seventy-four was enough to
+/// settle it: a number doesn't come out of an agent.
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tally {
@@ -356,8 +358,8 @@ pub struct Tally {
     pub deletions: usize,
 }
 
-/// Un sujet de la publication, et les commits qui lui appartiennent. Le compte
-/// se déduit de `hashes` : le modèle groupe, il ne compte pas.
+/// One subject of the release, and the commits belonging to it. The count is
+/// derived from `hashes`: the model groups, it doesn't count.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Chantier {
@@ -366,8 +368,8 @@ pub struct Chantier {
     pub hashes: Vec<String>,
 }
 
-/// Ce que rend l'agent, avant validation. Tous les champs sont optionnels :
-/// une réponse partielle vaut mieux qu'un écran vide.
+/// What the agent returns, before approval. Every field is optional: a partial
+/// answer beats an empty screen.
 #[derive(Debug, Default, Deserialize)]
 struct Draft {
     #[serde(default)]
@@ -393,43 +395,43 @@ pub struct FileChange {
     pub added: usize,
     pub deleted: usize,
     pub binary: bool,
-    /// Combien de commits ont touché ce fichier. C'est la relation lue à
-    /// l'envers — et le seul chiffre qui dit où le travail s'est *repris*.
+    /// How many commits touched this file. It's the relation read backwards —
+    /// and the only number that says where the work was *picked up again*.
     pub commits: usize,
 }
 
-/// Les faits. Gratuits, instantanés, toujours vrais.
+/// The facts. Free, instant, always true.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pending {
     pub commits: Vec<Commit>,
     pub files: Vec<FileChange>,
     pub tally: Tally,
-    /// hash → chemins touchés.
+    /// hash → paths touched.
     ///
-    /// C'est **une relation, pas un affichage** : elle répond aussi bien à
-    /// « quels fichiers pour ce commit » qu'à « quels commits pour ce fichier »
-    /// ou « pour ce chantier ». Les trois questions sont la même lue dans trois
-    /// sens, donc on la calcule une fois.
+    /// It's **a relation, not a display**: it answers “which files for this
+    /// commit” just as well as “which commits for this file” or “for this piece
+    /// of work”. The three questions are the same one read three ways, so we
+    /// compute it once.
     pub touches: HashMap<String, Vec<String>>,
 }
 
-/// Ce que l'agent en dit. Générée, donc séparée : elle arrive après, elle peut
-/// manquer, et l'écran doit rester utilisable sans elle.
+/// What the agent says about it. Generated, so kept separate: it arrives after,
+/// it can be missing, and the screen must stay usable without it.
 #[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Analysis {
     pub headline: String,
     pub chantiers: Vec<Chantier>,
-    /// Non vide si l'analyse n'a pas abouti. On le dit, on ne fait pas semblant.
+    /// Non-empty if the analysis didn't succeed. We say so, we don't pretend.
     pub error: String,
 }
 
-/// Même ensemble de commits, même regroupement : on ne le refait pas.
+/// Same set of commits, same grouping: we don't do it twice.
 ///
-/// **La clé est le contenu** — dépôt plus liste exacte des hashs en attente —
-/// donc il n'y a aucune invalidation à écrire. Un commit de plus, un push
-/// effectué, et la clé change d'elle-même. Une entrée ne peut pas mentir.
+/// **The key is the content** — repository plus the exact list of pending
+/// hashes — so there is no invalidation to write. One more commit, a push done,
+/// and the key changes on its own. An entry can't lie.
 fn analysis_cache() -> &'static Mutex<HashMap<String, Analysis>> {
     static C: OnceLock<Mutex<HashMap<String, Analysis>>> = OnceLock::new();
     C.get_or_init(Default::default)
@@ -453,9 +455,9 @@ Règles :
 
 N'invente rien."#;
 
-/// `--numstat` : `ajouts<TAB>retraits<TAB>chemin`, `-` pour le binaire.
-/// On lit le format machine plutôt que `--stat`, qui est un format d'affichage
-/// — aligné à la main, tronqué, et traduit selon la langue de git.
+/// `--numstat`: `added<TAB>removed<TAB>path`, `-` for binary.
+/// We read the machine format rather than `--stat`, which is a display format —
+/// hand-aligned, truncated, and translated into git's language.
 fn parse_numstat(raw: &str) -> Vec<FileChange> {
     raw.lines()
         .filter_map(|line| {
@@ -468,15 +470,15 @@ fn parse_numstat(raw: &str) -> Vec<FileChange> {
                 added: add.parse().unwrap_or(0),
                 deleted: del.parse().unwrap_or(0),
                 binary: add == "-",
-                // Renseigné juste après, depuis la relation.
+                // Filled in just after, from the relation.
                 commits: 0,
             })
         })
         .collect()
 }
 
-/// `git log --numstat` avec un séparateur devant chaque commit : la relation
-/// entière en une seule commande, plutôt qu'un `git show` par commit.
+/// `git log --numstat` with a separator before each commit: the whole relation
+/// in one command, rather than one `git show` per commit.
 fn parse_touches(raw: &str) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
     let mut current: Option<String> = None;
@@ -490,7 +492,7 @@ fn parse_touches(raw: &str) -> HashMap<String, Vec<String>> {
         }
         let Some(h) = current.as_ref() else { continue };
         let mut p = line.split('\t');
-        // On saute les deux compteurs : seul le chemin nous intéresse ici.
+        // We skip the two counters: only the path interests us here.
         let (Some(_), Some(_), Some(path)) = (p.next(), p.next(), p.next()) else {
             continue;
         };
@@ -511,7 +513,7 @@ fn tally(files: &[FileChange], commits: usize) -> Tally {
     }
 }
 
-/// Les commits en avance sur la branche distante.
+/// The commits ahead of the remote branch.
 fn ahead_commits(cwd: &Path) -> Vec<Commit> {
     git(
         cwd,
@@ -536,19 +538,19 @@ fn ahead_commits(cwd: &Path) -> Vec<Commit> {
     .collect()
 }
 
-/// Un modèle encadre parfois sa réponse malgré la consigne. On prend le plus
-/// grand objet plausible plutôt que d'échouer sur une accolade en trop.
+/// A model sometimes fences its answer despite the instruction. We take the
+/// largest plausible object rather than fail on one brace too many.
 fn extract_json(raw: &str) -> Option<&str> {
     let start = raw.find('{')?;
     let end = raw.rfind('}')?;
     (end > start).then(|| &raw[start..=end])
 }
 
-/// Ce qui partira au prochain push. **Instantané** : que du git.
+/// What will go out on the next push. **Instant**: git only.
 ///
-/// Esprit tour de contrôle : rien ne décolle sans qu'on ait vu ce que c'est. Et
-/// ce qu'on voit d'abord ne dépend d'aucun modèle — l'écran est complet et
-/// décidable même si l'analyse ne revient jamais.
+/// Control-tower spirit: nothing takes off without someone having seen what it
+/// is. And what you see first depends on no model — the screen is complete and
+/// decidable even if the analysis never comes back.
 #[tauri::command]
 pub async fn git_pending(
     store: tauri::State<'_, SharedStore>,
@@ -572,10 +574,10 @@ fn pending_of(cwd: &Path) -> Result<Pending, String> {
         });
     }
 
-    // `--no-renames` dans les deux commandes : sans ça, git écrit parfois un
-    // renommage `a/{b => c}/d` et les chemins ne se recoupent plus d'une
-    // commande à l'autre — la relation ne joindrait plus rien. Un renommage
-    // apparaît donc en suppression plus ajout, ce qui est vrai et joignable.
+    // `--no-renames` in both commands: without it git sometimes writes a rename
+    // as `a/{b => c}/d` and the paths stop matching from one command to the
+    // other — the relation would join nothing. A rename therefore shows as a
+    // deletion plus an addition, which is true and joinable.
     let mut files = parse_numstat(
         &git(
             &cwd,
@@ -596,7 +598,7 @@ fn pending_of(cwd: &Path) -> Result<Pending, String> {
         )
         .unwrap_or_default(),
     );
-    // La relation lue à l'envers : combien de commits par fichier.
+    // The relation read backwards: how many commits per file.
     let mut per_file: HashMap<&str, usize> = HashMap::new();
     for paths in touches.values() {
         for p in paths {
@@ -607,9 +609,9 @@ fn pending_of(cwd: &Path) -> Result<Pending, String> {
         f.commits = per_file.get(f.path.as_str()).copied().unwrap_or(0);
     }
 
-    // Le plus gros d'abord : la tête de liste dit où est la masse. L'ordre
-    // alphabétique mettrait `.claude/` et `CLAUDE.md` en haut, c'est-à-dire le
-    // bruit avant le travail.
+    // Biggest first: the head of the list says where the mass is. Alphabetical
+    // order would put `.claude/` and `CLAUDE.md` on top, that is, the noise
+    // before the work.
     files.sort_by_key(|f| std::cmp::Reverse(f.added + f.deleted));
 
     let tally = tally(&files, commits.len());
@@ -621,13 +623,13 @@ fn pending_of(cwd: &Path) -> Result<Pending, String> {
     })
 }
 
-/// Ce que l'agent dit de la publication. **Séparée du reste et lente** : elle
-/// arrive après, la modale ne l'attend pas.
+/// What the agent says about the release. **Separate from the rest and slow**:
+/// it arrives after, and the modal doesn't wait for it.
 ///
-/// L'agent ne rend pas de prose mais des **champs** — un groupement par sujet et
-/// des points d'attention. Il n'a autorité sur rien : les nombres viennent de
-/// git, les hashs sont revalidés contre la liste réelle, et son groupement n'est
-/// qu'un index de commits qu'on peut déplier.
+/// The agent doesn't return prose but **fields** — a grouping by subject and
+/// points to watch. It has authority over nothing: the numbers come from git,
+/// the hashes are revalidated against the real list, and its grouping is only
+/// an index of commits you can unfold.
 #[tauri::command]
 pub async fn git_pending_analysis(
     app: tauri::AppHandle,
@@ -667,9 +669,9 @@ pub async fn git_pending_analysis(
         stat.chars().take(6000).collect::<String>()
     );
 
-    // Regrouper soixante-dix commits par sujet demande plus que résumer : Haiku
-    // laissait passer des pans entiers. Le délai peut être large maintenant que
-    // plus personne ne l'attend pour décider.
+    // Grouping seventy commits by subject asks more than summarising: Haiku let
+    // whole swathes through. The timeout can be generous now that nobody waits
+    // for it to decide.
     let handle = app.clone();
     let raw_draft = tauri::async_runtime::spawn_blocking(move || {
         crate::acp::oneshot(
@@ -696,8 +698,8 @@ pub async fn git_pending_analysis(
 
     let Some(draft) = extract_json(&raw_draft).and_then(|j| serde_json::from_str::<Draft>(j).ok())
     else {
-        // On le dit au lieu de dégrader en silence : un écran qui montre un seul
-        // groupe « Contenu » ressemble à un résultat, alors que c'est une panne.
+        // We say so instead of degrading silently: a screen showing a single
+        // “Content” group looks like a result, when it's a failure.
         return Ok(Analysis {
             error: format!(
                 "unreadable answer ({} characters)",
@@ -707,9 +709,9 @@ pub async fn git_pending_analysis(
         });
     };
 
-    // Le regroupement ne doit ni inventer ni perdre : un hash inconnu est
-    // écarté, un commit non réclamé retombe dans un dernier groupe. La somme
-    // des chantiers vaut donc toujours le nombre de commits affiché en tête.
+    // The grouping must neither invent nor lose: an unknown hash is dropped, an
+    // unclaimed commit falls into a last group. So the sum of the pieces always
+    // equals the number of commits shown at the top.
     let known: Vec<&str> = commits.iter().map(|c| c.hash.as_str()).collect();
     let mut seen: Vec<String> = Vec::new();
     let mut chantiers: Vec<Chantier> = Vec::new();
@@ -751,10 +753,10 @@ pub async fn git_pending_analysis(
         error: String::new(),
     };
 
-    // Seuls les succès sont mémorisés : un échec doit rester réessayable.
+    // Only successes are remembered: a failure must stay retryable.
     {
         let mut c = analysis_cache().lock().unwrap();
-        // Garde-fou grossier — on garde quelques publications, pas un journal.
+        // A crude guard rail — we keep a few releases, not a journal.
         if c.len() > 32 {
             c.clear();
         }
@@ -764,8 +766,8 @@ pub async fn git_pending_analysis(
     Ok(analysis)
 }
 
-/// Pousse un dépôt. Geste explicite et séparé : un commit est rattrapable,
-/// une publication ne l'est pas.
+/// Pushes a repository. An explicit, separate gesture: a commit can be caught
+/// back, a release can't.
 #[tauri::command]
 pub async fn git_push(
     store: tauri::State<'_, SharedStore>,

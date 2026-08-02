@@ -6,17 +6,19 @@ import {
   Hammer,
   Terminal,
   TriangleAlert,
-  User,
 } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { baseName, isImage } from "../lib/path";
+import Avatar from "./Avatar";
 import Shot from "./Shot";
 import type { Diff, Entry } from "../store/acpStream";
 import { Markdown } from "./Markdown";
 import ServiceWidget from "./ServiceWidget";
 import styles from "./Stream.module.scss";
-import { translate } from "../i18n";
+import { translate, useLocale, useT } from "../i18n";
+import { NAME, usePrefs } from "../store/prefs";
+import { workingWord } from "../i18n/working";
 
 const cn = getClassName(styles);
 
@@ -48,30 +50,64 @@ function group(entries: Entry[]): Group[] {
  * Rendering of the agent's transcript. Shared by the conversation and by a
  * task's detail — the same stream, seen from two places.
  */
+/** `12s`, then `1m 04s`. Seconds stop being readable somewhere past a minute. */
+function elapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+}
+
 /**
- * The mechanics of a turn, reduced to **one live line**.
+ * The line that says it's alive.
  *
  * What you're trying to see while an agent works comes down to one fact:
  * *something is happening*. The detail — the tools, the intermediate thinking —
  * is rarely read, and never usefully in the moment; the charter goes as far as
  * saying that “watching an agent work is precisely what we want to stop doing”.
  *
+ * So it carries a word that means nothing, a count of seconds, and — when
+ * there happens to be one — the name of what is running. The word is the point:
+ * the silence between two tool calls can last a minute, and a screen that shows
+ * nothing during that minute is indistinguishable from a screen that has
+ * crashed.
+ *
  * Nothing is lost for all that: everything stays in the transcript, and a click
  * reopens what is folded. It's a rendering, not a filter — the distinction
  * matters the day something goes wrong.
  */
-function Working({ items }: { items: ToolEntry[] }) {
+function Working({ items, since }: { items: ToolEntry[]; since: number }) {
   const [open, setOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  // Subscribed for its effect, not its value: `workingWord` reads the locale
+  // itself, and this is what redraws the line when the language changes.
+  useLocale();
+
+  // One tick a second, and only while the line is on screen. It's the cheapest
+  // possible clock, and it stops with the turn.
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const seconds = since > 0 ? Math.max(0, Math.round((now - since) / 1000)) : 0;
   const last = items[items.length - 1];
 
   return (
     <div {...cn("working")}>
-      <button {...cn("workingHead")} onClick={() => setOpen((v) => !v)}>
+      <button
+        {...cn("workingHead")}
+        onClick={() => setOpen((v) => !v)}
+        disabled={items.length === 0}
+      >
         <span {...cn("pulse")} />
-        <span {...cn("workingLast")}>{last?.title ?? "…"}</span>
-        {items.length > 1 && (
-          <span {...cn("toolsCount")}>{items.length}</span>
-        )}
+        <span {...cn("workingWord")}>{workingWord(since, seconds)}…</span>
+        {since > 0 && <span {...cn("workingTime")}>{elapsed(seconds)}</span>}
+
+        {/* What it's doing, when it happens to be doing something nameable.
+            After the word rather than instead of it: the word is there even
+            when there is nothing to name, which is precisely the moment you
+            start wondering whether it's stuck. */}
+        {last && <span {...cn("workingLast")}>{last.title}</span>}
+        {items.length > 1 && <span {...cn("toolsCount")}>{items.length}</span>}
       </button>
 
       {open && (
@@ -88,11 +124,33 @@ function Working({ items }: { items: ToolEntry[] }) {
   );
 }
 
+/**
+ * Who is speaking: the name if there is one, the generic word otherwise.
+ *
+ * A component rather than a call, because it has to subscribe: the name lives
+ * in the preferences, it arrives after the first render, and it can change
+ * while forty messages are on screen.
+ */
+function Speaker({ steering }: { steering: boolean }) {
+  const name = usePrefs()[NAME] ?? "";
+  const t = useT();
+  if (!name) return <>{t(steering ? "stream.youMidTurn" : "stream.you")}</>;
+  // Mid-turn still has to be said, and it's about the message, not the person:
+  // it goes after the name rather than replacing it.
+  return (
+    <>
+      {name}
+      {steering && <span {...cn("midTurn")}>{t("stream.midTurn")}</span>}
+    </>
+  );
+}
+
 export default function Stream({
   entries,
   projectId,
   quiet = false,
   live = false,
+  since = 0,
 }: {
   entries: Entry[];
   projectId: string;
@@ -104,6 +162,11 @@ export default function Stream({
   quiet?: boolean;
   /** A turn is in flight: that's what justifies the live line. */
   live?: boolean;
+  /**
+   * When the current turn started, for the elapsed count. `0` when nothing is
+   * running — a historical transcript passes neither this nor `live`.
+   */
+  since?: number;
 }) {
   const groups = group(entries);
 
@@ -125,7 +188,9 @@ export default function Stream({
             <EntryView key={i} e={g.e} projectId={projectId} />
           ) : null
         )}
-        {live && tail?.kind === "tools" && <Working items={tail.items} />}
+        {live && (
+          <Working items={tail?.kind === "tools" ? tail.items : []} since={since} />
+        )}
       </>
     );
   }
@@ -139,6 +204,10 @@ export default function Stream({
           <EntryView key={i} e={g.e} projectId={projectId} />
         )
       )}
+      {/* The tools are already listed above in this mode, so the line carries
+          only what they can't say: that the turn is still alive between two of
+          them. */}
+      {live && <Working items={[]} since={since} />}
     </>
   );
 }
@@ -249,8 +318,11 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
     return (
       <div {...cn("user", { steering: e.steering })}>
         <div {...cn("label")}>
-          <User size={12} strokeWidth={2} />
-          {translate(e.steering ? "stream.youMidTurn" : "stream.you")}
+          {/* Your face and your name, once you've given them. “You” was what
+              we could say about someone we knew nothing of; a conversation
+              with a named person reads as a conversation. */}
+          <Avatar size={15} />
+          <Speaker steering={!!e.steering} />
         </div>
         {/* The question asked disappears with its widget: without it, “the
             second one” on its own means nothing when you re-read. */}
@@ -284,7 +356,7 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
           {head && <span>{head}</span>}
         </summary>
         <div {...cn("commandBody")}>
-          <Markdown>{e.text}</Markdown>
+          <Markdown projectId={projectId}>{e.text}</Markdown>
         </div>
       </details>
     );
@@ -292,7 +364,7 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
 
   return (
     <div {...cn("agent")}>
-      <Markdown>{e.text}</Markdown>
+      <Markdown projectId={projectId}>{e.text}</Markdown>
     </div>
   );
 }

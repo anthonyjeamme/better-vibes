@@ -3,29 +3,30 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { Download, X } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import styles from "./UpdateToast.module.scss";
 
 const cn = getClassName(styles);
 
 /**
- * La mise à jour, proposée en bas à droite.
+ * The update, offered in the bottom right.
  *
- * Trois choix tenus ici, et ils vont ensemble :
+ * Three choices held here, and they go together:
  *
- *   - **on ne redémarre jamais tout seul.** Il peut y avoir un agent en train
- *     de travailler et un message à moitié écrit ; couper pour installer une
- *     version serait exactement le genre d'attention volée qu'on refuse ;
- *   - **on ne vérifie qu'une fois**, au démarrage. Une application ouverte
- *     toute la journée n'a pas à interrompre pour annoncer une version ;
- *   - **un échec ne se voit pas.** Pas de réseau, pas de manifeste : ça n'a
- *     rien à voir avec ce qu'on est en train de faire, et un bandeau d'erreur
- *     pour ça serait du bruit pur.
+ *   - **we never restart on our own.** There may be an agent working and a
+ *     half-written message; cutting that off to install a version would be
+ *     exactly the kind of stolen attention we refuse;
+ *   - **we only check once**, at startup. An application left open all day has
+ *     no business interrupting to announce a version;
+ *   - **a failure doesn't show.** No network, no manifest: it has nothing to do
+ *     with what you're doing, and an error banner for that would be pure noise.
  */
 export default function UpdateToast() {
+  const t = useT();
   const [update, setUpdate] = useState<Update | null>(null);
   const [installing, setInstalling] = useState(false);
-  // Le progrès arrive par paquets, plusieurs fois par seconde : écrit
-  // directement dans le nœud, il ne fait pas rejouer le rendu à chaque octet.
+  // Progress arrives in bursts, several times a second: written straight into
+  // the node, it doesn't replay the render on every byte.
   const progress = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
@@ -51,8 +52,8 @@ export default function UpdateToast() {
           }
         }
       });
-      // Sous Windows l'installateur ferme l'application lui-même ; cet appel
-      // couvre les cas où il ne le fait pas.
+      // On Windows the installer closes the application itself; this call covers
+      // the cases where it doesn't.
       await relaunch();
     } catch (e) {
       console.error("[updater]", e);
@@ -76,12 +77,12 @@ export default function UpdateToast() {
       {!installing && (
         <>
           <button {...cn("install")} onClick={() => void install()}>
-            Install and restart
+            {t("about.install")}
           </button>
           <button
             {...cn("dismiss")}
             onClick={() => setUpdate(null)}
-            aria-label="Dismiss"
+            aria-label={t("app.dismiss")}
           >
             <X size={12} strokeWidth={2} />
           </button>

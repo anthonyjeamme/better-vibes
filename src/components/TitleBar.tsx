@@ -6,23 +6,27 @@ import {
   Copy,
   Gauge,
   Info,
+  Moon,
   SlidersHorizontal,
   Menu as MenuIcon,
   Minus,
   Settings,
+  Sun,
   Square,
   Wrench,
   X,
 } from "lucide-react";
 import { ipc } from "../ipc";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
+import { setTheme, useTheme, type Theme } from "../store/theme";
 import styles from "./TitleBar.module.scss";
 
 const cn = getClassName(styles);
 
 /**
- * Barre de titre maison. Les fenêtres sont créées sans décorations natives :
- * tout ce qui est ici est à nous, y compris les boutons système.
+ * A house title bar. Windows are created without native decorations:
+ * everything here is ours, system buttons included.
  */
 export default function TitleBar({
   title,
@@ -39,38 +43,40 @@ export default function TitleBar({
 }: {
   title: string;
   /**
-   * Ce qui attend un arbitrage. Jamais « combien de tâches tournent » : on ne
-   * mesure pas l'activité, seulement ce qui demande quelque chose.
+   * What is awaiting arbitration. Never “how many tasks are running”: we don't
+   * measure activity, only what asks for something.
    */
   waiting?: number;
-  /** Défini seulement quand la fenêtre affiche un projet. */
+  /** Only set when the window shows a project. */
   onHome?: () => void;
-  /** Ouvre le panneau technique — mémoires et situation. */
+  /** Opens the technical panel — memories and situation. */
   onTechnique?: () => void;
   /**
-   * Ouvre la consommation — ce que l'outil a dépensé.
+   * Opens usage — what the tool has spent.
    *
-   * Dans le menu et nulle part ailleurs : un coût affiché en permanence
-   * deviendrait un score qu'on regarde monter, et la charte §4 s'y oppose. On
-   * y va quand on veut savoir, pas quand ça nous interpelle.
+   * In the menu and nowhere else: a cost shown permanently would become a
+   * score you watch go up, and charter §4 is against that. You go there when
+   * you want to know, not when it hails you.
    */
   onUsage?: () => void;
-  /** Ouvre les paramètres du projet — ce qui ne vit pas dans le dépôt. */
+  /** Opens the project settings — what doesn't live in the repository. */
   onSettings?: () => void;
-  /** Version, mise a jour, prerequis. Disponible partout, projet ou non. */
+  /** Version, update, prerequisites. Available everywhere, project or not. */
   onAbout?: () => void;
-  /** Reglages personnels : ils ne voyagent pas avec le projet. */
+  /** Personal settings: they don't travel with the project. */
   onPrefs?: () => void;
-  /** Fenêtre secondaire (aperçu) : pas de menu, juste titre et contrôles. */
+  /** Secondary window (preview): no menu, just the title and the controls. */
   minimal?: boolean;
   /**
-   * Occupe la zone de glissement. Sert aux onglets de l'aperçu : la barre de
-   * titre est perdue pour le contenu, autant qu'elle porte quelque chose.
+   * Occupies the drag area. Used by the preview's tabs: the title bar is lost
+   * to the content, so it may as well carry something.
    */
   center?: ReactNode;
-  /** Collé aux boutons système : le sélecteur de mode y vit. */
+  /** Stuck to the system buttons: the mode switch lives there. */
   right?: ReactNode;
 }) {
+  const t = useT();
+  const theme = useTheme();
   const [maximized, setMaximized] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -106,15 +112,15 @@ export default function TitleBar({
   const w = getCurrentWindow();
 
   return (
-    // Quand la barre porte des onglets, elle devient le cadre de la fenêtre :
-    // fond le plus sombre, et l'onglet actif reprend la couleur de ce qu'il y a
-    // dessous. C'est ce qui le relie visuellement à sa page.
+    // When the bar carries tabs, it becomes the window's frame: darkest
+    // background, and the active tab takes on the colour of what's underneath.
+    // That's what visually ties it to its page.
     <header {...cn("TitleBar", { frame: !!center })}>
       <div {...cn("left")} ref={menuRef}>
         {!minimal && (
           <button
             {...cn("button")}
-            aria-label="Menu"
+            aria-label={t("app.menu")}
             onClick={() => setMenuOpen((v) => !v)}
           >
             <MenuIcon size={15} strokeWidth={1.75} />
@@ -123,7 +129,30 @@ export default function TitleBar({
 
         {menuOpen && !minimal && (
           <div {...cn("menu")} role="menu">
-            {/* Ce qui concerne le projet où l'on est — le lieu d'abord. */}
+            {/* First, and it isn't a ranking: everything below is *what* you
+                open, this is *how* it will look. It's also the one setting you
+                flip rather than set — the light of the room changes during the
+                day, the language doesn't — so it earns the shortest path. */}
+            <div {...cn("theme")} role="group">
+              {(["light", "dark"] as Theme[]).map((v) => (
+                <button
+                  key={v}
+                  {...cn("themeOpt", { on: theme === v })}
+                  onClick={() => setTheme(v)}
+                >
+                  {v === "light" ? (
+                    <Sun size={13} strokeWidth={1.75} />
+                  ) : (
+                    <Moon size={13} strokeWidth={1.75} />
+                  )}
+                  {t(v === "light" ? "prefs.light" : "prefs.dark")}
+                </button>
+              ))}
+            </div>
+
+            <div {...cn("split")} />
+
+            {/* What concerns the project you're in — the place first. */}
             {onTechnique && (
               <button
                 {...cn("item")}
@@ -133,7 +162,7 @@ export default function TitleBar({
                 }}
               >
                 <Wrench size={14} strokeWidth={1.75} />
-                Technique
+                {t("menu.technique")}
               </button>
             )}
 
@@ -146,7 +175,7 @@ export default function TitleBar({
                 }}
               >
                 <Gauge size={14} strokeWidth={1.75} />
-                Consommation
+                {t("menu.usage")}
               </button>
             )}
 
@@ -159,14 +188,14 @@ export default function TitleBar({
                 }}
               >
                 <Settings size={14} strokeWidth={1.75} />
-                Project settings
+                {t("menu.settings")}
               </button>
             )}
 
-            {/* Et en dessous, ce qui en sort. La flèche dit qu'on recule d'un
-                cran, là où une grille disait seulement « une liste ».
-                Pas de trait sur l'accueil : il n'y a rien au-dessus, et un
-                séparateur qui ne sépare rien se lit comme un manque. */}
+            {/* And below it, what leads out of it. The arrow says you're
+                stepping back one notch, where a grid only said “a list”.
+                No rule on the home screen: there is nothing above, and a
+                separator that separates nothing reads as something missing. */}
             {(onTechnique || onUsage || onSettings) && <div {...cn("split")} />}
 
             {onHome && (
@@ -178,7 +207,7 @@ export default function TitleBar({
                 }}
               >
                 <ArrowLeft size={14} strokeWidth={1.75} />
-                Projects
+                {t("menu.projects")}
               </button>
             )}
 
@@ -190,9 +219,11 @@ export default function TitleBar({
               }}
             >
               <AppWindow size={14} strokeWidth={1.75} />
-              New window
+              {t("menu.newWindow")}
               <kbd {...cn("shortcut")}>Ctrl+Maj+N</kbd>
             </button>
+
+            <div {...cn("split")} />
 
             {onPrefs && (
               <button
@@ -203,12 +234,12 @@ export default function TitleBar({
                 }}
               >
                 <SlidersHorizontal size={14} strokeWidth={1.75} />
-                Preferences
+                {t("menu.prefs")}
               </button>
             )}
 
-            {/* En dernier, et sans condition de projet : c'est ce qu'on ouvre
-                quand rien ne marche, y compris sur l'accueil. */}
+            {/* Last, and with no project condition: this is what you open when
+                nothing works, including on the home screen. */}
             {onAbout && (
               <button
                 {...cn("item")}
@@ -218,7 +249,7 @@ export default function TitleBar({
                 }}
               >
                 <Info size={14} strokeWidth={1.75} />
-                About better-vibes
+                {t("menu.about")}
               </button>
             )}
           </div>
@@ -234,7 +265,7 @@ export default function TitleBar({
 
       {center}
 
-      {/* Zone de glissement : ce qui reste libre déplace la fenêtre. */}
+      {/* Drag area: whatever is left free moves the window. */}
       <div {...cn("drag")} data-tauri-drag-region />
 
       {right}
@@ -242,14 +273,14 @@ export default function TitleBar({
       <div {...cn("controls")}>
         <button
           {...cn("button")}
-          aria-label="Minimise"
+          aria-label={t("app.minimise")}
           onClick={() => void w.minimize()}
         >
           <Minus size={15} strokeWidth={1.75} />
         </button>
         <button
           {...cn("button")}
-          aria-label={maximized ? "Restaurer" : "Agrandir"}
+          aria-label={t(maximized ? "app.restore" : "app.maximise")}
           onClick={() => void w.toggleMaximize()}
         >
           {maximized ? (
@@ -260,7 +291,7 @@ export default function TitleBar({
         </button>
         <button
           {...cn("button", "danger")}
-          aria-label="Close"
+          aria-label={t("common.close")}
           onClick={() => void w.close()}
         >
           <X size={15} strokeWidth={1.75} />

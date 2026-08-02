@@ -1,11 +1,11 @@
-//! Réglages du projet.
+//! Project settings.
 //!
-//! `.better-vibes/settings.json`, dans le repo (§6) : lisible, versionné,
-//! modifiable à la main. Ce ne sont **pas** des secrets — ceux-là vont dans le
-//! coffre du système et ne ressortent jamais.
+//! `.better-vibes/settings.json`, in the repo (§6): readable, versioned,
+//! editable by hand. These are **not** secrets — those go into the system
+//! vault and never come back out.
 //!
-//! Volontairement un sac de clés plutôt qu'une structure typée : chaque réglage
-//! ajouté ne doit pas coûter une migration de format.
+//! Deliberately a bag of keys rather than a typed structure: adding one
+//! setting must not cost a format migration.
 
 use std::collections::BTreeMap;
 

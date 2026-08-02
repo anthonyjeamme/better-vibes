@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import getClassName from "../lib/classname";
+import { locale, useT } from "../i18n";
 import { limitName, until, usePlan, type Plan } from "../store/plan";
 import Modal from "./Modal";
 import SessionList, { type Cost } from "./SessionList";
@@ -35,24 +36,40 @@ interface Usage {
 }
 
 /**
- * Ce que chaque provenance veut dire.
+ * Where a source code lands in the catalogue.
  *
- * Sans ça, « exécution » et « outil » se ressemblent alors qu'ils ne sont pas
- * du tout la même dépense : l'une est du travail qu'on a demandé, l'autre est
- * ce que l'outil consomme pour se tenir debout.
+ * Rust names the origins — `conversation`, `execution`, `terminal`, `tool` —
+ * and stops there. Charter §3: the model produces data, the client produces
+ * the wording. Anything not in this table is shown as it came, which is how a
+ * new origin appears on screen instead of vanishing. Model rows go through the
+ * same component and are never in it: a model name is not translated.
  */
-const SOURCES: Record<string, string> = {
-  terminal: "hors de cet outil, en ligne de commande",
-  conversation: "un échange — quelqu'un est en face",
-  exécution: "résolution de tâche, séance, question sur un log",
-  outil: "agents jetables : découpe, titrage, analyses",
+const LABELS: Record<string, string> = {
+  conversation: "usage.kindConversation",
+  execution: "usage.kindWork",
+  terminal: "usage.kindTerminal",
+  tool: "usage.kindTool",
 };
 
 /**
- * Les tokens se lisent par ordre de grandeur, jamais au chiffre près.
+ * What each origin means.
  *
- * Un milliard et demi écrit en entier est une suite qu'on ne lit pas, on la
- * compte du doigt. Ce qu'on veut savoir d'un cumul, c'est son échelle.
+ * Without this, "work" and "tool" look alike when they are not remotely the
+ * same spend: one is work that was asked for, the other is what the tool burns
+ * to keep itself standing.
+ */
+const HINTS: Record<string, string> = {
+  conversation: "usage.hintConversation",
+  execution: "usage.hintWork",
+  terminal: "usage.hintTerminal",
+  tool: "usage.hintTool",
+};
+
+/**
+ * Tokens are read by order of magnitude, never digit by digit.
+ *
+ * A billion and a half written out in full is a string nobody reads, they
+ * count it on their fingers. What you want from a running total is its scale.
  */
 const tokens = (v: number) => {
   if (v >= 1e9) return `${(v / 1e9).toFixed(2)} G`;
@@ -61,26 +78,39 @@ const tokens = (v: number) => {
   return String(v);
 };
 
-/** Sous dix dollars les centimes disent quelque chose ; au-delà, non. */
+/**
+ * Money, where the language shows: `$1,234` in English, `1 234 $` in French.
+ *
+ * Below ten dollars the cents say something; above it they don't.
+ */
 const money = (v: number) => {
-  if (v === 0) return "0 $";
-  if (v < 10) return `${v.toFixed(2)} $`;
-  return `${Math.round(v).toLocaleString("fr-FR")} $`;
+  const fr = locale() === "fr";
+  const n =
+    v === 0
+      ? "0"
+      : v < 10
+        ? v.toFixed(2)
+        : Math.round(v).toLocaleString(fr ? "fr-FR" : "en-US");
+  return fr ? `${n} $` : `$${n}`;
 };
+
+const count = (v: number) => v.toLocaleString(locale() === "fr" ? "fr-FR" : "en-US");
 
 const pct = (part: number, whole: number) =>
   whole > 0 ? `${((part / whole) * 100).toFixed(1)} %` : "—";
 
 /**
- * Une tranche du total, avec sa part dessinée.
+ * One slice of the total, with its share drawn.
  *
- * La barre n'est pas un ornement : c'est ce qui rend une liste de six lignes
- * comparable d'un coup d'œil, sans lire un seul nombre.
+ * The bar isn't decoration: it's what makes a six-line list comparable at a
+ * glance, without reading a single number.
  */
 function Row({ s, of, note }: { s: Slice; of: number; note?: string }) {
+  const t = useT();
+  const key = LABELS[s.name];
   return (
     <div {...cn("row")} title={note}>
-      <span {...cn("label")}>{s.name}</span>
+      <span {...cn("label")}>{key ? t(key) : s.name}</span>
       <span {...cn("bar")}>
         <span
           {...cn("fill")}
@@ -97,29 +127,30 @@ function Row({ s, of, note }: { s: Slice; of: number; note?: string }) {
 }
 
 /**
- * Ce qu'il reste du forfait.
+ * What's left of the plan.
  *
- * **Ce n'est pas la même chose que le reste de cette modale**, et c'est pour ça
- * qu'un trait les sépare : en dessous on mesure ce que *ce projet* a coûté, ici
- * on regarde ce qu'il reste avant de ne plus pouvoir travailler — sur le compte
- * entier, tous projets confondus, terminal compris.
+ * **This is not the same thing as the rest of this modal**, which is why a
+ * rule separates them: below we measure what *this project* cost, here we look
+ * at what's left before work stops — across the whole account, every project,
+ * terminal included.
  *
- * En cas de doute on n'affiche rien, et on dit pourquoi. Un quota faux est pire
- * qu'un quota absent : il répond « oui » à « est-ce que je peux continuer ? ».
+ * When in doubt we show nothing, and say why. A wrong quota is worse than a
+ * missing one: it answers "yes" to "can I keep going?".
  */
 function PlanSection({ plan }: { plan: Plan | null }) {
-  if (!plan) return <p {...cn("hint")}>Reading the plan…</p>;
+  const t = useT();
+  if (!plan) return <p {...cn("hint")}>{t("plan.reading")}</p>;
 
   const groups = [...new Set(plan.limits.map((l) => l.group))];
 
   return (
     <section>
       <h3 {...cn("section")}>
-        Forfait Claude
+        {t("usage.plan")}
         {plan.tier && <span {...cn("tier")}>{plan.tier}</span>}
       </h3>
 
-      {plan.unavailable && <p {...cn("hint")}>{plan.unavailable}.</p>}
+      {plan.unavailable && <p {...cn("hint")}>{t(`plan.${plan.unavailable}`)}.</p>}
 
       {groups.map((g) => (
         <div key={g} {...cn("rows")}>
@@ -128,7 +159,7 @@ function PlanSection({ plan }: { plan: Plan | null }) {
             .map((l) => (
               <div key={l.kind + (l.scope ?? "")} {...cn("quota")}>
                 <span {...cn("label")}>
-                  {limitName(l)}
+                  {limitName(l, false, t)}
                   <small>{until(l.resetsAt)}</small>
                 </span>
                 <span {...cn("bar")}>
@@ -147,18 +178,18 @@ function PlanSection({ plan }: { plan: Plan | null }) {
 }
 
 /**
- * Ce que l'outil a dépensé.
+ * What the tool spent.
  *
- * **On mesure la machine, jamais la personne.** La charte §4 interdit de
- * compter l'activité — un outil qui félicite d'avoir beaucoup lancé entraîne à
- * beaucoup lancer. Rien ici n'est une performance de quelqu'un : ce sont des
- * tokens et des dollars, qui sont des propriétés de l'outil. Aucun total du
- * jour, aucune série, aucune comparaison d'une période à l'autre — un chiffre
- * qui monte redeviendrait un score.
+ * **We measure the machine, never the person.** Charter §4 forbids counting
+ * activity — a tool that congratulates you for launching a lot trains you to
+ * launch a lot. Nothing here is anyone's performance: these are tokens and
+ * dollars, which are properties of the tool. No daily total, no series, no
+ * period-over-period comparison — a number that goes up would become a score
+ * again.
  *
- * L'écran a une thèse à vérifier, et une seule : *faire mieux avec moins
- * cher*. D'où sa forme — le coût réel et, à côté, ce que la même chose aurait
- * coûté sans cache. Le reste n'est là que pour dire d'où vient l'écart.
+ * The screen has one thesis to check, and only one: *better for less*. Hence
+ * its shape — the real cost and, beside it, what the same work would have cost
+ * without cache. The rest is only there to say where the gap comes from.
  */
 export default function Consumption({
   projectId,
@@ -167,15 +198,16 @@ export default function Consumption({
   projectId: string;
   onClose: () => void;
 }) {
+  const t = useT();
   const [u, setUsage] = useState<Usage | null>(null);
   const [error, setError] = useState("");
   /**
-   * Deux lectures indépendantes, et c'est voulu. La mesure locale est un fait
-   * du disque ; le forfait est une question posée au réseau, qui peut rester
-   * sans réponse. Les enchaîner ferait tomber la première avec la seconde.
+   * Two independent reads, deliberately. The local measurement is a fact on
+   * disk; the plan is a question put to the network, which may go unanswered.
+   * Chaining them would drop the first along with the second.
    *
-   * Le forfait vient du magasin partagé — le panneau latéral regarde déjà la
-   * même chose, et une même chose ne se demande qu'une fois.
+   * The plan comes from the shared store — the side panel already watches the
+   * same thing, and one thing is asked for once.
    */
   const plan = usePlan();
 
@@ -185,13 +217,15 @@ export default function Consumption({
       .catch((e) => setError(String(e)));
   }, [projectId]);
 
-  const t = u?.total;
-  const inputAll = t ? t.input + t.cacheWrite + t.cacheRead : 0;
-  const saved = t ? t.costUncached - t.cost : 0;
+  const total = u?.total;
+  const inputAll = total
+    ? total.input + total.cacheWrite + total.cacheRead
+    : 0;
+  const saved = total ? total.costUncached - total.cost : 0;
 
-  // Le coût par fil, indexé pour que la colonne de droite n'ait qu'à joindre
-  // sur l'identifiant. Elle décrit les fils, nous les chiffrons : deux
-  // lectures, aucune ne refait le travail de l'autre.
+  // Cost per thread, indexed so the right-hand column only has to join on the
+  // identifier. It describes the threads, we price them: two reads, neither
+  // redoing the other's work.
   const costs: Record<string, Cost> = Object.fromEntries(
     (u?.bySession ?? []).map((s) => [
       s.name,
@@ -201,8 +235,8 @@ export default function Consumption({
 
   return (
     <Modal
-      title="Consommation"
-      subtitle="Ce que l'outil a dépensé sur ce projet. On mesure la machine, jamais la personne."
+      title={t("usage.title")}
+      subtitle={t("usage.subtitle")}
       onClose={onClose}
       wide
       fill
@@ -211,148 +245,147 @@ export default function Consumption({
       <div {...cn("Consumption")}>
         <PlanSection plan={plan} />
 
-        {/* Le trait dit que ce qui suit change de nature : au-dessus le
-            compte du forfait, qui vaut pour tout le compte et se demande au
-            réseau ; en dessous ce que ce projet a coûté, qui est un fait du
-            disque. Les confondre serait la pire lecture possible. */}
+        {/* The rule says what follows changes nature: above it, the plan's
+            allowance, which covers the whole account and is asked over the
+            network; below it, what this project cost, which is a fact on
+            disk. Confusing the two would be the worst possible reading. */}
         <div {...cn("split")} />
 
         {error && <p {...cn("hint")}>{error}</p>}
 
-        {/* La première lecture parcourt les fichiers de session ; les
-            suivantes reprennent où elles s'étaient arrêtées. */}
-        {!u && !error && <p {...cn("hint")}>Reading sessions…</p>}
+        {/* The first read walks the session files; later ones pick up where
+            they stopped. */}
+        {!u && !error && <p {...cn("hint")}>{t("usage.reading")}</p>}
 
-        {t && t.messages === 0 && (
-          <p {...cn("hint")}>
-            Aucune session pour ce projet. Ce n'est pas une panne : rien n'a
-            encore été dépensé ici.
-          </p>
+        {total && total.messages === 0 && (
+          <p {...cn("hint")}>{t("usage.empty")}</p>
         )}
 
-        {u && t && t.messages > 0 && (
+        {u && total && total.messages > 0 && (
           <>
-            {/* Le chiffre pour lequel cet écran existe. Le coût seul ne dit
-                rien — c'est l'écart avec le même travail sans cache qui porte
-                la thèse. */}
+            {/* The number this screen exists for. The cost alone says
+                nothing — it's the gap with the same work uncached that
+                carries the thesis. */}
             <section {...cn("head")}>
               <div {...cn("figure")}>
-                <span {...cn("cost")}>{money(t.cost)}</span>
+                <span {...cn("cost")}>{money(total.cost)}</span>
                 <span {...cn("since")}>
-                  {t.messages.toLocaleString("fr-FR")} réponses ·{" "}
-                  {u.sessions} session{u.sessions > 1 ? "s" : ""}
+                  {t("usage.answers", {
+                    count: count(total.messages),
+                    sessions: u.sessions,
+                  })}
                 </span>
               </div>
               <div {...cn("figure", "muted")}>
-                <span {...cn("cost")}>{money(t.costUncached)}</span>
+                <span {...cn("cost")}>{money(total.costUncached)}</span>
                 <span {...cn("since")}>
-                  sans cache · {money(saved)} évités
+                  {t("usage.withoutCache", { saved: money(saved) })}
                 </span>
               </div>
             </section>
 
             <section>
-              <h3 {...cn("section")}>Entrée</h3>
+              <h3 {...cn("section")}>{t("usage.input")}</h3>
               <div {...cn("rows")}>
                 <div {...cn("row")}>
-                  <span {...cn("label")}>fraîche</span>
-                  <span {...cn("num")}>{tokens(t.input)}</span>
-                  <span {...cn("num", "faint")}>{pct(t.input, inputAll)}</span>
-                </div>
-                <div {...cn("row")}>
-                  <span {...cn("label")}>écrite en cache</span>
-                  <span {...cn("num")}>{tokens(t.cacheWrite)}</span>
+                  <span {...cn("label")}>{t("usage.fresh")}</span>
+                  <span {...cn("num")}>{tokens(total.input)}</span>
                   <span {...cn("num", "faint")}>
-                    {pct(t.cacheWrite, inputAll)}
+                    {pct(total.input, inputAll)}
                   </span>
                 </div>
                 <div {...cn("row")}>
-                  <span {...cn("label")}>lue en cache</span>
-                  <span {...cn("num")}>{tokens(t.cacheRead)}</span>
+                  <span {...cn("label")}>{t("usage.cacheWrite")}</span>
+                  <span {...cn("num")}>{tokens(total.cacheWrite)}</span>
+                  <span {...cn("num", "faint")}>
+                    {pct(total.cacheWrite, inputAll)}
+                  </span>
+                </div>
+                <div {...cn("row")}>
+                  <span {...cn("label")}>{t("usage.cacheRead")}</span>
+                  <span {...cn("num")}>{tokens(total.cacheRead)}</span>
                   <span {...cn("num", "strong")}>
-                    {pct(t.cacheRead, inputAll)}
+                    {pct(total.cacheRead, inputAll)}
                   </span>
                 </div>
                 <div {...cn("row")}>
-                  <span {...cn("label")}>sortie</span>
-                  <span {...cn("num")}>{tokens(t.output)}</span>
+                  <span {...cn("label")}>{t("usage.output")}</span>
+                  <span {...cn("num")}>{tokens(total.output)}</span>
                   <span {...cn("num", "faint")}>—</span>
                 </div>
               </div>
-              <p {...cn("hint")}>
-                Lire coûte dix fois moins qu'entrer du neuf. C'est cette part-là
-                qui fait l'écart au-dessus.
-              </p>
+              <p {...cn("hint")}>{t("usage.cacheHint")}</p>
             </section>
 
-            {/* Qui a demandé ces tokens. La ligne qui compte pour la thèse
-                est `outil` : c'est la seule dépense que personne ne voit
-                passer, puisqu'elle n'a pas d'interlocuteur. */}
+            {/* Who asked for these tokens. The line that matters for the
+                thesis is `tool`: it's the only spend nobody watches go by,
+                since it has no interlocutor. */}
             <section>
-              <h3 {...cn("section")}>Qui a demandé</h3>
+              <h3 {...cn("section")}>{t("usage.whoAsked")}</h3>
               <div {...cn("rows")}>
                 {u.bySource.map((s) => (
                   <Row
                     key={s.name}
                     s={s}
-                    of={t.cost}
-                    note={SOURCES[s.name]}
+                    of={total.cost}
+                    note={HINTS[s.name] && t(HINTS[s.name])}
                   />
                 ))}
               </div>
               <p {...cn("hint")}>
-                <b>conversation</b> — un échange, quelqu'un est en face.{" "}
-                <b>exécution</b> — résolution de tâche, séance, question posée
-                sur un log ; personne n'y répond. <b>outil</b> — les agents
-                jetables : découpe, titrage, analyses. <b>terminal</b> — hors
-                de cet outil.
+                {u.bySource.map((s, i) =>
+                  HINTS[s.name] ? (
+                    <span key={s.name}>
+                      {i > 0 && " "}
+                      <b>{t(LABELS[s.name])}</b> — {t(HINTS[s.name])}.
+                    </span>
+                  ) : null
+                )}
               </p>
             </section>
 
             {u.byTool.length > 0 && (
               <section>
-                <h3 {...cn("section")}>Tâches de fond</h3>
+                <h3 {...cn("section")}>{t("usage.background")}</h3>
                 <div {...cn("rows")}>
                   {u.byTool.map((s) => (
-                    <Row key={s.name} s={s} of={t.cost} />
+                    <Row key={s.name} s={s} of={total.cost} />
                   ))}
                 </div>
               </section>
             )}
 
             <section>
-              <h3 {...cn("section")}>Modèle</h3>
+              <h3 {...cn("section")}>{t("usage.model")}</h3>
               <div {...cn("rows")}>
                 {u.byModel.map((s) => (
-                  <Row key={s.name} s={s} of={t.cost} />
+                  <Row key={s.name} s={s} of={total.cost} />
                 ))}
               </div>
             </section>
 
             {u.sidechains > 0 && (
               <p {...cn("hint")}>
-                Dont {u.sidechains.toLocaleString("fr-FR")} réponses de
-                sous-agents.
+                {t("usage.sidechains", { count: count(u.sidechains) })}
               </p>
             )}
 
-            {/* On nomme ce qu'on ne sait pas tarifer plutôt que de l'estimer
-                au tarif du voisin : un chiffre faux coûte plus cher qu'un
-                chiffre manquant, parce qu'on ne sait pas qu'il est faux. */}
+            {/* We name what we can't price rather than estimating it at the
+                neighbour's rate: a wrong number costs more than a missing
+                one, because you don't know it's wrong. */}
             {u.unpriced.length > 0 && (
               <p {...cn("hint")}>
-                * Tarif inconnu, tokens comptés mais coût absent :{" "}
-                {u.unpriced.join(", ")}.
+                {t("usage.unpriced", { models: u.unpriced.join(", ") })}
               </p>
             )}
           </>
         )}
       </div>
 
-      {/* À droite, les fils eux-mêmes. La colonne de gauche dit *combien* et
-          *de quelle nature* ; celle-ci dit **lesquels** — et laisse aller voir.
-          Sans elle, un total ne se vérifie pas : on lit un chiffre sans jamais
-          pouvoir remonter à ce qui l'a produit. */}
+      {/* On the right, the threads themselves. The left column says *how
+          much* and *of what nature*; this one says **which** — and lets you
+          go and look. Without it a total can't be checked: you read a number
+          with no way back to what produced it. */}
       <SessionList projectId={projectId} costs={costs} />
       </div>
     </Modal>

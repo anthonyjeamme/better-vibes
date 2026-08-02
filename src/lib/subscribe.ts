@@ -1,16 +1,16 @@
 type Unlisten = () => void;
 
 /**
- * Abonnement Tauri sûr, pour usage direct dans un `useEffect`.
+ * Safe Tauri subscription, for direct use inside a `useEffect`.
  *
- * Les écoutes de Tauri s'établissent de façon asynchrone. Deux pièges en
- * découlent, et les deux se produisent dès que les dépendances d'un effet
- * changent souvent :
+ * Tauri listeners are established asynchronously. Two traps follow, and both
+ * happen as soon as an effect's dependencies change often:
  *
- *  - l'effet est nettoyé **avant** que l'abonnement soit établi — il faut donc
- *    se désabonner dès qu'il arrive, sinon l'écoute reste fantôme ;
- *  - le désabonnement est appelé deux fois, ce qui plante à l'intérieur de
- *    Tauri (`Cannot read properties of undefined (reading 'handlerId')`).
+ *
+ *  - the effect is cleaned up **before** the subscription exists — so we must
+ *    unsubscribe as soon as it lands, or the listener stays behind as a ghost;
+ *  - the unsubscribe is called twice, which throws inside Tauri
+ *    (`Cannot read properties of undefined (reading 'handlerId')`).
  *
  * ```ts
  * useEffect(() => subscribe(acp.onTurnEnd(handler)), [handler]);
@@ -26,8 +26,8 @@ export function subscribe(pending: Promise<Unlisten>): Unlisten {
       else stop = fn;
     })
     .catch(() => {
-      // Un abonnement qui n'aboutit pas ne doit pas remonter en promesse
-      // rejetée : l'appelant n'a rien à en faire.
+      // A subscription that never lands must not surface as a rejected
+      // promise: the caller has nothing to do with it.
     });
 
   return () => {

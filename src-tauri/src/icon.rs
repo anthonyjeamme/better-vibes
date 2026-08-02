@@ -1,37 +1,36 @@
-//! L'icône d'un projet — **prise dans le projet**, pas configurée chez nous.
+//! A project's icon — **taken from the project**, not configured here.
 //!
-//! Un dépôt qui a une identité visuelle la porte déjà : une favicon, un logo,
-//! l'icône de son application. La lui redemander dans un formulaire serait lui
-//! faire saisir ce qu'il a sous la main.
+//! A repository with a visual identity already carries it: a favicon, a logo,
+//! its application icon. Asking for it again in a form would mean making it
+//! type in what it already has to hand.
 //!
-//! Deux conséquences qu'on assume :
+//! Two consequences we accept:
 //!
-//!   - l'icône **voyage avec le dossier**. Change de machine, clone ailleurs,
-//!     ouvre le projet à deux : elle est là, sans rien synchroniser ;
-//!   - elle **suit le projet quand il change**. Refaire sa favicon refait son
-//!     icône ici, sans qu'on ait à s'en occuper.
+//!   - the icon **travels with the folder**. Change machine, clone elsewhere,
+//!     open the project on two: it's there, with nothing to synchronise;
+//!   - it **follows the project when it changes**. Redo its favicon and its
+//!     icon here is redone, with nothing to look after.
 //!
-//! Et une porte de sortie : un fichier dans `.better-vibes/` l'emporte sur
-//! tout le reste, pour les projets qui n'ont pas d'image ou dont on n'aime pas
-//! celle qu'ils ont.
+//! And one escape hatch: a file in `.better-vibes/` wins over everything else,
+//! for projects that have no image or whose image we don't like.
 
 use std::path::{Path, PathBuf};
 
 use crate::projects::SharedStore;
 
-/// Où l'on regarde, dans l'ordre. Le premier trouvé gagne.
+/// Where we look, in order. First found wins.
 ///
-/// L'ordre n'est pas cosmétique : il va **du plus intentionnel au plus
-/// incident**. Un fichier qu'on a posé exprès passe devant une favicon de
-/// gabarit, qui passe devant une image trouvée dans un dossier d'assets.
+/// The order isn't cosmetic: it goes **from the most intentional to the most
+/// incidental**. A file put there on purpose comes before a template favicon,
+/// which comes before an image found in an assets folder.
 const CANDIDATES: [&str; 18] = [
-    // Le nôtre : il tranche, toujours.
+    // Ours: it settles it, always.
     ".better-vibes/icon.svg",
     ".better-vibes/icon.png",
     ".better-vibes/icon.ico",
-    // Une application Tauri se décrit elle-même mieux que n'importe quoi.
+    // A Tauri application describes itself better than anything else.
     "src-tauri/icons/128x128.png",
-    // Le web, dans ses conventions habituelles.
+    // The web, in its usual conventions.
     "public/favicon.svg",
     "public/logo.svg",
     "public/icon.svg",
@@ -39,20 +38,20 @@ const CANDIDATES: [&str; 18] = [
     "public/icon.png",
     "public/apple-touch-icon.png",
     "public/favicon.ico",
-    // SvelteKit et consorts.
+    // SvelteKit and friends.
     "static/favicon.svg",
     "static/favicon.png",
     "static/favicon.ico",
-    // La racine, pour les projets sans dossier public.
+    // The root, for projects with no public folder.
     "favicon.ico",
     "favicon.png",
     "logo.svg",
-    // Notre propre convention, en dernier : c'est une supposition.
+    // Our own convention, last: it's a guess.
     "src/assets/logo.svg",
 ];
 
-/// Au-delà, on ne lit pas. Une icône de plus d'un mégaoctet n'est pas une
-/// icône, et l'embarquer dans la liste des projets la ferait ramer pour rien.
+/// Past this we don't read. An icon over a megabyte isn't an icon, and putting
+/// it in the project list would make it crawl for nothing.
 const MAX_BYTES: u64 = 1_048_576;
 
 fn mime_of(path: &Path) -> Option<&'static str> {
@@ -65,24 +64,24 @@ fn mime_of(path: &Path) -> Option<&'static str> {
     }
 }
 
-/// L'icône, et **d'où elle vient**.
+/// The icon, and **where it comes from**.
 ///
-/// La provenance compte pour l'interface : « retirer l'icône » n'a de sens que
-/// sur une icône choisie. Proposer l'action sur une icône détectée offrirait un
-/// geste sans effet.
+/// Provenance matters to the interface: “remove the icon” only makes sense on
+/// a chosen icon. Offering the action on a detected one would offer a gesture
+/// with no effect.
 #[derive(serde::Serialize)]
 pub struct ProjectIcon {
-    /// L'image en `data:`, ou rien.
+    /// The image as `data:`, or nothing.
     pub src: Option<String>,
-    /// Elle a été choisie à la main, plutôt que trouvée dans le projet.
+    /// It was chosen by hand, rather than found in the project.
     pub custom: bool,
 }
 
-/// Rend l'icône d'un projet.
+/// Returns a project's icon.
 ///
-/// **`async` obligatoire.** C'est un appel par projet dans une liste : sur le
-/// fil principal, ouvrir la fenêtre commencerait par un gel proportionnel au
-/// nombre de projets.
+/// **`async` is mandatory.** It's one call per project in a list: on the main
+/// thread, opening the window would start with a freeze proportional to the
+/// number of projects.
 #[tauri::command]
 pub async fn project_icon(
     store: tauri::State<'_, SharedStore>,
@@ -115,13 +114,13 @@ fn find(root: &Path) -> Option<String> {
         }
         let Some(mime) = mime_of(&path) else { continue };
 
-        // Une image matricielle est réduite : elle finira dans une pastille de
-        // trente pixels, et un `apple-touch-icon` de 180 Ko dans chaque ligne
-        // de la liste se paie en mémoire pour rien.
+        // A raster image is scaled down: it will end up in a thirty-pixel chip,
+        // and a 180 KB `apple-touch-icon` on every row of the list is paid for
+        // in memory for nothing.
         //
-        // Le SVG et l'ICO partent tels quels : le premier n'a pas de taille, et
-        // le second, le moteur de rendu sait le lire — le décoder nous
-        // coûterait un format de plus à embarquer.
+        // SVG and ICO go through as they are: the first has no size, and the
+        // second the rendering engine can read — decoding it ourselves would
+        // cost one more format to bundle.
         if mime == "image/png" || mime == "image/jpeg" {
             if let Ok(img) = image::open(&path) {
                 let thumb = img.thumbnail(96, 96);
@@ -147,9 +146,9 @@ fn find(root: &Path) -> Option<String> {
     None
 }
 
-/// Les variantes de notre fichier d'icône. On les efface toutes avant d'écrire :
-/// deux extensions coexistantes laisseraient la plus prioritaire gagner en
-/// silence, et changer l'icône n'aurait aucun effet visible.
+/// The variants of our icon file. We erase them all before writing: two
+/// coexisting extensions would let the higher-priority one win silently, and
+/// changing the icon would have no visible effect.
 const OURS: [&str; 4] = ["icon.svg", "icon.png", "icon.ico", "icon.jpg"];
 
 fn ours_dir(root: &Path) -> PathBuf {
@@ -163,15 +162,14 @@ fn clear_ours(root: &Path) {
     }
 }
 
-/// Choisir une image et en faire l'icône du projet.
+/// Choose an image and make it the project's icon.
 ///
-/// On **copie** dans le dépôt plutôt que de retenir un chemin : une icône qui
-/// pointe vers le bureau de quelqu'un disparaît au premier changement de
-/// machine, et le principe tenait justement à ce qu'elle voyage avec le
-/// dossier.
+/// We **copy** it into the repository rather than remember a path: an icon
+/// pointing at someone's desktop disappears on the first change of machine,
+/// and the whole principle was that it travels with the folder.
 ///
-/// **`async` obligatoire.** Le sélecteur natif attend un humain : ouvert depuis
-/// le fil principal, il gèle toute l'application le temps du choix.
+/// **`async` is mandatory.** The native picker waits for a human: opened from
+/// the main thread, it freezes the whole application while they choose.
 #[tauri::command]
 pub async fn project_pick_icon(
     app: tauri::AppHandle,
@@ -193,7 +191,7 @@ pub async fn project_pick_icon(
             .blocking_pick_file()
             .and_then(|f| f.into_path().ok())
         else {
-            // Annulé : on ne touche à rien et on rend l'icône actuelle.
+            // Cancelled: we touch nothing and return the current icon.
             return Ok(seen(&root));
         };
 
@@ -201,8 +199,8 @@ pub async fn project_pick_icon(
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        // `jpeg` et `jpg` sont la même chose ; on n'en garde qu'un pour que la
-        // liste des variantes à effacer reste courte et sûre.
+        // `jpeg` and `jpg` are the same thing; we keep only one so the list of
+        // variants to erase stays short and safe.
         let ext = if ext == "jpeg" { "jpg".to_string() } else { ext };
         if !["svg", "png", "ico", "jpg"].contains(&ext.as_str()) {
             return Err("unsupported image format".into());
@@ -220,8 +218,8 @@ pub async fn project_pick_icon(
     .map_err(|e| format!("choosing the icon was interrupted: {e}"))?
 }
 
-/// Retire l'icône choisie. Le projet retombe sur celle qu'il porte lui-même —
-/// ce n'est donc pas « plus d'icône », c'est « la sienne à nouveau ».
+/// Removes the chosen icon. The project falls back on the one it carries
+/// itself — so this isn't “no icon any more”, it's “its own again”.
 #[tauri::command]
 pub async fn project_clear_icon(
     store: tauri::State<'_, SharedStore>,
@@ -238,7 +236,7 @@ pub async fn project_clear_icon(
     .map_err(|e| format!("removing the icon was interrupted: {e}"))
 }
 
-/// Le projet a-t-il une icône **choisie**, par opposition à détectée ?
+/// Does the project have a **chosen** icon, as opposed to a detected one?
 fn has_custom(root: &Path) -> bool {
     let dir = ours_dir(root);
     OURS.iter().any(|n| dir.join(n).is_file())

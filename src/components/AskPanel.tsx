@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MessageCircleQuestion, Send } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useT } from "../i18n";
 import { stream, useAcpStream } from "../store/acpStream";
 import Stream from "./Stream";
 import styles from "./AskPanel.module.scss";
@@ -8,28 +9,29 @@ import styles from "./AskPanel.module.scss";
 const cn = getClassName(styles);
 
 /**
- * Poser une question **sur ce qu'on est en train de regarder**.
+ * Asking a question **about what you're looking at**.
  *
- * Le contexte part automatiquement avec la question — un diff, un log, un
- * commit. C'est la même idée que la capture depuis un aperçu : ce qu'on
- * observe n'a pas à être réexpliqué.
+ * The context goes out with the question automatically — a diff, a log, a
+ * commit. Same idea as capturing from a preview: what you're looking at
+ * doesn't have to be re-explained.
  *
- * Composant partagé : un log de service, un commit, un diff s'interrogent tous
- * de la même façon.
+ * A shared component: a service log, a commit, a diff are all questioned the
+ * same way.
  */
 export default function AskPanel({
   projectId,
   context,
   what,
-  placeholder = "Ask about what you're looking at…",
+  placeholder,
 }: {
   projectId: string;
-  /** Le texte joint à la question. Tronqué si nécessaire par l'appelant. */
+  /** The text attached to the question. Truncated by the caller if needed. */
   context: string;
-  /** Ce qu'on regarde, en une ligne — sert d'en-tête au contexte. */
+  /** What we're looking at, in one line — the context's header. */
   what: string;
   placeholder?: string;
 }) {
+  const t = useT();
   const s = useAcpStream();
   const [q, setQ] = useState("");
   const [asked, setAsked] = useState(false);
@@ -69,7 +71,7 @@ export default function AskPanel({
         <MessageCircleQuestion size={14} strokeWidth={1.75} {...cn("icon")} />
         <textarea
           value={q}
-          placeholder={placeholder}
+          placeholder={placeholder ?? t("ask.placeholder")}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {

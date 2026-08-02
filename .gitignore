@@ -16,3 +16,7 @@ Thumbs.db
 # Copie à plat de l'adaptateur ACP, refaite à chaque publication.
 src-tauri/vendor/
 dist-release/
+
+# Résidus des scripts jetables utilisés pour les migrations de texte.
+__pycache__/
+*.pyc

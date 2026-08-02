@@ -7,12 +7,12 @@ export interface Bookmark {
 }
 
 /**
- * Les favoris du projet, partagés par la fenêtre d'aperçu.
+ * The project's bookmarks, shared by the preview window.
  *
- * Ils sont lus à deux endroits qui ne se voient pas : la rangée d'onglets, dans
- * la barre de titre, et l'accueil, dans le cadre. Deux copies d'état auraient
- * fini par se contredire — un onglet portant un nom que la grille ne connaît
- * pas. Une seule liste, un seul nom par adresse.
+ * They are read in two places that can't see each other: the tab row, in the
+ * title bar, and the home screen, in the frame. Two copies of the state would
+ * have ended up contradicting each other — a tab carrying a name the grid
+ * doesn't know. One list, one name per address.
  */
 let list: Bookmark[] = [];
 const listeners = new Set<() => void>();
@@ -23,14 +23,14 @@ function set(next: Bookmark[]) {
 }
 
 /**
- * L'ancre désigne un endroit dans une page, pas une page.
+ * The anchor points at a place in a page, not at a page.
  *
- * La même règle qu'en Rust, et il faut qu'elle le reste : c'est elle qui décide
- * si l'étoile est pleine et si l'onglet porte ton nom.
+ * The same rule as in Rust, and it has to stay that way: it's what decides
+ * whether the star is filled and whether the tab carries your name.
  */
 const cut = (u: string) => u.split("#")[0].replace(/\/$/, "");
 
-/** Deux adresses désignent le même favori si tout compte sauf l'ancre. */
+/** Two addresses point at the same bookmark if everything but the anchor matches. */
 export const sameUrl = (a: string, b: string) => cut(a) === cut(b);
 
 export const bookmarks = {
@@ -45,7 +45,7 @@ export const bookmarks = {
       .catch(() => {}),
 
   rename: (projectId: string, url: string, title: string) => {
-    // L'écran d'abord : nommer ne peut pas être refusé.
+    // The screen first: naming can't be refused.
     const clean = title.trim();
     set(
       list.some((b) => cut(b.url) === cut(url))
@@ -64,7 +64,7 @@ export const bookmarks = {
       .catch(() => {});
   },
 
-  /** Le nom qu'on a donné à cette adresse, s'il y en a un. */
+  /** The name given to this address, if there is one. */
   titleOf: (url: string) =>
     list.find((b) => cut(b.url) === cut(url))?.title ?? "",
 
