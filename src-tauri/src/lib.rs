@@ -5,6 +5,7 @@ mod bookmarks;
 mod captures;
 mod conversations;
 mod domains;
+mod envfiles;
 mod icon;
 mod git;
 mod jobs;
@@ -115,6 +116,9 @@ pub fn run() {
             services::service_stop,
             services::service_logs,
             domains::domains_read,
+            envfiles::env_files,
+            envfiles::env_read,
+            envfiles::env_write,
             situation::situation,
             usage::usage_read,
             plan::plan_read,
@@ -172,6 +176,7 @@ pub fn run() {
             acp::acp_prompt,
             acp::acp_respond_permission,
             acp::acp_cancel,
+            acp::acp_set_config,
             acp::acp_stop,
             acp::acp_reset,
             acp::acp_adopt,

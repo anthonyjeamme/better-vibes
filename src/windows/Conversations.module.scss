@@ -522,6 +522,42 @@
   text-overflow: ellipsis;
 }
 
+// Les réglages du tour à venir, sous le champ. Discrets : on les change
+// rarement, et ils ne doivent pas concurrencer ce qu'on écrit.
+.knobs {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  padding: 0 8px 8px;
+}
+
+.knob {
+  max-width: 45%;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+  transition:
+    background 150ms,
+    border-color 150ms,
+    color 150ms;
+
+  &:hover {
+    color: var(--text);
+    background: var(--surface-2);
+    border-color: var(--border);
+  }
+
+  option {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
 .compose {
   flex: 0 0 auto;
   display: flex;
@@ -558,9 +594,9 @@
     font: inherit;
     font-size: 12.5px;
     line-height: 1.45;
-    // La place du micro est réservée dans le champ : sans elle le texte
-    // passerait dessous dès la première ligne un peu longue.
-    padding: 7px 32px 7px 9px;
+    // La place des deux boutons est réservée dans le champ : sans elle le
+    // texte passerait dessous dès la première ligne un peu longue.
+    padding: 7px 56px 7px 9px;
     outline: none;
     user-select: text;
 
@@ -577,6 +613,10 @@
   .mic {
     position: absolute;
     right: 5px;
+    // La trombone se range juste à gauche du micro, dans le même alignement.
+    &.clip {
+      right: 29px;
+    }
     bottom: 5px;
     display: flex;
     align-items: center;

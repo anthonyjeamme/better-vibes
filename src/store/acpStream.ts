@@ -142,6 +142,30 @@ export interface StreamState {
   commands: { name: string; description?: string }[];
   /** La commande dont le tour courant est le résultat. */
   commandTurn: string | null;
+  /**
+   * Ce qui se règle sur la session : le modèle, l'effort, le mode.
+   *
+   * **Annoncé par l'agent, jamais deviné.** Les niveaux d'effort dépendent du
+   * modèle choisi, et changer de modèle peut les faire disparaître — lui seul
+   * le sait, et il repousse la liste entière quand elle bouge.
+   */
+  config: ConfigOption[];
+}
+
+export interface ConfigOption {
+  id: string;
+  name: string;
+  currentValue?: string;
+  options?: { value: string; name: string; description?: string }[];
+}
+
+/** On ne garde que ce qui se choisit : une option sans liste n'est pas un choix. */
+function readConfig(raw: unknown): ConfigOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (o): o is ConfigOption =>
+      !!o && typeof o.id === "string" && Array.isArray(o.options)
+  );
 }
 
 const SERVICE_ACTION = /better-vibes__service_(start|stop|restart)$/;
@@ -163,6 +187,7 @@ const EMPTY: StreamState = {
   resumed: false,
   trimmed: false,
   commands: [],
+  config: [],
   commandTurn: null,
 };
 
@@ -313,6 +338,9 @@ function wire() {
               })),
           });
           break;
+        case "config_option_update":
+          set(key, { config: readConfig(u.configOptions) });
+          break;
         case "available_commands_update":
           set(key, {
             commands: (
@@ -420,7 +448,16 @@ export function streamOf(key: string) {
             set(key, { entries: saved, turnStart: saved.length });
           }
         }
-        set(key, { status: "ready", resumed: Boolean(info?.resumed) });
+        set(key, {
+          status: "ready",
+          resumed: Boolean(info?.resumed),
+          // La réponse d'ouverture porte déjà les options : pas besoin d'une
+          // requête de plus pour savoir quels modèles existent.
+          config: readConfig(
+            (info as { session?: { configOptions?: unknown } } | null)?.session
+              ?.configOptions
+          ),
+        });
       } catch (e) {
         set(key, { status: "dead", error: String(e) });
         throw e;
@@ -510,6 +547,23 @@ export function streamOf(key: string) {
     cancel: () => {
       const projectId = projects.get(key);
       return projectId ? acp.cancel(projectId, key) : Promise.resolve();
+    },
+
+    /**
+     * Change une option de session. La réponse **fait foi** : c'est l'agent qui
+     * décide de ce qui reste disponible, et choisir un modèle peut retirer les
+     * niveaux d'effort.
+     */
+    setConfig: async (configId: string, value: string) => {
+      const projectId = projects.get(key);
+      if (!projectId) return;
+      const res = await invoke<{ configOptions?: unknown }>("acp_set_config", {
+        projectId,
+        conversation: key,
+        configId,
+        value,
+      });
+      set(key, { config: readConfig(res?.configOptions) });
     },
 
     /** Le processus n'est qu'un cache : on le tue sans rien perdre. */

@@ -595,9 +595,20 @@ function Thread({
       )}
 
       <div {...cn("compose", { over })}>
-        {/* Dans le champ, pas à côté : dicter et écrire sont le même geste,
-            au même endroit. Le champ lui réserve sa place à droite. */}
+        {/* Dans le champ, pas à côté : dicter, joindre et écrire sont le même
+            geste, au même endroit. Le champ leur réserve leur place à droite. */}
         <div {...cn("field")}>
+          <button
+            {...cn("mic", "clip")}
+            title="Attach files"
+            onClick={() =>
+              void invoke<string[]>("pick_files")
+                .then(attach)
+                .catch(() => {})
+            }
+          >
+            <Paperclip size={13} strokeWidth={1.75} />
+          </button>
           <button
             {...cn("mic", { listening })}
             title={listening ? "Stop and transcribe" : "Dictate"}
@@ -657,17 +668,6 @@ function Thread({
         )}
         <button
           {...cn(":icon")}
-          title="Attach files"
-          onClick={() =>
-            void invoke<string[]>("pick_files")
-              .then(attach)
-              .catch(() => {})
-          }
-        >
-          <Paperclip size={13} strokeWidth={1.75} />
-        </button>
-        <button
-          {...cn(":icon")}
           title="Send — Enter"
           disabled={!draft.trim() && attached.length === 0}
           onClick={send}
@@ -675,6 +675,31 @@ function Thread({
           <Send size={13} strokeWidth={1.75} />
         </button>
       </div>
+
+      {/* Sous le champ, pas dedans : ce sont des réglages du tour à venir, pas
+          des gestes d'envoi. Annoncés par l'agent — on n'affiche que ce qu'il
+          dit savoir régler, donc rien tant qu'il n'a pas répondu. */}
+      {s.config.length > 0 && (
+        <div {...cn("knobs")}>
+          {s.config
+            .filter((o) => o.id === "model" || o.id === "effort")
+            .map((o) => (
+              <select
+                key={o.id}
+                {...cn("knob")}
+                title={o.name}
+                value={o.currentValue ?? ""}
+                onChange={(e) => void api.setConfig(o.id, e.target.value)}
+              >
+                {(o.options ?? []).map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            ))}
+        </div>
+      )}
     </div>
   );
 }

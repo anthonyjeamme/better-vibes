@@ -1057,6 +1057,63 @@ pub fn acp_respond_permission(
     )
 }
 
+/// Change une option de session : le modèle, l'effort, le mode.
+///
+/// L'adaptateur les expose toutes de la même façon — `configOptions` dans la
+/// réponse d'ouverture, `session/set_config_option` pour en changer, et un
+/// `config_option_update` poussé quand elles bougent. Une seule commande suffit
+/// donc pour les trois, et pour celles qui apparaîtront.
+///
+/// **`async` obligatoire** : c'est une requête à l'agent, on attend sa réponse.
+/// Elle rend la liste à jour — c'est l'agent qui décide de ce qui est
+/// disponible, pas nous. Changer de modèle peut faire disparaître les niveaux
+/// d'effort, par exemple, et lui seul le sait.
+#[tauri::command]
+pub async fn acp_set_config(
+    state: tauri::State<'_, AcpState>,
+    project_id: String,
+    conversation: String,
+    config_id: String,
+    value: String,
+) -> Result<Value, String> {
+    let key = format!("{project_id}/{conversation}");
+
+    // On écrit sous le verrou, on attend en dehors. Le tenir pendant l'attente
+    // ferait patienter **toutes** les conversations pour une seule — c'est le
+    // même motif que `acp_prompt`, et la même leçon qu'ailleurs dans ce fichier.
+    let rx = {
+        let guard = state.0.lock().unwrap();
+        let agent = guard
+            .get(&key)
+            .ok_or("aucune session ouverte pour cette conversation")?;
+
+        let id = agent.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = sync_channel(1);
+        agent.pending.lock().unwrap().insert(id, tx);
+
+        write_msg(
+            &agent.stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "session/set_config_option",
+                "params": {
+                    "sessionId": agent.session_id,
+                    "configId": config_id,
+                    "value": value,
+                }
+            }),
+        )?;
+        rx
+    };
+
+    match rx.recv_timeout(REQUEST_TIMEOUT) {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("l'agent n'a pas répondu".into()),
+    }
+}
+
 #[tauri::command]
 pub fn acp_cancel(
     state: tauri::State<'_, AcpState>,
