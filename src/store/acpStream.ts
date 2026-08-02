@@ -236,19 +236,6 @@ function listenersOf(key: string): Set<() => void> {
  */
 const MAX_ENTRIES = 250;
 
-/**
- * How many entries a **reopened** conversation shows.
- *
- * Not the same question as `MAX_ENTRIES`, which caps a session growing under
- * your eyes. Here you are arriving: what you're after is where you left off,
- * and everything above it is weight — to parse, to lay out, to reflow, all of
- * it while you wait in front of a screen that seems to be doing something
- * without saying what.
- *
- * Nothing is lost: the whole transcript stays in its file, and the agent's own
- * memory never depended on this.
- */
-const REOPEN = 40;
 
 function set(key: string, patch: Partial<StreamState>) {
   const next = { ...stateOf(key), ...patch };
@@ -465,22 +452,15 @@ export function streamOf(key: string) {
             conversation: key,
           });
           if (saved.length > 0) {
-            // **Only the tail.** Reopening a project rebuilt two hundred and
-            // fifty entries at once — markdown, tool blocks, thumbnails, diffs
-            // — and the transcript settled for a good half minute, jumping as
-            // each height landed. Nothing on screen explained it.
+            // The whole transcript, capped by `MAX_ENTRIES` like any other.
             //
-            // Coming back to a conversation, what you want is where you left
-            // off, immediately. Not the history: that lives in the file, and
-            // in the agent's own memory. `REOPEN` is deliberately much smaller
-            // than `MAX_ENTRIES` — the latter caps a session that grows under
-            // your eyes, this one caps what you're shown on arrival.
-            const tail = saved.slice(-REOPEN);
-            set(key, {
-              entries: tail,
-              turnStart: tail.length,
-              trimmed: tail.length < saved.length,
-            });
+            // A lower ceiling was tried here, on a wrong diagnosis: reopening a
+            // project was slow because `acp_start` held the lock for every
+            // conversation while it booted, not because of what was drawn. The
+            // cap cured nothing and cost something real — you scrolled to the
+            // top and your own request wasn't there, so the conversation began
+            // in the middle of an answer.
+            set(key, { entries: saved, turnStart: saved.length });
           }
         }
         set(key, {
