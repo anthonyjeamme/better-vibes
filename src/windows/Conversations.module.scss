@@ -531,6 +531,276 @@
   padding: 0 8px 8px;
 }
 
+.compose {
+  border-top: 0;
+}
+
+.att {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  max-width: 200px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-1);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--n-600);
+
+    .attX {
+      opacity: 1;
+    }
+  }
+
+  // Une image se montre : le cadre disparaît au profit du contenu.
+  &.shot {
+    padding: 0;
+    overflow: hidden;
+
+    img {
+      display: block;
+      height: 58px;
+      width: auto;
+      max-width: 200px;
+      object-fit: cover;
+    }
+  }
+}
+
+.attName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// La croix ne s'affiche qu'au survol : la pastille entière est déjà cliquable,
+// elle sert à dire ce que fait le clic.
+.attX {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--surface-0) 85%, transparent);
+  color: var(--text);
+  opacity: 0;
+}
+
+// La file d'attente, juste au-dessus du champ : c'est là qu'on regarde en
+// écrivant, et c'est de là que le message partira.
+.queued {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 10px 6px;
+}
+
+.qitem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--n-600);
+    color: var(--text-soft);
+  }
+}
+
+// Une ligne, quoi qu'on ait écrit : la file est un rappel, pas une relecture.
+.qtext {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redirect {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-soft);
+
+  span {
+    flex: 1;
+  }
+}
+
+.what {
+  font-size: 12px;
+  color: var(--warn);
+  margin-bottom: 7px;
+  line-height: 1.45;
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+
+  // On lit ce déroulé pour en tirer quelque chose — un chemin, un message
+  // d'erreur, un bout de code à recoller ailleurs. Le `user-select: none`
+  // global protège les surfaces qu'on manipule ; ici c'est du texte, et le
+  // sélectionner est l'usage normal.
+  user-select: text;
+  cursor: auto;
+}
+
+// La mise en colonne était sur `.body`. Elle est descendue d'un cran, et ce
+// n'est pas cosmétique : un élément qui enveloppe tout le déroulé est un
+// élément dont on peut observer la hauteur. C'est ce qui permet de se tenir au
+// bas du fil sans rien savoir de ce qui le fait grandir.
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+// Les commandes se proposent au-dessus du champ, pas dans une modale : on est
+// en train d'écrire, on ne doit pas changer de lieu pour choisir.
+// Discret et non cliquable : c'est un constat, pas une invitation à remonter.
+.trimmed {
+  margin: 0 0 4px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-faint);
+  text-align: center;
+}
+
+.waiting {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+
+// Une quarantaine de commandes annoncées : sans plafond, la liste chasse la
+// conversation hors de l'écran. Elle se plafonne et défile chez elle.
+.commands {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+// Le jaune de « ton tour » : rien n'est cassé, on s'est trompé de mot et le
+// brouillon attend d'être corrigé. Surtout pas la couleur d'erreur — l'agent
+// n'a rien reçu, il n'y a pas eu de panne.
+.refused {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--warn);
+  cursor: pointer;
+
+  b {
+    font-family: var(--mono);
+    font-weight: 400;
+  }
+}
+
+.micError {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--danger);
+  cursor: pointer;
+}
+
+.listening {
+  color: var(--danger);
+}
+
+.command {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 5px 10px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  // Une ligne par commande, toujours : un nom qui passe à la ligne casse
+  // l'alignement de toute la liste et la rend illisible.
+  white-space: nowrap;
+
+  &:hover,
+  &.on {
+    background: var(--surface-2);
+  }
+}
+
+.cname {
+  flex: 0 0 auto;
+  min-width: 116px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+// Les réglages du tour à venir, sous le champ. Discrets : on les change
+// rarement, et ils ne doivent pas concurrencer ce qu'on écrit.
+.knobs {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  padding: 0 8px 8px;
+}
+
 .knob {
   max-width: 45%;
   padding: 2px 4px;

@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Columns2, Mic, Paperclip, Plus, Send, Square, X } from "lucide-react";
+import Choose from "../components/Choose";
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
 import Stream from "../components/Stream";
@@ -684,19 +685,13 @@ function Thread({
           {s.config
             .filter((o) => o.id === "model" || o.id === "effort")
             .map((o) => (
-              <select
+              <Choose
                 key={o.id}
-                {...cn("knob")}
                 title={o.name}
                 value={o.currentValue ?? ""}
-                onChange={(e) => void api.setConfig(o.id, e.target.value)}
-              >
-                {(o.options ?? []).map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                options={o.options ?? []}
+                onPick={(v) => void api.setConfig(o.id, v)}
+              />
             ))}
         </div>
       )}
