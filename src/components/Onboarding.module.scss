@@ -4,15 +4,16 @@
 // doing, and on a first launch there is nothing behind to get back to. It also
 // means no scrim, no close button, and no question about what happens if you
 // press Escape.
+// Il remplissait la fenêtre en `absolute`, quand il en était la totalité. Il
+// vit maintenant sous la barre de titre : un enfant ordinaire, sinon il se
+// poserait par-dessus elle et l'on ne pourrait toujours pas fermer.
 .Onboarding {
-  position: absolute;
-  inset: 0;
+  height: 100%;
   display: grid;
   place-items: center;
   padding: 24px;
   background: var(--surface-0);
   overflow: auto;
-  z-index: 50;
 }
 
 .card {

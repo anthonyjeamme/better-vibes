@@ -135,7 +135,19 @@ export default function App() {
    * “not read” and “nobody yet”, and guessing wrong flashes the wrong screen
    * on every launch. */
   if (route.kind !== "preview" && prefsRead && !named) {
-    return <Onboarding />;
+    // The bar comes with it, in its minimal form: the window is ours, so its
+    // close and minimise buttons are ours too. Without it the first screen was
+    // a window you couldn't shut — the one place where being stuck is least
+    // acceptable, since nothing has been chosen yet. No menu: there is no
+    // project behind, and nothing to settle there.
+    return (
+      <div {...cn("Shell")}>
+        <TitleBar title={title} minimal />
+        <div {...cn("body")}>
+          <Onboarding />
+        </div>
+      </div>
+    );
   }
 
   return (
