@@ -10,10 +10,13 @@ import {
 } from "lucide-react";
 import { diffLines } from "../lib/linediff";
 import getClassName from "../lib/classname";
+import { baseName, isImage } from "../lib/path";
+import Shot from "./Shot";
 import type { Diff, Entry } from "../store/acpStream";
 import { Markdown } from "./Markdown";
 import ServiceWidget from "./ServiceWidget";
 import styles from "./Stream.module.scss";
+import { translate } from "../i18n";
 
 const cn = getClassName(styles);
 
@@ -22,13 +25,13 @@ type Group =
   | { kind: "entry"; e: Entry }
   | { kind: "tools"; items: ToolEntry[] };
 
-/** Replie les appels d'outils consécutifs en un seul bloc. */
+/** Folds consecutive tool calls into a single block. */
 function group(entries: Entry[]): Group[] {
   const out: Group[] = [];
   for (const e of entries) {
     const last = out[out.length - 1];
-    // Une modification de fichier n'est pas du bruit d'outil : c'est ce qu'on
-    // doit relire. Elle sort du groupe repliable et vit pour elle-même.
+    // A file change isn't tool noise: it's what you have to re-read. It leaves
+    // the foldable group and lives for itself.
     if (e.kind === "tool" && e.diffs?.length) {
       out.push({ kind: "entry", e });
     } else if (e.kind === "tool") {
@@ -42,21 +45,20 @@ function group(entries: Entry[]): Group[] {
 }
 
 /**
- * Rendu du déroulé de l'agent. Partagé par la conversation et par le détail
- * d'une tâche — le même flux, vu de deux endroits.
+ * Rendering of the agent's transcript. Shared by the conversation and by a
+ * task's detail — the same stream, seen from two places.
  */
 /**
- * La mécanique d'un tour, réduite à **une ligne vivante**.
+ * The mechanics of a turn, reduced to **one live line**.
  *
- * Ce qu'on cherche à voir pendant qu'un agent travaille tient en un fait :
- * *il se passe quelque chose*. Le détail — les outils, les réflexions
- * intermédiaires — se lit rarement, et jamais utilement sur le moment ; la
- * charte va jusqu'à dire que « regarder travailler un agent est précisément ce
- * qu'on veut arrêter de faire ».
+ * What you're trying to see while an agent works comes down to one fact:
+ * *something is happening*. The detail — the tools, the intermediate thinking —
+ * is rarely read, and never usefully in the moment; the charter goes as far as
+ * saying that “watching an agent work is precisely what we want to stop doing”.
  *
- * Rien n'est perdu pour autant : tout reste dans le déroulé, et un clic rouvre
- * ce qui est replié. C'est un rendu, pas un filtre — la distinction compte le
- * jour où quelque chose tourne mal.
+ * Nothing is lost for all that: everything stays in the transcript, and a click
+ * reopens what is folded. It's a rendering, not a filter — the distinction
+ * matters the day something goes wrong.
  */
 function Working({ items }: { items: ToolEntry[] }) {
   const [open, setOpen] = useState(false);
@@ -95,24 +97,25 @@ export default function Stream({
   entries: Entry[];
   projectId: string;
   /**
-   * Densité réduite : la mécanique disparaît, il reste ce qui se relit — ce
-   * qui a été dit, et ce qui a changé. Réglage **personnel** (`prefs.ts`).
+   * Reduced density: the mechanics disappear, what's left is what can be
+   * re-read — what was said, and what changed. A **personal** setting
+   * (`prefs.ts`).
    */
   quiet?: boolean;
-  /** Un tour est en vol : c'est ce qui justifie la ligne vivante. */
+  /** A turn is in flight: that's what justifies the live line. */
   live?: boolean;
 }) {
   const groups = group(entries);
 
   if (quiet) {
-    // Les modifications de fichier ne sont pas de la mécanique : la ligne
-    // « page.module.css +12 −3 » est la forme la plus courte de « quelque
-    // chose a changé, et voilà où ». La retirer laisserait sans preuve.
+    // File changes aren't mechanics: the line “page.module.css +12 −3” is the
+    // shortest form of “something changed, and here's where”. Removing it would
+    // leave you with no evidence.
     const kept = groups.filter(
       (g) => g.kind !== "tools" && !(g.kind === "entry" && g.e.kind === "thought")
     );
-    // Un seul groupe d'outils suffit à la ligne vivante : celui de la fin,
-    // c'est-à-dire ce qui se passe maintenant.
+    // A single tool group is enough for the live line: the one at the end, that
+    // is, what is happening now.
     const tail = groups.filter((g) => g.kind === "tools").pop();
 
     return (
@@ -141,8 +144,8 @@ export default function Stream({
 }
 
 /**
- * Les outils sont du bruit tant que rien ne cloche : replié par défaut, on ne
- * montre que le dernier.
+ * Tools are noise until something goes wrong: folded by default, we only show
+ * the last one.
  */
 function ToolGroup({ items }: { items: ToolEntry[] }) {
   const [open, setOpen] = useState(false);
@@ -175,6 +178,37 @@ function ToolGroup({ items }: { items: ToolEntry[] }) {
   );
 }
 
+/**
+ * A sent message: its text, and its attachments as images.
+ *
+ * Attaching appends the paths to the message — that's what the agent reads, and
+ * it stays true. But re-reading a thread, a line of path answers none of the
+ * questions you actually have: “did I send the right screenshot?” needs the
+ * screenshot. So the lines that name an image are **rendered** as one, without
+ * anything changing in what was sent.
+ */
+function Said({ text }: { text: string }) {
+  const lines = text.split("\n");
+  const shots = lines.filter((l) => isImage(l.trim()));
+  const said = lines
+    .filter((l) => !isImage(l.trim()))
+    .join("\n")
+    .trim();
+
+  return (
+    <>
+      {said && <div {...cn("text")}>{said}</div>}
+      {shots.length > 0 && (
+        <div {...cn("shots")}>
+          {shots.map((p) => (
+            <Shot key={p} path={p.trim()} />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
   if (e.kind === "tool") {
     return (
@@ -204,7 +238,7 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
       <details {...cn("thought")}>
         <summary>
           <Brain size={12} strokeWidth={1.75} />
-          Thinking
+          {translate("stream.thinking")}
         </summary>
         <div {...cn("thoughtBody")}>{e.text}</div>
       </details>
@@ -216,26 +250,26 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
       <div {...cn("user", { steering: e.steering })}>
         <div {...cn("label")}>
           <User size={12} strokeWidth={2} />
-          {e.steering ? "you, mid-turn" : "you"}
+          {translate(e.steering ? "stream.youMidTurn" : "stream.you")}
         </div>
-        {/* La question posée disparaît avec son widget : sans elle, « le
-            second » tout seul ne veut plus rien dire en relisant. */}
+        {/* The question asked disappears with its widget: without it, “the
+            second one” on its own means nothing when you re-read. */}
         {e.question && <div {...cn("asked")}>{e.question}</div>}
-        <div {...cn("text")}>{e.text}</div>
+        <Said text={e.text} />
       </div>
     );
   }
 
   /**
-   * Le résultat d'une commande, replié sur une ligne.
+   * A command's result, folded onto one line.
    *
-   * Ce n'est pas une réponse : `/compact` réécrit la conversation, `/context`
-   * en décrit l'état. Rendu comme un message ordinaire, il laissait croire que
-   * l'agent te parlait alors qu'il rendait un compte — et il occupait un écran
-   * entier pour ça.
+   * It isn't an answer: `/compact` rewrites the conversation, `/context`
+   * describes its state. Rendered as an ordinary message, it made it look like
+   * the agent was talking to you when it was rendering an account — and it took
+   * a whole screen to do it.
    *
-   * Le titre reprend la première ligne de ce qu'il a écrit : c'est lui qui sait
-   * ce qu'il vient de faire, on ne le résume pas à sa place.
+   * The title takes the first line of what it wrote: it's the one that knows
+   * what it has just done, we don't summarise it in its place.
    */
   if (e.kind === "agent" && e.command) {
     const head = (e.text.split(/\r?\n/).find((l) => l.trim()) ?? "")
@@ -264,11 +298,11 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
 }
 
 /**
- * Une modification de fichier, telle qu'elle est.
+ * A file change, as it is.
  *
- * Repliée à trois lignes de résumé par défaut : sur un long tour il y en a
- * vingt, et vingt diffs dépliés ne se lisent pas mieux qu'aucun. Le décompte
- * seul suffit à décider si on veut regarder.
+ * Folded to three summary lines by default: on a long turn there are twenty,
+ * and twenty unfolded diffs read no better than none. The count alone is enough
+ * to decide whether you want to look.
  */
 function DiffView({ diff }: { diff: Diff }) {
   const [open, setOpen] = useState(false);
@@ -278,7 +312,7 @@ function DiffView({ diff }: { diff: Diff }) {
   );
   const added = rows.filter((r) => r.op === "+").length;
   const removed = rows.filter((r) => r.op === "-").length;
-  const name = diff.path.split(/[\/]/).pop() || diff.path;
+  const name = baseName(diff.path);
 
   return (
     <div {...cn("diff")}>

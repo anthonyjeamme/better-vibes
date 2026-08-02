@@ -16,6 +16,7 @@ import Notes from "../components/Notes";
 import Stream from "../components/Stream";
 import TabStrip from "../components/TabStrip";
 import getClassName from "../lib/classname";
+import { baseName } from "../lib/path";
 import { useT } from "../i18n";
 import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
 import { MIN_MS, micStream, pickMime, wasSilenced } from "../lib/mic";
@@ -600,7 +601,7 @@ function Thread({
                 <img src={thumbs[p]} alt="" />
               ) : (
                 <span {...cn("attName")}>
-                  {p.split(/[\/]/).pop() || p}
+                  {baseName(p)}
                 </span>
               )}
               <span {...cn("attX")}>

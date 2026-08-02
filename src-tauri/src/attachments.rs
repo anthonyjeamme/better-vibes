@@ -1,13 +1,11 @@
-//! Les pièces jointes d'une conversation.
+//! A conversation's attachments.
 //!
-//! **On n'envoie pas de fichier à l'agent, on lui donne un chemin.** Il sait
-//! lire le disque — c'est même la première chose qu'on lui a accordée. Coller
-//! une image ne se traduit donc pas par un transport de données mais par une
-//! écriture suivie d'une référence.
+//! **We don't send a file to the agent, we give it a path.** It knows how to
+//! read the disk — that's even the first thing we granted it. Pasting an image
+//! therefore isn't a data transfer but a write followed by a reference.
 //!
-//! Conséquence : un fichier déjà sur le disque n'est **jamais copié**. Seul ce
-//! qui n'existe nulle part — le presse-papiers — atterrit dans
-//! `.better-vibes/attachments/`.
+//! Consequence: a file already on disk is **never copied**. Only what exists
+//! nowhere — the clipboard — lands in `.better-vibes/attachments/`.
 
 use tauri::AppHandle;
 
@@ -16,7 +14,7 @@ use crate::projects::SharedStore;
 const DIR: &str = ".better-vibes";
 const SUB: &str = "attachments";
 
-/// Écrit un contenu venu du presse-papiers et rend son chemin absolu.
+/// Writes content coming from the clipboard and returns its absolute path.
 #[tauri::command]
 pub fn attachment_write(
     store: tauri::State<'_, SharedStore>,
@@ -37,8 +35,8 @@ pub fn attachment_write(
     let dir = root.join(DIR).join(SUB);
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create: {e}"))?;
 
-    // Un nom lisible, et jamais un chemin : ce qui vient du presse-papiers ne
-    // doit pas pouvoir désigner un dossier.
+    // A readable name, and never a path: what comes from the clipboard must not
+    // be able to point at a folder.
     let safe: String = name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '-' })
@@ -53,11 +51,11 @@ pub fn attachment_write(
     Ok(path.to_string_lossy().to_string())
 }
 
-/// Sélecteur natif de fichiers. Rend des chemins, rien d'autre.
+/// Native file picker. Returns paths, nothing else.
 ///
-/// **`async` obligatoire.** `blocking_pick_*` attend que l'humain ait choisi :
-/// appelé sur le fil principal, toute l'application est gelée pendant que la
-/// boîte est ouverte — y compris les agents qui travaillent à côté.
+/// **`async` is mandatory.** `blocking_pick_*` waits for the human to choose:
+/// called on the main thread, the whole application freezes while the dialog is
+/// open — including the agents working next door.
 #[tauri::command]
 pub async fn pick_files(app: AppHandle) -> Vec<String> {
     tauri::async_runtime::spawn_blocking(move || pick(&app))
@@ -79,20 +77,22 @@ fn pick(app: &AppHandle) -> Vec<String> {
         .collect()
 }
 
-/// Les extensions qu'on sait montrer. Le reste reste une pastille de nom :
-/// mieux vaut pas de vignette qu'une vignette qui ment.
+/// The extensions we know how to show. The rest stays a name chip: no thumbnail
+/// beats a thumbnail that lies.
 const SHOWABLE: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
-/// Une vignette d'un fichier joint, pour la voir avant de l'envoyer.
+/// A thumbnail of an attached file, to see it before sending it.
 ///
-/// Rendue en `data:` plutôt que par une URL de fichier : ça évite d'ouvrir un
-/// accès au disque depuis la page pour un besoin qui se résume à trois cents
-/// pixels de large.
+/// Rendered as `data:` rather than through a file URL: that avoids opening disk
+/// access from the page for a need that amounts to three hundred pixels wide.
 ///
-/// **`async` obligatoire.** Décoder une capture d'écran de plusieurs mégaoctets
-/// sur le fil principal gèle toute l'application.
+/// **`async` is mandatory.** Decoding a multi-megabyte screenshot on the main
+/// thread freezes the whole application.
+/// `max` bounds the longest side. Absent, three hundred pixels — the chip.
+/// The full-size view asks for more, and it's the same path rather than a
+/// second command: one decoder, one list of formats, one place to be wrong.
 #[tauri::command]
-pub async fn file_thumb(path: String) -> Result<String, String> {
+pub async fn file_thumb(path: String, max: Option<u32>) -> Result<String, String> {
     let ext = std::path::Path::new(&path)
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
@@ -103,7 +103,10 @@ pub async fn file_thumb(path: String) -> Result<String, String> {
 
     tauri::async_runtime::spawn_blocking(move || {
         let img = image::open(&path).map_err(|e| format!("unreadable image: {e}"))?;
-        let thumb = img.thumbnail(300, 200);
+        let side = max.unwrap_or(300).clamp(64, 2400);
+        // `thumbnail` keeps the aspect ratio inside the box: passing the same
+        // value twice bounds the longest side without ever stretching.
+        let thumb = img.thumbnail(side, side);
         let mut buf = std::io::Cursor::new(Vec::new());
         thumb
             .write_to(&mut buf, image::ImageFormat::Png)

@@ -1,0 +1,93 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { X } from "lucide-react";
+import { createPortal } from "react-dom";
+import getClassName from "../lib/classname";
+import { baseName } from "../lib/path";
+import styles from "./Shot.module.scss";
+
+const cn = getClassName(styles);
+
+/**
+ * The thumbnails already asked for, by path and size.
+ *
+ * A transcript can carry twenty images and re-renders on every token: without
+ * this, each one would be decoded again, several times a second, on a
+ * background thread that has better things to do.
+ */
+const cache = new Map<string, Promise<string>>();
+
+function load(path: string, max: number): Promise<string> {
+  const key = `${max}|${path}`;
+  let p = cache.get(key);
+  if (!p) {
+    p = invoke<string>("file_thumb", { path, max });
+    cache.set(key, p);
+    // A failure isn't kept: the file may appear later, and a poisoned entry
+    // would make it invisible for the rest of the session.
+    p.catch(() => cache.delete(key));
+  }
+  return p;
+}
+
+/**
+ * An attached image, in the transcript.
+ *
+ * A path told you nothing: re-reading a thread, “did I send the right
+ * screenshot?” is exactly the question a line of text cannot answer. The
+ * thumbnail answers it without a click, and the click gives the full size for
+ * the times when the detail is the point.
+ */
+export default function Shot({ path }: { path: string }) {
+  const [src, setSrc] = useState("");
+  const [full, setFull] = useState("");
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    let dead = false;
+    void load(path, 300)
+      .then((d) => !dead && setSrc(d))
+      .catch(() => {});
+    return () => {
+      dead = true;
+    };
+  }, [path]);
+
+  useEffect(() => {
+    if (!open || full) return;
+    let dead = false;
+    void load(path, 2000)
+      .then((d) => !dead && setFull(d))
+      .catch(() => {});
+    return () => {
+      dead = true;
+    };
+  }, [open, full, path]);
+
+  // Nothing while it decodes: a broken frame that then fills in is worse than a
+  // beat of nothing, and the beat is short.
+  if (!src) return null;
+
+  return (
+    <>
+      <button {...cn("Shot")} title={path} onClick={() => setOpen(true)}>
+        <img src={src} alt={baseName(path)} />
+      </button>
+
+      {open &&
+        createPortal(
+          // Its own layer rather than the shared modal: an image doesn't want a
+          // title bar and padding, it wants the room. Click anywhere to close —
+          // there is nothing else to do here.
+          <div {...cn("lightbox")} onClick={() => setOpen(false)}>
+            <button {...cn("shut")} aria-label="Close">
+              <X size={16} strokeWidth={2} />
+            </button>
+            <img src={full || src} alt={baseName(path)} />
+            <span {...cn("name")}>{baseName(path)}</span>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}

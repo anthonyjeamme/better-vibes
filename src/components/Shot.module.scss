@@ -1,0 +1,70 @@
+.Shot {
+  display: block;
+  max-width: 260px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-0);
+  overflow: hidden;
+  cursor: zoom-in;
+  transition: border-color 150ms;
+
+  &:hover {
+    border-color: var(--n-600);
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+}
+
+// Le fond assombri prend toute la fenêtre : l'image est le sujet, on ne
+// l'encadre pas dans une modale avec un titre et des marges.
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px;
+  background: rgb(0 0 0 / 82%);
+  cursor: zoom-out;
+
+  img {
+    max-width: 100%;
+    max-height: calc(100% - 30px);
+    object-fit: contain;
+    border-radius: 6px;
+  }
+}
+
+.name {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.shut {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 8%);
+  color: var(--n-100);
+  cursor: pointer;
+
+  &:hover {
+    background: rgb(255 255 255 / 16%);
+  }
+}

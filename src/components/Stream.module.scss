@@ -61,6 +61,15 @@
   }
 }
 
+// Les images d'un message, sous son texte. En ligne : trois captures côte à
+// côte tiennent dans une colonne, empilées elles la remplissent.
+.shots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
 .text {
   white-space: pre-wrap;
   line-height: 1.55;

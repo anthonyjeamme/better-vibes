@@ -40,7 +40,17 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 xcap = "0.9.7"
 # Uniquement PNG : les formats par défaut tirent un encodeur AVIF et sa
 # toolchain, pour un besoin qui se résume à rogner et enregistrer.
-image = { version = "0.25.6", default-features = false, features = ["png"] }
+# Les formats qu'on prétend savoir montrer, et **tous** ceux-là. Le décodeur
+# n'était compilé qu'avec PNG : joindre un `.jpg` échouait, l'erreur était
+# avalée, et l'on retombait sur le nom du fichier sans jamais dire pourquoi.
+# Une icône de projet en JPEG tombait sur le même mur.
+image = { version = "0.25.6", default-features = false, features = [
+    "png",
+    "jpeg",
+    "gif",
+    "webp",
+    "bmp",
+] }
 tauri-plugin-updater = "2.10.1"
 tauri-plugin-process = "2.3.1"
 
