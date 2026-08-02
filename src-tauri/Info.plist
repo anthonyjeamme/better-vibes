@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Fusionné dans le bundle macOS par Tauri.
+
+  Sans `NSMicrophoneUsageDescription`, macOS ne demande pas l'autorisation : il
+  refuse, ou termine l'application. Or l'annotation vocale — pointer un élément
+  et parler — est le geste central de l'aperçu. Il aurait échoué sans que rien
+  n'explique pourquoi, sur la seule machine où l'on ne pouvait pas reproduire.
+
+  Le texte est lu par l'utilisateur dans la boîte de dialogue du système : il
+  dit ce qu'on en fait, pas qu'on en a besoin.
+-->
+<plist version="1.0">
+  <dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Better Vibes records your voice notes when you annotate a page, and transcribes them into tasks.</string>
+  </dict>
+</plist>
