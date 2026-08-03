@@ -432,4 +432,102 @@
     },
     true
   );
+
+  // ------------------------------------------------------------------ liens
+  //
+  // Une webview n'a pas de « nouvel onglet » : le clic molette ne faisait rien,
+  // et une cible `_blank` réclamait une fenêtre que personne n'ouvre. Le lien
+  // partait donc dans le vide, sans que rien ne le dise.
+  //
+  // On rend les trois gestes du navigateur, et c'est nous qui posons l'onglet.
+  const OPEN = ENDPOINT.replace(/\/annotate$/, "/open");
+
+  /** L'adresse d'un lien, si c'en est une qu'on sait ouvrir. */
+  const linkOf = (el) => {
+    const a = el && el.closest ? el.closest("a[href]") : null;
+    // `href` est déjà absolu. On écarte `javascript:`, `mailto:`, `blob:` — un
+    // onglet ne saurait qu'en faire, et les ouvrir serait pire que rien.
+    return a && /^https?:/i.test(a.href) ? a : null;
+  };
+
+  const openTab = (url, focus) => {
+    try {
+      fetch(OPEN, {
+        method: "POST",
+        body: JSON.stringify({ project: PROJECT, tab: TAB, url, focus }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      /* CSP hostile : on échoue en silence, comme le reste du fichier */
+    }
+  };
+
+  // Le défilement automatique de la molette se coupe au `mousedown` : à
+  // l'`auxclick` il est déjà parti, et la page se met à glisser sous l'onglet
+  // qu'on vient d'ouvrir.
+  addEventListener(
+    "mousedown",
+    (e) => {
+      if (e.button === 1 && linkOf(e.target)) e.preventDefault();
+    },
+    true
+  );
+
+  addEventListener(
+    "auxclick",
+    (e) => {
+      if (e.button !== 1) return;
+      const a = linkOf(e.target);
+      if (!a) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // En arrière-plan : la molette sert à mettre de côté, pas à partir.
+      openTab(a.href, false);
+    },
+    true
+  );
+
+  addEventListener(
+    "click",
+    (e) => {
+      // Alt appartient à l'annotation quand le micro est armé : on ne prend
+      // pas un raccourci qui est déjà pris.
+      if (e.altKey || holding) return;
+      const a = linkOf(e.target);
+      if (!a) return;
+
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        return openTab(a.href, false);
+      }
+
+      const target = (a.target || "").toLowerCase();
+      if (target === "_blank" || target === "_new") {
+        e.preventDefault();
+        e.stopPropagation();
+        // Au premier plan : c'est là qu'on voulait aller.
+        openTab(a.href, true);
+      }
+    },
+    true
+  );
+
+  // `window.open` n'avait aucune fenêtre à ouvrir. On pose un onglet à la
+  // place. On rend quand même `null` : sans vraie fenêtre il n'y a pas de
+  // poignée à donner, et une page qui teste le retour croira à un bloqueur.
+  // C'est le seul des trois gestes qu'on ne sait pas rendre entièrement.
+  const nativeOpen = window.open;
+  window.open = function (url, name, features) {
+    try {
+      const absolute = url ? new URL(String(url), location.href).href : "";
+      if (/^https?:/i.test(absolute)) {
+        openTab(absolute, true);
+        return null;
+      }
+    } catch {
+      /* adresse illisible : on laisse le comportement d'origine décider */
+    }
+    return nativeOpen ? nativeOpen.call(window, url, name, features) : null;
+  };
 })();

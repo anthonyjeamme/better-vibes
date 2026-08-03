@@ -170,6 +170,20 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
                 return;
             }
 
+            // Un lien ouvert dans un onglet : clic molette, `target="_blank"`,
+            // `window.open`. Même chemin que l'annotation, et pour la même
+            // raison — la page est distante, elle ne peut pas nous parler
+            // autrement.
+            if request.url().starts_with("/open") {
+                let mut body = String::new();
+                let _ = std::io::Read::read_to_string(&mut request.as_reader(), &mut body);
+                if let Ok(v) = serde_json::from_str::<Value>(&body) {
+                    crate::preview::open_from_page(app, &v);
+                }
+                let _ = request.respond(cors(tiny_http::Response::empty(204)));
+                return;
+            }
+
             let token = request
                 .url()
                 .trim_start_matches("/mcp/")

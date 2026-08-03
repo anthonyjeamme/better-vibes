@@ -27,6 +27,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
+use serde_json::Value;
 use tauri::{
     webview::WebviewBuilder, window::WindowBuilder, AppHandle, Emitter, LogicalPosition,
     LogicalSize, Manager, WebviewUrl,
@@ -342,6 +343,24 @@ fn slug(project_id: &str) -> String {
 
 /// Opens a tab in an existing window and makes it active.
 fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Result<String, String> {
+    spawn_tab_at(app, label, url, project_id, None, true)
+}
+
+/// Un onglet, posé où il faut et actif ou non.
+///
+/// Deux paramètres que l'ouverture directe n'a jamais eu à se poser, et qu'un
+/// lien impose : **d'où il vient** et **s'il prend la main**. Un onglet né d'un
+/// lien se range à côté de celui qui l'a ouvert — c'est ce que fait un
+/// navigateur, et le retrouver au bout d'une rangée de dix serait le perdre. Et
+/// le clic molette met de côté sans partir : il n'active pas.
+fn spawn_tab_at(
+    app: &AppHandle,
+    label: &str,
+    url: &str,
+    project_id: &str,
+    after: Option<&str>,
+    focus: bool,
+) -> Result<String, String> {
     let id = {
         let mut reg = registry().lock().unwrap();
         let tabs = reg.entry(label.to_string()).or_default();
@@ -357,19 +376,68 @@ fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Resul
     {
         let mut reg = registry().lock().unwrap();
         let tabs = reg.entry(label.to_string()).or_default();
-        tabs.list.push(Tab {
-            id: id.clone(),
-            url: url.to_string(),
-            title: String::new(),
-            name: String::new(),
-            home: false,
-        });
-        tabs.active = tabs.list.len() - 1;
+        let at = after
+            .and_then(|src| tabs.list.iter().position(|t| t.id == src))
+            .map_or(tabs.list.len(), |i| i + 1);
+
+        tabs.list.insert(
+            at,
+            Tab {
+                id: id.clone(),
+                url: url.to_string(),
+                title: String::new(),
+                name: String::new(),
+                home: false,
+            },
+        );
+
+        if focus {
+            tabs.active = at;
+        } else if at <= tabs.active {
+            // Insérer avant l'actif décale son indice : sans ça, ouvrir un
+            // onglet en arrière-plan faisait sauter la rangée sur le voisin,
+            // ce qui est exactement l'inverse de ce qu'on demandait.
+            tabs.active += 1;
+        }
+        // Le décalage ci-dessus peut sortir des bornes sur une liste qui était
+        // vide. Ça ne devrait pas arriver — il faut une page pour cliquer
+        // dedans — mais un indice hors bornes rend une rangée sans onglet actif
+        // et rien ne dirait pourquoi.
+        tabs.active = tabs.active.min(tabs.list.len().saturating_sub(1));
     }
 
     relayout(app, label);
     announce(app, label);
     Ok(id)
+}
+
+/// Une page a demandé un onglet : clic molette, `target="_blank"`, `window.open`.
+///
+/// La demande vient du script injecté, par HTTP sur la boucle locale — une page
+/// distante n'a pas le droit de parler en IPC à Tauri, et c'est le même chemin
+/// que l'annotation. Elle nomme l'onglet d'où elle part, ce qui suffit à placer
+/// le nouveau à côté.
+///
+/// **Sur le fil principal**, parce que créer une webview lui appartient. Appelé
+/// depuis le fil du serveur HTTP, ça n'aurait pas tenu.
+pub fn open_from_page(app: &AppHandle, v: &Value) {
+    let get = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let (project, tab, url) = (get("project"), get("tab"), get("url"));
+
+    // Une page peut demander n'importe quoi : on n'ouvre que ce qui se navigue.
+    if project.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
+        return;
+    }
+    let focus = v.get("focus").and_then(Value::as_bool).unwrap_or(true);
+    let label = format!("preview-{}", slug(&project));
+
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let after = (!tab.is_empty()).then_some(tab.as_str());
+        if let Err(e) = spawn_tab_at(&app, &label, &url, &project, after, focus) {
+            log::warn!("[preview] onglet refusé : {e}");
+        }
+    });
 }
 
 #[tauri::command]
