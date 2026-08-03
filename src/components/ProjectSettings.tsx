@@ -5,6 +5,7 @@ import {
   Globe,
   KeyRound,
   Languages,
+  Rocket,
   TriangleAlert,
 } from "lucide-react";
 import getClassName from "../lib/classname";
@@ -55,6 +56,48 @@ export default function ProjectSettings({
   /** Are tasks open to the agent? Off by default. */
   const [tasks, setTasks] = useState("");
   const [browser, setBrowser] = useState("internal");
+
+  /**
+   * Deployment keys. They live **on this machine**, not in the project — a
+   * Vercel account belongs to the person — but this screen is where keys are
+   * managed, so they're managed here rather than in a second settings surface.
+   */
+  const [keys, setKeys] = useState<{ id: string; provider: string; label: string }[]>([]);
+  const [addingKey, setAddingKey] = useState(false);
+  /** The chosen type. One provider today; the step exists for the next one. */
+  const [keyType, setKeyType] = useState("vercel");
+  const [keyValue, setKeyValue] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
+
+  useEffect(() => {
+    void invoke<{ id: string; provider: string; label: string }[]>(
+      "deploy_keys_list"
+    ).then(setKeys).catch(() => {});
+  }, []);
+
+  const addDeployKey = async () => {
+    if (!keyValue.trim() || keyBusy) return;
+    setKeyBusy(true);
+    setError(null);
+    try {
+      setKeys(
+        await invoke<typeof keys>("deploy_key_add", {
+          provider: keyType,
+          token: keyValue,
+        })
+      );
+      setKeyValue("");
+      setAddingKey(false);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setKeyBusy(false);
+    }
+  };
+
+  const removeDeployKey = async (id: string) => {
+    setKeys(await invoke<typeof keys>("deploy_key_remove", { id }).catch(() => keys));
+  };
 
   useEffect(() => {
     void invoke<Record<string, string>>("settings_read", { projectId })
@@ -158,6 +201,67 @@ export default function ProjectSettings({
               <TriangleAlert size={13} strokeWidth={1.75} />
               <span>{error}</span>
             </div>
+          )}
+        </section>
+
+        <section>
+          <h3 {...cn("section")}>
+            <Rocket size={12} strokeWidth={1.75} />
+            {t("deploys.title")}
+          </h3>
+          <p {...cn("hint")}>{t("projectSettings.deploysHint")}</p>
+
+          {keys.map((k) => (
+            <div key={k.id} {...cn("stored")}>
+              <Check size={13} strokeWidth={2.5} />
+              <span {...cn("keyLabel")}>{k.label}</span>
+              <span {...cn(":pill")}>{k.provider}</span>
+              <button {...cn("clear")} onClick={() => void removeDeployKey(k.id)}>
+                {t("common.remove")}
+              </button>
+            </div>
+          ))}
+
+          {!addingKey ? (
+            <button {...cn(":btn", ":sm")} onClick={() => setAddingKey(true)}>
+              {t("common.add")}
+            </button>
+          ) : (
+            <>
+              {/* The type first — one today, and the step is already the shape
+                  the second one will land in. */}
+              <div {...cn("choices", "keyTypes")}>
+                {[{ id: "vercel", label: "Vercel" }].map((p) => (
+                  <button
+                    key={p.id}
+                    {...cn("choice", { on: keyType === p.id })}
+                    onClick={() => setKeyType(p.id)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div {...cn("field")}>
+                <input
+                  type="password"
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder={t("projectSettings.deployKey")}
+                  value={keyValue}
+                  onChange={(e) => setKeyValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && keyValue.trim()) void addDeployKey();
+                  }}
+                />
+                <button
+                  {...cn(":btn", ":sm", ":primary")}
+                  disabled={!keyValue.trim() || keyBusy}
+                  onClick={() => void addDeployKey()}
+                >
+                  {keyBusy ? "…" : t("common.done")}
+                </button>
+              </div>
+            </>
           )}
         </section>
 

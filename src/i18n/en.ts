@@ -13,6 +13,8 @@ const en = {
     dismiss: "Dismiss",
     cancel: "Cancel",
     save: "Save",
+    add: "Add",
+    done: "Done",
     close: "Close",
     remove: "Remove",
     delete: "Delete",
@@ -296,6 +298,9 @@ const en = {
   projectSettings: {
     deepinfraHint:
       "Transcribes voice notes taken in the preview. Stored in the system vault, never in the repository.",
+    deploysHint:
+      "The keys the Deployments panel uses to read what ships. In the system vault, never in the repo — and they serve every project on this machine.",
+    deployKey: "paste the key…",
     keyStored: "A key is stored for this project.",
     removeKey: "remove",
     replaceKey: "replace the key…",
@@ -464,6 +469,23 @@ const en = {
     thinking: "Thinking",
     you: "you",
     youMidTurn: "you, mid-turn",
+  },
+
+  deploys: {
+    title: "Deployments",
+    refresh: "Re-read the deployments",
+    empty: "No deployments.",
+    production: "prod",
+    preview: "preview",
+    log: "Hand the build log to the agent",
+    add: "Add…",
+    pickTitle: "Follow deployments",
+    pickHint:
+      "Tick projects, then each one's branch or branches: the panel only shows the latest deployment of each branch. Keys are added in the project settings.",
+    anyBranch: "No branch ticked: the latest, whatever the branch.",
+    noKeys: "No deployment key yet. Add one in the project settings, and the list will appear here.",
+    reading: "Reading the projects…",
+    filter: "Filter…",
   },
 
   taskCard: {

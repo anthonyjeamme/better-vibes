@@ -269,6 +269,28 @@ function Thread({
     return () => ro.disconnect();
   }, []);
 
+  /**
+   * Sending hands the transcript back.
+   *
+   * Scrolling up means taking over, and until now you only handed back by
+   * coming down again. But there is a second way, and it's a stronger one:
+   * **writing**. You went up to re-read something, you came back to the field,
+   * you sent — and your message landed at the bottom of a view that hadn't
+   * moved. You then had to go and find what you had just written.
+   *
+   * Nothing here contradicts the rule; it names the other end of it. Scrolling
+   * up says “I'm reading elsewhere”, sending says “I've finished, follow me”.
+   * The second is the more explicit of the two — you produced what is at the
+   * bottom.
+   *
+   * The flag is enough: the entry lands, the height changes, the observer
+   * repositions. Writing `scrollTop` here would aim at a transcript that hasn't
+   * grown yet.
+   */
+  const catchUp = () => {
+    stick.current = true;
+  };
+
   /** Scrolling up means taking over — and you only hand back by coming down. */
   const kept = useRef(0);
   const follow = () => {
@@ -499,6 +521,9 @@ function Thread({
     composer.current?.clear();
     setAttached([]);
     setThumbs({});
+    // Below the three ways out — an answer, a command, a message — because all
+    // three put something at the bottom. Above the refusals, which put nothing.
+    catchUp();
     // An open question is waiting: the text answers it, and doesn't become one
     // more turn. Otherwise the agent would stay blocked while you talk to it.
     if (s.ask) {
@@ -535,6 +560,30 @@ function Thread({
   useEffect(() => {
     menu.current?.children[pick]?.scrollIntoView({ block: "nearest" });
   }, [pick, suggestions.length]);
+
+  /**
+   * The subagents this turn spawned.
+   *
+   * **Derived from the entries, never kept in a list of their own** — same rule
+   * as everywhere here: a collection comes from its members, so it can't
+   * disagree with them. Sliced from `turnStart` because it's the current turn
+   * that's being reported on; the earlier ones stay in the transcript, where
+   * re-reading belongs.
+   *
+   * **Here, above the early returns.** This component returns early for a
+   * pending tab and for a notes tab: a hook below those would exist on some
+   * renders and not others, and React replaces the whole screen with a stack
+   * trace. It has shipped once (`scripts/check-hooks.mjs`).
+   */
+  const subagents = useMemo(
+    () =>
+      s.entries
+        .slice(s.turnStart)
+        .filter((e): e is Extract<Entry, { kind: "tool" }> =>
+          e.kind === "tool" && !!e.agent
+        ),
+    [s.entries, s.turnStart]
+  );
 
   if (pending) {
     return (
@@ -685,7 +734,12 @@ function Thread({
                 key={o.label}
                 {...cn("choice")}
                 title={o.hint}
-                onClick={() => api.answerAsk(o.label, i)}
+                // Clicking an option is sending too: it puts your answer in
+                // the transcript exactly like typing it would.
+                onClick={() => {
+                  catchUp();
+                  api.answerAsk(o.label, i);
+                }}
               >
                 <span {...cn("clabel")}>{o.label}</span>
                 {o.hint && <span {...cn("chint")}>{o.hint}</span>}
@@ -705,6 +759,28 @@ function Thread({
             <div key={i} {...cn("step", { [p.status]: true })}>
               <span {...cn("bullet")} />
               {p.text}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* What it delegated, while it is delegating it.
+
+          Claude Code spawns subagents on its own — we don't mediate that, and
+          we can't. What we can do is stop it happening in the dark: folded in
+          with the reads and the greps, a subagent that runs for two minutes
+          made the turn look like a turn doing nothing.
+
+          Only while something runs, like the plan above: once the turn is over
+          the answer is the answer, and how it was reached is in the
+          transcript. */}
+      {s.inFlight > 0 && subagents.length > 0 && (
+        <div {...cn("subs")}>
+          {subagents.map((e) => (
+            <div key={e.id} {...cn("sub", { done: e.status === "completed" })}>
+              <span {...cn("subDot", { [e.status]: true })} />
+              <span {...cn("subName")}>{e.title}</span>
+              <span {...cn("subKind")}>{e.agent}</span>
             </div>
           ))}
         </div>

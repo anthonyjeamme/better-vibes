@@ -14,6 +14,7 @@ import { useT } from "../i18n";
 import { subscribe } from "../lib/subscribe";
 import { stream, useAcpStream } from "../store/acpStream";
 import CommitConfirm from "../components/CommitConfirm";
+import Deploys from "../components/Deploys";
 import Git from "../components/Git";
 import { parseTaskResult, taskPrompt, tasks as api, type Task } from "../tasks";
 import type { Project } from "../types";
@@ -305,6 +306,7 @@ export default function Workspace({
           <div {...cn("sidePane")}>
             <Services projectId={projectId} />
             <Git projectId={projectId} refreshKey={gitKey} />
+            <Deploys projectId={projectId} refreshKey={gitKey} />
             {/* Between the environment and the plan: in conversation mode,
                 knowing what is open saves going back to the workshop to ask. It
                 isn't in the workshop, where tasks are already the centre. */}
@@ -403,6 +405,9 @@ export default function Workspace({
           <aside {...cn("side")}>
             <Services projectId={projectId} />
             <Git projectId={projectId} refreshKey={gitKey} />
+            {/* Under git, deliberately: push above, what the push became just
+                below — the eye follows the delivery downwards. */}
+            <Deploys projectId={projectId} refreshKey={gitKey} />
             <Quota />
             {/* The workshop has no tabs: notes are called up from the bottom of
                 the column. In conversations mode they have their own. */}

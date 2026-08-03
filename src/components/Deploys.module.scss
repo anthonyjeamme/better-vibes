@@ -1,0 +1,300 @@
+// Ce qui se livre, sous ce qui s'exécute. Le panneau emprunte tout aux
+// primitives (`:panel`, `:panel-title`, `:fold`) : seules les lignes de
+// déploiement lui appartiennent.
+.Deploys {
+  // Le bouton de relecture se pose au coin, comme celui de git.
+  position: relative;
+}
+
+.corner {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  width: 20px;
+  height: 20px;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+
+  & + & {
+    margin-top: 7px;
+  }
+}
+
+.groupName {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  margin-bottom: 2px;
+}
+
+// Une ligne = le déploiement, cliquable en entier, et à côté d'elle seulement
+// ce qui n'est pas « le regarder » — donner le journal à l'agent.
+.line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+
+  .log {
+    width: 20px;
+    height: 20px;
+    flex: 0 0 auto;
+  }
+}
+
+.row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
+// `prod` se distingue de la préversion d'un trait, pas d'une couleur : c'est
+// une adresse, pas un état.
+.env {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1.6;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-faint);
+
+  &.prod {
+    color: var(--text-muted);
+    border-color: var(--border-strong);
+  }
+}
+
+// La branche est la question de la ligne — « où en est main ? » — alors le
+// nom se lit en premier, dans la voix des choses techniques.
+.branch {
+  flex: 0 0 auto;
+  max-width: 9ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text);
+}
+
+// Le message de commit porte la ligne : c'est lui qui dit **quoi** vient de
+// se livrer. Il cède seul quand la place manque.
+.what {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.when {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.empty {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.error {
+  margin: 0 0 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--danger);
+}
+
+// Le premier lien s'offre comme l'analyse des services : un cadre en
+// pointillés, une invitation, pas un état.
+.link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--n-600);
+    color: var(--text-muted);
+  }
+}
+
+// Ensuite, plus rien à vendre : une ligne discrète suffit.
+.linkMore {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-muted);
+    background: var(--surface-2);
+  }
+}
+
+// ------------------------------------------------------------------- choix
+
+// Le contenu de la modale : la liste de ce que les clés donnent à voir.
+.pick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 340px;
+
+  input {
+    width: 100%;
+    background: var(--surface-0);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    padding: 6px 9px;
+
+    &:focus {
+      outline: none;
+      border-color: var(--border-strong);
+    }
+  }
+}
+
+.account {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.accountName {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  margin: 4px 0 2px;
+}
+
+// Un projet à cocher. La case dit l'état voulu ; « Terminé » l'applique.
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  &.on {
+    color: var(--text);
+  }
+}
+
+.box {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--accent);
+
+  .on & {
+    border-color: var(--accent);
+  }
+}
+
+.teamName {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+// Les branches d'un projet coché, en retrait sous lui : elles appartiennent
+// à son choix, pas à la liste.
+.branches {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 0 4px 22px;
+
+  .empty {
+    padding: 2px 6px;
+  }
+}
+
+// Une ligne de branche : même geste qu'un projet, une taille en dessous.
+// `branchRow`, et surtout pas `branch` : ce nom-là est la puce du panneau,
+// dont la troncature à 9ch coupait « master » en « mas… » ici.
+.choice.branchRow {
+  padding: 3px 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+
+  .box {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+.pickRow {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}

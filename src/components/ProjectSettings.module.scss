@@ -36,6 +36,20 @@
   font-size: 12px;
 }
 
+// Le nom du compte porte la ligne ; il cède seul quand la place manque.
+.keyLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.keyTypes {
+  margin-bottom: 8px;
+}
+
 .clear {
   margin-left: auto;
   background: transparent;

@@ -12,6 +12,8 @@ const fr: Partial_<Catalogue> = {
     dismiss: "Ignorer",
     cancel: "Annuler",
     save: "Enregistrer",
+    add: "Ajouter",
+    done: "Terminé",
     close: "Fermer",
     remove: "Retirer",
     delete: "Supprimer",
@@ -296,6 +298,9 @@ const fr: Partial_<Catalogue> = {
   projectSettings: {
     deepinfraHint:
       "Transcrit les notes vocales prises dans l'aperçu. Rangée dans le coffre du système, jamais dans le dépôt.",
+    deploysHint:
+      "Les clés que le panneau Déploiements utilise pour lire ce qui se livre. Au coffre du système, jamais dans le dépôt — et elles valent pour tous les projets de ce poste.",
+    deployKey: "colle la clé…",
     keyStored: "Une clé est enregistrée pour ce projet.",
     removeKey: "retirer",
     replaceKey: "remplacer la clé…",
@@ -464,6 +469,23 @@ const fr: Partial_<Catalogue> = {
     thinking: "Réflexion",
     you: "toi",
     youMidTurn: "toi, en cours de tour",
+  },
+
+  deploys: {
+    title: "Déploiements",
+    refresh: "Relire les déploiements",
+    empty: "Aucun déploiement.",
+    production: "prod",
+    preview: "préversion",
+    log: "Donner le journal du build à l'agent",
+    add: "Ajouter…",
+    pickTitle: "Suivre des déploiements",
+    pickHint:
+      "Coche des projets, puis la ou les branches de chacun : le panneau ne montre que le dernier déploiement de chaque branche. Les clés s'ajoutent dans les réglages du projet.",
+    anyBranch: "Aucune branche cochée : le dernier, toutes branches confondues.",
+    noKeys: "Aucune clé de déploiement. Ajoute-en une dans les réglages du projet, et la liste apparaîtra ici.",
+    reading: "Lecture des projets…",
+    filter: "Filtrer…",
   },
 
   taskCard: {

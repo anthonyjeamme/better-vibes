@@ -5,6 +5,7 @@ mod avatar;
 mod bookmarks;
 mod captures;
 mod conversations;
+mod deploys;
 mod domains;
 mod envfiles;
 mod fsx;
@@ -107,6 +108,15 @@ pub fn run() {
             secrets::secret_set,
             secrets::secret_clear,
             secrets::secret_present,
+            deploys::deploys_read,
+            deploys::deploys_write,
+            deploys::deploys_fetch,
+            deploys::deploy_log,
+            deploys::deploy_keys_list,
+            deploys::deploy_key_add,
+            deploys::deploy_key_remove,
+            deploys::deploy_projects,
+            deploys::deploy_branches,
             voice::voice_transcribe,
             tasks::tasks_decompose,
             tasks::captures_resolve,

@@ -64,6 +64,19 @@ export type Entry =
       /** Everything it was called with, for the fold. */
       input?: string;
       /**
+       * The kind of subagent this call spawned, when it spawns one.
+       *
+       * Claude Code launches subagents on its own — its `Task`/`Agent` tool,
+       * which never passes through us. It reaches us as an ordinary tool call,
+       * folded in with the reads and the greps, and a turn that spends two
+       * minutes inside one looked like a turn doing nothing.
+       *
+       * Read from `subagent_type` in the call's input rather than from the
+       * tool's name: it's the field that says a subagent, and it survives the
+       * tool being renamed — the adapter already handles two names for it.
+       */
+      agent?: string;
+      /**
        * The file changes carried by the call.
        *
        * We'd been receiving them all along — the adapter puts them in the
@@ -274,6 +287,19 @@ function briefOf(raw: unknown): string {
 }
 
 /** The whole input, for the fold. Capped: a transcript is written to disk. */
+/**
+ * The kind of subagent a call spawns, if it spawns one.
+ *
+ * `subagent_type` and not the tool's name: the adapter already answers to two
+ * names for the same thing (`Task` and `Agent`), and matching on a name is
+ * matching on the one part that is allowed to change.
+ */
+function agentOf(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const kind = (raw as Record<string, unknown>).subagent_type;
+  return typeof kind === "string" && kind.trim() ? kind.trim() : undefined;
+}
+
 function inputOf(raw: unknown): string {
   if (!raw || typeof raw !== "object" || !Object.keys(raw).length) return "";
   try {
@@ -597,6 +623,7 @@ function wire(): Promise<unknown> {
                 status: String(u.status ?? "pending"),
                 brief: briefOf(u.rawInput),
                 input: inputOf(u.rawInput),
+                agent: agentOf(u.rawInput),
                 diffs: diffsOf(u.content),
               },
             ],
@@ -618,6 +645,7 @@ function wire(): Promise<unknown> {
                     title: u.title ? String(u.title) : e.title,
                     brief: briefOf(u.rawInput) || e.brief,
                     input: inputOf(u.rawInput) || e.input,
+                    agent: agentOf(u.rawInput) || e.agent,
                     // The diff arrives with the update, not with the call: only
                     // once the write is done do we know the before.
                     diffs: diffsOf(u.content).length ? diffsOf(u.content) : e.diffs,
