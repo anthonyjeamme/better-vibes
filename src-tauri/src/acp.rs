@@ -220,7 +220,7 @@ pub(crate) fn claude_exe() -> Option<PathBuf> {
     // (see `login_path`); here it only bites people whose Claude Code isn't in
     // one of the three places above, which is why it took longer to see.
     #[cfg(not(windows))]
-    return login_path().and_then(|p| in_path(Some(p), name));
+    return crate::shellpath::login_path().and_then(|p| in_path(Some(p), name));
     #[cfg(windows)]
     return None;
 }
@@ -232,69 +232,21 @@ fn in_path(list: Option<&std::ffi::OsStr>, name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The `PATH` a **login shell** would have, on the systems where the one we
-/// inherit is worthless.
-///
-/// An application launched from the Finder gets `/usr/bin:/bin:/usr/sbin:/sbin`
-/// and nothing more: the `PATH` a developer actually works with is built by
-/// `.zshrc`, which nobody read. So Node installed by nvm, Homebrew, fnm, volta
-/// or asdf is invisible — **and only to the graphical launch**. The same
-/// machine finds it perfectly from a terminal, which is why “but I have Node, I
-/// just typed it” is always true, and always beside the point.
-///
-/// We ask the shell rather than enumerate the layouts of six version managers:
-/// every one of them works by editing `PATH` in an rc file, so a single
-/// question covers them all, including the one invented next year.
-///
-/// Interactive (`-i`), because that is where `nvm` and `fnm` live — a
-/// login-only shell reads `.zprofile` and stops. With **no stdin**, so an rc
-/// file that asks something gets an end of file instead of hanging us, and a
-/// deadline, because someone else's shell configuration is not something we
-/// get to trust.
-#[cfg(not(windows))]
-fn login_path() -> Option<&'static std::ffi::OsString> {
-    static ONCE: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
-    ONCE.get_or_init(|| {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let out = Command::new(&shell)
-                // A marker: an rc file is free to print a greeting, a banner, a
-                // version manager's notice. The line we want has to be findable
-                // in the middle of all that.
-                .args(["-ilc", "printf '__bv_path__%s\\n' \"$PATH\""])
-                .stdin(Stdio::null())
-                .output()
-                .ok();
-            let _ = tx.send(out);
-        });
-
-        let out = rx.recv_timeout(Duration::from_secs(6)).ok()??;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let found = text.lines().find_map(|l| l.strip_prefix("__bv_path__"))?;
-        let found = found.trim();
-        (!found.is_empty()).then(|| std::ffi::OsString::from(found))
-    })
-    .as_ref()
-}
-
 /// Node, found the way Claude Code is: by looking, not by hoping.
 ///
 /// It used to be `Command::new("node")` — the inherited `PATH` and nothing
 /// else. On a Mac opened from the Finder that `PATH` holds four system
 /// directories, and the onboarding screen said “not found” to someone who had
 /// just typed `node` in a terminal and watched it answer.
+///
+/// `PATH` is repaired at startup now (`shellpath::repair`), so the first lookup
+/// below is usually enough. What follows is the net for a machine whose shell
+/// couldn't be asked — and it stays, because being told “Node is missing” when
+/// it isn't is the failure that makes someone uninstall.
 pub(crate) fn node_exe() -> Option<PathBuf> {
     let name = if cfg!(windows) { "node.exe" } else { "node" };
 
-    // What we inherited, first: launched from a terminal — and on Windows,
-    // always — it is already the right answer, for free.
     if let Some(found) = in_path(std::env::var_os("PATH").as_deref(), name) {
-        return Some(found);
-    }
-
-    #[cfg(not(windows))]
-    if let Some(found) = login_path().and_then(|p| in_path(Some(p), name)) {
         return Some(found);
     }
 
@@ -330,31 +282,6 @@ pub(crate) fn node_exe() -> Option<PathBuf> {
     }
 
     candidates.into_iter().find(|p| p.is_file())
-}
-
-/// The environment a child gets: ours, with a `PATH` that actually holds
-/// something.
-///
-/// Pointing at Node by its absolute path is enough to start it — but Claude
-/// Code and the adapter run their own commands underneath, and they'd look in
-/// the same empty `PATH` we were handed. So the child inherits the shell's.
-fn with_path(cmd: &mut Command, node: &std::path::Path) {
-    #[cfg(not(windows))]
-    {
-        let mut dirs: Vec<PathBuf> = node.parent().map(PathBuf::from).into_iter().collect();
-        if let Some(p) = login_path() {
-            dirs.extend(std::env::split_paths(p));
-        }
-        if let Some(p) = std::env::var_os("PATH") {
-            dirs.extend(std::env::split_paths(&p));
-        }
-        dirs.dedup();
-        if let Ok(joined) = std::env::join_paths(dirs) {
-            cmd.env("PATH", joined);
-        }
-    }
-    #[cfg(windows)]
-    let _ = (cmd, node);
 }
 
 /// What we say when it's missing. One sentence, and what to do.
@@ -683,7 +610,6 @@ pub fn oneshot(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    with_path(&mut cmd, &node);
 
     #[cfg(windows)]
     {
@@ -948,7 +874,6 @@ fn boot(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    with_path(&mut cmd, &node);
 
     #[cfg(windows)]
     {

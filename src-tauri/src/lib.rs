@@ -22,6 +22,7 @@ mod secrets;
 mod services;
 mod sessions;
 mod settings;
+mod shellpath;
 mod shots;
 mod situation;
 mod tasks;
@@ -34,6 +35,16 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // **En tout premier, avant qu'aucun fil ne soit lancé.**
+    //
+    // Une application ouverte au Finder reçoit un `PATH` de quatre dossiers
+    // système : ni `node`, ni `pnpm`, ni ce qu'un gestionnaire de versions a
+    // installé. On l'a d'abord constaté sur Node, puis sur `pnpm` au démarrage
+    // d'un service — c'est notre environnement qui est pauvre, pas nos
+    // recherches qui sont mauvaises. Réparé ici, tout ce qui lance un processus
+    // en hérite sans avoir à le savoir. Voir `shellpath.rs`.
+    shellpath::repair();
+
     tauri::Builder::default()
         // Position and size remembered per window label — so per project.
         // Above all NOT the VISIBLE flag: if the process is killed while the
