@@ -79,7 +79,17 @@ export default function About({ onClose }: { onClose: () => void }) {
   const [update, setUpdate] = useState<Update | null | "none">(null);
   const [looking, setLooking] = useState(false);
   const [installing, setInstalling] = useState(false);
-  const [failed, setFailed] = useState(false);
+  /**
+   * Why the check failed, when it did.
+   *
+   * Two very different answers used to read as one. `unreachable` was shown for
+   * anything that threw — including “this platform isn't published”, which is
+   * neither a network problem nor something waiting a while will fix. On a Mac
+   * built from source it is in fact the **normal** answer: releases are built
+   * on Windows, and the manifest only carries `windows-x86_64`. Telling that
+   * person to try again later is the kind of lie this panel exists to avoid.
+   */
+  const [failed, setFailed] = useState<null | "unreachable" | "noBuild">(null);
 
   useEffect(() => {
     void invoke<Info>("about").then(setInfo).catch(() => {});
@@ -100,11 +110,14 @@ export default function About({ onClose }: { onClose: () => void }) {
    */
   const look = async () => {
     setLooking(true);
-    setFailed(false);
+    setFailed(null);
     try {
       setUpdate((await check()) ?? "none");
-    } catch {
-      setFailed(true);
+    } catch (e) {
+      // The plugin names the target it looked for — `darwin-aarch64` — and
+      // that string is the whole difference between “the network is down” and
+      // “nobody publishes for your machine”.
+      setFailed(/platforms/.test(String(e)) ? "noBuild" : "unreachable");
     } finally {
       setLooking(false);
     }
@@ -117,7 +130,7 @@ export default function About({ onClose }: { onClose: () => void }) {
       await update.downloadAndInstall();
       await relaunch();
     } catch {
-      setFailed(true);
+      setFailed("unreachable");
       setInstalling(false);
     }
   };
@@ -158,7 +171,7 @@ export default function About({ onClose }: { onClose: () => void }) {
             )}
 
             {failed && (
-              <span {...cn("bad")}>{t("about.unreachable")}</span>
+              <span {...cn("bad")}>{t(`about.${failed}`)}</span>
             )}
           </div>
         </section>

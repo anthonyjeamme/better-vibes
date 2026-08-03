@@ -427,6 +427,7 @@ const en = {
     install: "Install and restart",
     installing: "Installing…",
     unreachable: "Could not reach the update server — try again later.",
+    noBuild: "No build published for this platform — build from source to update.",
     requirements: "Requirements",
     whatChanged: "What changed",
   },

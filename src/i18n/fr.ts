@@ -427,6 +427,7 @@ const fr: Partial_<Catalogue> = {
     install: "Installer et relancer",
     installing: "Installation…",
     unreachable: "Serveur de mise à jour injoignable — réessaie plus tard.",
+    noBuild: "Aucune version publiée pour cette plateforme — reconstruis depuis les sources.",
     requirements: "Prérequis",
     whatChanged: "Ce qui a changé",
   },
