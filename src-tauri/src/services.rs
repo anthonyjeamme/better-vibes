@@ -678,7 +678,13 @@ pub fn start_of(
     cmd.current_dir(&cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        // On demande poliment de ne pas colorer. La plupart des outils
+        // s'abstiennent déjà quand leur sortie n'est pas un terminal ; ceux qui
+        // colorent quand même respectent souvent cette convention. Ce n'est
+        // qu'une demande — `strip_ansi` est la garantie.
+        .env("NO_COLOR", "1")
+        .env("FORCE_COLOR", "0");
 
     let mut child = cmd
         .spawn()
@@ -838,6 +844,73 @@ fn shell_command(command: &str) -> Command {
     }
 }
 
+/// Ce qu'un terminal aurait interprété, retiré du texte.
+///
+/// NestJS — et beaucoup d'autres — colorent leurs logs avec des séquences
+/// d'échappement : `ESC[32m`, `ESC[38;5;3m`, `ESC[39m`. Un terminal les
+/// consomme et change de couleur ; nous, on écrivait l'octet `ESC` tel quel,
+/// qui se dessine en carré. Une ligne de log devenait illisible pour trois
+/// caractères de couleur qu'on n'affiche même pas.
+///
+/// **Nettoyé à la capture, pas à l'affichage.** Le fichier est décrit plus bas
+/// comme « le vrai support : un agent le lit et le filtre avec ses propres
+/// outils » — un agent qui `grep` un fichier truffé d'échappements travaille
+/// sur du bruit et le paie en contexte. Et le panneau, le fichier, et un `cat`
+/// à la main y gagnent d'un coup au lieu de trois.
+///
+/// On perd la couleur. Elle n'était pas affichée : l'interpréter demanderait un
+/// vrai lecteur de séquences dans le panneau, et ce n'est pas ce qui manque
+/// pour lire un log.
+fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line.chars().peekable();
+
+    while let Some(c) = rest.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match rest.next() {
+            // CSI : des paramètres, puis un octet final entre `@` et `~`.
+            // C'est la forme des couleurs, mais aussi des déplacements de
+            // curseur et des effacements — tout part pareil.
+            Some('[') => {
+                for c in rest.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            // OSC : titre de fenêtre, lien cliquable. Se termine par BEL ou par
+            // `ESC \`.
+            Some(']') => {
+                while let Some(c) = rest.next() {
+                    if c == '\u{7}' {
+                        break;
+                    }
+                    if c == '\u{1b}' {
+                        rest.next();
+                        break;
+                    }
+                }
+            }
+            // Séquence à deux caractères, ou un `ESC` seul en fin de ligne :
+            // le second caractère est déjà consommé, il n'y a rien à garder.
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Ce qu'une ligne de progression laisse voir.
+///
+/// Une barre d'avancement réécrit la même ligne avec des retours chariot. Sans
+/// nouvelle ligne, `lines()` rend les cent états successifs collés bout à bout.
+/// Un terminal n'en montre qu'un : le dernier.
+fn last_redraw(line: &str) -> &str {
+    line.rsplit('\r').next().unwrap_or(line)
+}
+
 fn pipe_into(
     reader: impl BufRead + Send + 'static,
     logs: Arc<Mutex<Vec<String>>>,
@@ -847,7 +920,12 @@ fn pipe_into(
     k: String,
 ) {
     std::thread::spawn(move || {
-        for line in reader.lines().map_while(Result::ok) {
+        for raw in reader.lines().map_while(Result::ok) {
+            // Avant tout le reste, y compris avant le reniflage de port : un
+            // numéro entouré de codes de couleur ne ressemble plus à un numéro,
+            // et le motif ne le trouvait pas.
+            let line = strip_ansi(last_redraw(&raw));
+
             if detected.lock().unwrap().is_none() {
                 if let Some(port) = sniff_port(&line) {
                     *detected.lock().unwrap() = Some(port);
