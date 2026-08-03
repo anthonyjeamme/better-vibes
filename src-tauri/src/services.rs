@@ -921,11 +921,23 @@ fn pipe_into(
 ) {
     std::thread::spawn(move || {
         for raw in reader.lines().map_while(Result::ok) {
-            // Avant tout le reste, y compris avant le reniflage de port : un
-            // numéro entouré de codes de couleur ne ressemble plus à un numéro,
-            // et le motif ne le trouvait pas.
-            let line = strip_ansi(last_redraw(&raw));
+            // **Deux lecteurs, deux besoins, et le code les séparait déjà.**
+            //
+            // L'écran garde les couleurs : `service_logs` sert depuis la
+            // mémoire, et le panneau sait les rendre (`lib/ansi.ts`). Le
+            // fichier les perd : il est décrit plus bas comme « le vrai
+            // support : un agent le lit et le filtre avec ses propres outils »,
+            // et un agent qui `grep` des échappements travaille sur du bruit.
+            //
+            // Les retours chariot d'une barre de progression partent des deux
+            // côtés : ce n'est pas de la couleur, c'est une ligne réécrite, et
+            // aucun des deux lecteurs ne veut ses cent états successifs.
+            let shown = last_redraw(&raw).to_string();
+            let line = strip_ansi(&shown);
 
+            // Le reniflage travaille sur le texte nettoyé : un numéro entouré
+            // de codes de couleur ne ressemble plus à un numéro, et le motif ne
+            // le trouvait pas. Un service coloré ne rapportait jamais son port.
             if detected.lock().unwrap().is_none() {
                 if let Some(port) = sniff_port(&line) {
                     *detected.lock().unwrap() = Some(port);
@@ -937,7 +949,7 @@ fn pipe_into(
                 if guard.len() >= LOG_CAP {
                     guard.remove(0);
                 }
-                guard.push(line.clone());
+                guard.push(shown.clone());
             }
             // The file is the real support: an agent reads it and filters it
             // with its own tools, and it survives the app being stopped.

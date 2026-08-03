@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, MessageCircleQuestion, ScrollText } from "lucide-react";
 import getClassName from "../lib/classname";
+import { stripAnsi } from "../lib/ansi";
 import { useT } from "../i18n";
 import { bottom, useBottom } from "../store/bottom";
+import Ansi from "./Ansi";
 import AskPanel from "./AskPanel";
 import TabStrip from "./TabStrip";
 import styles from "./BottomBar.module.scss";
@@ -149,7 +151,7 @@ export default function BottomBar({ projectId }: { projectId: string }) {
       </TabStrip>
 
       <pre {...cn("body")} ref={body} onScroll={onScroll}>
-        {lines.length ? lines.join("\n") : t("services.noOutput")}
+        {lines.length ? <Ansi lines={lines} /> : t("services.noOutput")}
       </pre>
 
       {/* The question is asked where the output is, and takes the last lines
@@ -159,7 +161,10 @@ export default function BottomBar({ projectId }: { projectId: string }) {
           <AskPanel
             projectId={projectId}
             what={`output of ${shown.name}`}
-            context={lines.slice(-200).join("\n")}
+            // Nettoyé : ce qui va à l'agent n'a pas de couleur à lire, et il
+            // paierait les échappements en contexte pour du bruit. Ce que
+            // l'écran garde et ce qu'on transmet ne sont pas la même chose.
+            context={lines.slice(-200).map(stripAnsi).join("\n")}
             placeholder={t("git.whyHint")}
           />
         </div>

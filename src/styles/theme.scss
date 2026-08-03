@@ -55,6 +55,33 @@
      is dark, always. */
   --on-state: #131316;
 
+  /* The sixteen terminal colours, brought back into our register.
+     A service colours its output, and a log is worth reading in colour — but
+     the pure red and pure green a terminal asks for would be the loudest thing
+     on screen, in an interface that says elsewhere that contrast is what
+     signals, not colour. So they are translated rather than obeyed, and the
+     three we already have a name for keep it: red is danger, yellow is warn,
+     green is ok.
+     `black` and `white` are not colours here but ends of the ramp: a program
+     uses them to mute and to emphasise, and taking them literally would print
+     invisible text in one theme or the other. */
+  --ansi-black: var(--text-faint);
+  --ansi-red: var(--danger);
+  --ansi-green: var(--ok);
+  --ansi-yellow: var(--warn);
+  --ansi-blue: #6b86b8;
+  --ansi-magenta: #9b7fb0;
+  --ansi-cyan: #6ba8a0;
+  --ansi-white: var(--text);
+  --ansi-bright-black: var(--n-400);
+  --ansi-bright-red: #d18b8b;
+  --ansi-bright-green: #9cc4a0;
+  --ansi-bright-yellow: #d4b27b;
+  --ansi-bright-blue: #8ba4d1;
+  --ansi-bright-magenta: #b89dc9;
+  --ansi-bright-cyan: #8ac5bd;
+  --ansi-bright-white: var(--text-strong);
+
   /* The two ways a surface separates itself from what's behind it, and they
      don't move together. A **scrim** dims the page under a modal: it stays
      dark in a light theme, because that's how you dim. A **shadow** lifts a
@@ -134,6 +161,22 @@
   --warn: #a67c3e;
   --danger: #a85454;
   --ok: #5a8760;
+
+  // Terminal colours, deepened for the same reason as the three above: they
+  // have to hold against white. The named three follow `--warn`, `--danger`
+  // and `--ok`, which the light theme has already redefined — so only the
+  // five that have no state equivalent are restated, plus the bright set,
+  // which stops meaning “lighter” here and comes to mean “more saturated”.
+  --ansi-blue: #4a6699;
+  --ansi-magenta: #7d5f94;
+  --ansi-cyan: #3f7d76;
+  --ansi-bright-black: var(--n-500);
+  --ansi-bright-red: #8f3f3f;
+  --ansi-bright-green: #3f6b45;
+  --ansi-bright-yellow: #8a6224;
+  --ansi-bright-blue: #33507f;
+  --ansi-bright-magenta: #64467a;
+  --ansi-bright-cyan: #2a635d;
 
   --scrim: rgb(0 0 0 / 32%);
   --shadow: rgb(23 23 30 / 14%);
