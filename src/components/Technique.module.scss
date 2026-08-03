@@ -54,7 +54,7 @@
 }
 
 .chevron {
-  transition: transform 120ms;
+  transition: transform var(--t);
   flex: 0 0 auto;
   color: var(--text-faint);
 

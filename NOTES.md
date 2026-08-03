@@ -69,8 +69,6 @@ piege zed : appli figée 10 min, en fait un picker de fichier ouvert dans UNE AU
 
 service --> build ? -> dire "le service est en cours de build" attention pour les autres agents ? avec une raison ? tissu collaboratif
 
-auto refresh de la consommation
-
 plugin FF Design ?
 
 

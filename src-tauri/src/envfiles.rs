@@ -195,5 +195,5 @@ pub fn env_write(
     content: String,
 ) -> Result<(), String> {
     let path = file_of(&store, &project_id, &dir, &name)?;
-    std::fs::write(&path, content).map_err(|e| format!("cannot write: {e}"))
+    crate::fsx::write_atomic(&path, content).map_err(|e| format!("cannot write: {e}"))
 }

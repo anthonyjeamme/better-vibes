@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Brain,
+  Check,
   ChevronRight,
+  Copy,
   FileDiff,
   Hammer,
+  Layers,
   Terminal,
   TriangleAlert,
 } from "lucide-react";
@@ -12,6 +15,7 @@ import getClassName from "../lib/classname";
 import { baseName } from "../lib/path";
 import { parseRefs } from "../lib/refs";
 import Avatar from "./Avatar";
+import { useContextMenu } from "./ContextMenu";
 import Ref from "./Ref";
 import type { Diff, Entry } from "../store/acpStream";
 import { Markdown } from "./Markdown";
@@ -217,17 +221,69 @@ export default function Stream({
  * Tools are noise until something goes wrong: folded by default, we only show
  * the last one.
  */
+/**
+ * What a call was about, on the row itself.
+ *
+ * **The line stays a line.** The detail sits after the title, in the mono font
+ * so the eye reads it as a value rather than as prose, and it is the first
+ * thing to give way when the column narrows — the title must stay readable, a
+ * long path need not.
+ *
+ * Skipped when the title already carries it: “Read src/x.tsx · src/x.tsx” says
+ * the same thing twice and makes the row harder to read, not easier.
+ */
+function ToolLine({ t }: { t: ToolEntry }) {
+  const brief = t.brief && !t.title.includes(t.brief) ? t.brief : "";
+  return (
+    <>
+      <span {...cn("toolsName")}>{t.title}</span>
+      {brief && <span {...cn("toolsBrief")}>{brief}</span>}
+      <span {...cn("toolState", { state: t.status })}>{t.status}</span>
+    </>
+  );
+}
+
+/**
+ * Tools are noise until something goes wrong: folded by default, we only show
+ * the last one.
+ *
+ * Unfolded, each row can be opened in turn on **what it was called with** — the
+ * arguments as they were sent, nothing summarised. A `<details>` rather than a
+ * state of ours: one per row would be one hook per row, and the number of rows
+ * changes with the turn (see `Chip`, and `scripts/check-hooks.mjs`).
+ *
+ * A row with nothing more to say stays a plain row: no chevron, no cursor, no
+ * promise of a fold that opens on an empty box.
+ */
 function ToolGroup({ items }: { items: ToolEntry[] }) {
   const [open, setOpen] = useState(false);
   const last = items[items.length - 1];
-  const failed = items.some((t) => t.status === "failed");
+
+  /**
+   * Red for where it **ended**, not for everything it went through.
+   *
+   * It used to be `some(failed)`: one call missing its mark reddened the whole
+   * group for good, even when the next one worked. But an agent trying a
+   * command, getting it wrong and adapting is what working looks like — that's
+   * a state, not an incident, and the frame is the loudest signal in the
+   * transcript. Spent on the ordinary, it stops meaning anything on the day it
+   * matters.
+   *
+   * Nothing is hidden for all that: every row keeps its own `FAILED`, which is
+   * where that fact belongs. The frame answers a different question — “is this
+   * still stuck?” — and only the last call can answer it. The same one the
+   * folded head shows, so the two never contradict each other.
+   */
+  const failed = last.status === "failed";
 
   return (
     <div {...cn("tools", { failed })}>
       <button {...cn("toolsHead")} onClick={() => setOpen((v) => !v)}>
         <ChevronRight size={12} strokeWidth={2} {...cn("chevron", { open })} />
         <Hammer size={12} strokeWidth={1.75} />
-        <span {...cn("toolsLast")}>{open ? "Tools" : last.title}</span>
+        <span {...cn("toolsLast")}>
+          {open ? translate("stream.tools") : last.title}
+        </span>
         {items.length > 1 && <span {...cn("toolsCount")}>{items.length}</span>}
         {!open && (
           <span {...cn("toolState", { state: last.status })}>{last.status}</span>
@@ -236,12 +292,20 @@ function ToolGroup({ items }: { items: ToolEntry[] }) {
 
       {open && (
         <div {...cn("toolsList")}>
-          {items.map((t, i) => (
-            <div key={i} {...cn("toolsItem")}>
-              <span>{t.title}</span>
-              <span {...cn("toolState", { state: t.status })}>{t.status}</span>
-            </div>
-          ))}
+          {items.map((t, i) =>
+            t.input ? (
+              <details key={i} {...cn("toolsFold")}>
+                <summary {...cn("toolsItem", "toolsOpenable")}>
+                  <ToolLine t={t} />
+                </summary>
+                <pre {...cn("toolsInput")}>{t.input}</pre>
+              </details>
+            ) : (
+              <div key={i} {...cn("toolsItem")}>
+                <ToolLine t={t} />
+              </div>
+            )
+          )}
         </div>
       )}
     </div>
@@ -326,6 +390,85 @@ function Said({ text }: { text: string }) {
   return <>{out}</>;
 }
 
+/** The three states, named once: a template key can't be checked. */
+const COMPACT_STATE = {
+  running: "stream.compactRunning",
+  done: "stream.compactDone",
+  failed: "stream.compactFailedState",
+} as const;
+
+/**
+ * A message, with the one gesture you make on it: take it away.
+ *
+ * **Two ways in, one act.** A button at the bottom right, which is where the
+ * eye lands when it finishes reading — and right-click, which is what anyone
+ * tries first on a block of text they want. The same reasoning as `Select`:
+ * two gestures, one answer. Neither is a shortcut for people who already know;
+ * the button teaches, the menu is where the hand goes.
+ *
+ * **The raw text, not what you see.** The transcript renders markdown — a table
+ * becomes rules, a fenced block loses its fence — and what another agent reads
+ * is the source. Copying the rendered form would hand over something nobody
+ * wrote.
+ *
+ * The button shows on hover **of the message**, not of itself: aiming at an
+ * invisible target isn't a gesture. It stays on keyboard focus too — an
+ * affordance that only exists for the mouse doesn't exist for everyone.
+ *
+ * And it says when it's done. A copy leaves no trace on screen; with no
+ * acknowledgement you press again, which is how you end up wondering whether it
+ * ever worked.
+ */
+function Message({
+  className,
+  text,
+  children,
+}: {
+  className: string;
+  text: string;
+  children: ReactNode;
+}) {
+  const t = useT();
+  const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    if (!done) return;
+    const id = setTimeout(() => setDone(false), 1400);
+    return () => clearTimeout(id);
+  }, [done]);
+
+  const copy = () => {
+    void navigator.clipboard.writeText(text).then(() => setDone(true));
+  };
+
+  const { open, portal } = useContextMenu([
+    {
+      label: t("stream.copy"),
+      icon: <Copy size={13} strokeWidth={1.75} />,
+      onSelect: copy,
+    },
+  ]);
+
+  return (
+    <div className={className} onContextMenu={open}>
+      {children}
+      <button
+        {...cn("copy", { done })}
+        title={t(done ? "stream.copied" : "stream.copy")}
+        aria-label={t("stream.copy")}
+        onClick={copy}
+      >
+        {done ? (
+          <Check size={12} strokeWidth={2.5} />
+        ) : (
+          <Copy size={12} strokeWidth={1.75} />
+        )}
+      </button>
+      {portal}
+    </div>
+  );
+}
+
 function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
   if (e.kind === "tool") {
     return (
@@ -339,6 +482,55 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
 
   if (e.kind === "service") {
     return <ServiceWidget projectId={projectId} serviceId={e.serviceId} />;
+  }
+
+  /**
+   * A compaction, as a piece of work.
+   *
+   * Framed like the tool group, and that is the point: nobody spoke here, but
+   * something *ran*. Putting it in the same family as the tools says which of
+   * the two it is before a single word is read — the transcript alternates
+   * speech and work, and this belongs to the second.
+   *
+   * **The sentence never changes, only the badge does.** A row whose text is
+   * rewritten from “compacting…” to “compacted” is a row you re-read; a row
+   * whose state flips on the right is one you glance at. Same reason the tool
+   * group keeps its title and moves its status.
+   *
+   * The failure keeps the row rather than becoming an error: it isn't one — the
+   * agent tries again, and it did on the day this was written. But it is the
+   * state worth seeing, because nothing was freed and the context is still as
+   * full as it was.
+   */
+  if (e.kind === "compact") {
+    const row = (
+      <>
+        {e.state === "running" ? (
+          <span {...cn("pulse")} />
+        ) : (
+          <Layers size={12} strokeWidth={1.75} />
+        )}
+        <span {...cn("compactTitle")}>{translate("stream.compactTitle")}</span>
+        {/* What it said when it gave up — its words, not a category of ours. */}
+        {e.reason && <span {...cn("compactWhy")}>{e.reason}</span>}
+        <span {...cn("compactState")}>{translate(COMPACT_STATE[e.state])}</span>
+      </>
+    );
+
+    // No summary — an automatic compaction hands none back — and the row is
+    // just a row. Nothing to unfold, so nothing that looks like it could be.
+    if (!e.summary?.trim()) {
+      return <div {...cn("compact", { compact: e.state })}>{row}</div>;
+    }
+
+    return (
+      <details {...cn("compactFold", { compact: e.state })}>
+        <summary {...cn("compact", { compact: e.state })}>{row}</summary>
+        <div {...cn("compactBody")}>
+          <Markdown projectId={projectId}>{e.summary}</Markdown>
+        </div>
+      </details>
+    );
   }
 
   if (e.kind === "error") {
@@ -364,7 +556,10 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
 
   if (e.kind === "user") {
     return (
-      <div {...cn("user", { steering: e.steering })}>
+      <Message
+        className={cn("user", { steering: e.steering }).className}
+        text={e.text}
+      >
         <div {...cn("label")}>
           {/* Your face and your name, once you've given them. “You” was what
               we could say about someone we knew nothing of; a conversation
@@ -376,7 +571,7 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
             second one” on its own means nothing when you re-read. */}
         {e.question && <div {...cn("asked")}>{e.question}</div>}
         <Said text={e.text} />
-      </div>
+      </Message>
     );
   }
 
@@ -411,9 +606,9 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
   }
 
   return (
-    <div {...cn("agent")}>
+    <Message className={cn("agent").className} text={e.text}>
       <Markdown projectId={projectId}>{e.text}</Markdown>
-    </div>
+    </Message>
   );
 }
 

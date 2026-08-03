@@ -1,0 +1,137 @@
+// The writing surface carries **no chrome of its own**.
+//
+// Its box — background, border, the room reserved for the microphone and the
+// paperclip — is described where the field is assembled, in
+// `Conversations.module.scss`, exactly where the `textarea`'s was. Duplicating
+// it here would mean two files disagreeing about the same rectangle, and the
+// one with the higher specificity winning silently.
+.input {
+  cursor: text;
+}
+
+.paragraph {
+  margin: 0;
+}
+
+// Laid over the first line rather than being a node: a placeholder inside the
+// document is one more thing the editor has to know isn't content. Aligned by
+// hand on the padding of the box next door — the one number that has to be
+// kept in step, and it is the reason it is written here rather than guessed.
+.placeholder {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  pointer-events: none;
+  color: var(--text-faint);
+  font-size: 12.5px;
+  line-height: 1.45;
+  user-select: none;
+}
+
+// A wall of pasted text, folded at its place in the message.
+//
+// `contentEditable={false}` on the block itself, so the caret can't wander
+// inside it: it is one object in the flow, and it is deleted whole.
+.blob {
+  display: flex;
+  flex-direction: column;
+  margin: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-0);
+  overflow: hidden;
+  user-select: none;
+}
+
+.blobHead {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+}
+
+.blobOpen {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text);
+  }
+}
+
+.chevron {
+  flex: 0 0 auto;
+  transition: transform var(--t);
+
+  &.open {
+    transform: rotate(90deg);
+  }
+}
+
+.blobWhat {
+  flex: 0 0 auto;
+}
+
+.blobCount {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+// The first line of what was pasted: enough to tell two logs apart without
+// opening either.
+.blobHint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.blobAct {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
+.blobBody {
+  max-height: 200px;
+  margin: 0;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  white-space: pre;
+  user-select: text;
+}

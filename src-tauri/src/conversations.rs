@@ -75,7 +75,7 @@ fn save(store: &SharedStore, project_id: &str, list: &[Conversation]) -> Result<
         std::fs::create_dir_all(parent).map_err(|e| format!("cannot create: {e}"))?;
     }
     let body = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
-    std::fs::write(&p, body).map_err(|e| format!("cannot write: {e}"))
+    crate::fsx::write_atomic(&p, body).map_err(|e| format!("cannot write: {e}"))
 }
 
 #[tauri::command]

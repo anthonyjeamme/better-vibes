@@ -61,8 +61,8 @@
   color: var(--text-faint);
   font-size: 11px;
   transition:
-    background 120ms,
-    color 120ms;
+    background var(--t),
+    color var(--t);
 
   &:hover {
     color: var(--text-muted);

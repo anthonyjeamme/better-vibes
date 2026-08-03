@@ -71,45 +71,14 @@ function keeps(candidate: string, alone: boolean): boolean {
 }
 
 /**
- * How a mention is written in the field, and read back out of it.
+ * There was a `mention()` / `resolve()` pair here, writing and reading `[#1]`
+ * in the field. The field is an editor now: a named attachment is a node, and
+ * it hands back its own path (`composer/Composer.tsx`). Nothing writes that
+ * syntax any more — so nothing here reads it.
  *
- * Short on purpose: it lives in the middle of a sentence you are writing, and
- * the whole reason attachments left the field was that a path drowned the
- * message. And type-agnostic — `[image #1]` would have to be right about what
- * the file is, which is one more thing that can be wrong for no gain.
- *
- * **It is only a mention.** It designates what is in the row; it doesn't carry
- * it. Break it with a backspace and it degrades to prose — the attachment is
- * still attached, and still goes out. That's what makes plain text in a plain
- * `textarea` a safe place to put it.
+ * What survives is this half, which never depended on the field: a message,
+ * once sent, is a string, and the transcript has to find the files in it again.
  */
-export const mention = (n: number) => `[#${n}]`;
-
-/**
- * Mentions replaced by the real paths, on the way out.
- *
- * The agent gets the position for free: `[#1]` was where you wanted it, the
- * path lands there. Nothing else in the protocol has to know.
- *
- * A mention pointing at nothing is **left as written**. It means someone typed
- * `[#4]` by hand, or removed the attachment afterwards; substituting an empty
- * string would quietly take a word out of the sentence.
- */
-export function resolve(
-  text: string,
-  pathOf: (n: number) => string | undefined
-): { text: string; used: number[] } {
-  const used: number[] = [];
-  const out = text.replace(/\[#(\d+)\]/g, (whole, digits: string) => {
-    const n = Number(digits);
-    const p = pathOf(n);
-    if (!p) return whole;
-    if (!used.includes(n)) used.push(n);
-    return p;
-  });
-  return { text: out, used };
-}
-
 export function parseRefs(text: string): Node[] {
   const out: Node[] = [];
 

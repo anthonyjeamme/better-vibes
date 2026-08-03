@@ -9,10 +9,14 @@
   background: var(--surface-3);
   border-radius: var(--radius);
   padding: 6px 12px;
+  // `opacity` en fait partie, et c'est le plus visible des quatre : un bouton
+  // passe surtout d'inactif à actif, et c'est l'opacité seule qui le dit. Sans
+  // elle dans la liste, tout le reste s'adoucit et l'état, lui, claque.
   transition:
     background var(--t),
     border-color var(--t),
-    color var(--t);
+    color var(--t),
+    opacity var(--t);
   white-space: nowrap;
 
   &:hover {
@@ -62,10 +66,13 @@
   width: 26px;
   height: 26px;
   border-radius: 6px;
+  // Voir `.btn` : `opacity` comprise. Envoyer est le cas type — il n'a que deux
+  // états, éteint tant que le champ est vide, et rien d'autre ne bouge.
   transition:
     background var(--t),
     border-color var(--t),
-    color var(--t);
+    color var(--t),
+    opacity var(--t);
 
   > svg {
     display: block;
@@ -165,7 +172,7 @@ kbd {
 
 .chevron {
   flex: 0 0 auto;
-  transition: transform 120ms;
+  transition: transform var(--t);
 
   &.open {
     transform: rotate(90deg);

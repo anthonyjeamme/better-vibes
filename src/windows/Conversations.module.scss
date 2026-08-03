@@ -32,7 +32,7 @@
     inset: 8px 5px;
     border-radius: 2px;
     background: transparent;
-    transition: background 120ms;
+    transition: background var(--t);
   }
   &:hover::after {
     background: var(--n-700);
@@ -117,7 +117,7 @@
   border-radius: 50%;
   border: 1px solid rgb(0 0 0 / 35%);
   padding: 0;
-  transition: transform 100ms;
+  transition: transform var(--t);
 
   &:hover {
     transform: scale(1.12);
@@ -581,9 +581,9 @@
   font-size: 10.5px;
   cursor: pointer;
   transition:
-    background 150ms,
-    border-color 150ms,
-    color 150ms;
+    background var(--t),
+    border-color var(--t),
+    color var(--t);
 
   &:hover {
     color: var(--text);
@@ -595,6 +595,32 @@
     background: var(--surface-2);
     color: var(--text);
   }
+}
+
+/* Envoyer et arrêter, à la taille du champ.
+ *
+ * Le bouton d'icône de la maison fait 26 px, le champ sur une ligne en fait
+ * 34 : posés sur la même ligne, l'écart se lisait comme un défaut. On l'aligne
+ * donc sur le champ plutôt que sur les autres icônes de l'application —
+ * ce sont ces deux-là qui sont voisins, pas les autres.
+ *
+ * Et la rangée est en `flex-end`. Pas `center` : le champ monte jusqu'à cent
+ * soixante pixels et le bouton s'en irait flotter au milieu. Pas `flex-start`
+ * non plus, même si le bord du haut est le seul qui ne bouge pas — le bouton
+ * finit alors loin au-dessus de la ligne qu'on est en train d'écrire, et on
+ * remonte le chercher.
+ *
+ * En bas, il reste au niveau du curseur : c'est là qu'on regarde en finissant
+ * sa phrase, et c'est de là qu'on part le cliquer. Le micro est collé au même
+ * bord, dedans — les deux gestes de fin de message tiennent la même ligne.
+ */
+/* Deux classes, et c'est nécessaire : `.icon` de `primitives` a la même
+ * spécificité qu'une classe de module, et il est écrit après dans le bundle —
+ * donc à égalité c'est lui qui gagne. On ne surcharge pas une primitive sans
+ * la battre sur la spécificité. */
+.compose .act {
+  width: 34px;
+  height: 34px;
 }
 
 .compose {
@@ -617,15 +643,27 @@
     display: flex;
   }
 
-  textarea {
+  // The writing surface. It used to be a `textarea`; it is now Lexical's
+  // editable `div`, and the box around it hasn't moved a pixel — that was the
+  // point. Reached by its attribute rather than its class: the class is hashed
+  // inside `Composer.module.scss`, and this rule belongs here, with the two
+  // buttons whose room it reserves.
+  //
+  // **A child of `.field`, and nothing deeper.** The chips and folded blocks
+  // inside the document carry `contenteditable="false"` — that is what makes
+  // them one object under the caret — and a bare `[contenteditable]` matches
+  // an attribute whatever its value: every pasted image got the field's own
+  // frame and padding drawn around its pill. The value can't be pinned to
+  // `"true"` instead — a disabled field flips its root to `"false"` and must
+  // keep its box.
+  .field > [contenteditable] {
     flex: 1;
     min-width: 0;
     // Une ligne au repos, et rien à tirer : un champ qu'on redimensionne à la
     // main dans une colonne déjà redimensionnable est une poignée de trop.
     min-height: 0;
     max-height: 160px;
-    resize: none;
-    field-sizing: content;
+    overflow-y: auto;
     background: var(--surface-0);
     border: 1px solid var(--border);
     border-radius: 7px;
@@ -638,12 +676,11 @@
     padding: 7px 56px 7px 9px;
     outline: none;
     user-select: text;
+    // A path pasted whole must not push the column wider than the frame.
+    overflow-wrap: anywhere;
 
     &:focus {
       border-color: var(--n-600);
-    }
-    &::placeholder {
-      color: var(--text-faint);
     }
   }
 

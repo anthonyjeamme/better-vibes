@@ -365,7 +365,7 @@ pub fn services_write(
     }
     let raw = serde_json::to_string_pretty(&ServiceFile { services })
         .map_err(|e| format!("cannot serialise: {e}"))?;
-    std::fs::write(&path, raw).map_err(|e| format!("cannot write: {e}"))
+    crate::fsx::write_atomic(&path, raw).map_err(|e| format!("cannot write: {e}"))
 }
 
 // ----------------------------------------------------------------- analysis

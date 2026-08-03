@@ -68,8 +68,8 @@
   border: 0;
   color: var(--text-faint);
   transition:
-    background 100ms,
-    color 100ms;
+    background var(--t),
+    color var(--t);
 
   > svg {
     display: block;

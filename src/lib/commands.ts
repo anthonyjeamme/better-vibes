@@ -98,6 +98,24 @@ export function route(
   if (announced.some((c) => `/${c.name.replace(/^\//, "")}` === first)) {
     return { to: "agent", command: first };
   }
+
+  /**
+   * **An empty list is silence, not a denial.**
+   *
+   * The agent announces what it can do with `available_commands_update`, and
+   * that arrives some time after the session opens. Before it does — right
+   * after a reload, or before the first turn — we know nothing. Refusing then
+   * told you `/compact` didn't exist in a window where it plainly did, and it
+   * was unanswerable: you can't insist.
+   *
+   * So we defer. Sending an unknown name bare is the trap this file was written
+   * to close, but the two mistakes don't cost the same: an agent that doesn't
+   * recognise a command says so itself, in one line, and it is the authority on
+   * the question — whereas our refusal is final and wrong. We only claim to
+   * know once we've been told.
+   */
+  if (announced.length === 0) return { to: "agent", command: first };
+
   return { to: "nowhere", name: first, known: all(local, announced) };
 }
 

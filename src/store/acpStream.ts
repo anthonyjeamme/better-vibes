@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { acp, MAIN, type Ask, type PermissionRequest } from "../acp";
+import { acp, errorText, MAIN, type Ask, type PermissionRequest } from "../acp";
+import { translate } from "../i18n";
 import { subscribe } from "../lib/subscribe";
+import { planSpent } from "./plan";
 
 /**
  * The agent's stream, taken out of the conversation.
@@ -50,6 +52,18 @@ export type Entry =
       title: string;
       status: string;
       /**
+       * The one value the title left out — a path, a pattern, a command.
+       *
+       * “Find”, “Read File”: the adapter builds its title from the input, and
+       * when the call is announced the input hasn't finished streaming. It
+       * sends a refined one afterwards, which we now take — but some tools
+       * simply have no argument in their title. Re-reading a turn and finding
+       * six rows saying “Read File” tells you nothing about what was read.
+       */
+      brief?: string;
+      /** Everything it was called with, for the fold. */
+      input?: string;
+      /**
        * The file changes carried by the call.
        *
        * We'd been receiving them all along — the adapter puts them in the
@@ -60,6 +74,28 @@ export type Entry =
       diffs?: Diff[];
     }
   | { kind: "service"; serviceId: string }
+  | {
+      /**
+       * A compaction: the agent rewrote what it remembers.
+       *
+       * Its own kind, and not a message, because it is not one — nobody spoke.
+       * It is something that **happened to the conversation**, and the only
+       * event of that sort we have: above this line the agent no longer holds
+       * the words, only a summary of them. That is worth a seam.
+       */
+      kind: "compact";
+      state: "running" | "done" | "failed";
+      reason?: string;
+      /**
+       * What the agent kept, when it hands it back.
+       *
+       * A manual `/compact` streams the summary it just wrote; the automatic
+       * one says nothing. So the line carries it when there is one, folded —
+       * it is the very thing the conversation now remembers in place of what
+       * was said, and that's worth being able to open.
+       */
+      summary?: string;
+    }
   | { kind: "error"; text: string };
 
 export interface Diff {
@@ -204,6 +240,49 @@ function readConfig(raw: unknown): ConfigOption[] {
   );
 }
 
+/**
+ * The field that says what a call is **about**.
+ *
+ * Ordered, not guessed: a `Read` is about its path, a `Grep` about its pattern,
+ * a `Bash` about its command. Falling back to the first string in the object is
+ * the honest last resort — better an approximate word than a row that says
+ * nothing at all. Nothing invented: it is always a value the agent sent.
+ */
+const TELLING = [
+  "file_path",
+  "path",
+  "pattern",
+  "command",
+  "query",
+  "url",
+  "description",
+  "prompt",
+  "name",
+  "id",
+];
+
+function briefOf(raw: unknown): string {
+  if (!raw || typeof raw !== "object") return "";
+  const o = raw as Record<string, unknown>;
+  const pick =
+    TELLING.map((k) => o[k]).find((v) => typeof v === "string" && v.trim()) ??
+    Object.values(o).find((v) => typeof v === "string" && v.trim());
+  // One line: a multi-line command would break the row it is meant to fill.
+  if (typeof pick !== "string") return "";
+  const [head = ""] = pick.trim().split(/\r?\n/);
+  return head.trim().slice(0, 200);
+}
+
+/** The whole input, for the fold. Capped: a transcript is written to disk. */
+function inputOf(raw: unknown): string {
+  if (!raw || typeof raw !== "object" || !Object.keys(raw).length) return "";
+  try {
+    return JSON.stringify(raw, null, 2).slice(0, 4000);
+  } catch {
+    return "";
+  }
+}
+
 const SERVICE_ACTION = /better-vibes__service_(start|stop|restart)$/;
 
 const EMPTY: StreamState = {
@@ -240,7 +319,16 @@ const states = new Map<string, StreamState>();
 const listeners = new Map<string, Set<() => void>>();
 /** Each conversation's project — so we know where to write its transcript. */
 const projects = new Map<string, string>();
-let wired = false;
+/**
+ * Turns this webview sent and whose `turn-start` hasn't come back yet.
+ *
+ * The event is broadcast to every window, sender included. The sender already
+ * counted its turn in `prompt()` — without this ledger it would count it
+ * twice; with it, only turns **another** window launched mark this one busy.
+ */
+const localStarts = new Map<string, number>();
+/** Resolved once every listener is registered. See `wire`. */
+let ready: Promise<unknown> | null = null;
 
 /**
  * The last usage we were told about, kept across a reload.
@@ -314,6 +402,90 @@ function set(key: string, patch: Partial<StreamState>) {
   listenersOf(key).forEach((l) => l());
 }
 
+/**
+ * A compaction, recognised in the one place it shows itself: its text.
+ *
+ * The adapter **flattens it**. Whatever the SDK signals — `status:
+ * "compacting"`, `compact_result`, `compact_boundary` — it comes out of
+ * `acp-agent.js` as three ordinary `agent_message_chunk`s carrying three
+ * literal English sentences, and nothing else crosses the wire. Manual
+ * `/compact`, the ring, the agent compacting on its own: same three strings.
+ *
+ * So matching them is not a heuristic on the model's prose — the model never
+ * writes these. They are constants in a `switch`, in a dependency we pin
+ * (`@agentclientprotocol/claude-agent-acp`, see `package.json`). The coupling
+ * is real and it is to a version, not to a mood. Should it drift, the failure
+ * is visible and harmless: the sentence renders as the message it already was.
+ */
+function compaction(
+  text: string
+): { state: "running" | "done" | "failed"; reason?: string } | null {
+  const s = text.trim();
+  if (s === "Compacting...") return { state: "running" };
+  if (s === "Compacting completed.") return { state: "done" };
+  if (s.startsWith("Compacting failed")) {
+    // `: aborted` or a bare `.` — we keep what it says, we don't invent one.
+    const reason = s.slice("Compacting failed".length).replace(/^[:.\s]+/, "").trim();
+    return { state: "failed", ...(reason ? { reason } : {}) };
+  }
+  return null;
+}
+
+/**
+ * One seam per compaction, not one per announcement.
+ *
+ * The end **flips the line that was already there** rather than adding a
+ * second: “compacting…” then “compacted” underneath would read as two events
+ * where there was one. Searched backwards for the running one — a tool call can
+ * land in between, and the last entry is then not ours.
+ *
+ * With none found we draw the outcome alone. That happens on a session we
+ * reopened mid-compaction: we get the end without the beginning, and saying so
+ * beats saying nothing.
+ */
+function markCompaction(
+  key: string,
+  c: { state: "running" | "done" | "failed"; reason?: string }
+) {
+  const entries = stateOf(key).entries;
+  const running = entries.some((e) => e.kind === "compact" && e.state === "running");
+
+  // One row already open: the banner is telling us what we already drew. An
+  // adapter that emits it for a manual `/compact` too — versions differ on
+  // this — must not give us two rows for one compaction.
+  if (c.state === "running" && running) return;
+
+  if (c.state !== "running") {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const e = entries[i];
+      if (e.kind === "compact" && e.state === "running") {
+        const next = entries.slice();
+        next[i] = { ...e, ...c };
+        set(key, { entries: next });
+        return;
+      }
+    }
+  }
+  set(key, { entries: [...entries, { kind: "compact", ...c }] });
+}
+
+/** The one command whose turn we render ourselves. */
+export const COMPACT = "/compact";
+
+/** The running row takes the text the agent hands back, chunk by chunk. */
+function appendSummary(key: string, text: string) {
+  const entries = stateOf(key).entries;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.kind === "compact" && e.state === "running") {
+      const next = entries.slice();
+      next[i] = { ...e, summary: (e.summary ?? "") + text };
+      set(key, { entries: next });
+      return;
+    }
+  }
+}
+
 /** Merges successive chunks of the same kind. */
 function push(key: string, e: Entry) {
   const state = stateOf(key);
@@ -330,11 +502,41 @@ function push(key: string, e: Entry) {
   set(key, { entries: [...state.entries, e] });
 }
 
-function wire() {
-  if (wired) return;
-  wired = true;
+/**
+ * Wiring the listeners — and **saying when they're actually up**.
+ *
+ * Tauri registers a listener through an IPC round trip: `listen()` hands back a
+ * promise, and until it resolves the webview is deaf. Everything emitted in
+ * between is not queued, it is **lost** — `emit` writes to whoever is listening
+ * at that instant and to nobody else.
+ *
+ * For a stream of chunks that costs nothing: the first two tokens go missing
+ * and the next thousand arrive. But `available_commands_update` is announced
+ * **once**, right after `session/new` — miss it and the conversation believes
+ * for its whole life that the agent can do nothing. That's how you got a list
+ * holding only our own two commands, and `/compact` refused in a window where
+ * it worked.
+ *
+ * It stayed hidden because it's a race, and the packaged build won it: a
+ * development webview loads its module graph unbundled, so the round trip lands
+ * later against a Rust side that is doing the same work at the same speed.
+ * “It works in the installed version” was the symptom of an order nobody had
+ * pinned down.
+ *
+ * So `wire` returns a promise, and starting an agent waits for it. Rendering
+ * doesn't — a listener attached one tick late costs a subscriber nothing.
+ */
+function wire(): Promise<unknown> {
+  if (ready) return ready;
 
-  subscribe(
+  const pending: Promise<unknown>[] = [];
+  /** Keeps the promise **and** hands it to `subscribe`, which swallows it. */
+  const on = <T>(p: Promise<T>): void => {
+    pending.push(p);
+    subscribe(p as Promise<() => void>);
+  };
+
+  on(
     acp.onNotification((key, n) => {
       if (n.method !== "session/update" || !n.params.update) return;
       const u = n.params.update as Record<string, never> & {
@@ -345,10 +547,32 @@ function wire() {
         case "agent_message_chunk": {
           // The marking happens here, at the source: the turn knows what it is,
           // and the rendering has nothing left to infer from the text.
+          const text = textOf(u.content);
+
+          // Before anything else: a compaction is not speech, and letting it
+          // through here is what made it look different depending on how it
+          // was triggered — prose when the agent did it alone, folded inside a
+          // command when we asked. Same event, one rendering.
+          const c = compaction(text);
+          if (c) {
+            markCompaction(key, c);
+            break;
+          }
+
           const cmd = stateOf(key).commandTurn;
+
+          // A `/compact` we asked for: the adapter sends **no banner** for it —
+          // only the summary it just wrote. We don't need one, we're the ones
+          // who sent the command. Its text joins the row we already drew rather
+          // than becoming a second thing about the same event.
+          if (cmd === COMPACT) {
+            appendSummary(key, text);
+            break;
+          }
+
           push(key, {
             kind: "agent",
-            text: textOf(u.content),
+            text,
             ...(cmd ? { command: cmd } : {}),
           });
           break;
@@ -371,6 +595,8 @@ function wire() {
                 id: String(u.toolCallId ?? ""),
                 title: name,
                 status: String(u.status ?? "pending"),
+                brief: briefOf(u.rawInput),
+                input: inputOf(u.rawInput),
                 diffs: diffsOf(u.content),
               },
             ],
@@ -384,6 +610,14 @@ function wire() {
                 ? {
                     ...e,
                     status: String(u.status ?? e.status),
+                    // **The refined title.** The adapter announces a call before
+                    // its input has finished streaming, then sends the same
+                    // call again with the whole of it — that second one is
+                    // where “Read File” becomes “Read src/x.tsx”. We used to
+                    // drop it and keep the stub.
+                    title: u.title ? String(u.title) : e.title,
+                    brief: briefOf(u.rawInput) || e.brief,
+                    input: inputOf(u.rawInput) || e.input,
                     // The diff arrives with the update, not with the call: only
                     // once the write is done do we know the before.
                     diffs: diffsOf(u.content).length ? diffsOf(u.content) : e.diffs,
@@ -469,12 +703,28 @@ function wire() {
         // The turn is over: what comes next is no longer the command's result.
         commandTurn: null,
       });
-      if (!t.ok) push(key, { kind: "error", text: String(t.error) });
+      // A compaction we asked for has no “completed” banner either: the turn
+      // ending **is** the end of it. Read from `before`, since the `set` just
+      // above has already cleared `commandTurn`.
+      if (before.commandTurn === COMPACT) {
+        markCompaction(
+          key,
+          t.ok ? { state: "done" } : { state: "failed", reason: errorText(t.error) }
+        );
+      } else if (!t.ok) {
+        push(key, { kind: "error", text: errorText(t.error) });
+      }
 
       // The queue goes now, and only now. After an interruption too: that's
       // precisely what you expect from a stop — that it moves on, not that it
       // loses what you wrote.
       if (inFlight === 0) void streamOf(key).flush();
+
+      // A turn is what spends the plan, so it is the moment the figure in the
+      // side panel stops being true. Announced unconditionally: `planSpent`
+      // holds its own beat, and a turn that ended while another still runs has
+      // spent all the same.
+      planSpent();
 
       // We save at the end of a turn, not on every chunk: one write per turn is
       // enough, and the stream stays fluid.
@@ -489,10 +739,62 @@ function wire() {
     })
   );
 
-  subscribe(acp.onPermission((key, p) => set(key, { permission: p })));
-  subscribe(acp.onRedirect((key, r) => set(key, { redirect: r })));
-  subscribe(acp.onAsk((key, a) => set(key, { ask: a })));
-  subscribe(acp.onClosed((key) => set(key, { status: "dead" })));
+  on(acp.onPermission((key, p) => set(key, { permission: p })));
+  on(acp.onRedirect((key, r) => set(key, { redirect: r })));
+  on(acp.onAsk((key, a) => set(key, { ask: a })));
+
+  on(
+    acp.onTurnStart((key) => {
+      // Our own send comes back to us too: `prompt()` already counted it.
+      const mine = localStarts.get(key) ?? 0;
+      if (mine > 0) {
+        localStarts.set(key, mine - 1);
+        return;
+      }
+      // A turn launched by **another** window — the preview drives `main`
+      // while the workshop shows it. Counted here, this window says "busy"
+      // like the other one, instead of "ready" for the whole turn; and its
+      // own queue waits for the end instead of cutting into the middle.
+      const st = stateOf(key);
+      set(key, {
+        inFlight: st.inFlight + 1,
+        busySince: st.busySince || Date.now(),
+        status: "busy",
+      });
+    })
+  );
+
+  on(
+    acp.onClosed((key) => {
+      const before = stateOf(key);
+      localStarts.delete(key);
+      // The process died: no turn-end will ever come. `status: "dead"` alone
+      // left `inFlight` up — every next message queued behind a turn that
+      // would never finish, `waitTurn()` hung, and a task stayed "running"
+      // with no way out. Everything that was waiting on the process dies
+      // with it: the counters, the pending permission, the open question.
+      set(key, {
+        status: "dead",
+        inFlight: 0,
+        busySince: 0,
+        permission: null,
+        ask: null,
+        commandTurn: null,
+        // Only when something was actually in flight: the bump is what
+        // releases `waitTurn()`, and an idle death has nobody to release.
+        ...(before.inFlight > 0
+          ? { turnSeq: before.turnSeq + 1, lastTurnText: "" }
+          : {}),
+      });
+      if (before.inFlight > 0) {
+        push(key, { kind: "error", text: translate("conversation.died") });
+      }
+    })
+  );
+
+  // `all`, not `race`: one listener up out of five is still four deaf ones.
+  ready = Promise.all(pending);
+  return ready;
 }
 
 function textOf(content: unknown): string {
@@ -511,7 +813,10 @@ function textOf(content: unknown): string {
 export function streamOf(key: string) {
   return {
     async start(projectId: string) {
-      wire();
+      // **Before** the agent, not alongside it: `available_commands_update` is
+      // announced once, seconds from now, and a listener that lands after it
+      // never hears it again.
+      await wire();
       projects.set(key, projectId);
       const st = stateOf(key);
       if (st.status === "ready" || st.status === "busy") return;
@@ -557,7 +862,9 @@ export function streamOf(key: string) {
           ),
         });
       } catch (e) {
-        set(key, { status: "dead", error: String(e) });
+        // `errorText`, not `String`: a JSON-RPC error object through `String`
+        // is exactly the `[object Object]` the boundary exists to prevent.
+        set(key, { status: "dead", error: errorText(e) });
         throw e;
       }
     },
@@ -580,7 +887,9 @@ export function streamOf(key: string) {
         command?: string;
       } = {}
     ) {
-      wire();
+      // Here too: a prompt sent on a conversation nobody has started yet would
+      // race the same way, and its whole turn would arrive to a deaf webview.
+      await wire();
       const projectId = projects.get(key);
       if (!projectId) throw new Error("conversation without a project");
 
@@ -608,6 +917,14 @@ export function streamOf(key: string) {
           steering: opts.steering,
         });
       }
+      // The row opens with the turn, not with a banner: a compaction we asked
+      // for announces nothing, and “nothing is happening” is the one thing that
+      // must never be shown while something is.
+      if (opts.command === COMPACT) {
+        set(key, {
+          entries: [...stateOf(key).entries, { kind: "compact", state: "running" }],
+        });
+      }
       if (!opts.steering) set(key, { turnStart: stateOf(key).entries.length });
       set(key, { commandTurn: opts.command ?? null });
       set(key, {
@@ -615,16 +932,22 @@ export function streamOf(key: string) {
         busySince: stateOf(key).busySince || Date.now(),
         status: "busy",
       });
+      // Counted **before** the send: the broadcast can come back faster than
+      // the `invoke` resolves.
+      localStarts.set(key, (localStarts.get(key) ?? 0) + 1);
       try {
         await acp.prompt(projectId, key, text, !!opts.command);
       } catch (e) {
+        // The send failed before a turn existed: Rust emitted nothing, the
+        // ledger entry will never be consumed — take it back.
+        localStarts.set(key, Math.max(0, (localStarts.get(key) ?? 0) - 1));
         const n = Math.max(0, stateOf(key).inFlight - 1);
         set(key, {
           inFlight: n,
           busySince: n === 0 ? 0 : stateOf(key).busySince,
           status: n === 0 ? "ready" : "busy",
         });
-        push(key, { kind: "error", text: String(e) });
+        push(key, { kind: "error", text: errorText(e) });
         throw e;
       }
     },

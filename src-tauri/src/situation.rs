@@ -19,6 +19,91 @@ use crate::services::Supervisor;
 /// returns, and a list nobody reads any more serves no one.
 const MAX_TASKS: usize = 12;
 
+/// A blank line **before** a block, and only if something precedes it.
+///
+/// The separator used to be a `\n` prefixed to the block that wanted it. When
+/// the block above was absent — a project that doesn't open its tasks — the
+/// separator had nothing left to separate, and `Situation :` was followed by an
+/// empty line. It reads as a slot someone forgot to fill, and an agent said so.
+///
+/// A separator belongs to the gap, so it is the one arriving that asks for it.
+fn gap(state: &mut String) {
+    if !state.is_empty() {
+        state.push('\n');
+    }
+}
+
+/// Cut on a space, and say that it is cut.
+///
+/// Chopped mid-word with nothing to mark it, a description reads as a whole
+/// one: `“…le contexte qu'on lui donne, ce qu'il ”` looked like a finished
+/// sentence, and the agent worked from a definition that stopped in the middle
+/// of a clause. The ellipsis costs one character and turns a lie into a summary.
+/// The first sentence, whole.
+///
+/// **Better than the first ninety characters, and the difference isn't
+/// cosmetic**: a sentence is a unit *someone chose*, a character count is a
+/// unit we impose. Cutting by length landed on “Double implémentation ASSUMÉE
+/// et tenue en parité : TypeScript dans…” — one word before the payload. A
+/// short line written on purpose beats a long one cut.
+///
+/// Takes the first line that isn't a heading: a memory opens with its title,
+/// and the paragraph underneath is the sentence written to introduce the thing.
+fn lead(text: &str) -> String {
+    // Front-matter is metadata, not prose, and skipping only its fences isn't
+    // enough: the first “line that isn't a heading” came out as `titre: api`.
+    // The whole block goes.
+    let text = text.trim_start();
+    let text = text
+        .strip_prefix("---")
+        .and_then(|rest| rest.split_once("\n---"))
+        .map_or(text, |(_, after)| after);
+
+    let body = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .unwrap_or("");
+
+    // Sentences, until there is enough of them to mean something.
+    //
+    // One sentence can be four words — “The language documents are written in.”
+    // — and stopping there hands over a definition with its point cut off. So
+    // we keep going to the next full stop until the line carries its weight.
+    const ENOUGH: usize = 60;
+    let mut end = 0;
+    for (i, c) in body.char_indices() {
+        // A full stop **followed by a space, or ending the line**. On the stop
+        // alone, `.better-vibes` and `v1.2` get cut in half.
+        let after = i + c.len_utf8();
+        let stops = matches!(c, '.' | '!' | '?')
+            && (after == body.len() || body[after..].starts_with(' '));
+        if stops {
+            end = after;
+            if end >= ENOUGH {
+                break;
+            }
+        }
+    }
+    if end == 0 {
+        end = body.len();
+    }
+
+    // A backstop, not a policy: a sentence running over three lines is still
+    // better cut than let through whole, in every single turn.
+    clip(&body[..end], 160)
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(max).collect();
+    let at = head.rfind(' ').unwrap_or(head.len());
+    format!("{}…", head[..at].trim_end_matches([',', ';', ':', '.', ' ']))
+}
+
 /// Assembles the situation block. Short by construction: it goes out in every
 /// turn, not in a report.
 pub fn build(app: &AppHandle, project_id: &str) -> String {
@@ -40,6 +125,55 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
             p.name,
             p.path.display()
         ));
+    }
+
+    // --- the vocabulary
+    //
+    // **Above “Situation :”, and that is the point.** Zones don't change from
+    // one turn to the next: they are how the project is cut up, not what is
+    // happening in it. Filed under a heading that promises a current state,
+    // they promised something they don't deliver — an agent read the heading,
+    // found a permanent list under it, and concluded the slot hadn't been
+    // filled.
+    //
+    // Two phrasings, because there are two situations. Where tasks are closed
+    // to the agent, the list used to say “give it in `domain` when you create a
+    // task” — an instruction about a tool it doesn't have, the same fault as
+    // announcing tasks without their tools. But the list itself stays in both
+    // cases: a taxonomy isn't something you touch, it's something you speak,
+    // and knowing the project is cut into a browser, a workshop and a shell
+    // serves whoever only ever talks.
+    if let Ok(domains) = crate::domains::domains_read(store.clone(), project_id.to_string()) {
+        if !domains.is_empty() {
+            let tasks = crate::mcp::tasks_enabled(app, project_id);
+            out.push_str(if tasks {
+                "Zones de ce projet, à donner en `domain` quand tu crées une tâche :\n"
+            } else {
+                "Zones de ce projet — le vocabulaire pour dire de quoi on parle :\n"
+            });
+            for d in &domains {
+                // **Three sources, in order of how deliberate they are.** `note`
+                // is written for this line. Failing that, the memory's opening
+                // paragraph — written to introduce the domain, so it does the
+                // job — and `domains_read` already holds it, no second read.
+                // Failing both, the name, which is never empty.
+                //
+                // Six domains out of eight came out blank here while their
+                // memories were full, because only `note` was ever consulted.
+                let says = [lead(&d.note), lead(&d.memory), d.name.clone()]
+                    .into_iter()
+                    .find(|s| !s.is_empty())
+                    .unwrap_or_default();
+                out.push_str(&format!("  {:<12} {}\n", d.id, says));
+            }
+            if tasks {
+                out.push_str(
+                    "Plusieurs zones sur une même tâche sont normales : ce n'est pas une\n\
+                     raison de la scinder. Aucune si tu ne sais pas — mieux vaut vide que faux.\n",
+                );
+            }
+            out.push('\n');
+        }
     }
 
     // What is true now, derived on the spot. Kept apart from the marker above so
@@ -71,13 +205,18 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         // them without giving the tools would be the worst of both — the agent
         // would know they exist and have no way to touch them.
         if !open.is_empty() && crate::mcp::tasks_enabled(app, project_id) {
+            gap(&mut state);
             state.push_str(
                 "Tâches ouvertes — n'écris jamais un fichier de tâche à la main,\n\
                  les outils task_* tiennent le format et le vocabulaire d'états :\n",
             );
             for t in open.iter().take(MAX_TASKS) {
-                let title: String = t.title.chars().take(70).collect();
-                state.push_str(&format!("  {:<10} {}  {}\n", t.state.as_str(), t.id, title));
+                state.push_str(&format!(
+                    "  {:<10} {}  {}\n",
+                    t.state.as_str(),
+                    t.id,
+                    clip(&t.title, 70)
+                ));
             }
             if open.len() > MAX_TASKS {
                 state.push_str(&format!(
@@ -85,25 +224,6 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
                     open.len() - MAX_TASKS
                 ));
             }
-        }
-    }
-
-    // --- domains
-    //
-    // The vocabulary before what uses it: without this list, `task_create` asks
-    // for a choice from a set the agent doesn't know, and an invented domain is
-    // thrown away on write anyway.
-    if let Ok(domains) = crate::domains::domains_read(store.clone(), project_id.to_string()) {
-        if !domains.is_empty() {
-            state.push_str("\nZones de ce projet, à donner en `domain` quand tu crées une tâche :\n");
-            for d in &domains {
-                let note: String = d.note.chars().take(90).collect();
-                state.push_str(&format!("  {:<12} {}\n", d.id, note));
-            }
-            state.push_str(
-                "Plusieurs sont normaux, et n'est pas une raison de scinder la tâche.\n\
-                 Aucun si tu ne sais pas — mieux vaut vide que faux.\n",
-            );
         }
     }
 
@@ -147,13 +267,18 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
                     format!("{} [{}] {what} {state}", s.name, s.id)
                 })
                 .collect();
+            gap(&mut state);
             state.push_str(&format!("Services : {}\n", line.join(" · ")));
             // The rule, stated where it will be read. The tool's description
             // isn't enough: it only comes into view once the tool is being
             // considered, whereas the “pnpm dev in a shell” reflex fires well
             // before that.
+            // **The forbidden thing is the shell, not the launching.** It read
+            // “you don't start any of these yourself”, then “use service_start”
+            // — which does start them. An agent contradicts itself trying to
+            // obey, or picks the half it prefers.
             state.push_str(
-                "Tu ne lances aucun de ces services toi-même : passe par service_start.\n\
+                "Ne lance jamais un service depuis le shell : passe par service_start.\n\
                  C'est le seul endroit qui sache ce qui tourne déjà — une commande shell\n\
                  qui lance un service déclaré est refusée.\n",
             );
@@ -161,9 +286,29 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
     }
 
     // --- unsorted captures
+    //
+    // **The word was never explained**, and an agent said so: of everything in
+    // this block it was the only term it couldn't guess the referent of. A bare
+    // count named nothing and offered nothing.
+    //
+    // There is no capture tool, so we do what we do for the notes: say what it
+    // is and where it lives, and let it go and read if the question calls for
+    // it. Announcing a number it can neither open nor sort would be the fault
+    // we've just fixed twice.
     if let Ok(captures) = crate::captures::captures_list(store.clone(), project_id.to_string()) {
         if !captures.is_empty() {
-            state.push_str(&format!("Captures non triées : {}\n", captures.len()));
+            gap(&mut state);
+            // **`captures.md`, not `captures/`.** The folder holds the images;
+            // the file is the readable index, append-only. Pointed at the
+            // folder, the agent finds PNGs and nothing to read — which is what
+            // the first version of this line did.
+            state.push_str(&format!(
+                "Captures non triées : {} — une remarque et le contexte attrapé avec elle\n\
+                 (l'endroit visé, une photo). Le fil lisible est .better-vibes/captures.md,\n\
+                 les photos à côté. Elles attendent un humain : va les lire si la question\n\
+                 s'y rapporte, ne les devine pas.\n",
+                captures.len()
+            ));
         }
     }
 
@@ -196,8 +341,9 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
                 "Tu t'arrêtes, et tu écris ce qui coince et ce que tu ferais, pour que ce\n\
                  soit transmissible tel quel."
             };
+            gap(&mut state);
             state.push_str(&format!(
-                "\nArbitre technique de ce projet : {who}.\n\
+                "Arbitre technique de ce projet : {who}.\n\
                  Les décisions structurelles — architecture, dépendances, schéma de\n\
                  données, choix de bibliothèque, découpage des domaines — ne se prennent\n\
                  pas dans cette conversation. {how}\n\

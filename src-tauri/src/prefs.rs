@@ -78,6 +78,6 @@ pub fn prefs_write(app: tauri::AppHandle, key: String, value: String) -> Result<
 
     let p = path(&app).ok_or("config folder not found")?;
     let body = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
-    std::fs::write(&p, body).map_err(|e| format!("cannot write: {e}"))?;
+    crate::fsx::write_atomic(&p, body).map_err(|e| format!("cannot write: {e}"))?;
     Ok(map)
 }

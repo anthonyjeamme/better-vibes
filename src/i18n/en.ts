@@ -214,10 +214,12 @@ const en = {
   },
 
   context: {
+    fill: "Context",
+    cache: "Read from cache",
+    cost: "This conversation",
+    inTokens: "in",
     unknown: "Context: not known until the first exchange — the agent only reports it while it works.",
     compact: "Compact the conversation",
-    compactHint: "click to compact, Ctrl+click to do it now",
-    title: "Context: {used} of {size} used ({percent}%). Past that the agent compacts — it rewrites what it remembers.",
   },
 
   notes: {
@@ -451,6 +453,13 @@ const en = {
   },
 
   stream: {
+    tools: "Tools",
+    copy: "Copy the message",
+    copied: "Copied",
+    compactTitle: "Conversation compaction",
+    compactRunning: "running",
+    compactDone: "done",
+    compactFailedState: "failed",
     midTurn: "mid-turn",
     thinking: "Thinking",
     you: "you",
@@ -460,6 +469,9 @@ const en = {
   taskCard: {
     copyId: "Copy id",
     busy: "A task is already running",
+    markAs: "Mark as {nature}",
+    notNature: "Not {nature}",
+    moreKids: "+{n} more",
     checkLeft: "{count} check left",
     checksLeft: "{count} checks left",
     allChecked: "all checked",
@@ -508,6 +520,7 @@ const en = {
     working: "working…",
     startingShort: "starting",
     dead: "agent stopped",
+    died: "the agent stopped mid-turn — send your message again to resume",
     cached: "{n}k cached",
     turnRunning: "A turn is running — your message will join it.",
     writeHere: "Write here. Enter sends, Shift+Enter adds a line.",
@@ -540,6 +553,7 @@ const en = {
     copyPath: "Copy path",
     detach: "Remove",
     pasted: "pasted text",
+    lines: "{n} lines",
   },
 };
 

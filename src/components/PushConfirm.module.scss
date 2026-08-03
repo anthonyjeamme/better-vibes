@@ -152,7 +152,7 @@
 // Un chantier qui ne contient aucun commit du fichier désigné s'efface, mais
 // reste là : on garde le sens de l'échelle.
 .group {
-  transition: opacity 120ms;
+  transition: opacity var(--t);
 
   &.dim {
     opacity: 0.3;
@@ -178,7 +178,7 @@
 }
 
 .chevron {
-  transition: transform 120ms;
+  transition: transform var(--t);
   flex: 0 0 auto;
   color: var(--text-faint);
   transform: translateY(1px);
@@ -244,7 +244,7 @@
     }
   }
 
-  transition: opacity 120ms;
+  transition: opacity var(--t);
   &.dim {
     opacity: 0.3;
   }
@@ -282,7 +282,7 @@
   font-family: var(--mono);
   font-size: 11px;
   line-height: 1.55;
-  transition: opacity 120ms;
+  transition: opacity var(--t);
 
   &:hover {
     background: var(--surface-2);

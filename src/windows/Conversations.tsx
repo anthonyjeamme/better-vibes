@@ -12,7 +12,6 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   Columns2,
   Copy,
-  CornerDownLeft,
   Hash,
   Mic,
   Paperclip,
@@ -33,10 +32,10 @@ import Stream from "../components/Stream";
 import TabStrip from "../components/TabStrip";
 import getClassName from "../lib/classname";
 import { niceName } from "../lib/path";
-import { mention, resolve } from "../lib/refs";
+import Composer, { type ComposerHandle } from "../components/composer/Composer";
 import { useT } from "../i18n";
 import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
-import { MIN_MS, micStream, pickMime, wasSilenced } from "../lib/mic";
+import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { useQuiet } from "../store/prefs";
 import { streamOf, useAcpStream, type Entry } from "../store/acpStream";
 import styles from "./Conversations.module.scss";
@@ -74,29 +73,8 @@ const PALETTE = [
 const hexOf = (name: string) =>
   PALETTE.find((p) => p.name === name)?.hex ?? PALETTE[0].hex;
 
-/** A file waiting to be sent, and the number that designates it in the field. */
-interface Att {
-  path: string;
-  /**
-   * Its number, assigned once and **never reassigned**.
-   *
-   * Remove `#1` and the row shows `#2 #3`. A gap is ugly; a mention that
-   * suddenly points somewhere else is a silent bug, and you'd only find it in
-   * the transcript afterwards.
-   */
-  n: number;
-  /**
-   * What was pasted, when it came from the clipboard.
-   *
-   * Kept so that “put the text back in the message” costs nothing — no reading
-   * the file again, no command for it. It only exists for the life of the
-   * draft, which is exactly as long as the escape hatch is useful.
-   */
-  text?: string;
-}
-
 /**
- * Above this, a paste stops being readable in the field and becomes a file.
+ * Above this, a paste stops being readable in the field and becomes a block.
  *
  * **Deliberately higher than a terminal's.** Claude Code files a paste from a
  * handful of lines because a terminal cannot show more; our field is a box that
@@ -104,8 +82,7 @@ interface Att {
  * would intercept a gesture that already worked — which is the one thing it
  * must not do.
  */
-const PASTE_LINES = 30;
-const PASTE_CHARS = 2000;
+const BLOB_AT = { lines: 30, chars: 2000 };
 
 /**
  * One attachment, waiting above the field.
@@ -117,33 +94,35 @@ const PASTE_CHARS = 2000;
  * `scripts/check-hooks.mjs`.
  */
 function Chip({
-  att,
+  path,
   thumb,
   onMention,
-  onExpand,
   onRemove,
 }: {
-  att: Att;
+  path: string;
   thumb: string;
   onMention: () => void;
-  onExpand: () => void;
   onRemove: () => void;
 }) {
   const t = useT();
   const items: ContextMenuItem[] = [
-    { label: t("conversation.mention"), onSelect: onMention, icon: <Hash size={13} strokeWidth={1.75} /> },
-    // Only for what we intercepted. Undoing our own doing is owed; there is
-    // nothing to undo about a file you attached on purpose.
-    ...(att.text
-      ? [{ label: t("conversation.expand"), onSelect: onExpand, icon: <CornerDownLeft size={13} strokeWidth={1.75} /> }]
-      : []),
+    {
+      label: t("conversation.mention"),
+      onSelect: onMention,
+      icon: <Hash size={13} strokeWidth={1.75} />,
+    },
     {
       label: t("conversation.copyPath"),
-      onSelect: () => void navigator.clipboard.writeText(att.path),
+      onSelect: () => void navigator.clipboard.writeText(path),
       icon: <Copy size={13} strokeWidth={1.75} />,
     },
     "separator",
-    { label: t("conversation.detach"), onSelect: onRemove, danger: true, icon: <X size={13} strokeWidth={1.75} /> },
+    {
+      label: t("conversation.detach"),
+      onSelect: onRemove,
+      danger: true,
+      icon: <X size={13} strokeWidth={1.75} />,
+    },
   ];
   const { open, portal } = useContextMenu(items);
 
@@ -154,14 +133,13 @@ function Chip({
           that matters more. */}
       <button
         {...cn("attBody")}
-        title={`${att.path}\n\n${t("conversation.mentionHint")}`}
+        title={`${path}\n\n${t("conversation.mentionHint")}`}
         onClick={onMention}
       >
-        <span {...cn("attNum")}>#{att.n}</span>
         {thumb ? (
           <img src={thumb} alt="" />
         ) : (
-          <span {...cn("attName")}>{niceName(att.path)}</span>
+          <span {...cn("attName")}>{niceName(path)}</span>
         )}
       </button>
       <button {...cn("attX")} title={t("conversation.detach")} onClick={onRemove}>
@@ -181,6 +159,9 @@ function Chip({
  * so the two surfaces can no longer diverge.
  */
 const LOCAL = [RENAME, CLEAR];
+
+/** Named once: the ring sends it and `route` is asked about it. */
+const COMPACT = "/compact";
 
 /**
  * A conversation's thread: its transcript and its field.
@@ -218,13 +199,24 @@ function Thread({
   const [refused, setRefused] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   /** What we attached, and its thumbnail when it is an image. */
-  const [attached, setAttached] = useState<Att[]>([]);
+  const [attached, setAttached] = useState<string[]>([]);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
+
+  /**
+   * The draft of a thread that isn't on screen, serialised.
+   *
+   * The editor is only mounted for the visible thread — ten open tabs would
+   * otherwise hold ten of them, each with its own document and its own
+   * listeners. So what it holds is handed back when it goes away, and given
+   * back to it when it returns. The thread stays mounted, as it always has;
+   * only the field comes and goes.
+   */
+  const [parked, setParked] = useState<string | null>(null);
 
   const root = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const field = useRef<HTMLTextAreaElement>(null);
+  const composer = useRef<ComposerHandle>(null);
   const rec = useRef<MediaRecorder | null>(null);
 
   // Until a choice is made, we start nothing: launching an agent would create a
@@ -307,93 +299,59 @@ function Thread({
    * for it. A file that already exists is never copied — only the clipboard,
    * which comes from nowhere, is written.
    */
-  const attach = useCallback((paths: string[], body?: string) => {
+  const attach = useCallback((paths: string[]) => {
     if (paths.length === 0) return;
     // The paths do **not** go into the field: a Windows path is eighty
     // characters, three files drowned the message you were writing. They live
-    // beside it, as thumbnails, and join the text on the way out.
-    setAttached((a) => {
-      const known = new Set(a.map((x) => x.path));
-      // The next number comes from **the highest given so far**, not from the
-      // length: the updater stays pure, and a removal leaves its hole rather
-      // than shifting everyone under a mention already written.
-      let n = a.reduce((m, x) => Math.max(m, x.n), 0);
-      const fresh = paths.filter((p) => !known.has(p));
-      return [...a, ...fresh.map((p) => ({ path: p, n: ++n, text: body }))];
-    });
-    field.current?.focus();
+    // beside it, as thumbnails, and join the text on the way out — unless you
+    // name one, and then it goes exactly where you named it.
+    setAttached((a) => [...new Set([...a, ...paths])]);
+    composer.current?.focus();
   }, []);
 
-  /**
-   * Written where the caret is, not at the end.
-   *
-   * The caret has to be put back by hand: the field is controlled, so React
-   * re-renders it with the new value and the browser drops the cursor at the
-   * end — which is precisely not where you were writing.
-   */
-  const insertAtCursor = useCallback(
-    (s: string, spaced = false) => {
-      const el = field.current;
-      const start = el?.selectionStart ?? draft.length;
-      const end = el?.selectionEnd ?? draft.length;
-      const before = draft.slice(0, start);
-      const after = draft.slice(end);
-      const piece = spaced
-        ? (before && !/\s$/.test(before) ? " " : "") +
-          s +
-          (after && !/^[\s.,;:!?)\]]/.test(after) ? " " : "")
-        : s;
-
-      setDraft(before + piece + after);
-      const pos = (before + piece).length;
-      requestAnimationFrame(() => {
-        const f = field.current;
-        if (!f) return;
-        f.focus();
-        f.setSelectionRange(pos, pos);
-      });
-    },
-    [draft]
+  /** The clipboard comes from nowhere: it's the only thing we write to disk. */
+  const write = useCallback(
+    async (name: string, bytes: Uint8Array) =>
+      invoke<string>("attachment_write", {
+        projectId,
+        name,
+        bytes: Array.from(bytes),
+      }).catch(() => ""),
+    [projectId]
   );
 
-  const onPaste = async (e: React.ClipboardEvent) => {
-    const files = Array.from(e.clipboardData.files);
-    if (files.length > 0) {
-      e.preventDefault();
+  /**
+   * Pasted files: written, and handed back so the field can place them.
+   *
+   * They do **not** join the row. A paste has a caret by definition — you were
+   * writing when you did it — and where you pasted is part of what you meant.
+   * The row keeps what arrives without one: a drop, the paperclip.
+   */
+  const onFiles = useCallback(
+    async (files: File[]) => {
       const paths: string[] = [];
       for (const f of files) {
-        const bytes = Array.from(new Uint8Array(await f.arrayBuffer()));
-        const path = await invoke<string>("attachment_write", {
-          projectId,
-          name: f.name || "collage.png",
-          bytes,
-        }).catch(() => "");
-        if (path) paths.push(path);
+        const p = await write(
+          f.name || "collage.png",
+          new Uint8Array(await f.arrayBuffer())
+        );
+        if (p) paths.push(p);
       }
-      attach(paths);
-      return;
-    }
+      return paths;
+    },
+    [write]
+  );
 
-    // A wall of text is the same problem as a file, in the same shape: bulky,
-    // part of the message, and with no business drowning the field. Above the
-    // threshold it becomes one — below it, nothing changes.
-    const body = e.clipboardData.getData("text/plain");
-    if (!body) return;
-    if (body.split("\n").length <= PASTE_LINES && body.length <= PASTE_CHARS) {
-      return;
-    }
-    e.preventDefault();
-    const bytes = Array.from(new TextEncoder().encode(body));
-    const path = await invoke<string>("attachment_write", {
-      projectId,
-      name: "paste.txt",
-      bytes,
-    }).catch(() => "");
-    // The disk refused: we've already swallowed the paste, so we hand it back
-    // rather than lose it. Interception must never cost you what you copied.
-    if (path) attach([path], body);
-    else insertAtCursor(body);
-  };
+  /**
+   * A wall of text is the same problem as a file, in the same shape: bulky,
+   * part of the message, with no business drowning the field. Unlike a file it
+   * does **not** go to the row — it becomes a block at the caret, because where
+   * you pasted it is part of what you meant.
+   */
+  const onBlob = useCallback(
+    (body: string) => write("paste.txt", new TextEncoder().encode(body)),
+    [write]
+  );
 
   // Drag and drop goes through the window, not through the DOM: it's the only
   // path that gives the **paths** rather than the content.
@@ -437,7 +395,7 @@ function Thread({
   }, [attach, visible]);
 
   useEffect(() => {
-    for (const { path: p } of attached) {
+    for (const p of attached) {
       if (p in thumbs) continue;
       // An empty entry marks “no image”: without it we'd ask for the thumbnail
       // again on every render for a file that will never have one.
@@ -480,8 +438,8 @@ function Thread({
             });
             // We dictate **into the field**, we don't send: the transcription is
             // imperfect, you must be able to re-read it first.
-            if (text) setDraft((d) => (d ? `${d} ` : "") + text);
-            field.current?.focus();
+            if (text) composer.current?.insertText(draft ? ` ${text}` : text);
+            composer.current?.focus();
           } catch (e) {
             setMicError(String(e));
           }
@@ -501,17 +459,12 @@ function Thread({
     // enough for it. So they have no business cluttering the field while you
     // write.
     //
-    // **Those you named land where you named them.** `[#1]` becomes the path,
-    // in place — that's the whole point of having a mention, and it costs the
-    // protocol nothing. The rest are appended at the end, as they always were.
-    const said = resolve(
-      draft.trim(),
-      (n) => attached.find((a) => a.n === n)?.path
-    );
-    const rest = attached
-      .filter((a) => !said.used.includes(a.n))
-      .map((a) => a.path);
-    const text = [said.text, ...rest].filter(Boolean).join("\n");
+    // **Those you named land where you named them.** A chip in the text is a
+    // node; reading the document gives its path in place, and the protocol
+    // never learns it existed. The rest are appended at the end, as always.
+    const said = composer.current?.read() ?? { text: "", used: [] };
+    const rest = attached.filter((p) => !said.used.includes(p));
+    const text = [said.text.trim(), ...rest].filter(Boolean).join("\n");
     if (!text) return;
 
     // Commands first: `/rename Debug` must name it “Debug”, not trigger a title
@@ -519,7 +472,7 @@ function Thread({
     // Debug”.
     const where = route(text, LOCAL, s.commands);
     if (where.to === "local") {
-      setDraft("");
+      composer.current?.clear();
       if (where.name === RENAME.name) {
         if (where.arg) onRename(where.arg);
       } else {
@@ -543,7 +496,7 @@ function Thread({
         .catch(() => {});
     }
 
-    setDraft("");
+    composer.current?.clear();
     setAttached([]);
     setThumbs({});
     // An open question is waiting: the text answers it, and doesn't become one
@@ -693,7 +646,7 @@ function Thread({
               key={c.name}
               {...cn("command", { on: i === pick })}
               onMouseMove={() => setPick(i)}
-              onClick={() => setDraft(`${c.name} `)}
+              onClick={() => composer.current?.setText(`${c.name} `)}
             >
               <span {...cn("cname")}>{c.name}</span>
               <span {...cn("chint")}>{c.hint}</span>
@@ -779,18 +732,14 @@ function Thread({
           one: a path doesn't say whether you picked the right capture. */}
       {attached.length > 0 && (
         <div {...cn("attached")}>
-          {attached.map((a) => (
+          {attached.map((p) => (
             <Chip
-              key={a.path}
-              att={a}
-              thumb={thumbs[a.path] ?? ""}
-              onMention={() => insertAtCursor(mention(a.n), true)}
-              onExpand={() => {
-                if (a.text) insertAtCursor(a.text);
-                setAttached((list) => list.filter((x) => x.path !== a.path));
-              }}
+              key={p}
+              path={p}
+              thumb={thumbs[p] ?? ""}
+              onMention={() => composer.current?.insertRef(p)}
               onRemove={() =>
-                setAttached((list) => list.filter((x) => x.path !== a.path))
+                setAttached((list) => list.filter((x) => x !== p))
               }
             />
           ))}
@@ -820,50 +769,55 @@ function Thread({
           >
             <Mic size={13} strokeWidth={1.75} />
           </button>
-          <textarea
-            ref={field}
-            rows={1}
-            onPaste={(e) => void onPaste(e)}
-            value={draft}
-            placeholder={t("conversation.write")}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              setDismissed(false);
-              setPick(0);
-            }}
-            onKeyDown={(e) => {
-              // While the list is open, it captures navigation: Enter chooses,
-              // it doesn't send.
-              if (suggestions.length > 0) {
+          {/* **Only while it is on screen.** The thread stays mounted — its
+              scroll, its agent and its draft depend on it — but ten open tabs
+              have no business holding ten editors. What is being written is
+              handed back on the way out and returned on the way in. */}
+          {visible && (
+            <Composer
+              handle={composer}
+              initial={parked}
+              placeholder={t("conversation.write")}
+              blobAt={BLOB_AT}
+              onText={(text) => {
+                setDraft(text);
+                setDismissed(false);
+                setPick(0);
+              }}
+              onSend={send}
+              onKey={(e) => {
+                // While the list is open, it captures navigation: Enter
+                // chooses, it doesn't send.
+                if (suggestions.length === 0) return false;
                 if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  return setPick((p) => (p + 1) % suggestions.length);
+                  setPick((p) => (p + 1) % suggestions.length);
+                  return true;
                 }
                 if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  return setPick(
+                  setPick(
                     (p) => (p - 1 + suggestions.length) % suggestions.length
                   );
+                  return true;
                 }
                 if (e.key === "Enter" || e.key === "Tab") {
-                  e.preventDefault();
-                  return setDraft(`${suggestions[pick]?.name ?? ""} `);
+                  composer.current?.setText(`${suggestions[pick]?.name ?? ""} `);
+                  return true;
                 }
                 if (e.key === "Escape") {
-                  e.preventDefault();
-                  return setDismissed(true);
+                  setDismissed(true);
+                  return true;
                 }
-              }
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                send();
-              }
-            }}
-          />
+                return false;
+              }}
+              onFiles={onFiles}
+              onBlob={onBlob}
+              onLeave={setParked}
+            />
+          )}
         </div>
         {s.inFlight > 0 && (
           <button
-            {...cn(":icon")}
+            {...cn(":icon", "act")}
             title={t("conversation.stopTurn")}
             onClick={() => void api.cancel()}
           >
@@ -871,7 +825,7 @@ function Thread({
           </button>
         )}
         <button
-          {...cn(":icon")}
+          {...cn(":icon", "act")}
           title={t("conversation.send")}
           disabled={!draft.trim() && attached.length === 0}
           onClick={send}
@@ -901,11 +855,10 @@ function Thread({
               set, this one is a thing you read — and the one act it offers is
               the answer to what it says.
 
-              Offered unless we've been **told** it isn't there. An empty list
-              means the agent hasn't announced yet, not that it can't compact —
-              treating the two alike left the ring dead for the first seconds
-              after every reload. `/compact` is a built-in, and the adapter's
-              unsupported list doesn't hold it.
+              Whether `/compact` exists here is asked of `route`, like everywhere
+              else — the ring used to hold its own copy of that rule, and the
+              two drifted: the ring compacted while the field answered that the
+              command didn't exist. One rule, two surfaces (see `commands.ts`).
 
               Not while a turn runs, though: compacting would queue behind it
               and rewrite the memory under the answer being written. */}
@@ -913,9 +866,8 @@ function Thread({
             usage={s.usage}
             onCompact={
               s.inFlight === 0 &&
-              (s.commands.length === 0 ||
-                s.commands.some((c) => c.name.replace(/^\//, "") === "compact"))
-                ? () => void api.prompt("/compact", { command: "/compact" })
+              route(COMPACT, LOCAL, s.commands).to === "agent"
+                ? () => void api.prompt(COMPACT, { command: COMPACT })
                 : undefined
             }
           />
@@ -1095,6 +1047,13 @@ function moveWithin(list: Conversation[], id: string, to: number) {
  */
 export default function Conversations({ projectId }: { projectId: string }) {
   const t = useT();
+
+  // The stream is held between two dictations — that's what makes the second
+  // one instant — but held forever, the OS microphone light stays on for a
+  // surface you've left. The preview releases it on the way out
+  // (`Preview.tsx`); this screen forgot to.
+  useEffect(() => releaseMic, []);
+
   const [list, setList] = useState<Conversation[]>([]);
   const [active, setActive] = useState<Record<string, string>>(() => {
     try {
@@ -1415,7 +1374,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
                   visible={t.id === current.id}
                   pending={t.pending}
                   onRename={(title) => void rename(t.id, title)}
-                  onChoose={(resume) => void choose(t.id, resume)}
+                  onChoose={(resume, kind) => void choose(t.id, resume, kind)}
                 />
               ))}
             </section>

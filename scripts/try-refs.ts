@@ -1,4 +1,4 @@
-import { mention, parseRefs, resolve } from "../src/lib/refs.ts";
+import { parseRefs } from "../src/lib/refs.ts";
 
 const A = "C:\\workspace\\better-vibes\\.better-vibes\\attachments\\1785749505308-image.png";
 const B = "C:\\workspace\\better-vibes\\.better-vibes\\captures\\shot-2.png";
@@ -32,50 +32,52 @@ for (const [name, text] of cases) {
 }
 
 /*
- * The loop that matters: what `send` writes must be what the transcript reads.
+ * The loop that matters: what the field emits must be what the transcript
+ * reads.
  *
- * The two sides only meet in the sent message — a mention resolved into a shape
- * `parseRefs` doesn't take back would show a raw Windows path in the bubble,
- * and nothing on the way would have said so.
+ * The two only ever meet in the sent message. `drain()` in the composer walks
+ * the document and concatenates — text, then a path, then text — so a message
+ * that names an attachment is exactly the strings below. If `parseRefs` doesn't
+ * take one of these shapes back, the bubble shows eighty characters of Windows
+ * path and nothing on the way said so.
+ *
+ * Rebuilt here rather than imported: `drain` needs a document, and a document
+ * needs a window. The **shape** it produces is what has to be pinned down, and
+ * that is a string.
  */
-console.log("\n\n=== written, then read back ===");
+console.log("\n\n=== emitted by the field, then read back ===");
 
-const bag = new Map([
-  [1, A],
-  [2, LOG],
-]);
-const pathOf = (n: number) => bag.get(n);
-
-const drafts: [string, string][] = [
-  ["in the middle", `regarde ${mention(1)} on voit un souci`],
-  ["right at the end", `le souci est là : ${mention(1)}`],
-  ["with a comma after", `regarde ${mention(1)}, tu vois ?`],
-  ["two, one of them text", `${mention(1)} et le log ${mention(2)} vont ensemble`],
-  ["in parentheses", `le bouton (${mention(1)}) déborde`],
-  ["twice, the same one", `${mention(1)} puis encore ${mention(1)}`],
-  ["pointing at nothing", `et ${mention(9)} n'existe pas`],
+const sent: [string, string, number][] = [
+  ["named mid-sentence", `regarde ${A} on voit un souci`, 1],
+  ["named at the very end", `le souci est là : ${A}`, 1],
+  ["a comma right after", `regarde ${A}, tu vois ?`, 1],
+  ["in parentheses", `le bouton (${A}) déborde`, 1],
+  ["two in one line", `${A} et le log ${LOG} vont ensemble`, 2],
+  ["twice, the same one", `${A} puis encore ${A}`, 2],
+  ["a block on its own line", `voilà le log :\n\n${LOG}\n\net donc ?`, 1],
+  ["named, plus one appended", `regarde ${A} stp\n${B}`, 2],
 ];
 
-for (const [name, draft] of drafts) {
-  const sent = resolve(draft, pathOf);
-  const read = parseRefs(sent.text);
+let bad = 0;
+for (const [name, text, expected] of sent) {
+  const read = parseRefs(text);
   const refs = read.filter((n) => n.kind === "ref");
-  const inline = refs.filter((n) => n.kind === "ref" && !n.block).length;
-  const expected = (draft.match(/\[#(\d+)\]/g) ?? []).filter((m) =>
-    bag.has(Number(m.slice(2, -1)))
-  ).length;
-
   // Counting isn't enough: a reference can be found and still hold the wrong
-  // path. Only rebuilding the line and comparing says so.
+  // path. Only rebuilding the line and comparing says so — it is what caught
+  // the opening bracket being swallowed into the path.
   const whole =
-    read.map((n) => (n.kind === "text" ? n.text : n.path)).join("") ===
-    sent.text;
-  const ok = refs.length === expected && inline === expected && whole;
+    read.map((n) => (n.kind === "text" ? n.text : n.path)).join("") === text;
+  const ok = refs.length === expected && whole;
+  if (!ok) bad++;
   console.log(`\n— ${name} ${ok ? "ok" : "⚠ MISMATCH"}${whole ? "" : " (lossy)"}`);
-  console.log(`   used  ${JSON.stringify(sent.used)}`);
-  console.log(`   read  ${refs.length} ref(s), ${inline} inline — expected ${expected}`);
-  const prose = read
-    .map((n) => (n.kind === "text" ? n.text : `«${n.path.slice(-12)}»`))
-    .join("");
-  console.log(`   back  ${prose}`);
+  console.log(
+    `   ${refs.length} ref(s), expected ${expected} · ` +
+      read
+        .map((n) => (n.kind === "text" ? n.text : `«${n.path.slice(-12)}»`))
+        .join("")
+        .replace(/\n/g, "⏎")
+  );
 }
+
+console.log(`\n${bad === 0 ? "tout passe" : `${bad} cas en échec`}`);
+process.exit(bad === 0 ? 0 : 1);

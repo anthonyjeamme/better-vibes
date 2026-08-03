@@ -39,9 +39,10 @@ button {
  * propre transition l'emporte — la spécificité d'une classe passe devant celle
  * d'un élément — donc c'est un plancher, pas une contrainte.
  *
- * Seulement le fond, la bordure et la couleur : ce sont les trois qui changent
- * au survol et au focus. Animer autre chose par défaut ferait glisser des
- * choses qui devraient sauter. */
+ * Le fond, la bordure, la couleur — et l'opacité, qui dit à elle seule
+ * l'inactivité : sans elle, un bouton qui s'allume adoucit tout sauf la chose
+ * qu'on regarde. Rien de plus : animer une taille ou une position par défaut
+ * ferait glisser des choses qui devraient sauter. */
 button,
 input,
 textarea,
@@ -50,7 +51,8 @@ summary {
   transition:
     background-color var(--t),
     border-color var(--t),
-    color var(--t);
+    color var(--t),
+    opacity var(--t);
 }
 
 ::-webkit-scrollbar {

@@ -50,3 +50,53 @@
     stroke: var(--warn);
   }
 }
+
+// Three lines, aligned on their values: a column of numbers is read down, and
+// a label of a different length must not push its own number sideways.
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 190px;
+  font-size: 11.5px;
+}
+
+.fact {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.factName {
+  flex: 1;
+  color: var(--text-faint);
+}
+
+.factValue {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+}
+
+// The share, after the raw figure it comes from: you read what it's a share
+// **of**, then the share.
+.factPct {
+  min-width: 34px;
+  text-align: right;
+  color: var(--text-muted);
+
+  // The one number this whole application exists to make large.
+  &.good {
+    color: var(--ok);
+  }
+}
+
+.empty {
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.45;
+  max-width: 210px;
+}

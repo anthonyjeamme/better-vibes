@@ -344,10 +344,17 @@ pub async fn git_show(
 
         const MAX: usize = 24_000;
         let patch = if patch.len() > MAX {
+            // On recule jusqu'à une frontière de caractère : `MAX` compte des
+            // octets, et couper un accent ou un emoji en deux fait paniquer la
+            // tranche — un diff contenant du texte français suffisait.
+            let mut cut = MAX;
+            while cut > 0 && !patch.is_char_boundary(cut) {
+                cut -= 1;
+            }
             format!(
                 "{}\n\n[…diff tronqué, {} caractères de plus]",
-                &patch[..MAX],
-                patch.len() - MAX
+                &patch[..cut],
+                patch.len() - cut
             )
         } else {
             patch

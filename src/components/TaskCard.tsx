@@ -147,7 +147,11 @@ export default function TaskCard({
    */
   const menu: ContextMenuItem[] = [
     ...NATURES.map((n) => ({
-      label: task.nature === n ? `Not ${n}` : `Mark as ${n}`,
+      // The nature itself stays in the code's vocabulary — `bug` is `bug` in
+      // both languages, and it's the word the file carries.
+      label: t(task.nature === n ? "taskCard.notNature" : "taskCard.markAs", {
+        nature: n,
+      }),
       icon: <NatureIcon nature={n} />,
       onSelect: () => onNature(task.nature === n ? "" : n),
     })),
@@ -162,7 +166,7 @@ export default function TaskCard({
       ? ([
           "separator",
           {
-            label: "Delete",
+            label: t("common.delete"),
             icon: <Trash2 size={12} strokeWidth={1.75} />,
             danger: true,
             onSelect: onDelete,
@@ -177,7 +181,7 @@ export default function TaskCard({
       <div {...cn("head")}>
         <span {...cn("state", { state: task.state })}>
           <StateIcon state={task.state} />
-          {LABEL[task.state]}
+          {t(LABEL[task.state])}
         </span>
 
         {task.nature && (
@@ -246,7 +250,7 @@ export default function TaskCard({
           ))}
           {subtasks.length > 6 && (
             <div {...cn("kid", "kidMore")}>
-              +{subtasks.length - 6} de plus
+              {t("taskCard.moreKids", { n: subtasks.length - 6 })}
             </div>
           )}
         </div>

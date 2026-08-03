@@ -7,6 +7,7 @@ mod captures;
 mod conversations;
 mod domains;
 mod envfiles;
+mod fsx;
 mod icon;
 mod git;
 mod jobs;

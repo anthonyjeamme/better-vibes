@@ -7,7 +7,7 @@
   background: var(--surface-0);
   overflow: hidden;
   cursor: zoom-in;
-  transition: border-color 150ms;
+  transition: border-color var(--t);
 
   &:hover {
     border-color: var(--n-600);
@@ -26,36 +26,94 @@
 // centred on each other whatever the line height. And an explicit
 // `vertical-align`, or the pill sits the line on its own baseline and shifts
 // the whole paragraph by a pixel.
+// **Filled, never framed.** It sits inside a field that already has a border,
+// and a second outline three pixels in reads as a box inside a box. A mention
+// is a word with a weight, not a container: a tint says “this is an object”
+// without drawing a frame around it.
 .pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  padding: 1px 6px 1px 3px;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  background: var(--surface-1);
+  padding: 1px 5px 1px 3px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--surface-3);
   color: var(--text);
-  font: inherit;
   font-size: 0.92em;
   line-height: 1.35;
   vertical-align: -2px;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: zoom-in;
-  transition: border-color 150ms;
+  transition: background var(--t);
 
   &:hover {
-    border-color: var(--n-600);
+    background: var(--accent-soft);
   }
 
+  // The cross eats into the right padding rather than adding to it: a chip in
+  // the middle of a line must not grow when it becomes removable.
+  &.removable {
+    padding-right: 0;
+  }
+}
+
+.pillBody {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: inherit;
+  cursor: zoom-in;
+
+  // Sixteen and not eighteen: the line is eighteen pixels tall. A thumbnail
+  // bigger than its line pushes the whole paragraph apart, and you see it as
+  // the chip “not fitting” long before you see it as a size.
   img {
     flex: 0 0 auto;
-    width: 18px;
-    height: 18px;
+    width: 16px;
+    height: 16px;
     border-radius: 3px;
     object-fit: cover;
+  }
+}
+
+// **The cap goes on the name, not on the chip.**
+//
+// Capping the whole pill meant the thumbnail and the cross ate into the budget:
+// a name that fitted got cut, and the cross ended up against the ellipsis.
+// Those two are fixed and must never be what gives way; only the name can.
+.pillName {
+  min-width: 0;
+  max-width: 30ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pillX {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  align-self: stretch;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 4px 4px 0;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+
+  // Full height and flush with the edge: a target you hit without aiming, and
+  // one that doesn't float in the middle of a chip six pixels tall.
+  &:hover {
+    background: color-mix(in srgb, var(--danger) 45%, transparent);
+    color: var(--text);
   }
 }
 

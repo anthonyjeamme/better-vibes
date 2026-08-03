@@ -89,7 +89,7 @@ fn remember_session(app: &AppHandle, key: &str, session_id: &str, kind: &str) {
     if let Some(obj) = map.as_object_mut() {
         obj.insert(key.to_string(), json!({ "id": session_id, "kind": kind }));
     }
-    let _ = std::fs::write(&path, map.to_string());
+    let _ = crate::fsx::write_atomic(&path, map.to_string());
 }
 
 /// What each session we opened is for, by id.
@@ -129,7 +129,7 @@ fn forget_session(app: &AppHandle, key: &str) {
     if let Some(obj) = map.as_object_mut() {
         obj.remove(key);
     }
-    let _ = std::fs::write(&path, map.to_string());
+    let _ = crate::fsx::write_atomic(&path, map.to_string());
 }
 
 /// The adapter's script.
@@ -970,15 +970,32 @@ pub fn transcript_read(
         .unwrap_or_else(|| json!([]))
 }
 
+/// **Un seul stylo par fil.** Deux webviews suivent parfois la même
+/// conversation — la fenêtre projet affiche `main` pendant que l'aperçu la
+/// pilote — et chacune tenait sa copie du déroulé : en fin de tour, les deux
+/// écrivaient le fichier, dernier écrivain gagnant, avec des copies qui
+/// divergent. Le fil appartient à sa fenêtre projet ; une autre fenêtre
+/// n'écrit que si celle-là n'existe pas. On ne peut pas interdire à l'aperçu
+/// de *suivre* le fil — c'est son travail — mais on lui retire le stylo.
+fn holds_pen(app: &AppHandle, window: &tauri::Window, project_id: &str) -> bool {
+    let home = crate::windows::project_window_label(project_id);
+    window.label() == home || app.get_window(&home).is_none()
+}
+
 #[tauri::command]
 pub fn transcript_write(
+    app: AppHandle,
+    window: tauri::Window,
     store: tauri::State<'_, crate::projects::SharedStore>,
     project_id: String,
     conversation: String,
     entries: Value,
 ) {
+    if !holds_pen(&app, &window, &project_id) {
+        return;
+    }
     if let Some(p) = transcript_path(&store, &project_id, &conversation) {
-        let _ = std::fs::write(p, entries.to_string());
+        let _ = crate::fsx::write_atomic(p, entries.to_string());
     }
 }
 
@@ -1050,7 +1067,14 @@ pub async fn acp_prompt(
             }
         }),
     )?;
+    let pending = agent.pending.clone();
     drop(guard);
+
+    // Le départ du tour, diffusé à toutes les fenêtres comme sa fin l'est
+    // déjà. La fenêtre qui envoie n'en a pas besoin — elle sait ce qu'elle
+    // fait — mais l'autre webview sur le même fil disait « prêt » pendant tout
+    // le tour, faute d'avoir jamais su qu'il commençait.
+    let _ = app.emit("acp://turn-start", json!({ "conversation": conversation }));
 
     // A turn can last minutes: we don't block the command.
     let convo = conversation.clone();
@@ -1060,11 +1084,17 @@ pub async fn acp_prompt(
         let payload = match outcome {
             Ok(Ok(v)) => json!({ "ok": true, "result": v, "text": said }),
             Ok(Err(e)) => json!({ "ok": false, "error": e, "text": said }),
-            Err(_) => json!({
-                "ok": false,
-                "error": "turn with no answer (timed out)",
-                "text": said
-            }),
+            Err(_) => {
+                // L'attente est finie, l'entrée ne sert plus : sans ce retrait,
+                // chaque tour expiré laissait son émetteur dans la carte pour
+                // la vie de la session — `request()` nettoie, ici on oubliait.
+                pending.lock().unwrap().remove(&id);
+                json!({
+                    "ok": false,
+                    "error": "turn with no answer (timed out)",
+                    "text": said
+                })
+            }
         };
         let _ = app.emit(
             "acp://turn-end",

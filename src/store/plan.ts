@@ -59,6 +59,30 @@ export function readPlan(force = false): Promise<Plan> {
   return inflight;
 }
 
+/**
+ * A turn just ended: what we hold is **known** stale.
+ *
+ * The one moment when we can be sure the number moved, and until now the only
+ * way to see it was to go and press a button. Reading the plan when a turn
+ * finishes is the whole trigger — no timer, still no polling, just the one
+ * event that changes the answer.
+ *
+ * Not `readPlan(true)` on the spot, though. Several conversations can finish
+ * within a few seconds of each other, and each would be its own network call
+ * for a figure that moves on the scale of an hour. We wait a beat and read once
+ * for all of them; anyone subscribed is served by the same answer.
+ */
+let soon: number | undefined;
+const SETTLE = 3_000;
+
+export function planSpent(): void {
+  if (soon !== undefined) return;
+  soon = window.setTimeout(() => {
+    soon = undefined;
+    void readPlan(true);
+  }, SETTLE);
+}
+
 /** `null` while we've never read anything — no answer yet, not a failure. */
 export function usePlan(): Plan | null {
   const [plan, setPlan] = useState<Plan | null>(cached);

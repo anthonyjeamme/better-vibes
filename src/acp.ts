@@ -31,6 +31,41 @@ export interface Ask {
   options: { label: string; hint?: string }[];
 }
 
+/**
+ * A readable line out of whatever failed.
+ *
+ * `error` is `unknown` because it genuinely is: the adapter hands back the
+ * JSON-RPC error object **verbatim** — `{code, message, data}` — while a
+ * timeout on our side and a rejected `invoke` both hand back a plain string.
+ * Three shapes, one field.
+ *
+ * `String()` covered two of the three and gave `[object Object]` on the one
+ * that matters, which is exactly the moment a person needs to read something.
+ * An error nobody can read is worse than no error: it says something broke and
+ * refuses to say what.
+ *
+ * The last resort is `JSON.stringify`, not a shrug: an ugly line still carries
+ * the code and the reason, and this is the boundary where we stop knowing.
+ */
+export const errorText = (e: unknown): string => {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === "object") {
+    const o = e as { message?: unknown; data?: { details?: unknown } };
+    // The detail is what the agent actually said; the message is the category.
+    const detail = typeof o.data?.details === "string" ? o.data.details : "";
+    if (typeof o.message === "string") {
+      return detail && detail !== o.message ? `${o.message} — ${detail}` : o.message;
+    }
+    if (detail) return detail;
+  }
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return String(e);
+  }
+};
+
 export interface TurnEnd {
   ok: boolean;
   result?: { stopReason?: string; usage?: Record<string, number> };
@@ -151,6 +186,19 @@ export const acp = {
 
   answerAsk: (askId: number, answer: string, picked: number | null) =>
     invoke<void>("ask_answer", { askId, answer, picked }),
+
+  /**
+   * A turn has just gone out — from **any** window.
+   *
+   * The end was already broadcast; the start wasn't, so a second webview on
+   * the same thread (the workshop pane, while the preview drives it) said
+   * "ready" for the whole turn. The sender doesn't need this event; the
+   * others have nothing else.
+   */
+  onTurnStart: (cb: (conversation: string) => void): Promise<UnlistenFn> =>
+    listen<{ conversation: string }>("acp://turn-start", (e) =>
+      cb(e.payload.conversation)
+    ),
 
   onTurnEnd: (
     cb: (conversation: string, t: TurnEnd) => void

@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { X } from "lucide-react";
 import { createPortal } from "react-dom";
 import getClassName from "../lib/classname";
-import { baseName } from "../lib/path";
+import { baseName, niceName } from "../lib/path";
+import { translate } from "../i18n";
 import styles from "./Shot.module.scss";
 
 const cn = getClassName(styles);
@@ -41,6 +42,7 @@ function load(path: string, max: number): Promise<string> {
 export default function Shot({
   path,
   inline = false,
+  onRemove,
 }: {
   path: string;
   /**
@@ -51,6 +53,14 @@ export default function Shot({
    * height of the text, and the name, which is what identifies it there.
    */
   inline?: boolean;
+  /**
+   * Given only while the message is still being written.
+   *
+   * A sent message can't be unsent: the same pill in the transcript has no
+   * cross, and that difference is the whole point — the cross says “this is
+   * still yours”.
+   */
+  onRemove?: () => void;
 }) {
   const [src, setSrc] = useState("");
   const [full, setFull] = useState("");
@@ -88,10 +98,19 @@ export default function Shot({
   return (
     <>
       {inline ? (
-        <button {...cn("pill")} title={path} onClick={() => setOpen(true)}>
-          {src && <img src={src} alt="" />}
-          {baseName(path)}
-        </button>
+        // A span holding two buttons rather than one button: looking at it and
+        // removing it are two gestures, and a button can't live inside another.
+        <span {...cn("pill", { removable: !!onRemove })}>
+          <button {...cn("pillBody")} title={path} onClick={() => setOpen(true)}>
+            {src && <img src={src} alt="" />}
+            <span {...cn("pillName")}>{niceName(path)}</span>
+          </button>
+          {onRemove && (
+            <button {...cn("pillX")} onClick={onRemove} title={translate("common.remove")}>
+              <X size={10} strokeWidth={2.5} />
+            </button>
+          )}
+        </span>
       ) : (
         <button {...cn("Shot")} title={path} onClick={() => setOpen(true)}>
           <img src={src} alt={baseName(path)} />

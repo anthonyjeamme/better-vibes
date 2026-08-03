@@ -64,8 +64,20 @@ impl Store {
 
         let registry = match fs::read_to_string(&file) {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|e| {
-                // We never lose the user's file silently.
-                log::error!("registre illisible ({e}), on repart d'une liste vide");
+                // We never lose the user's file silently — and "silently" was
+                // exactly what happened next: the first `save()` overwrote the
+                // unreadable original, and the whole list was gone for good.
+                // The copy keeps the evidence until someone can look at it.
+                let bak = file.with_extension("json.bak");
+                match fs::copy(&file, &bak) {
+                    Ok(_) => log::error!(
+                        "registre illisible ({e}) : copie gardée dans {}, on repart d'une liste vide",
+                        bak.display()
+                    ),
+                    Err(c) => log::error!(
+                        "registre illisible ({e}), et la copie de sauvegarde a échoué ({c})"
+                    ),
+                }
                 Registry::default()
             }),
             Err(_) => Registry::default(),
@@ -77,7 +89,7 @@ impl Store {
     fn save(&self) {
         match serde_json::to_string_pretty(&self.registry) {
             Ok(raw) => {
-                if let Err(e) = fs::write(&self.file, raw) {
+                if let Err(e) = crate::fsx::write_atomic(&self.file, raw) {
                     log::error!("cannot write the registry: {e}");
                 }
             }
@@ -389,7 +401,7 @@ pub fn ensure_ignore(root: &Path) {
     for (rule, why) in missing {
         out.push_str(&format!("\n# {why}\n{rule}\n"));
     }
-    let _ = std::fs::write(&path, out);
+    let _ = crate::fsx::write_atomic(&path, out);
 }
 
 /// Stamps the opening. Called by the windows layer.

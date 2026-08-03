@@ -214,10 +214,12 @@ const fr: Partial_<Catalogue> = {
   },
 
   context: {
+    fill: "Contexte",
+    cache: "Lu en cache",
+    cost: "Cette conversation",
+    inTokens: "en entrée",
     unknown: "Contexte : inconnu avant le premier échange — l'agent ne le rapporte qu'en travaillant.",
     compact: "Compacter la conversation",
-    compactHint: "cliquer pour compacter, Ctrl+clic pour le faire tout de suite",
-    title: "Contexte : {used} sur {size} utilisés ({percent} %). Au-delà l'agent compacte — il réécrit ce dont il se souvient.",
   },
 
   notes: {
@@ -451,6 +453,13 @@ const fr: Partial_<Catalogue> = {
   },
 
   stream: {
+    tools: "Outils",
+    copy: "Copier le message",
+    copied: "Copié",
+    compactTitle: "Compactage de la conversation",
+    compactRunning: "en cours",
+    compactDone: "terminé",
+    compactFailedState: "échec",
     midTurn: "en cours de tour",
     thinking: "Réflexion",
     you: "toi",
@@ -460,6 +469,9 @@ const fr: Partial_<Catalogue> = {
   taskCard: {
     copyId: "Copier l'identifiant",
     busy: "Une tâche tourne déjà",
+    markAs: "Marquer {nature}",
+    notNature: "Retirer {nature}",
+    moreKids: "+{n} de plus",
     checkLeft: "{count} vérification restante",
     checksLeft: "{count} vérifications restantes",
     allChecked: "tout est vérifié",
@@ -508,6 +520,7 @@ const fr: Partial_<Catalogue> = {
     working: "travaille…",
     startingShort: "démarrage",
     dead: "agent arrêté",
+    died: "l'agent s'est arrêté en plein tour — renvoie ton message pour reprendre",
     cached: "{n}k en cache",
     turnRunning: "Un tour est en cours — ton message le rejoindra.",
     writeHere: "Écris ici. Entrée envoie, Maj+Entrée ajoute une ligne.",
@@ -540,6 +553,7 @@ const fr: Partial_<Catalogue> = {
     copyPath: "Copier le chemin",
     detach: "Retirer",
     pasted: "texte collé",
+    lines: "{n} lignes",
   },
 };
 

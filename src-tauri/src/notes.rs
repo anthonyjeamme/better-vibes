@@ -46,5 +46,5 @@ pub fn write_notes(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
-    std::fs::write(&path, content).map_err(|e| format!("cannot write the notes: {e}"))
+    crate::fsx::write_atomic(&path, content).map_err(|e| format!("cannot write the notes: {e}"))
 }

@@ -205,6 +205,12 @@ fn render(task: &Task) -> String {
     if !task.capture.is_empty() {
         out.push_str(&format!("capture: {}\n", task.capture));
     }
+    // `parse` le relit depuis toujours ; sans cette ligne, le chemin de l'image
+    // survivait à la création et pas au premier changement d'état — chaque
+    // réécriture du fichier le perdait sans un mot.
+    if !task.shot.is_empty() {
+        out.push_str(&format!("shot: {}\n", task.shot));
+    }
     if !task.domain.is_empty() {
         out.push_str(&format!("domain: {}\n", task.domain.join(", ")));
     }
@@ -352,7 +358,7 @@ fn notify(app: &tauri::AppHandle) {
 fn save(store: &SharedStore, project_id: &str, task: &Task) -> Result<(), String> {
     let dir = dir(store, project_id)?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create: {e}"))?;
-    std::fs::write(dir.join(format!("{}.md", task.id)), render(task))
+    crate::fsx::write_atomic(dir.join(format!("{}.md", task.id)), render(task))
         .map_err(|e| format!("cannot write: {e}"))
 }
 

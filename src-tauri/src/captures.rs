@@ -216,7 +216,7 @@ pub fn capture_delete(
     if !removed {
         return Err("capture introuvable".into());
     }
-    std::fs::write(&path, out).map_err(|e| format!("cannot write: {e}"))
+    crate::fsx::write_atomic(&path, out).map_err(|e| format!("cannot write: {e}"))
 }
 
 #[derive(Debug, Deserialize)]

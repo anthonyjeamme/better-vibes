@@ -13,8 +13,8 @@
   font-size: 11px;
   text-align: left;
   transition:
-    color 120ms,
-    border-color 120ms;
+    color var(--t),
+    border-color var(--t);
 
   &:hover,
   &.on {

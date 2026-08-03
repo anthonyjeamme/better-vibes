@@ -7,6 +7,68 @@ import styles from "./ContextRing.module.scss";
 
 const cn = getClassName(styles);
 
+/** `1.2M`, `142k`, `↓`. Orders of magnitude — nobody reads a token count. */
+const k = (n: number) => {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
+  return String(n);
+};
+
+/** `$0.42` below ten dollars, `$14` above: the cents stop meaning anything. */
+const money = (v: number) => (v < 10 ? `$${v.toFixed(2)}` : `$${Math.round(v)}`);
+
+/**
+ * The conversation, in three lines and no more.
+ *
+ * Every one of them is **reported or summed**, never estimated: the occupancy
+ * and the cost come from the agent, the cache share is the turn tallies added
+ * up on our side. A line whose number we don't have simply isn't drawn — an
+ * empty row would look like a zero.
+ */
+function Facts({ usage }: { usage: Usage }) {
+  const t = useT();
+  const { used = 0, size = 0, cost, input = 0, cacheRead = 0, cacheWrite = 0 } = usage;
+  const inputAll = input + cacheRead + cacheWrite;
+
+  return (
+    <div {...cn("facts")}>
+      {size > 0 && used > 0 && (
+        <div {...cn("fact")}>
+          <span {...cn("factName")}>{t("context.fill")}</span>
+          <span {...cn("factValue")}>
+            {k(used)} / {k(size)}
+            <span {...cn("factPct")}>{Math.round((used / size) * 100)} %</span>
+          </span>
+        </div>
+      )}
+
+      {inputAll > 0 && (
+        <div {...cn("fact")}>
+          <span {...cn("factName")}>{t("context.cache")}</span>
+          <span {...cn("factValue")}>
+            {k(inputAll)} {t("context.inTokens")}
+            <span {...cn("factPct", "good")}>
+              {Math.round((cacheRead / inputAll) * 100)} %
+            </span>
+          </span>
+        </div>
+      )}
+
+      {cost !== undefined && (
+        <div {...cn("fact")}>
+          <span {...cn("factName")}>{t("context.cost")}</span>
+          <span {...cn("factValue")}>{money(cost)}</span>
+        </div>
+      )}
+
+      {/* Nothing to say yet, and saying so beats an empty box. */}
+      {!used && !inputAll && cost === undefined && (
+        <div {...cn("empty")}>{t("context.unknown")}</div>
+      )}
+    </div>
+  );
+}
+
 /** Past this, the agent is close to compacting on its own. See below. */
 const HIGH = 0.8;
 
@@ -28,8 +90,9 @@ const C = 2 * Math.PI * R;
  *
  * A ring rather than a number, and no number beside it: the answer is “plenty”,
  * “getting there” or “nearly full”, and a shape says that at a glance where
- * `142k / 200k` has to be read and divided. The exact figures are one hover
- * away, for the once in a hundred times they matter.
+ * `142k / 200k` has to be read and divided. The figures are a click away, in
+ * the panel — not in a tooltip, which appears when you weren't asking and
+ * can't be read at leisure.
  *
  * **It is always drawn, empty when nothing is known.** It used to disappear,
  * and a thing that isn't there reads as broken where an empty ring reads as
@@ -79,11 +142,23 @@ export default function ContextRing({
         },
       ]
     : [];
-  const { open, portal } = useContextMenu(items, { anchor: true });
+
+  /**
+   * What the conversation has cost so far, read before the one act offered.
+   *
+   * Facts on top, the verb at the bottom: you decide to compact **because of**
+   * what you just read, so it has to be readable first. And the cache share is
+   * here rather than only in the usage screen — that one measures a project,
+   * and the question “is this thread being served from cache” is asked about
+   * the thread you're in.
+   */
+  const { open, portal } = useContextMenu(items, {
+    anchor: true,
+    head: <Facts usage={usage} />,
+  });
 
   const known = size > 0 && used > 0;
   const part = known ? Math.min(1, used / size) : 0;
-  const k = (n: number) => `${Math.round(n / 1000)}k`;
 
   return (
     <>
@@ -100,15 +175,7 @@ export default function ContextRing({
         open(e);
       }}
       onContextMenu={open}
-      title={
-        (known
-          ? t("context.title", {
-              used: k(used),
-              size: k(size),
-              percent: Math.round(part * 100),
-            })
-          : t("context.unknown")) + (onCompact ? ` · ${t("context.compactHint")}` : "")
-      }
+      aria-label={t("context.compact")}
     >
       <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`}>
         {/* The whole window, so the part read is a part of something. */}
