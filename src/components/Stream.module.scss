@@ -80,6 +80,14 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+// The gap belongs **between** two blocks, not to one of them: a message can now
+// start with its images, or come back to prose after them. An unconditional
+// `margin-top` gave a first row an indent with nothing above it.
+.text + .shots,
+.shots + .text,
+.text + .text {
   margin-top: 6px;
 }
 

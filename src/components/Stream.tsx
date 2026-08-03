@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Brain,
   ChevronRight,
@@ -9,9 +9,10 @@ import {
 } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
-import { baseName, isImage } from "../lib/path";
+import { baseName } from "../lib/path";
+import { parseRefs } from "../lib/refs";
 import Avatar from "./Avatar";
-import Shot from "./Shot";
+import Ref from "./Ref";
 import type { Diff, Entry } from "../store/acpStream";
 import { Markdown } from "./Markdown";
 import ServiceWidget from "./ServiceWidget";
@@ -247,35 +248,82 @@ function ToolGroup({ items }: { items: ToolEntry[] }) {
   );
 }
 
+/** A blank that only separated a paragraph from an image isn't prose. */
+function trimEdges(parts: ReactNode[]): ReactNode[] {
+  const out = [...parts];
+  if (typeof out[0] === "string") out[0] = out[0].replace(/^\s+/, "");
+  const last = out.length - 1;
+  if (typeof out[last] === "string") out[last] = out[last].replace(/\s+$/, "");
+  return out.filter((p) => p !== "");
+}
+
 /**
- * A sent message: its text, and its attachments as images.
+ * A sent message: its text, and the files it names.
  *
  * Attaching appends the paths to the message — that's what the agent reads, and
  * it stays true. But re-reading a thread, a line of path answers none of the
  * questions you actually have: “did I send the right screenshot?” needs the
- * screenshot. So the lines that name an image are **rendered** as one, without
- * anything changing in what was sent.
+ * screenshot.
+ *
+ * So the paths are found again on the way out and shown for what they are
+ * (`lib/refs`), **in place**. Alone on their line, which is what attaching
+ * writes, they gather into a row of thumbnails — the shape it has always had.
+ * Named inside a sentence, they stay inside the sentence, because that is the
+ * whole point of having put them there.
+ *
+ * Nothing changes in what was sent. This is a rendering, and it applies
+ * backwards to everything already written.
  */
 function Said({ text }: { text: string }) {
-  const lines = text.split("\n");
-  const shots = lines.filter((l) => isImage(l.trim()));
-  const said = lines
-    .filter((l) => !isImage(l.trim()))
-    .join("\n")
-    .trim();
+  const nodes = useMemo(() => parseRefs(text), [text]);
 
-  return (
-    <>
-      {said && <div {...cn("text")}>{said}</div>}
-      {shots.length > 0 && (
-        <div {...cn("shots")}>
-          {shots.map((p) => (
-            <Shot key={p} path={p.trim()} />
-          ))}
-        </div>
-      )}
-    </>
-  );
+  const out: ReactNode[] = [];
+  let para: ReactNode[] = [];
+  let row: string[] = [];
+
+  const flushRow = () => {
+    if (row.length === 0) return;
+    out.push(
+      <div key={out.length} {...cn("shots")}>
+        {row.map((p) => (
+          <Ref key={p} path={p} block />
+        ))}
+      </div>
+    );
+    row = [];
+  };
+
+  const flushPara = () => {
+    const parts = para.length > 0 ? trimEdges(para) : [];
+    para = [];
+    if (parts.length === 0) return;
+    out.push(
+      <div key={out.length} {...cn("text")}>
+        {parts}
+      </div>
+    );
+  };
+
+  nodes.forEach((n, i) => {
+    if (n.kind === "ref" && n.block) {
+      // The prose that came before closes here: what follows is the picture,
+      // not the end of the sentence.
+      flushPara();
+      row.push(n.path);
+      return;
+    }
+    // A lone newline between two blocks is their separator, and belongs to
+    // neither. Anything else reopens a paragraph.
+    if (n.kind === "text" && row.length > 0 && !n.text.trim()) return;
+    flushRow();
+    para.push(
+      n.kind === "text" ? n.text : <Ref key={i} path={n.path} block={false} />
+    );
+  });
+  flushPara();
+  flushRow();
+
+  return <>{out}</>;
 }
 
 function EntryView({ e, projectId }: { e: Entry; projectId: string }) {

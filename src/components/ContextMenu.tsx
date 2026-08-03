@@ -54,6 +54,16 @@ export function useContextMenu(
      * make it jitter from one time to the next.
      */
     anchor?: boolean;
+    /**
+     * Something to read above the choices.
+     *
+     * A menu is a list of verbs; sometimes the thing you're about to act on has
+     * to be described first — how full it is, what it cost. Rather than a
+     * second popover with its own placement, its own dismissal and its own
+     * bugs, the menu takes a head: it keeps owning where it opens and when it
+     * closes, and the caller owns what it says.
+     */
+    head?: ReactNode;
   } = {}
 ): { open: (e: React.MouseEvent) => void; portal: ReactNode } {
   const [at, setAt] = useState<
@@ -170,6 +180,7 @@ export function useContextMenu(
     at &&
     createPortal(
       <div {...cn("Menu")} ref={menu} role="menu">
+        {opts.head && <div {...cn("head")}>{opts.head}</div>}
         {options.map((o, i) =>
           o === "separator" ? (
             <div key={i} {...cn("separator")} />

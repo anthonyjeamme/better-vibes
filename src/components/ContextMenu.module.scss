@@ -64,3 +64,12 @@
   margin: 3px 2px;
   background: var(--border);
 }
+
+// What is read before what is done. Separated by a rule rather than by a gap:
+// the head isn't a choice, and it must not be aimable like one.
+.head {
+  padding: 7px 9px 8px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+  cursor: default;
+}

@@ -89,10 +89,30 @@ export type Status = "idle" | "starting" | "ready" | "busy" | "dead";
 
 /** The command whose result we're waiting for, if there is one. */
 export interface Usage {
+  /** Occupancy and window, as the agent last reported them. */
   used?: number;
   size?: number;
+  /** The **conversation's** total, in dollars. The agent counts it, we don't. */
   cost?: number;
-  cachedRead?: number;
+
+  /**
+   * Input tokens over the whole conversation, split three ways.
+   *
+   * Summed turn by turn on our side because nobody else does it: the agent
+   * reports each turn's tally and moves on. It's the only way to say what
+   * share of the input was read from cache rather than paid fresh — which is
+   * the thesis of this whole tool, and until now was only visible per project
+   * in the usage screen, never for the thread you're actually in.
+   *
+   * Anthropic's accounting: `input` excludes what was cached, so the total
+   * input is the three added together. Same rule as `usage.rs`.
+   */
+  input?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  output?: number;
+  /** How many turns those numbers add up. */
+  turns?: number;
 }
 
 export interface StreamState {
@@ -222,8 +242,38 @@ const listeners = new Map<string, Set<() => void>>();
 const projects = new Map<string, string>();
 let wired = false;
 
+/**
+ * The last usage we were told about, kept across a reload.
+ *
+ * The adapter only announces it **during a turn** — on an assistant message, a
+ * result, a compaction. Nothing at rest, and nothing on `session/load`. So a
+ * reopened window knew the whole transcript and nothing about how full the
+ * context was, until the next message. The gauge simply wasn't there, which
+ * reads as broken rather than as unknown.
+ *
+ * It isn't work state and it doesn't go in the repository (§6): it describes an
+ * agent session on this machine, so it sits beside the theme and the panel
+ * widths. And it isn't stale in the meantime — no turn has run, so nothing has
+ * moved; the next one replaces it either way.
+ */
+const USAGE = (key: string) => `usage:${key}`;
+
+function rememberedUsage(key: string): Usage {
+  try {
+    return JSON.parse(localStorage.getItem(USAGE(key)) ?? "{}") as Usage;
+  } catch {
+    return {};
+  }
+}
+
 function stateOf(key: string): StreamState {
-  return states.get(key) ?? EMPTY;
+  let s = states.get(key);
+  if (!s) {
+    // First read of this conversation: give it back what it last knew.
+    s = { ...EMPTY, usage: rememberedUsage(key) };
+    states.set(key, s);
+  }
+  return s;
 }
 
 function listenersOf(key: string): Set<() => void> {
@@ -367,16 +417,22 @@ function wire() {
             ).filter((c) => c?.name),
           });
           break;
-        case "usage_update":
-          set(key, {
-            usage: {
-              used: Number(u.used ?? 0),
-              size: Number(u.size ?? 0),
-              cost: (u.cost as { amount?: number } | undefined)?.amount,
-              cachedRead: stateOf(key).usage.cachedRead,
-            },
-          });
+        case "usage_update": {
+          // Only what this notification carries. The running totals are ours
+          // and are kept — an update that reset them would empty the panel
+          // every few seconds.
+          const usage: Usage = {
+            ...stateOf(key).usage,
+            used: Number(u.used ?? 0),
+            size: Number(u.size ?? 0),
+            cost:
+              (u.cost as { amount?: number } | undefined)?.amount ??
+              stateOf(key).usage.cost,
+          };
+          set(key, { usage });
+          localStorage.setItem(USAGE(key), JSON.stringify(usage));
           break;
+        }
         default:
           break;
       }
@@ -387,17 +443,27 @@ function wire() {
     acp.onTurnEnd((key, t) => {
       const before = stateOf(key);
       const inFlight = Math.max(0, before.inFlight - 1);
-      const cachedRead = (
-        t.result?.usage as Record<string, number> | undefined
-      )?.cachedReadTokens;
+      // What this turn actually cost, added to what the conversation had. The
+      // agent hands us the turn's tally and forgets it; the running total is
+      // ours to keep.
+      const u = t.result?.usage as Record<string, number> | undefined;
+      const usage: Usage = u
+        ? {
+            ...before.usage,
+            input: (before.usage.input ?? 0) + (u.inputTokens ?? 0),
+            output: (before.usage.output ?? 0) + (u.outputTokens ?? 0),
+            cacheRead: (before.usage.cacheRead ?? 0) + (u.cachedReadTokens ?? 0),
+            cacheWrite: (before.usage.cacheWrite ?? 0) + (u.cachedWriteTokens ?? 0),
+            turns: (before.usage.turns ?? 0) + 1,
+          }
+        : before.usage;
+      if (u) localStorage.setItem(USAGE(key), JSON.stringify(usage));
+
       set(key, {
         inFlight,
         busySince: inFlight === 0 ? 0 : before.busySince,
         status: inFlight === 0 ? "ready" : "busy",
-        usage: {
-          ...before.usage,
-          cachedRead: cachedRead ?? before.usage.cachedRead,
-        },
+        usage,
         lastTurnText: t.text ?? "",
         turnSeq: before.turnSeq + 1,
         // The turn is over: what comes next is no longer the command's result.
@@ -728,7 +794,11 @@ export function streamOf(key: string) {
         turnStart: 0,
         lastTurnText: "",
         status: "idle",
+        // A new session starts on an empty context. Keeping the old number
+        // would be the one case where it really would lie.
+        usage: {},
       });
+      localStorage.removeItem(USAGE(key));
       const projectId = projects.get(key);
       if (!projectId) return;
       await invoke("transcript_write", {

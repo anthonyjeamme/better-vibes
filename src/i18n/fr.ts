@@ -209,6 +209,17 @@ const fr: Partial_<Catalogue> = {
     start: "C'est parti",
   },
 
+  bottom: {
+    close: "Masquer la barre — Ctrl+ù",
+  },
+
+  context: {
+    unknown: "Contexte : inconnu avant le premier échange — l'agent ne le rapporte qu'en travaillant.",
+    compact: "Compacter la conversation",
+    compactHint: "cliquer pour compacter, Ctrl+clic pour le faire tout de suite",
+    title: "Contexte : {used} sur {size} utilisés ({percent} %). Au-delà l'agent compacte — il réécrit ce dont il se souvient.",
+  },
+
   notes: {
     title: "Notes",
     trigger: "Notes en vrac du projet",
@@ -250,6 +261,12 @@ const fr: Partial_<Catalogue> = {
   },
 
   git: {
+    fetch: "Demander aux distants ce qu'ils ont",
+    changes: "{count} modifs",
+    toPush: "{count} à pousser",
+    toPull: "{count} à récupérer",
+    push: "Pousser",
+    pull: "Récupérer",
     reading: "Lecture de l'historique…",
     noCommits: "Aucun commit dans ce dépôt.",
     backToHistory: "Historique",
@@ -461,6 +478,20 @@ const fr: Partial_<Catalogue> = {
     years: "il y a {n} ans",
   },
 
+  pull: {
+    title: "Récupérer ce qui est arrivé",
+    subtitle: "{repo} · {branch} — rien n'est appliqué avant que tu le dises.",
+    reading: "Lecture de ce qui arrive…",
+    commits: "{count} commits",
+    files: "{count} fichiers",
+    pull: "Récupérer",
+    pulling: "Récupération…",
+    diverged:
+      "Ta branche a divergé : {count} commits locaux que le distant n'a pas. Récupérer demanderait une fusion, et ce n'est pas à nous de la décider — tranche-la dans un terminal.",
+    dirty:
+      "{count} modifications locales. Git refusera si l'une d'elles est en travers, et il nommera les fichiers.",
+  },
+
   push: {
     commits: "Commits",
     files: "Fichiers",
@@ -503,6 +534,12 @@ const fr: Partial_<Catalogue> = {
     attach: "Joindre des fichiers",
     write: "Écris…",
     stopTurn: "Arrêter",
+    mention: "Le nommer dans le message",
+    mentionHint: "Clic pour le nommer là où tu écris",
+    expand: "Remettre le texte dans le message",
+    copyPath: "Copier le chemin",
+    detach: "Retirer",
+    pasted: "texte collé",
   },
 };
 

@@ -9,14 +9,31 @@ import {
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Columns2, Mic, Paperclip, Plus, Send, Square, X } from "lucide-react";
+import {
+  Columns2,
+  Copy,
+  CornerDownLeft,
+  Hash,
+  Mic,
+  Paperclip,
+  Plus,
+  Send,
+  Square,
+  X,
+} from "lucide-react";
+import ContextRing from "../components/ContextRing";
+import {
+  useContextMenu,
+  type ContextMenuItem,
+} from "../components/ContextMenu";
 import Select from "../components/Select";
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
 import Stream from "../components/Stream";
 import TabStrip from "../components/TabStrip";
 import getClassName from "../lib/classname";
-import { baseName } from "../lib/path";
+import { niceName } from "../lib/path";
+import { mention, resolve } from "../lib/refs";
 import { useT } from "../i18n";
 import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
 import { MIN_MS, micStream, pickMime, wasSilenced } from "../lib/mic";
@@ -56,6 +73,104 @@ const PALETTE = [
 
 const hexOf = (name: string) =>
   PALETTE.find((p) => p.name === name)?.hex ?? PALETTE[0].hex;
+
+/** A file waiting to be sent, and the number that designates it in the field. */
+interface Att {
+  path: string;
+  /**
+   * Its number, assigned once and **never reassigned**.
+   *
+   * Remove `#1` and the row shows `#2 #3`. A gap is ugly; a mention that
+   * suddenly points somewhere else is a silent bug, and you'd only find it in
+   * the transcript afterwards.
+   */
+  n: number;
+  /**
+   * What was pasted, when it came from the clipboard.
+   *
+   * Kept so that “put the text back in the message” costs nothing — no reading
+   * the file again, no command for it. It only exists for the life of the
+   * draft, which is exactly as long as the escape hatch is useful.
+   */
+  text?: string;
+}
+
+/**
+ * Above this, a paste stops being readable in the field and becomes a file.
+ *
+ * **Deliberately higher than a terminal's.** Claude Code files a paste from a
+ * handful of lines because a terminal cannot show more; our field is a box that
+ * grows, and fifteen lines read perfectly well in it. Set too low, the rule
+ * would intercept a gesture that already worked — which is the one thing it
+ * must not do.
+ */
+const PASTE_LINES = 30;
+const PASTE_CHARS = 2000;
+
+/**
+ * One attachment, waiting above the field.
+ *
+ * **Its own component because it carries a menu**, and `useContextMenu` is a
+ * hook: called inside the `map` it would be a hook in a loop, so one attachment
+ * more or less would change how many hooks this field renders. That's the crash
+ * React gives you no warning about — it has already shipped once here, hence
+ * `scripts/check-hooks.mjs`.
+ */
+function Chip({
+  att,
+  thumb,
+  onMention,
+  onExpand,
+  onRemove,
+}: {
+  att: Att;
+  thumb: string;
+  onMention: () => void;
+  onExpand: () => void;
+  onRemove: () => void;
+}) {
+  const t = useT();
+  const items: ContextMenuItem[] = [
+    { label: t("conversation.mention"), onSelect: onMention, icon: <Hash size={13} strokeWidth={1.75} /> },
+    // Only for what we intercepted. Undoing our own doing is owed; there is
+    // nothing to undo about a file you attached on purpose.
+    ...(att.text
+      ? [{ label: t("conversation.expand"), onSelect: onExpand, icon: <CornerDownLeft size={13} strokeWidth={1.75} /> }]
+      : []),
+    {
+      label: t("conversation.copyPath"),
+      onSelect: () => void navigator.clipboard.writeText(att.path),
+      icon: <Copy size={13} strokeWidth={1.75} />,
+    },
+    "separator",
+    { label: t("conversation.detach"), onSelect: onRemove, danger: true, icon: <X size={13} strokeWidth={1.75} /> },
+  ];
+  const { open, portal } = useContextMenu(items);
+
+  return (
+    <div {...cn("att", { shot: !!thumb })} onContextMenu={open}>
+      {/* The body names it, the cross removes it. The whole pill used to be the
+          removal — which was surprising, and left nowhere to put the gesture
+          that matters more. */}
+      <button
+        {...cn("attBody")}
+        title={`${att.path}\n\n${t("conversation.mentionHint")}`}
+        onClick={onMention}
+      >
+        <span {...cn("attNum")}>#{att.n}</span>
+        {thumb ? (
+          <img src={thumb} alt="" />
+        ) : (
+          <span {...cn("attName")}>{niceName(att.path)}</span>
+        )}
+      </button>
+      <button {...cn("attX")} title={t("conversation.detach")} onClick={onRemove}>
+        <X size={11} strokeWidth={2.5} />
+      </button>
+      {portal}
+    </div>
+  );
+}
 
 /**
  * What **this** surface knows how to do itself.
@@ -103,7 +218,7 @@ function Thread({
   const [refused, setRefused] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   /** What we attached, and its thumbnail when it is an image. */
-  const [attached, setAttached] = useState<string[]>([]);
+  const [attached, setAttached] = useState<Att[]>([]);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
 
   const root = useRef<HTMLDivElement>(null);
@@ -192,30 +307,92 @@ function Thread({
    * for it. A file that already exists is never copied — only the clipboard,
    * which comes from nowhere, is written.
    */
-  const attach = useCallback((paths: string[]) => {
+  const attach = useCallback((paths: string[], body?: string) => {
     if (paths.length === 0) return;
     // The paths do **not** go into the field: a Windows path is eighty
     // characters, three files drowned the message you were writing. They live
     // beside it, as thumbnails, and join the text on the way out.
-    setAttached((a) => [...new Set([...a, ...paths])]);
+    setAttached((a) => {
+      const known = new Set(a.map((x) => x.path));
+      // The next number comes from **the highest given so far**, not from the
+      // length: the updater stays pure, and a removal leaves its hole rather
+      // than shifting everyone under a mention already written.
+      let n = a.reduce((m, x) => Math.max(m, x.n), 0);
+      const fresh = paths.filter((p) => !known.has(p));
+      return [...a, ...fresh.map((p) => ({ path: p, n: ++n, text: body }))];
+    });
     field.current?.focus();
   }, []);
 
+  /**
+   * Written where the caret is, not at the end.
+   *
+   * The caret has to be put back by hand: the field is controlled, so React
+   * re-renders it with the new value and the browser drops the cursor at the
+   * end — which is precisely not where you were writing.
+   */
+  const insertAtCursor = useCallback(
+    (s: string, spaced = false) => {
+      const el = field.current;
+      const start = el?.selectionStart ?? draft.length;
+      const end = el?.selectionEnd ?? draft.length;
+      const before = draft.slice(0, start);
+      const after = draft.slice(end);
+      const piece = spaced
+        ? (before && !/\s$/.test(before) ? " " : "") +
+          s +
+          (after && !/^[\s.,;:!?)\]]/.test(after) ? " " : "")
+        : s;
+
+      setDraft(before + piece + after);
+      const pos = (before + piece).length;
+      requestAnimationFrame(() => {
+        const f = field.current;
+        if (!f) return;
+        f.focus();
+        f.setSelectionRange(pos, pos);
+      });
+    },
+    [draft]
+  );
+
   const onPaste = async (e: React.ClipboardEvent) => {
     const files = Array.from(e.clipboardData.files);
-    if (files.length === 0) return;
-    e.preventDefault();
-    const paths: string[] = [];
-    for (const f of files) {
-      const bytes = Array.from(new Uint8Array(await f.arrayBuffer()));
-      const path = await invoke<string>("attachment_write", {
-        projectId,
-        name: f.name || "collage.png",
-        bytes,
-      }).catch(() => "");
-      if (path) paths.push(path);
+    if (files.length > 0) {
+      e.preventDefault();
+      const paths: string[] = [];
+      for (const f of files) {
+        const bytes = Array.from(new Uint8Array(await f.arrayBuffer()));
+        const path = await invoke<string>("attachment_write", {
+          projectId,
+          name: f.name || "collage.png",
+          bytes,
+        }).catch(() => "");
+        if (path) paths.push(path);
+      }
+      attach(paths);
+      return;
     }
-    attach(paths);
+
+    // A wall of text is the same problem as a file, in the same shape: bulky,
+    // part of the message, and with no business drowning the field. Above the
+    // threshold it becomes one — below it, nothing changes.
+    const body = e.clipboardData.getData("text/plain");
+    if (!body) return;
+    if (body.split("\n").length <= PASTE_LINES && body.length <= PASTE_CHARS) {
+      return;
+    }
+    e.preventDefault();
+    const bytes = Array.from(new TextEncoder().encode(body));
+    const path = await invoke<string>("attachment_write", {
+      projectId,
+      name: "paste.txt",
+      bytes,
+    }).catch(() => "");
+    // The disk refused: we've already swallowed the paste, so we hand it back
+    // rather than lose it. Interception must never cost you what you copied.
+    if (path) attach([path], body);
+    else insertAtCursor(body);
   };
 
   // Drag and drop goes through the window, not through the DOM: it's the only
@@ -260,7 +437,7 @@ function Thread({
   }, [attach, visible]);
 
   useEffect(() => {
-    for (const p of attached) {
+    for (const { path: p } of attached) {
       if (p in thumbs) continue;
       // An empty entry marks “no image”: without it we'd ask for the thumbnail
       // again on every render for a file that will never have one.
@@ -320,10 +497,21 @@ function Thread({
   };
 
   const send = () => {
-    // Attachments join the message here, at the end: the agent reads the disk, a
-    // path is enough for it. So they have no business cluttering the field while
-    // you write.
-    const text = [draft.trim(), ...attached].filter(Boolean).join("\n");
+    // Attachments join the message here: the agent reads the disk, a path is
+    // enough for it. So they have no business cluttering the field while you
+    // write.
+    //
+    // **Those you named land where you named them.** `[#1]` becomes the path,
+    // in place — that's the whole point of having a mention, and it costs the
+    // protocol nothing. The rest are appended at the end, as they always were.
+    const said = resolve(
+      draft.trim(),
+      (n) => attached.find((a) => a.n === n)?.path
+    );
+    const rest = attached
+      .filter((a) => !said.used.includes(a.n))
+      .map((a) => a.path);
+    const text = [said.text, ...rest].filter(Boolean).join("\n");
     if (!text) return;
 
     // Commands first: `/rename Debug` must name it “Debug”, not trigger a title
@@ -591,24 +779,20 @@ function Thread({
           one: a path doesn't say whether you picked the right capture. */}
       {attached.length > 0 && (
         <div {...cn("attached")}>
-          {attached.map((p) => (
-            <button
-              key={p}
-              {...cn("att", { shot: !!thumbs[p] })}
-              title={`${p}\n\nClick to remove`}
-              onClick={() => setAttached((a) => a.filter((x) => x !== p))}
-            >
-              {thumbs[p] ? (
-                <img src={thumbs[p]} alt="" />
-              ) : (
-                <span {...cn("attName")}>
-                  {baseName(p)}
-                </span>
-              )}
-              <span {...cn("attX")}>
-                <X size={11} strokeWidth={2.5} />
-              </span>
-            </button>
+          {attached.map((a) => (
+            <Chip
+              key={a.path}
+              att={a}
+              thumb={thumbs[a.path] ?? ""}
+              onMention={() => insertAtCursor(mention(a.n), true)}
+              onExpand={() => {
+                if (a.text) insertAtCursor(a.text);
+                setAttached((list) => list.filter((x) => x.path !== a.path));
+              }}
+              onRemove={() =>
+                setAttached((list) => list.filter((x) => x.path !== a.path))
+              }
+            />
           ))}
         </div>
       )}
@@ -697,10 +881,10 @@ function Thread({
       </div>
 
       {/* Below the field, not inside it: these are settings for the coming turn,
-          not sending gestures. Announced by the agent — we only show what it
-          says it can set, so nothing until it has answered. */}
-      {s.config.length > 0 && (
-        <div {...cn("knobs")}>
+          not sending gestures. The knobs are announced by the agent — we only
+          show what it says it can set — but the row itself is unconditional,
+          because the gauge at its end is always drawn. */}
+      <div {...cn("knobs")}>
           {s.config
             .filter((o) => o.id === "model" || o.id === "effort")
             .map((o) => (
@@ -712,9 +896,31 @@ function Thread({
                 onPick={(v) => void api.setConfig(o.id, v)}
               />
             ))}
+
+          {/* At the far right, apart from the knobs: those two are things you
+              set, this one is a thing you read — and the one act it offers is
+              the answer to what it says.
+
+              Offered unless we've been **told** it isn't there. An empty list
+              means the agent hasn't announced yet, not that it can't compact —
+              treating the two alike left the ring dead for the first seconds
+              after every reload. `/compact` is a built-in, and the adapter's
+              unsupported list doesn't hold it.
+
+              Not while a turn runs, though: compacting would queue behind it
+              and rewrite the memory under the answer being written. */}
+          <ContextRing
+            usage={s.usage}
+            onCompact={
+              s.inFlight === 0 &&
+              (s.commands.length === 0 ||
+                s.commands.some((c) => c.name.replace(/^\//, "") === "compact"))
+                ? () => void api.prompt("/compact", { command: "/compact" })
+                : undefined
+            }
+          />
         </div>
-      )}
-    </div>
+      </div>
   );
 }
 

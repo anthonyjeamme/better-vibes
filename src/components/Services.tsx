@@ -9,7 +9,6 @@ import {
   FileKey,
   Globe,
   Inbox,
-  MessageCircleQuestion,
   PackageOpen,
   Pencil,
   Play,
@@ -24,8 +23,8 @@ import {
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { useFold } from "../lib/fold";
+import { bottom, useBottom } from "../store/bottom";
 import { subscribe } from "../lib/subscribe";
-import AskPanel from "./AskPanel";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import EnvEdit from "./EnvEdit";
 import Modal from "./Modal";
@@ -91,9 +90,6 @@ export default function Services({ projectId }: { projectId: string }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [installs, setInstalls] = useState<Record<string, Service | null>>({});
-  const [logsOf, setLogsOf] = useState<string | null>(null);
-  const [logs, setLogs] = useState<string[]>([]);
-  const [asking, setAsking] = useState<Service | null>(null);
   const poll = useRef<number | undefined>(undefined);
 
   // `installs` is read AND written by the refresh. Making it a dependency would
@@ -189,6 +185,10 @@ export default function Services({ projectId }: { projectId: string }) {
    */
   const [blocked, setBlocked] = useState<Record<string, Start | null>>({});
 
+  /** Which service the bar is showing, so the button can say “hide”. */
+  const bar = useBottom();
+  const logsOf = bar.open ? bar.active : null;
+
   const start = async (s: Service) => {
     setError(null);
     setBlocked((b) => ({ ...b, [s.id]: null }));
@@ -256,11 +256,14 @@ export default function Services({ projectId }: { projectId: string }) {
     }
   };
 
-  const openLogs = async (id: string) => {
-    if (logsOf === id) return setLogsOf(null);
-    setLogsOf(id);
-    setLogs(await invoke<string[]>("service_logs", { projectId, serviceId: id }));
-  };
+  /**
+   * The output goes to the bottom bar, and nowhere else.
+   *
+   * It used to render right here, in a column three hundred pixels wide, read
+   * once and never again. Two copies of the same thing would have been worse
+   * than either: the bar has the width and it follows.
+   */
+  const openLogs = (s: Service) => bottom.logs(s.id, s.name);
 
   const [open, toggleFold] = useFold(`services:${projectId}`);
 
@@ -371,7 +374,7 @@ export default function Services({ projectId }: { projectId: string }) {
     items.push({
       label: t(logsOf === s.id ? "services.hideOutput" : "services.viewOutput"),
       icon: <ScrollText size={13} strokeWidth={1.75} />,
-      onSelect: () => void openLogs(s.id),
+      onSelect: () => openLogs(s),
     });
 
     if (port && running) {
@@ -560,25 +563,6 @@ export default function Services({ projectId }: { projectId: string }) {
                   />
                 )}
 
-                {logsOf === s.id && (
-                  <>
-                    <pre
-                      {...cn("logs")}
-                      onDoubleClick={(e) => e.stopPropagation()}
-                    >
-                      {logs.length ? logs.join("\n") : t("services.noOutput")}
-                    </pre>
-                    {logs.length > 0 && (
-                      <button
-                        {...cn(":btn", ":sm", ":ghost", "askLogs")}
-                        onClick={() => setAsking(s)}
-                      >
-                        <MessageCircleQuestion size={13} strokeWidth={1.75} />
-                        {t("services.askOutput")}
-                      </button>
-                    )}
-                  </>
-                )}
               </div>
 
               {/* Third column. On the title's line these buttons imposed their
@@ -589,7 +573,7 @@ export default function Services({ projectId }: { projectId: string }) {
                 <button
                   {...cn(":icon", logsOf === s.id ? "active" : undefined)}
                   title={t("services.viewOutput")}
-                  onClick={() => void openLogs(s.id)}
+                  onClick={() => openLogs(s)}
                 >
                   <ScrollText size={13} strokeWidth={1.75} />
                 </button>
@@ -712,21 +696,6 @@ export default function Services({ projectId }: { projectId: string }) {
         </button>
       )}
 
-      {asking && (
-        <Modal
-          title={`Sortie de ${asking.name}`}
-          subtitle={t("services.askOutput")}
-          onClose={() => setAsking(null)}
-        >
-          <pre {...cn("logs", "logsBig")}>{logs.join("\n")}</pre>
-          <AskPanel
-            projectId={projectId}
-            what={`sortie du service ${asking.name}`}
-            context={logs.slice(-200).join("\n")}
-            placeholder={t("git.whyHint")}
-          />
-        </Modal>
-      )}
 
       {proposals && modalOpen && (
         <Modal

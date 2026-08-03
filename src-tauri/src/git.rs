@@ -55,6 +55,14 @@ pub struct Repo {
     pub branch: String,
     /// Commits ahead of the remote branch. `null` if there's no tracking.
     pub ahead: Option<u32>,
+    /// Commits the remote has and we don't — **as of the last fetch**.
+    ///
+    /// It reads the same ref as `ahead`, the other way round, and that ref only
+    /// moves when someone fetches. So this number is free, and it is stale by
+    /// construction: it says what we last heard, never what is true now. That's
+    /// why fetching is a gesture of its own and not something the panel does
+    /// behind you every two seconds — see `git_fetch`.
+    pub behind: Option<u32>,
     pub changes: Vec<Change>,
 }
 
@@ -188,9 +196,13 @@ fn scan_repos(root: &Path) -> Vec<Repo> {
             let changes = parse_changes(
                 &git(&dir, &["status", "--porcelain=v1", "--untracked-files=all"]).ok()?,
             );
-            let ahead = git(&dir, &["rev-list", "--count", "@{upstream}..HEAD"])
-                .ok()
-                .and_then(|s| s.trim().parse::<u32>().ok());
+            let count = |range: &str| {
+                git(&dir, &["rev-list", "--count", range])
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+            };
+            let ahead = count("@{upstream}..HEAD");
+            let behind = count("HEAD..@{upstream}");
 
             Some(Repo {
                 name: if rel.is_empty() {
@@ -203,6 +215,7 @@ fn scan_repos(root: &Path) -> Vec<Repo> {
                 path: rel,
                 branch,
                 ahead,
+                behind,
                 changes,
             })
         })
@@ -513,13 +526,15 @@ fn tally(files: &[FileChange], commits: usize) -> Tally {
     }
 }
 
-/// The commits ahead of the remote branch.
-fn ahead_commits(cwd: &Path) -> Vec<Commit> {
+/// The commits in a range. `@{upstream}..HEAD` is what we have and they don't,
+/// `HEAD..@{upstream}` the reverse — the same reading, in the two directions
+/// that matter.
+fn commits_in(cwd: &Path, range: &str) -> Vec<Commit> {
     git(
         cwd,
         &[
             "log",
-            "@{upstream}..HEAD",
+            range,
             "--date=short",
             "--format=%h\u{1f}%ad\u{1f}%an\u{1f}%s",
         ],
@@ -564,7 +579,7 @@ pub async fn git_pending(
 }
 
 fn pending_of(cwd: &Path) -> Result<Pending, String> {
-    let commits = ahead_commits(cwd);
+    let commits = commits_in(cwd, "@{upstream}..HEAD");
     if commits.is_empty() {
         return Ok(Pending {
             commits,
@@ -640,7 +655,7 @@ pub async fn git_pending_analysis(
     let cwd = cwd_of(&store, &project_id, &repo)?;
     let cwd_str = cwd.to_string_lossy().to_string();
 
-    let commits = ahead_commits(&cwd);
+    let commits = commits_in(&cwd, "@{upstream}..HEAD");
     if commits.is_empty() {
         return Ok(Analysis::default());
     }
@@ -764,6 +779,111 @@ pub async fn git_pending_analysis(
     }
 
     Ok(analysis)
+}
+
+/// Asks the remotes what they have. **A gesture, never a tick of a clock.**
+///
+/// Everything else the panel shows is free and local: a `git status` costs
+/// nothing and can be redone every two seconds. This one talks over the
+/// network, so it is asked for and not scheduled — the same rule the plan
+/// gauge follows (§9). A repository with no remote is skipped in silence, and
+/// one whose remote is unreachable doesn't stop the others: what comes back is
+/// the state of everything we could reach.
+///
+/// **`async` is mandatory.** One network round trip per repository, on a
+/// project that can hold thirty.
+#[tauri::command]
+pub async fn git_fetch(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+) -> Result<Vec<Repo>, String> {
+    let root = root(&store, &project_id)?;
+    let repos = tauri::async_runtime::spawn_blocking(move || {
+        let mut dirs = Vec::new();
+        discover(&root, &root, 0, &mut dirs);
+        for dir in &dirs {
+            // `--prune`: a branch deleted on the remote leaves a tracking ref
+            // that would keep answering for a branch nobody has any more.
+            let _ = git(dir, &["fetch", "--prune"]);
+        }
+        scan_repos(&root)
+    })
+    .await
+    .map_err(|e| format!("fetching was interrupted: {e}"))?;
+
+    repos_cache()
+        .lock()
+        .unwrap()
+        .insert(project_id, repos.clone());
+    Ok(repos)
+}
+
+/// What is about to land, before it lands.
+///
+/// The mirror of `git_pending`, and deliberately poorer: no agent analysis, no
+/// grouping by subject. What you want to know before a push is *what am I
+/// publishing*; before a pull it is *what is about to change under me*, and the
+/// answer to that is a list of commits and a list of files.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Incoming {
+    pub commits: Vec<Commit>,
+    pub files: Vec<FileChange>,
+}
+
+/// **`async` is mandatory.** Reads only local refs — no network — but it runs
+/// two `git log` on a range that can hold hundreds of commits.
+#[tauri::command]
+pub async fn git_incoming(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    repo: String,
+) -> Result<Incoming, String> {
+    let cwd = cwd_of(&store, &project_id, &repo)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let commits = commits_in(&cwd, "HEAD..@{upstream}");
+        if commits.is_empty() {
+            return Incoming::default();
+        }
+        let mut files = parse_numstat(
+            &git(
+                &cwd,
+                &["diff", "--numstat", "--no-renames", "HEAD..@{upstream}"],
+            )
+            .unwrap_or_default(),
+        );
+        // Biggest first, same as the release screen: the head of the list says
+        // where the mass is.
+        files.sort_by_key(|f| std::cmp::Reverse(f.added + f.deleted));
+        Incoming { commits, files }
+    })
+    .await
+    .map_err(|e| format!("reading what is incoming was interrupted: {e}"))
+}
+
+/// Brings the remote's commits in — **fast-forward only**.
+///
+/// `--ff-only` is the whole design, not a precaution. A `git pull` that finds
+/// the branches diverged writes a merge commit on its own; here that would be
+/// the machine settling something on the human's behalf, in the history, with
+/// no one having seen it (§1). So a diverged branch is refused and said, and
+/// what to do about it stays a decision.
+///
+/// The other refusal comes from git itself: local changes in the way. We don't
+/// pre-empt it — git's message names the files, which is more than we could —
+/// but the screen shows the count beforehand, so it isn't a surprise.
+#[tauri::command]
+pub async fn git_pull(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    repo: String,
+) -> Result<String, String> {
+    let cwd = cwd_of(&store, &project_id, &repo)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        git(&cwd, &["pull", "--ff-only"]).map(|s| s.trim().to_string())
+    })
+    .await
+    .map_err(|e| format!("pulling was interrupted: {e}"))?
 }
 
 /// Pushes a repository. An explicit, separate gesture: a commit can be caught

@@ -1,0 +1,52 @@
+// It sits on the knobs' line, so it behaves like one: same height, no weight
+// of its own, and it gives its space away rather than taking any.
+.ContextRing {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  cursor: default;
+
+  // A gauge at rest, a button when there is something to do with it — and the
+  // difference shows before the click, not after.
+  &.live {
+    cursor: pointer;
+
+    &:hover {
+      background: var(--surface-2);
+      border-color: var(--border);
+    }
+  }
+}
+
+.track {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 2.5;
+
+  // Nothing known yet: the ring is there, holding its place, saying so by
+  // being fainter rather than by being absent.
+  .unknown & {
+    stroke: var(--border);
+  }
+}
+
+// The filled part, in the colour of everything else on this line. It only
+// leaves the grey when there is something to say — see `HIGH`.
+.fill {
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition:
+    stroke-dasharray var(--t),
+    stroke var(--t);
+
+  .high & {
+    stroke: var(--warn);
+  }
+}

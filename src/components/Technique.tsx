@@ -144,10 +144,10 @@ export default function Technique({
                 </span>
               </div>
             ) : null}
-            {s.usage.cachedRead ? (
+            {s.usage.cacheRead ? (
               <div>
                 <span>lu en cache</span>
-                <span>{Math.round(s.usage.cachedRead / 1000)}k</span>
+                <span>{Math.round(s.usage.cacheRead / 1000)}k</span>
               </div>
             ) : null}
             <div>

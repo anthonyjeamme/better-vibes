@@ -26,8 +26,10 @@ import Quota from "../components/Quota";
 import Services from "../components/Services";
 import SplitPane from "../components/SplitPane";
 import TaskCard from "../components/TaskCard";
+import BottomBar from "../components/BottomBar";
 import TaskDetail from "../components/TaskDetail";
 import { useOpenTask } from "../store/openTask";
+import { bottom } from "../store/bottom";
 import TaskList from "../components/TaskList";
 import styles from "./Workspace.module.scss";
 
@@ -141,6 +143,23 @@ export default function Workspace({
     () => subscribe(listen("tasks://changed", () => void reload())),
     [reload]
   );
+
+  /* Ctrl+ù : show or hide the bottom bar.
+   *
+   * `ù` is on the `Quote` key of an AZERTY keyboard, and on nothing at all
+   * elsewhere — so we test both what was typed and where it was typed, the
+   * same way the new-window shortcut does. In the capture phase, or a focused
+   * field would swallow it. */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (e.key !== "ù" && e.code !== "Quote") return;
+      e.preventDefault();
+      bottom.toggle();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, []);
 
   // Ctrl+K: create a task. In the capture phase, to run before any field.
   useEffect(() => {
@@ -493,6 +512,11 @@ export default function Workspace({
           </button>
         </div>
       )}
+
+      {/* Under everything, across the whole width — which is the only reason
+          it exists. It takes an implicit row of the grid, so it pushes the
+          content up rather than covering it. */}
+      <BottomBar projectId={projectId} />
 
       {/* None of this means anything in columns: the task and the capture
           belong to the workshop, and “Conversation” already switches there. */}

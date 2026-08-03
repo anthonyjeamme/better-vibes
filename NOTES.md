@@ -76,7 +76,9 @@ plugin FF Design ?
 
 test demandé --> ouvre le navigateur !
 
--> faire des "profils d'ui" !!! genre un mode debug graphique !, conversations etc..
-
-
 --> grosse tache en cours ?
+
+
+--> % du contexte
+
+--> compacting dans un style particulier ?

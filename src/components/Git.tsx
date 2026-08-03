@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowUp, ChevronRight, GitBranch, History, TriangleAlert } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  GitBranch,
+  History,
+  RefreshCw,
+  TriangleAlert,
+} from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { useFold } from "../lib/fold";
 import { useAcpStream } from "../store/acpStream";
 import GitHistory from "./GitHistory";
+import PullConfirm from "./PullConfirm";
 import PushConfirm from "./PushConfirm";
 import type { Repo } from "./CommitConfirm";
 import styles from "./Git.module.scss";
@@ -33,6 +42,8 @@ export default function Git({
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<Repo | null>(null);
   const [pushing, setPushing] = useState<Repo | null>(null);
+  const [pulling, setPulling] = useState<Repo | null>(null);
+  const [fetching, setFetching] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -42,6 +53,25 @@ export default function Git({
       setError(String(e));
     }
   }, [projectId]);
+
+  /**
+   * Asking the remotes what they have.
+   *
+   * The only thing in this panel that leaves the machine, so the only one with
+   * a wait worth showing: everything else is a `git status` and comes back
+   * before the finger leaves the button (§7).
+   */
+  const fetch = async () => {
+    setFetching(true);
+    try {
+      setRepos(await invoke<Repo[]>("git_fetch", { projectId }));
+      setError(null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setFetching(false);
+    }
+  };
 
   /**
    * The last known state, painted immediately, while the real one is computed.
@@ -97,7 +127,7 @@ export default function Git({
   const [open, toggle] = useFold(`git:${projectId}`);
 
   const notable = (repos ?? []).filter(
-    (r) => (r.ahead ?? 0) > 0 || r.changes.length > 0
+    (r) => (r.ahead ?? 0) > 0 || (r.behind ?? 0) > 0 || r.changes.length > 0
   );
 
   if (repos && notable.length === 0 && !error) return null;
@@ -116,6 +146,17 @@ export default function Git({
         Git
       </button>
 
+      {/* Beside the title and not on each repository: you ask the question
+          once, for the project. */}
+      <button
+        {...cn(":icon", "fetch")}
+        title={t("git.fetch")}
+        disabled={fetching}
+        onClick={() => void fetch()}
+      >
+        <RefreshCw size={12} strokeWidth={1.75} {...cn({ spin: fetching })} />
+      </button>
+
       {/* The modals stay outside the fold: folding while you're looking at a
           history would make it disappear under your fingers. */}
       {history && (
@@ -123,6 +164,18 @@ export default function Git({
           repo={history}
           projectId={projectId}
           onClose={() => setHistory(null)}
+        />
+      )}
+
+      {pulling && (
+        <PullConfirm
+          repo={pulling}
+          projectId={projectId}
+          onClose={() => setPulling(null)}
+          onPulled={() => {
+            setPulling(null);
+            void reload();
+          }}
         />
       )}
 
@@ -160,15 +213,26 @@ export default function Git({
           </button>
           <div {...cn("line")}>
             <span {...cn("meta")}>
-              {r.changes.length > 0 &&
-                `${r.changes.length} modif${r.changes.length > 1 ? "s" : ""}`}
-              {r.changes.length > 0 && (r.ahead ?? 0) > 0 && " · "}
-              {(r.ahead ?? 0) > 0 && `${r.ahead} à push`}
+              {[
+                r.changes.length > 0 && t("git.changes", { count: r.changes.length }),
+                (r.ahead ?? 0) > 0 && t("git.toPush", { count: r.ahead ?? 0 }),
+                (r.behind ?? 0) > 0 && t("git.toPull", { count: r.behind ?? 0 }),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </span>
+            {/* What comes in before what goes out: pulling first is what keeps
+                a push from being refused a second later. */}
+            {(r.behind ?? 0) > 0 && (
+              <button {...cn(":btn", ":sm")} onClick={() => setPulling(r)}>
+                <ArrowDown size={12} strokeWidth={2} />
+                {t("git.pull")}
+              </button>
+            )}
             {(r.ahead ?? 0) > 0 && (
               <button {...cn(":btn", ":sm")} onClick={() => setPushing(r)}>
                 <ArrowUp size={12} strokeWidth={2} />
-                Push
+                {t("git.push")}
               </button>
             )}
           </div>

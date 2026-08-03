@@ -209,6 +209,17 @@ const en = {
     start: "Get started",
   },
 
+  bottom: {
+    close: "Hide the bar — Ctrl+ù",
+  },
+
+  context: {
+    unknown: "Context: not known until the first exchange — the agent only reports it while it works.",
+    compact: "Compact the conversation",
+    compactHint: "click to compact, Ctrl+click to do it now",
+    title: "Context: {used} of {size} used ({percent}%). Past that the agent compacts — it rewrites what it remembers.",
+  },
+
   notes: {
     title: "Notes",
     trigger: "Project scratch notes",
@@ -250,6 +261,12 @@ const en = {
   },
 
   git: {
+    fetch: "Ask the remotes what they have",
+    changes: "{count} changes",
+    toPush: "{count} to push",
+    toPull: "{count} to pull",
+    push: "Push",
+    pull: "Pull",
     reading: "Reading history…",
     noCommits: "No commits in this repository.",
     backToHistory: "History",
@@ -461,6 +478,20 @@ const en = {
     years: "{n}y ago",
   },
 
+  pull: {
+    title: "Bring in what's new",
+    subtitle: "{repo} · {branch} — nothing is applied until you say so.",
+    reading: "Reading what is coming…",
+    commits: "{count} commits",
+    files: "{count} files",
+    pull: "Pull",
+    pulling: "Pulling…",
+    diverged:
+      "Your branch has diverged: {count} local commits the remote doesn't have. Bringing this in would need a merge, and that isn't ours to decide — settle it in a terminal.",
+    dirty:
+      "{count} local changes. Git will refuse if one of them is in the way, and it will name the files.",
+  },
+
   push: {
     commits: "Commits",
     files: "Files",
@@ -503,6 +534,12 @@ const en = {
     attach: "Attach files",
     write: "Write…",
     stopTurn: "Stop",
+    mention: "Name it in the message",
+    mentionHint: "Click to name it where you're writing",
+    expand: "Put the text back in the message",
+    copyPath: "Copy path",
+    detach: "Remove",
+    pasted: "pasted text",
   },
 };
 

@@ -1,4 +1,5 @@
 .Git {
+  position: relative;
   flex: 0 0 auto;
 }
 
@@ -64,4 +65,22 @@
 
 .line > button {
   margin-left: auto;
+}
+
+// Le seul geste de ce panneau qui sorte de la machine. À droite du titre, comme
+// le re-scan des services : le nom porte le repli, l'action garde sa place.
+.fetch {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.spin {
+  animation: turn 900ms linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
 }

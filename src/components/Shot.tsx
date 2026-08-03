@@ -38,7 +38,20 @@ function load(path: string, max: number): Promise<string> {
  * thumbnail answers it without a click, and the click gives the full size for
  * the times when the detail is the point.
  */
-export default function Shot({ path }: { path: string }) {
+export default function Shot({
+  path,
+  inline = false,
+}: {
+  path: string;
+  /**
+   * Named inside a sentence rather than standing on its own line.
+   *
+   * A block is the image; a pill is a **mention** of it. Same file, same
+   * lightbox, but it has to hold in the flow of a line — so a thumbnail the
+   * height of the text, and the name, which is what identifies it there.
+   */
+  inline?: boolean;
+}) {
   const [src, setSrc] = useState("");
   const [full, setFull] = useState("");
   const [open, setOpen] = useState(false);
@@ -66,13 +79,24 @@ export default function Shot({ path }: { path: string }) {
 
   // Nothing while it decodes: a broken frame that then fills in is worse than a
   // beat of nothing, and the beat is short.
-  if (!src) return null;
+  //
+  // **Inline is the exception**, and it has to be: the pill stands in the middle
+  // of a sentence. Vanishing there would take a word out of what was written —
+  // so it shows its name, with or without the picture.
+  if (!src && !inline) return null;
 
   return (
     <>
-      <button {...cn("Shot")} title={path} onClick={() => setOpen(true)}>
-        <img src={src} alt={baseName(path)} />
-      </button>
+      {inline ? (
+        <button {...cn("pill")} title={path} onClick={() => setOpen(true)}>
+          {src && <img src={src} alt="" />}
+          {baseName(path)}
+        </button>
+      ) : (
+        <button {...cn("Shot")} title={path} onClick={() => setOpen(true)}>
+          <img src={src} alt={baseName(path)} />
+        </button>
+      )}
 
       {open &&
         createPortal(
@@ -83,7 +107,7 @@ export default function Shot({ path }: { path: string }) {
             <button {...cn("shut")} aria-label="Close">
               <X size={16} strokeWidth={2} />
             </button>
-            <img src={full || src} alt={baseName(path)} />
+            {(full || src) && <img src={full || src} alt={baseName(path)} />}
             <span {...cn("name")}>{baseName(path)}</span>
           </div>,
           document.body

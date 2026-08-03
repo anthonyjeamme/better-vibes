@@ -135,8 +135,8 @@ export default function Conversation({ projectId }: { projectId: string }) {
         {s.usage.used !== undefined && s.usage.size ? (
           <span {...cn(":dim")}>
             {Math.round(s.usage.used / 1000)}k / {Math.round(s.usage.size / 1000)}k
-            {s.usage.cachedRead
-              ? ` · ${t("conversation.cached", { n: Math.round(s.usage.cachedRead / 1000) })}`
+            {s.usage.cacheRead
+              ? ` · ${t("conversation.cached", { n: Math.round(s.usage.cacheRead / 1000) })}`
               : ""}
             {s.usage.cost !== undefined && ` · ${s.usage.cost.toFixed(3)} $`}
           </span>
