@@ -85,16 +85,53 @@ fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
+/// Where Claude Code keeps its credentials — which is not the same place
+/// everywhere.
+///
+/// A file under `~/.claude/` on Linux and Windows, and on macOS **the
+/// Keychain**. We only ever read the file, so on a Mac there were no
+/// credentials, therefore no limits, therefore no panel — and the panel hides
+/// itself when it has nothing certain to say. Nothing was broken and nothing
+/// was said either, which is the worst pair.
+///
+/// `security` rather than reading the keychain file: it is the supported door,
+/// and the only one. It can put up a dialog the first time — the item belongs
+/// to Claude Code, and macOS asks before letting another application read it.
+/// That's legitimate, it happens once, and we are on a background thread
+/// (`plan_read` spawns blocking), so nothing else freezes while it waits.
+fn credentials() -> Result<String, &'static str> {
+    let home = crate::sessions::home().ok_or("noHome")?;
+
+    if let Ok(raw) = std::fs::read_to_string(home.join(".claude").join(".credentials.json")) {
+        return Ok(raw);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("security")
+            .args(["find-generic-password", "-s", "Claude Code-credentials", "-w"])
+            .output()
+            .map_err(|_| "noSession")?;
+        if out.status.success() {
+            let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !raw.is_empty() {
+                return Ok(raw);
+            }
+        }
+    }
+
+    Err("noSession")
+}
+
 fn fetch() -> Plan {
     let mut out = Plan::default();
 
-    let Some(home) = crate::sessions::home() else {
-        out.unavailable = Some("noHome".into());
-        return out;
-    };
-    let Ok(raw) = std::fs::read_to_string(home.join(".claude").join(".credentials.json")) else {
-        out.unavailable = Some("noSession".into());
-        return out;
+    let raw = match credentials() {
+        Ok(raw) => raw,
+        Err(why) => {
+            out.unavailable = Some(why.into());
+            return out;
+        }
     };
     let Ok(creds) = serde_json::from_str::<serde_json::Value>(&raw) else {
         out.unavailable = Some("unreadable".into());
