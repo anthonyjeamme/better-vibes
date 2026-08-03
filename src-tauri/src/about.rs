@@ -80,9 +80,15 @@ pub async fn about(app: tauri::AppHandle) -> About {
     }
 }
 
+/// **Found the same way it is launched.** The check used to run a bare `node`,
+/// so it answered about the `PATH` we inherited rather than about the machine —
+/// and told someone who had just typed `node` in a terminal that they didn't
+/// have it. Diagnosing something differently from how you use it is how a
+/// diagnostic starts lying.
 fn node_version() -> Option<String> {
     use std::process::Command;
-    let mut cmd = Command::new("node");
+    let exe = crate::acp::node_exe()?;
+    let mut cmd = Command::new(&exe);
     cmd.arg("--version");
 
     #[cfg(windows)]
@@ -95,6 +101,9 @@ fn node_version() -> Option<String> {
     if !out.status.success() {
         return None;
     }
+    // The path as well as the version: when something goes wrong it is the
+    // *which* that answers, not the *whether* — two Nodes on a machine is the
+    // normal state of a developer's laptop.
     let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!v.is_empty()).then_some(v)
+    (!v.is_empty()).then(|| format!("{v} — {}", exe.display()))
 }
