@@ -111,6 +111,23 @@
 
 // Assez grandes pour être visées sans soin : on choisit une couleur, on ne
 // fait pas de la dentelle.
+/* Le neutre est l'interrupteur : un cran d'écart et un trait le séparent des
+   six couleurs. Sans ça, il se lit comme un gris qu'on aurait choisi. */
+.swatch.off {
+  margin-right: 9px;
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    right: -9px;
+    width: 1px;
+    background: var(--border);
+  }
+}
+
 .swatch {
   width: 22px;
   height: 22px;
@@ -529,6 +546,12 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* La colonne doit pouvoir rétrécir.
+   *
+   * `.body` est en `overflow-y: auto`, et la spécification transforme alors
+   * l'axe horizontal `visible` en `auto` : dès qu'un enfant dépasse, un
+   * défilement latéral apparaît sans que personne ne l'ait demandé. */
+  min-width: 0;
 }
 
 // Les commandes se proposent au-dessus du champ, pas dans une modale : on est
@@ -744,7 +767,7 @@
     // La place des deux boutons est réservée dans le champ : sans elle le
     // texte passerait dessous dès la première ligne un peu longue.
     padding: 7px 56px 7px 9px;
-    outline: none;
+    // `outline` : déclaré par l'éditeur (`Composer.module.scss`), pas ici.
     user-select: text;
     // A path pasted whole must not push the column wider than the frame.
     overflow-wrap: anywhere;
@@ -827,4 +850,60 @@
     flex: 1;
     min-height: 0;
   }
+}
+
+/* Où l'on en est : la demande qui a produit ce qu'on lit.
+ *
+ * Le conteneur est collant et **haut de zéro pixel**, la barre flotte dedans.
+ * Une barre qui prendrait sa hauteur pousserait tout le fil vers le bas à
+ * l'instant où elle apparaît — le texte sauterait sous l'œil, en plein
+ * défilement, c'est-à-dire au seul moment où rien ne doit bouger. */
+.hereWrap {
+  position: sticky;
+  top: -10px; /* la marge haute de `.body` : la barre se cale sur le bord réel */
+  z-index: 3;
+  height: 0;
+  overflow: visible;
+}
+
+/* Discrète jusqu'à l'effacement, et pourtant lisible : elle est là pendant
+ * qu'on lit autre chose. Un fond opaque, parce que le fil passe dessous. */
+.here {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+  box-shadow: 0 2px 8px var(--shadow);
+  color: var(--text-faint);
+  font-size: 11px;
+  text-align: left;
+
+  &:hover {
+    color: var(--text-muted);
+    border-color: var(--border-strong);
+  }
+}
+
+/* Une ligne, toujours. Le début du message : c'est là qu'on demande, la fin
+   est souvent du contexte qu'on a collé. */
+.hereText {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// Le sommaire : un bouton qui lit, posé du côté de la jauge et non des
+// réglages. Il ne pousse rien — la jauge garde son `margin-left: auto`.
+.outline {
+  flex: 0 0 auto;
 }

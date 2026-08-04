@@ -1,5 +1,10 @@
-import { useMemo, type CSSProperties } from "react";
+import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { parseAnsi, type Span } from "../lib/ansi";
+import getClassName from "../lib/classname";
+import { LINK, openUrl } from "../lib/browser";
+import styles from "./Ansi.module.scss";
+
+const cn = getClassName(styles);
 
 /**
  * Un nom de thème devient une variable, une couleur exacte se pose telle quelle.
@@ -42,7 +47,62 @@ function styleOf(s: Span): CSSProperties {
  * pas une ligne en deux formes différentes selon qu'elle est colorée ou non, et
  * la sélection à la souris traverse les tronçons sans s'en apercevoir.
  */
-export default function Ansi({ lines }: { lines: string[] }) {
+/**
+ * Les adresses d'un tronçon, rendues cliquables.
+ *
+ * **Un `<a>`, pas un bouton.** C'est du texte avant d'être une commande : on le
+ * sélectionne, on le copie, on le relit. Un bouton aurait cassé la sélection à
+ * la souris qui traverse tout le déroulé, et c'est le geste le plus courant
+ * ici — bien plus courant que le clic.
+ *
+ * Le style ANSI de la ligne est conservé : une adresse imprimée en vert reste
+ * verte. On ajoute le soulignement et rien d'autre — recolorer serait effacer
+ * ce que le programme a dit pour y mettre notre propre convention.
+ */
+function withLinks(text: string, open: (url: string) => void): ReactNode[] {
+  const out: ReactNode[] = [];
+  let at = 0;
+  // `matchAll` plutôt qu'une boucle sur `exec` : `LINK` est global et partagé,
+  // son `lastIndex` survivrait d'un appel à l'autre et sauterait une ligne sur
+  // deux — le genre de panne qui ne se voit qu'avec deux liens à l'écran.
+  for (const m of text.matchAll(LINK)) {
+    const url = m[0];
+    if (m.index > at) out.push(text.slice(at, m.index));
+    out.push(
+      <a
+        key={m.index}
+        {...cn("link")}
+        href={url}
+        onClick={(e) => {
+          e.preventDefault();
+          open(url);
+        }}
+      >
+        {url}
+      </a>
+    );
+    at = m.index + url.length;
+  }
+  // Rien trouvé : on rend la chaîne telle quelle plutôt qu'un tableau d'un
+  // élément. Le cas courant, et il ne doit rien coûter.
+  if (at === 0) return [text];
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
+
+export default function Ansi({
+  lines,
+  projectId,
+}: {
+  lines: string[];
+  /**
+   * Sans lui, on affiche le texte et on n'ouvre rien.
+   *
+   * Où ouvrir est un réglage **de projet** : sans projet, pas de réponse, et un
+   * lien qui mène ailleurs que là où on l'a décidé est pire qu'un lien absent.
+   */
+  projectId?: string;
+}) {
   const parsed = useMemo(() => lines.map(parseAnsi), [lines]);
 
   return (
@@ -55,7 +115,9 @@ export default function Ansi({ lines }: { lines: string[] }) {
             ? " "
             : spans.map((s, j) => (
                 <span key={j} style={styleOf(s)}>
-                  {s.text}
+                  {projectId
+                    ? withLinks(s.text, (url) => void openUrl(projectId, url))
+                    : s.text}
                 </span>
               ))}
         </div>

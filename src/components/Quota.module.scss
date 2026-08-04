@@ -89,3 +89,19 @@
     color: var(--warn);
   }
 }
+
+/* Une lecture qui n'a pas abouti.
+ *
+ * Les chiffres restent — ils étaient vrais il y a une heure, et un quota bouge
+ * à l'échelle de l'heure — mais ils s'effacent d'un cran pour dire qu'ils
+ * datent. Pas de rouge : rien n'est cassé, on n'a simplement pas pu relire. */
+.Quota.stale .row {
+  opacity: 0.55;
+}
+
+.stale {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--warn);
+}

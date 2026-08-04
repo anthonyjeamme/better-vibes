@@ -23,6 +23,7 @@ const fr: Partial_<Catalogue> = {
   },
 
   menu: {
+    resetLayout: "Réinitialiser la disposition",
     prefs: "Préférences",
     technique: "Technique",
     usage: "Consommation",
@@ -117,7 +118,9 @@ const fr: Partial_<Catalogue> = {
   tasks: {
     title: "Tâches",
     none: "Rien en cours.",
+    noTaskYet: "{n} sans tâche",
     toDiscuss: "à discuter",
+    toFrame: "à valider",
     toCheck: "à valider",
     running: "en cours",
     waiting: "en attente",
@@ -126,6 +129,7 @@ const fr: Partial_<Catalogue> = {
   },
 
   plan: {
+    stale: "non relu",
     title: "Forfait",
     refresh: "Relire le forfait",
     resets: "{name} — réinitialisation {when}",
@@ -225,6 +229,7 @@ const fr: Partial_<Catalogue> = {
   },
 
   notes: {
+    attach: "Joindre un fichier",
     title: "Notes",
     trigger: "Notes en vrac du projet",
     placeholder: "Jette tes idées ici.\nUne ligne mal écrite suffit.",
@@ -346,6 +351,18 @@ const fr: Partial_<Catalogue> = {
   taskDetail: {
     updated: "modifiée {when}",
     request: "Demande",
+    framing: "Ce qu'il a compris",
+    touch: "Fichiers",
+    proof: "Preuve",
+    approve: "Valider et lancer",
+    reframe: "Corriger",
+    fixHint: "Une phrase pour redresser — Entrée",
+    subtasks: "Sous-tâches",
+    goal: "Le but",
+    decisions: "Ce qu'on a décidé",
+    frontier: "Ce qui reste, sans tâche",
+    remarks: "Mes remarques",
+    jot: "Une remarque, une ligne — Entrée",
     transcript: "Déroulé",
     starting: "Démarrage de l'agent…",
     done: "Ce qui a été fait",
@@ -534,6 +551,9 @@ const fr: Partial_<Catalogue> = {
   },
 
   conversation: {
+    noColour: "Sans couleur",
+    outline: "Tes messages",
+    backToAsk: "Revenir à cette demande",
     nothingRecorded: "rien n'a été enregistré",
     micUnavailable: "micro indisponible — {error}",
     orElse: "…ou écris ta propre réponse en dessous.",

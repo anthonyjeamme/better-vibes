@@ -74,9 +74,17 @@
   overflow-y: auto;
 
   // Le corps ne défile plus : chaque zone défile chez elle.
+  //
+  // **Et il prend la place, ce qu'il oubliait de faire.** Le panneau était bien
+  // en pleine hauteur, mais son corps se dimensionnait toujours sur son
+  // contenu : tout se tassait en haut, les boutons remontaient avec, et les
+  // deux tiers du bas restaient vides. Un `flex: 1` posé à l'intérieur n'avait
+  // alors rien à remplir — c'est ici que la hauteur se donne, pas chez
+  // l'appelant.
   &.fill {
     display: flex;
     flex-direction: column;
+    flex: 1;
     min-height: 0;
     overflow: hidden;
   }

@@ -13,11 +13,12 @@ const STATES: Record<Task["state"], [rank: number, dot: Status, key: string]> =
     // “To discuss” first: it's the only state where someone is waiting for an
     // answer from you to be able to carry on.
     bloquee: [0, "err", "tasks.toDiscuss"],
-    a_valider: [1, "wait", "tasks.toCheck"],
-    en_cours: [2, "wait", "tasks.running"],
-    en_attente: [3, "off", "tasks.waiting"],
-    echouee: [4, "err", "tasks.failed"],
-    terminee: [5, "on", "tasks.done"],
+    cadrage: [1, "wait", "tasks.toFrame"],
+    a_valider: [2, "wait", "tasks.toCheck"],
+    en_cours: [3, "wait", "tasks.running"],
+    en_attente: [4, "off", "tasks.waiting"],
+    echouee: [5, "err", "tasks.failed"],
+    terminee: [6, "on", "tasks.done"],
   };
 
 const isClosed = (t: Task) => t.state === "terminee" || t.state === "echouee";
@@ -61,13 +62,32 @@ export default function TaskList({
     .filter((t) => isClosed(t) && day(t.updated) === today)
     .sort((a, b) => b.updated.localeCompare(a.updated));
 
-  const progress = (t: Task) => {
-    const kids = tasks.filter((k) => k.parent === t.id);
-    if (kids.length === 0) return null;
+  /**
+   * L'avancement d'un but — et ce qui l'empêche de mentir.
+   *
+   * `3/7` est **dérivé** des enfants fermés, jamais auto-déclaré : la charte
+   * l'exige. Mais une progression dérivée ne dit la vérité **que si la liste
+   * est complète**. S'il reste des choses sans tâche, `3/7` n'est pas une
+   * mesure, c'est une illusion de fin — et elle trompe au pire moment, celui
+   * où l'on croit arriver.
+   *
+   * Donc le reste s'affiche à côté. Ce sont toujours des **choses**, jamais un
+   * score : §4 interdit de mesurer la personne, pas de décrire l'état du
+   * travail.
+   */
+  // `goal` et non `t` : `t` est le traducteur dans cette portée, et le
+  // paramètre le masquait — le compilateur l'a dit, un humain ne l'aurait pas vu.
+  const progress = (goal: Task) => {
+    const kids = tasks.filter((k) => k.parent === goal.id);
+    const left = goal.frontier?.length ?? 0;
+    if (kids.length === 0 && left === 0) return null;
+
     const ok = kids.filter(
       (k) => k.state === "terminee" || k.state === "a_valider"
     ).length;
-    return `${ok}/${kids.length}`;
+    const done = kids.length > 0 ? `${ok}/${kids.length}` : "";
+    const open = left > 0 ? t("tasks.noTaskYet", { n: String(left) }) : "";
+    return [done, open].filter(Boolean).join(" · ");
   };
 
   const line = (task: Task, closed = false) => {

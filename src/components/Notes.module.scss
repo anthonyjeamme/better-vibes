@@ -20,28 +20,38 @@
   }
 }
 
+/* La zone d'écriture.
+ *
+ * Elle encadre un éditeur au lieu d'être un `textarea` : le cadre, le fond et
+ * le défilement restent ici, la saisie est dedans. C'est ce qui permet qu'une
+ * image collée s'affiche dans le texte plutôt que d'y laisser un chemin.
+ *
+ * En proportionnelle et non en chasse fixe : une note se lit, elle ne se
+ * compile pas. Le mono avait un sens quand on ne pouvait y mettre que des
+ * bouts de commande. */
 .area {
   flex: 1;
   min-height: 150px;
-  resize: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: auto;
   background: var(--surface-0);
   border: 1px solid var(--border);
   border-radius: 7px;
   color: var(--text);
-  font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.6;
   padding: 8px 9px;
-  outline: none;
   user-select: text;
 
-  &:focus {
+  // Le focus se voit sur le cadre : l'éditeur est à l'intérieur, il n'a pas
+  // de contour à lui.
+  &:focus-within {
     border-color: var(--n-600);
   }
-  &::placeholder {
-    color: var(--text-faint);
-  }
 }
+
 
 .error {
   margin-top: 7px;
@@ -55,4 +65,37 @@
   font-family: var(--mono);
   font-size: 10.5px;
   color: var(--text-muted);
+}
+
+/* Dans un onglet : plus de cadre dans le cadre.
+ *
+ * L'onglet nomme déjà la note et le panneau a déjà ses bords ; un troisième
+ * contour autour de l'éditeur ne délimitait rien qui ne l'était pas. On garde
+ * le fond du panneau et on laisse le texte respirer jusqu'aux bords. */
+.Notes.bare {
+  position: relative;
+  padding: 0;
+}
+
+.area.bare {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 12px 14px 14px;
+}
+
+/* L'accusé d'enregistrement, posé par-dessus le texte.
+ *
+ * En absolu et non dans le flux : c'est une nouvelle qui va et vient, et une
+ * ligne qui apparaît puis disparaît décalerait le texte sous l'œil à chaque
+ * frappe. Rien ne bouge pendant qu'on écrit — c'est la règle.
+ *
+ * `pointer-events: none` : il n'y a rien à y faire, et il se trouve pile là où
+ * on clique pour placer le curseur en fin de première ligne. */
+.state.afloat {
+  position: absolute;
+  top: 6px;
+  right: 14px;
+  z-index: 1;
+  pointer-events: none;
 }

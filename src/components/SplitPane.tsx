@@ -5,6 +5,14 @@ import styles from "./SplitPane.module.scss";
 const cn = getClassName(styles);
 
 /**
+ * Ce qui reste à gauche, quoi qu'il arrive.
+ *
+ * Assez pour lire une colonne de conversation — en dessous, on n'a plus une
+ * disposition serrée, on a une fenêtre inutilisable.
+ */
+const KEEP = 320;
+
+/**
  * Two areas, a handle between them.
  *
  * The width is **remembered per identifier**: a layout adjustment is made once,
@@ -26,9 +34,22 @@ export default function SplitPane({
   initial?: number;
 }) {
   const key = `split:${id}`;
+  /**
+   * **Relue, mais jamais crue.**
+   *
+   * La valeur venait du stockage telle quelle : `clamp` n'était appliqué que
+   * pendant le glissement. Une largeur écrite par une version précédente, par
+   * un autre appelant ou par une fenêtre d'une autre taille passait donc sans
+   * contrôle — et si elle sortait des bornes, le panneau devenait invisible et
+   * sa poignée inatteignable. Il ne restait rien à viser pour revenir.
+   *
+   * Les bornes sont la vérité ; ce qui est écrit sur le disque n'est qu'un
+   * souvenir.
+   */
   const [width, setWidth] = useState(() => {
     const saved = Number(localStorage.getItem(key));
-    return Number.isFinite(saved) && saved > 0 ? saved : initial;
+    const v = Number.isFinite(saved) && saved > 0 ? saved : initial;
+    return Math.min(max, Math.max(min, v));
   });
   const dragging = useRef(false);
   const host = useRef<HTMLDivElement>(null);
@@ -63,6 +84,32 @@ export default function SplitPane({
   useEffect(() => {
     localStorage.setItem(key, String(width));
   }, [key, width]);
+
+  /**
+   * Le panneau ne mange jamais toute la place.
+   *
+   * Une largeur juste dans une fenêtre large devient absurde dans une fenêtre
+   * étroite : à quatre cents pixels de fenêtre, un panneau de six cents ne
+   * laisse rien à côté et pousse le reste hors de l'écran. Personne ne l'avait
+   * vu parce que la borne haute est fixe, et une borne fixe ne sait rien de la
+   * fenêtre.
+   *
+   * On garde donc **toujours** de quoi lire à gauche. En dessous de ça, c'est
+   * le panneau qui cède : il est le second, et ce qu'on regarde est à gauche.
+   */
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const fit = () => {
+      const room = el.getBoundingClientRect().width - KEEP;
+      if (room <= 0) return;
+      setWidth((w) => (w > room ? Math.max(min, room) : w));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [min]);
 
   return (
     <div {...cn("SplitPane")} ref={host}>

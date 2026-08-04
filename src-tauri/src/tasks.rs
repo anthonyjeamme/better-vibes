@@ -40,6 +40,12 @@ const SUB: &str = "tasks";
 #[serde(rename_all = "snake_case")]
 pub enum TaskState {
     EnAttente,
+    /// L'agent a lu, il n'a rien écrit, et il rend ce qu'il a compris.
+    ///
+    /// L'état qui manquait, et il porte la thèse : on valide l'intention, pas
+    /// le diff. Cinq lignes lues avant coûtent cent fois moins que quatre cents
+    /// lignes de diff après — c'est l'invariant 1, et il n'existait nulle part.
+    Cadrage,
     EnCours,
     AValider,
     Terminee,
@@ -69,6 +75,7 @@ impl TaskState {
     pub fn as_str(self) -> &'static str {
         match self {
             TaskState::EnAttente => "en_attente",
+            TaskState::Cadrage => "cadrage",
             TaskState::EnCours => "en_cours",
             TaskState::AValider => "a_valider",
             TaskState::Terminee => "terminee",
@@ -79,6 +86,7 @@ impl TaskState {
 
     fn parse(s: &str) -> Self {
         match s {
+            "cadrage" => TaskState::Cadrage,
             "en_cours" => TaskState::EnCours,
             "a_valider" => TaskState::AValider,
             "terminee" => TaskState::Terminee,
@@ -146,6 +154,85 @@ pub struct Task {
     /// the moment we write it**.
     #[serde(default)]
     pub shot: String,
+    /// Ce qu'on vise, et **à quoi on saura que c'est fini**.
+    ///
+    /// Ce qui distingue un **but** d'une tâche : une tâche porte sa méthode de
+    /// preuve (charte §3), un but porte sa définition de fin. Sans elle,
+    /// « terminé » est une humeur — on ferme quand on en a assez.
+    ///
+    /// Vide pour l'écrasante majorité des tâches, et c'est normal : une retouche
+    /// n'a pas de but, elle a une demande.
+    #[serde(default)]
+    pub goal: String,
+
+    /// Les arbitrages pris en discutant, avec leur raison.
+    ///
+    /// « Les pistes sont des lignes et pas des calques, parce que… ». La charte
+    /// (§3) appelle ça une **Décision**, ici à l'échelon le plus local : ce qui
+    /// n'est vrai que dans ce but. Ce qui déborde remonte au domaine ou au
+    /// projet — on ne recopie pas, on promeut.
+    ///
+    /// Attention au dépotoir : §3 impose un budget qui **refuse plutôt que de
+    /// dégrader**. Un but qui devient trois pages de prose ne sera plus lu.
+    #[serde(default)]
+    pub decisions: String,
+
+    /// **Ce qui reste et n'a pas encore de tâche.**
+    ///
+    /// Le champ qui empêche la progression de mentir. `TaskList` dérive `3/7`
+    /// des enfants fermés — la charte l'exige, jamais auto-déclaré. Mais une
+    /// progression dérivée ne dit la vérité **que si la liste est complète** :
+    /// s'il reste cinq choses sans tâche, `3/7` n'est pas une mesure, c'est une
+    /// illusion de fin, et elle trompe au pire moment — quand on croit arriver.
+    ///
+    /// Une liste de choses, **jamais un plan** : ni date, ni ordre, ni
+    /// estimation. C'est là que §8 — « pas de gestion de projet » — se teste.
+    #[serde(default)]
+    pub frontier: Vec<String>,
+
+    // ------------------------------------------------------ le cadrage
+    //
+    // Quatre champs, rendus par l'agent **avant** d'écrire une ligne de code, et
+    // validés d'un geste. Vides tant que la tâche n'a pas été cadrée.
+    //
+    // Ils ne sont pas un compte rendu : un compte rendu dit ce qui a été fait,
+    // ceux-là disent ce qui va l'être. C'est toute la différence entre relire un
+    // diff et arbitrer une intention.
+
+    /// Ce que l'agent a compris de la demande, reformulé.
+    ///
+    /// Le seul champ qui attrape un malentendu avant qu'il coûte : une demande
+    /// mal lue produit un diff juste sur le mauvais problème, et rien dans le
+    /// diff ne le dit.
+    #[serde(default)]
+    pub grasp: String,
+
+    /// Les fichiers qu'il compte toucher.
+    ///
+    /// **Une prédiction, pas une promesse.** Un agent qui découvre en route
+    /// qu'il touche autre chose n'est pas arrêté — `ordonnanceur.md` :
+    /// « on élargit en silence si c'est libre, et le commit dira la vérité à la
+    /// fin ». C'est l'empreinte dont l'ordonnanceur aura besoin, obtenue au seul
+    /// moment où quelqu'un est en mesure de la donner.
+    #[serde(default)]
+    pub touch: Vec<String>,
+
+    /// Comment il prouvera que c'est juste : une commande, ou quoi regarder.
+    ///
+    /// La charte l'exige d'une tâche — « elle doit porter sa méthode de preuve ».
+    /// Décidée avant, elle est discutable ; décidée après, elle justifie ce qui
+    /// a été fait.
+    #[serde(default)]
+    pub proof: String,
+
+    /// Ce dont il n'est pas sûr. Vide est le cas normal.
+    ///
+    /// Non vide, c'est une question, et une question fait passer la tâche en
+    /// `bloquee` plutôt qu'en exécution : la charte veut qu'une tâche ambiguë
+    /// **remonte en question** au lieu d'atterrir en diff hors sujet.
+    #[serde(default)]
+    pub unsure: String,
+
     /// The areas of the product this task touches (`domains.json`).
     ///
     /// **Several, and that's the point.** One touch-up often adds in two places
@@ -223,6 +310,55 @@ fn render(task: &Task) -> String {
     out.push_str(task.request.trim());
     out.push_str("\n\n");
 
+    // Les trois blocs d'un but, avant le rendu : ils décrivent ce qu'on cherche,
+    // le rendu décrit ce qu'on a obtenu. L'ordre du fichier est celui de la
+    // lecture.
+    if !task.goal.trim().is_empty() {
+        out.push_str("## Le but\n\n");
+        out.push_str(task.goal.trim());
+        out.push_str("\n\n");
+    }
+
+    if !task.decisions.trim().is_empty() {
+        out.push_str("## Ce qu'on a décidé\n\n");
+        out.push_str(task.decisions.trim());
+        out.push_str("\n\n");
+    }
+
+    if !task.grasp.trim().is_empty() {
+        out.push_str("## Ce que j'ai compris\n\n");
+        out.push_str(task.grasp.trim());
+        out.push_str("\n\n");
+    }
+
+    if !task.touch.is_empty() {
+        out.push_str("## Ce que je vais toucher\n\n");
+        for f in &task.touch {
+            out.push_str(&format!("- {}\n", f.trim()));
+        }
+        out.push('\n');
+    }
+
+    if !task.proof.trim().is_empty() {
+        out.push_str("## Comment je le prouve\n\n");
+        out.push_str(task.proof.trim());
+        out.push_str("\n\n");
+    }
+
+    if !task.unsure.trim().is_empty() {
+        out.push_str("## Ce dont je ne suis pas sûr\n\n");
+        out.push_str(task.unsure.trim());
+        out.push_str("\n\n");
+    }
+
+    if !task.frontier.is_empty() {
+        out.push_str("## Ce qui reste, sans tâche\n\n");
+        for item in &task.frontier {
+            out.push_str(&format!("- {}\n", item.trim()));
+        }
+        out.push('\n');
+    }
+
     if !task.result.trim().is_empty() {
         out.push_str("## Rendu\n\n");
         out.push_str(task.result.trim());
@@ -248,6 +384,19 @@ fn render(task: &Task) -> String {
     }
 
     out
+}
+
+/// Une liste à puces, relue comme une liste.
+///
+/// Sans les cases : ni la frontière ni l'empreinte ne se cochent — un élément
+/// en sort en devenant autre chose, pas en se rayant.
+fn bullets(section: &str) -> Vec<String> {
+    section
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("- ").map(str::trim))
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn parse(raw: &str) -> Option<Task> {
@@ -325,6 +474,11 @@ fn parse(raw: &str) -> Option<Task> {
         })
         .collect();
 
+    // Une liste à puces, relue comme une liste. Même forme que « À vérifier »,
+    // sans les cases : rien à cocher, une frontière se vide en devenant des
+    // tâches, pas en se rayant.
+    let frontier = bullets(&section("Ce qui reste, sans tâche"));
+
     Some(Task {
         id,
         title,
@@ -333,6 +487,13 @@ fn parse(raw: &str) -> Option<Task> {
         created,
         updated,
         request: section("Demande"),
+        grasp: section("Ce que j'ai compris"),
+        touch: bullets(&section("Ce que je vais toucher")),
+        proof: section("Comment je le prouve"),
+        unsure: section("Ce dont je ne suis pas sûr"),
+        goal: section("Le but"),
+        decisions: section("Ce qu'on a décidé"),
+        frontier,
         result: section("Rendu"),
         notes: section("À signaler"),
         checks,
@@ -524,6 +685,13 @@ pub fn task_create(
         created: stamp.clone(),
         updated: stamp,
         request,
+        grasp: String::new(),
+        touch: Vec::new(),
+        proof: String::new(),
+        unsure: String::new(),
+        goal: String::new(),
+        decisions: String::new(),
+        frontier: Vec::new(),
         result: String::new(),
         notes: String::new(),
         checks: Vec::new(),
@@ -659,6 +827,13 @@ pub async fn captures_resolve(
         created: stamp.clone(),
         updated: stamp.clone(),
         request: format!("{} remarque(s) relevées sur {page}.", items.len()),
+        grasp: String::new(),
+        touch: Vec::new(),
+        proof: String::new(),
+        unsure: String::new(),
+        goal: String::new(),
+        decisions: String::new(),
+        frontier: Vec::new(),
         result: String::new(),
         notes: String::new(),
         checks: Vec::new(),
@@ -684,6 +859,15 @@ pub async fn captures_resolve(
             created: stamp.clone(),
             updated: stamp.clone(),
             request: text,
+            // Une sous-tâche ne porte pas de but : c'est son parent qui en a un,
+            // et le dupliquer sur chaque enfant en ferait une litanie.
+            grasp: String::new(),
+            touch: Vec::new(),
+            proof: String::new(),
+            unsure: String::new(),
+            goal: String::new(),
+            decisions: String::new(),
+            frontier: Vec::new(),
             result: String::new(),
             notes: String::new(),
             checks: Vec::new(),
@@ -823,6 +1007,9 @@ pub fn create_of(
     parent: Option<String>,
     domain: Vec<String>,
     nature: Option<String>,
+    goal: Option<String>,
+    decisions: Option<String>,
+    frontier: Vec<String>,
 ) -> Result<Task, String> {
     let title = title.trim();
     if title.is_empty() {
@@ -848,10 +1035,37 @@ pub fn create_of(
         .map(|n| n.trim().to_lowercase())
         .filter(|n| NATURES.contains(&n.as_str()))
         .unwrap_or_default();
+    // Une sous-tâche n'a pas de but : son parent en a un, et le recopier sur
+    // chaque enfant transformerait la lecture en litanie. On l'écarte ici
+    // plutôt que de compter sur l'agent pour s'en abstenir.
+    let goal_task = parent.as_deref().unwrap_or("").trim().is_empty();
+    let text = |v: Option<String>| {
+        if !goal_task {
+            return String::new();
+        }
+        v.map(|s| s.trim().to_string()).unwrap_or_default()
+    };
+    let frontier: Vec<String> = if goal_task {
+        frontier
+            .into_iter()
+            .map(|f| f.trim().replace('\n', " "))
+            .filter(|f| !f.is_empty())
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     let stamp = now_stamp();
     let task = Task {
         id: new_id(),
         title: title.lines().next().unwrap_or(title).chars().take(120).collect(),
+        grasp: String::new(),
+        touch: Vec::new(),
+        proof: String::new(),
+        unsure: String::new(),
+        goal: text(goal),
+        decisions: text(decisions),
+        frontier,
         state: TaskState::EnAttente,
         created: stamp.clone(),
         updated: stamp,
@@ -960,6 +1174,77 @@ pub fn task_set_result(
         .map(|text| Check { text, done: false })
         .collect();
     task.state = TaskState::AValider;
+    task.updated = stamp;
+    save(&store, &project_id, &task)?;
+    notify(&app);
+    Ok(task)
+}
+
+/// Le cadrage rendu par l'agent, avant qu'il n'écrive quoi que ce soit.
+///
+/// La tâche passe en `cadrage` — **sauf s'il doute**. Un doute non vide fait
+/// passer en `bloquee` : la charte veut qu'une tâche ambiguë remonte en
+/// question plutôt que d'atterrir en diff hors sujet, et valider un cadrage
+/// dont l'auteur dit lui-même ne pas être sûr serait valider dans le vide.
+#[tauri::command]
+pub fn task_set_framing(
+    app: tauri::AppHandle,
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    id: String,
+    grasp: String,
+    touch: Vec<String>,
+    proof: String,
+    unsure: String,
+    stamp: String,
+) -> Result<Task, String> {
+    let mut task = load(&store, &project_id, &id)?;
+    task.grasp = grasp.trim().to_string();
+    task.touch = touch
+        .into_iter()
+        .map(|f| f.trim().replace('\n', " "))
+        .filter(|f| !f.is_empty())
+        .collect();
+    task.proof = proof.trim().to_string();
+    task.unsure = unsure.trim().to_string();
+    task.state = if task.unsure.is_empty() {
+        TaskState::Cadrage
+    } else {
+        TaskState::Bloquee
+    };
+    task.updated = stamp;
+    save(&store, &project_id, &task)?;
+    notify(&app);
+    Ok(task)
+}
+
+/// La frontière, réécrite en entier.
+///
+/// **En entier et pas par ajout**, parce que le geste qui compte est le
+/// retrait : un élément quitte la frontière en **devenant une sous-tâche**, et
+/// une liste qui ne fait que grandir cesse d'être un compte honnête au bout de
+/// trois jours — elle redevient le fourre-tout que la charte reproche à une
+/// mémoire non bornée. Une commande qui remplace sert les deux sens.
+///
+/// L'horodatage vient de l'interface, comme partout : le système sait formater
+/// une date dans la langue et le fuseau de l'utilisateur, nous non.
+#[tauri::command]
+pub fn task_set_frontier(
+    app: tauri::AppHandle,
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    id: String,
+    frontier: Vec<String>,
+    stamp: String,
+) -> Result<Task, String> {
+    let mut task = load(&store, &project_id, &id)?;
+    task.frontier = frontier
+        .into_iter()
+        // Une remarque tient sur une ligne : c'est une liste de choses, jamais
+        // un plan. Un saut de ligne casserait la relecture du fichier.
+        .map(|f| f.trim().replace('\n', " "))
+        .filter(|f| !f.is_empty())
+        .collect();
     task.updated = stamp;
     save(&store, &project_id, &task)?;
     notify(&app);

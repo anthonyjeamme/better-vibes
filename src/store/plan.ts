@@ -46,8 +46,24 @@ export function readPlan(force = false): Promise<Plan> {
   if (inflight) return inflight;
 
   inflight = invoke<Plan>("plan_read")
+    /**
+     * **Un échec de lecture n'efface pas ce qu'on savait.**
+     *
+     * Le repli était un forfait vide, qui devenait le cache et partait à tous
+     * les abonnés — et un forfait sans limites, c'est un panneau qui disparaît.
+     * Appuyer sur « relire » et voir le bloc s'évanouir, en emportant le bouton
+     * qui aurait permis de réessayer, est le pire des trois résultats
+     * possibles : pire que l'ancienne valeur, pire qu'un message d'erreur.
+     *
+     * Une lecture ratée est un **état**, pas une raison de jeter des données.
+     * On garde donc les derniers chiffres connus et on marque qu'ils n'ont pas
+     * pu être rafraîchis ; le vide n'est rendu que si l'on n'a jamais rien eu.
+     */
     .catch(
-      (): Plan => ({ tier: "", limits: [], unavailable: "unreadable" })
+      (): Plan =>
+        cached && cached.limits.length > 0
+          ? { ...cached, unavailable: "unreadable" }
+          : { tier: "", limits: [], unavailable: "unreadable" }
     )
     .then((p) => {
       cached = p;

@@ -165,3 +165,54 @@
     background: rgb(255 255 255 / 16%);
   }
 }
+
+/* L'aperçu au survol.
+ *
+ * `pointer-events: none` sur tout : un aperçu qu'on pourrait survoler devient
+ * une chose avec laquelle interagir, et il se mettrait entre la main et ce
+ * qu'elle faisait. Il se regarde, il ne se manipule pas.
+ *
+ * Invisible au premier rendu, le temps d'être mesuré puis recalé — même idiome
+ * que le menu de la maison : la taille d'une image n'est pas connue avant
+ * qu'elle soit décodée, donc rien ne peut être calculé à l'avance.
+ *
+ * **Sous tout ce qui se manipule.** Les menus sont à 400, la visionneuse à 500,
+ * les modales à 200 : cet aperçu passe à 190, c'est-à-dire au-dessus de la
+ * page et en dessous de tout ce qui attend un geste. Une chose qu'on ne peut
+ * pas toucher n'a aucune raison de couvrir une chose qu'on doit toucher. */
+.peek {
+  position: fixed;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  z-index: 190;
+  pointer-events: none;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 16px 40px var(--shadow);
+
+  > img {
+    display: block;
+    // Bornée à la fenêtre : une capture d'écran fait la taille d'un écran, et
+    // un aperçu plus grand que la vue n'aperçoit plus rien.
+    max-width: min(560px, 46vw);
+    max-height: 72vh;
+    border-radius: 5px;
+  }
+}
+
+// Le nom, sous l'image agrandie : discret, sur une ligne, jamais au-dessus de
+// ce qu'on regarde — ce qui était tout le défaut de l'infobulle du système.
+.peekName {
+  display: block;
+  max-width: min(560px, 46vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 3px 1px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}

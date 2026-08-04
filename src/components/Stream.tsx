@@ -32,6 +32,56 @@ type Group =
   | { kind: "entry"; e: Entry }
   | { kind: "tools"; items: ToolEntry[] };
 
+/**
+ * One turn: what you asked, and everything that followed until you spoke again.
+ *
+ * **Derived, never stored.** A user message opens a turn and everything after
+ * it belongs to that turn — the transcript already holds the order, so the link
+ * “this answer ↔ that request” costs no new field and no migration.
+ *
+ * The one trap is named in the entry type itself: a `steering` message is one
+ * you sent **while** a turn was running. It doesn't open anything. Treating it
+ * as a boundary would cut a turn in two and put the wrong request above the
+ * second half — a redirection is not a new question.
+ *
+ * A transcript can also open in the middle: you reload, you resume a session,
+ * and the first thing on screen is an answer to a question that came before.
+ * That leading stretch gets a turn with no request rather than being attached
+ * to the next one, which it has nothing to do with.
+ */
+interface Turn {
+  /** The request that opened it. Empty for a transcript that starts mid-air. */
+  ask: string;
+  groups: Group[];
+}
+
+/** What opens a turn — the one place that decides it. */
+const opensTurn = (e: Entry): string | null =>
+  e.kind === "user" && !e.steering ? e.text : null;
+
+/**
+ * Your requests, in order.
+ *
+ * Exactly the turns `turns()` cuts out and no others, because it asks the same
+ * question — so the n-th entry here is the n-th `[data-ask]` box on screen, and
+ * jumping from a summary to the transcript needs nothing more than a rank.
+ */
+export function asksOf(entries: Entry[]): string[] {
+  return entries.map(opensTurn).filter((a): a is string => a !== null);
+}
+
+function turns(groups: Group[]): Turn[] {
+  const out: Turn[] = [];
+  for (const g of groups) {
+    const opens = g.kind === "entry" ? opensTurn(g.e) : null;
+    if (opens !== null || out.length === 0) {
+      out.push({ ask: opens ?? "", groups: [] });
+    }
+    out[out.length - 1].groups.push(g);
+  }
+  return out;
+}
+
 /** Folds consecutive tool calls into a single block. */
 function group(entries: Entry[]): Group[] {
   const out: Group[] = [];
@@ -188,11 +238,17 @@ export default function Stream({
 
     return (
       <>
-        {kept.map((g, i) =>
-          g.kind === "entry" ? (
-            <EntryView key={i} e={g.e} projectId={projectId} />
-          ) : null
-        )}
+        {/* Same cut-up in both densities: losing your bearings has nothing to
+            do with whether the mechanics are shown. */}
+        {turns(kept).map((turn, i) => (
+          <section key={i} {...cn("turn")} data-ask={turn.ask || undefined}>
+            {turn.groups.map((g, j) =>
+              g.kind === "entry" ? (
+                <EntryView key={j} e={g.e} projectId={projectId} />
+              ) : null
+            )}
+          </section>
+        ))}
         {live && (
           <Working items={tail?.kind === "tools" ? tail.items : []} since={since} />
         )}
@@ -202,13 +258,21 @@ export default function Stream({
 
   return (
     <>
-      {groups.map((g, i) =>
-        g.kind === "tools" ? (
-          <ToolGroup key={i} items={g.items} />
-        ) : (
-          <EntryView key={i} e={g.e} projectId={projectId} />
-        )
-      )}
+      {/* Each turn in its own box, carrying its request. It costs nothing to
+          the layout — the section inherits the column's own gap, so the
+          spacing is declared in one place — and it gives the transcript
+          something it never had: a place to ask “where am I”. */}
+      {turns(groups).map((turn, i) => (
+        <section key={i} {...cn("turn")} data-ask={turn.ask || undefined}>
+          {turn.groups.map((g, j) =>
+            g.kind === "tools" ? (
+              <ToolGroup key={j} items={g.items} />
+            ) : (
+              <EntryView key={j} e={g.e} projectId={projectId} />
+            )
+          )}
+        </section>
+      ))}
       {/* The tools are already listed above in this mode, so the line carries
           only what they can't say: that the turn is still alive between two of
           them. */}

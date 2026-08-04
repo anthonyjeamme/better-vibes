@@ -1,21 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import {
-  AppWindow,
-  ArrowLeft,
-  Copy,
-  Gauge,
-  Info,
-  Moon,
-  SlidersHorizontal,
-  Menu as MenuIcon,
-  Minus,
-  Settings,
-  Sun,
-  Square,
-  Wrench,
-  X,
-} from "lucide-react";
+import { AppWindow, ArrowLeft, Copy, Gauge, Info, LayoutTemplate, Menu as MenuIcon, Minus, Moon, Settings, SlidersHorizontal, Square, Sun, Wrench, X } from "lucide-react";
 import { ipc } from "../ipc";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
@@ -191,6 +176,38 @@ export default function TitleBar({
                 {t("menu.settings")}
               </button>
             )}
+
+            {/* La sortie de secours de la mise en page.
+              *
+              * Les largeurs de panneaux et les poids de colonnes vivent dans le
+              * stockage local, et on les règle en tirant une poignée. Quand une
+              * de ces poignées devient inatteignable — un panneau réduit à
+              * rien, une colonne qui a tout pris — le seul retour possible
+              * était de viser ce qu'on ne voyait plus.
+              *
+              * Une disposition doit **toujours** savoir revenir, et pas
+              * seulement par le geste qui l'a cassée. D'où cette entrée, dans le
+              * menu, qui ne dépend d'aucun pixel. Elle ne touche que la mise en
+              * page : ni les conversations, ni les tâches, ni les réglages. */}
+            <div {...cn("split")} />
+            <button
+              {...cn("item")}
+              onClick={() => {
+                setMenuOpen(false);
+                for (const key of Object.keys(localStorage)) {
+                  if (key.startsWith("split:") || key === "conv:weights") {
+                    localStorage.removeItem(key);
+                  }
+                }
+                // Rechargé plutôt que remis à zéro à chaud : les largeurs sont
+                // lues à l'ouverture des composants, et les rejouer une à une
+                // serait une seconde version de la même règle.
+                window.location.reload();
+              }}
+            >
+              <LayoutTemplate size={14} strokeWidth={1.75} />
+              {t("menu.resetLayout")}
+            </button>
 
             {/* And below it, what leads out of it. The arrow says you're
                 stepping back one notch, where a grid only said “a list”.

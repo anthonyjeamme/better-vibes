@@ -17,6 +17,7 @@ const DOT: Record<Task["state"], Status> = {
   bloquee: "err",
   echouee: "err",
   en_cours: "wait",
+  cadrage: "wait",
   en_attente: "off",
   a_valider: "wait",
   terminee: "on",

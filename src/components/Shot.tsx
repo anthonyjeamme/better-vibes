@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { X } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -29,6 +29,92 @@ function load(path: string, max: number): Promise<string> {
     p.catch(() => cache.delete(key));
   }
   return p;
+}
+
+/**
+ * Long enough not to fire on a mouse crossing the screen, short enough that it
+ * feels like looking rather than like asking. Below two hundred it flickers
+ * along a row of thumbnails; above five hundred you have already clicked.
+ */
+const AFTER = 320;
+
+/** What the peek asks for. Bigger than the chip, smaller than the lightbox. */
+const PEEK = 900;
+
+/**
+ * The picture, bigger, while the pointer rests on it.
+ *
+ * **It is not the lightbox, and that is the point.** The lightbox is a place
+ * you go: it takes the screen, it has to be closed, and closing it puts you
+ * back where you were only if you were lucky. That round trip is worth it when
+ * the detail is what you came for. It is far too much for the question actually
+ * asked twenty times an hour — *is this the right screenshot?*
+ *
+ * So: no click, no state to undo, nothing to close. You move away and it is
+ * gone. `pointer-events: none` throughout — a preview that could be hovered
+ * would be a thing to interact with, and it would sit between you and what you
+ * were doing.
+ *
+ * Measured then placed, like the house menu: the panel is rendered invisible in
+ * a corner, its real size is read, and only then is it put beside the thumbnail
+ * — an image's size isn't known before it is decoded, so nothing can be
+ * computed in advance.
+ */
+function Peek({ path, from }: { path: string; from: DOMRect }) {
+  const [src, setSrc] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let dead = false;
+    void load(path, PEEK)
+      .then((d) => !dead && setSrc(d))
+      .catch(() => {});
+    return () => {
+      dead = true;
+    };
+  }, [path]);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !src) return;
+    const M = 10;
+    const GAP = 8;
+    const r = el.getBoundingClientRect();
+
+    // Beside rather than below: a thumbnail sits in a column of text, and the
+    // room is horizontal. We take the side with the most of it.
+    const right = window.innerWidth - from.right - GAP - M;
+    const left = from.left - GAP - M;
+    const x =
+      r.width <= right || right >= left ? from.right + GAP : from.left - r.width - GAP;
+
+    // Centred on the thumbnail, then brought back into the frame: the eye is
+    // on the small picture, the big one has to open around it.
+    const y = from.top + from.height / 2 - r.height / 2;
+
+    el.style.left = `${Math.max(M, Math.min(x, window.innerWidth - r.width - M))}px`;
+    el.style.top = `${Math.max(M, Math.min(y, window.innerHeight - r.height - M))}px`;
+    el.style.visibility = "visible";
+  }, [src, from]);
+
+  // Nothing while it decodes. A frame that appears empty then fills in is the
+  // flicker this whole thing exists to avoid.
+  if (!src) return null;
+
+  return createPortal(
+    <div {...cn("peek")} ref={box}>
+      <img src={src} alt={baseName(path)} />
+      {/* Le nom **dans** l'aperçu, et plus en infobulle native.
+       *
+       * Le `title` du navigateur s'ouvrait par-dessus l'image au bout d'une
+       * seconde : une boîte grise, au ras du curseur, exactement sur ce qu'on
+       * était venu regarder. On ne peut ni la placer ni la retarder — c'est le
+       * système qui la dessine. Donc on ne la demande plus, et l'identité que
+       * le chemin donnait se lit ici, sous la vignette agrandie. */}
+      <span {...cn("peekName")}>{baseName(path)}</span>
+    </div>,
+    document.body
+  );
 }
 
 /**
@@ -66,6 +152,53 @@ export default function Shot({
   const [full, setFull] = useState("");
   const [open, setOpen] = useState(false);
 
+  /**
+   * Where the pointer is resting, when it is.
+   *
+   * The rectangle rather than a boolean: the peek is drawn in a portal on
+   * `body`, so it has to be told where the thumbnail was. Read at the moment of
+   * the gesture — reading it later would give the position after a scroll.
+   */
+  const [at, setAt] = useState<DOMRect | null>(null);
+  const waiting = useRef<number | undefined>(undefined);
+
+  const leave = () => {
+    window.clearTimeout(waiting.current);
+    setAt(null);
+  };
+
+  const rest = (e: React.PointerEvent) => {
+    // A finger doesn't hover: on touch, the tap is the gesture, and a preview
+    // that appeared on press would fight the lightbox it is about to open.
+    if (e.pointerType !== "mouse" || open) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    window.clearTimeout(waiting.current);
+    waiting.current = window.setTimeout(() => setAt(rect), AFTER);
+  };
+
+  // Scrolling moves the thumbnail and leaves the peek where it was, pointing at
+  // nothing. Cheaper to drop it than to follow: you scrolled, you left.
+  useEffect(() => {
+    if (!at) return;
+    const go = () => leave();
+    window.addEventListener("scroll", go, true);
+    window.addEventListener("wheel", go, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", go, true);
+      window.removeEventListener("wheel", go);
+    };
+  }, [at]);
+
+  // Nothing survives the component: a thumbnail that disappears mid-wait —
+  // a tab closing, a transcript trimmed — must not fire afterwards.
+  useEffect(() => () => window.clearTimeout(waiting.current), []);
+
+  /** The full size takes over: two pictures of the same thing is one too many. */
+  const enlarge = () => {
+    leave();
+    setOpen(true);
+  };
+
   useEffect(() => {
     let dead = false;
     void load(path, 300)
@@ -101,7 +234,12 @@ export default function Shot({
         // A span holding two buttons rather than one button: looking at it and
         // removing it are two gestures, and a button can't live inside another.
         <span {...cn("pill", { removable: !!onRemove })}>
-          <button {...cn("pillBody")} title={path} onClick={() => setOpen(true)}>
+          <button
+            {...cn("pillBody")}
+            onClick={enlarge}
+            onPointerEnter={rest}
+            onPointerLeave={leave}
+          >
             {src && <img src={src} alt="" />}
             <span {...cn("pillName")}>{niceName(path)}</span>
           </button>
@@ -112,10 +250,17 @@ export default function Shot({
           )}
         </span>
       ) : (
-        <button {...cn("Shot")} title={path} onClick={() => setOpen(true)}>
+        <button
+          {...cn("Shot")}
+          onClick={enlarge}
+          onPointerEnter={rest}
+          onPointerLeave={leave}
+        >
           <img src={src} alt={baseName(path)} />
         </button>
       )}
+
+      {at && !open && <Peek path={path} from={at} />}
 
       {open &&
         createPortal(

@@ -2,6 +2,25 @@
   line-height: 1.65;
   color: var(--n-200);
 
+  /* **Un mot trop long se coupe plutôt que d'élargir la colonne.**
+   *
+   * Le champ où l'on écrit portait déjà cette règle — « un chemin collé entier
+   * ne doit pas élargir la colonne » — et le côté où l'on lit ne l'a jamais
+   * eue. Une URL, un chemin Windows, un identifiant de quarante caractères :
+   * rien de tout ça ne sait où se couper, la prose s'élargissait, et le fil
+   * prenait un défilement horizontal. On le voit surtout en colonne étroite,
+   * ce qui est exactement quand on ouvre trois conversations.
+   *
+   * `anywhere` et non `break-word` : seul le premier réduit la largeur
+   * minimale du bloc, donc seul lui permet à la colonne de rétrécir. L'autre
+   * coupe le mot une fois le débordement constaté — trop tard.
+   *
+   * `min-width: 0` avec, parce qu'un enfant de colonne flex refuse par défaut
+   * de descendre sous la largeur de son contenu, quoi qu'on dise du texte.
+   */
+  min-width: 0;
+  overflow-wrap: anywhere;
+
   > :first-child {
     margin-top: 0;
   }

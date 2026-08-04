@@ -5,12 +5,29 @@
 // `Conversations.module.scss`, exactly where the `textarea`'s was. Duplicating
 // it here would mean two files disagreeing about the same rectangle, and the
 // one with the higher specificity winning silently.
+/* Pas de contour de focus **ici** : la boîte qui l'entoure le porte déjà, et
+ * deux anneaux l'un dans l'autre se lisent comme un défaut d'affichage. C'est
+ * l'éditeur qui le déclare, pas ses appelants — la conversation le remettait à
+ * zéro de son côté, les notes l'avaient oublié, et le contour n'apparaissait
+ * que dans l'une des deux. */
 .input {
   cursor: text;
-}
+  outline: none;
 
-.paragraph {
-  margin: 0;
+  /* **La marge des paragraphes, ici et pas dans un thème.**
+   *
+   * Le navigateur met `1em` au-dessus et en dessous de chaque `<p>` ; le reset
+   * de la maison ne remet à zéro que `html`, `body` et `#root`. Une note de
+   * deux cents lignes gagnait donc douze pixels et demi par ligne — plus de la
+   * moitié de l'interligne, en pure marge.
+   *
+   * On passait par `theme.paragraph` de Lexical, qui est la façon documentée
+   * et qui n'atteignait pas ces paragraphes-là. Une règle structurelle sur la
+   * racine de l'éditeur ne peut pas les rater : elle ne dépend de rien d'autre
+   * que d'être dedans. */
+  p {
+    margin: 0;
+  }
 }
 
 // Laid over the first line rather than being a node: a placeholder inside the

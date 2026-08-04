@@ -1,22 +1,108 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   Check,
+  ChevronDown,
+  CircleDashed,
   Flag,
+  Gavel,
+  Glasses,
   GitCommitHorizontal,
   ListChecks,
+  MessageSquarePlus,
   Play,
   Send,
+  Target,
+  Trash2,
+  X,
 } from "lucide-react";
 import getClassName from "../lib/classname";
+import { useContextMenu } from "./ContextMenu";
 import { useT } from "../i18n";
 import { stream, useAcpStream } from "../store/acpStream";
 import { Markdown } from "./Markdown";
 import Modal from "./Modal";
 import Stream from "./Stream";
-import type { Task } from "../tasks";
+import { tasks as api, type Task } from "../tasks";
+
+/** Une remarque posée sur un but. Le reste de la capture ne nous sert pas ici. */
+interface Capture {
+  stamp: string;
+  text: string;
+  task: string;
+}
 import styles from "./TaskDetail.module.scss";
 
 const cn = getClassName(styles);
+
+/**
+ * Un bloc de la colonne de droite : un bandeau, un chevron, et ce qu'il replie.
+ *
+ * `<details>` et pas un état de React : le repli est une chose que le
+ * navigateur sait faire — au clavier, à la souris, et sans qu'on ait à s'en
+ * souvenir d'un rendu à l'autre. C'est déjà comme ça que le déroulé replie les
+ * pensées et les commandes.
+ */
+function Panel({
+  label,
+  icon,
+  children,
+}: {
+  label: string;
+  icon: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <details {...cn("panel")} open>
+      <summary {...cn("panelHead")}>
+        {icon}
+        <span {...cn("panelName")}>{label}</span>
+        <ChevronDown size={13} strokeWidth={2} {...cn("chevron")} />
+      </summary>
+      <div {...cn("panelBody")}>{children}</div>
+    </details>
+  );
+}
+
+/**
+ * Une remarque posée sur un but.
+ *
+ * **Son propre composant parce qu'elle porte un menu**, et `useContextMenu` est
+ * un hook : appelé dans le `map`, il serait dans une boucle, donc une remarque
+ * de plus ou de moins changerait le nombre de hooks de l'écran. C'est le
+ * plantage que React ne laisse pas venir, et il est déjà parti en production une
+ * fois (`scripts/check-hooks.mjs`).
+ *
+ * La date **au-dessus** et pas à gauche : une colonne de dates mange le tiers
+ * de la largeur pour une information qu'on ne lit qu'en second, alors que la
+ * hauteur, elle, ne coûte rien — le panneau défile déjà.
+ */
+function Remark({ at, text, onDrop }: { at: string; text: string; onDrop: () => void }) {
+  const t = useT();
+  const { open, portal } = useContextMenu([
+    {
+      label: t("common.delete"),
+      onSelect: onDrop,
+      danger: true,
+      icon: <Trash2 size={13} strokeWidth={1.75} />,
+    },
+  ]);
+
+  return (
+    <li {...cn("remark")} onContextMenu={open}>
+      <div {...cn("remarkHead")}>
+        <span {...cn("when")}>{at}</span>
+        {/* Au survol seulement : trois croix alignées en permanence font d'un
+            journal une liste de choses à supprimer. */}
+        <button {...cn("drop")} title={t("common.delete")} onClick={onDrop}>
+          <X size={11} strokeWidth={2.5} />
+        </button>
+      </div>
+      <span>{text}</span>
+      {portal}
+    </li>
+  );
+}
 
 /**
  * A task's arbitration screen.
@@ -27,32 +113,101 @@ const cn = getClassName(styles);
  */
 export default function TaskDetail({
   task,
+  kids,
   projectId,
   busy,
   onClose,
   onRun,
   onToggle,
   onDone,
+  onOpen,
+  onApprove,
+  onReframe,
 }: {
   task: Task;
+  /** Ses sous-tâches. Vide pour une tâche ordinaire, et c'est le cas courant. */
+  kids: Task[];
   projectId: string;
   busy: boolean;
   onClose: () => void;
   onRun: () => void;
   onToggle: (index: number, done: boolean) => void;
   onDone: () => void;
+  onOpen: (id: string) => void;
+  /** Le cadrage est validé : l'exécution part. */
+  onApprove: () => void;
+  /** Le cadrage tombe à côté : on le renvoie avec une phrase. */
+  onReframe: (fix: string) => void;
 }) {
   const t = useT();
   const s = useAcpStream();
   const [steer, setSteer] = useState("");
+  /** La correction qu'on renvoie à un cadrage qui tombe à côté. */
+  const [fix, setFix] = useState("");
+  /** Ce qu'on est en train de jeter dans la frontière. */
+  const [jot, setJot] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const running = task.state === "en_cours";
   const live = running ? s.entries.slice(s.turnStart) : [];
   const remaining = task.checks.filter((c) => !c.done).length;
 
+  /**
+   * Ce qu'un **but** porte en plus d'une tâche.
+   *
+   * La colonne n'existe que s'il y a quelque chose dedans : une retouche n'a
+   * ni but, ni décisions, ni frontière, et lui ouvrir une colonne vide serait
+   * lui donner un poids qu'elle n'a pas.
+   */
+  const aside = !!task.goal || !!task.decisions || task.frontier.length > 0;
+
   useEffect(() => {
     if (running) scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [live.length, running]);
+
+  /**
+   * La frontière part **telle qu'on la veut**, en entier.
+   *
+   * Sans attendre le disque : au bout il n'y a qu'une écriture de fichier, pas
+   * un arbitrage — charte §7, l'écran change au geste. Le rechargement de la
+   * liste rendra la même chose une fraction de seconde plus tard.
+   */
+  const setFrontier = (next: string[]) => {
+    void api.setFrontier(projectId, task.id, next).catch(() => {});
+  };
+
+  /**
+   * Les remarques déjà posées sur ce but.
+   *
+   * Relues à l'ouverture et après chaque ajout : elles vivent dans le fichier
+   * du projet, pas dans la tâche, et une autre fenêtre peut en écrire.
+   */
+  const [mine, setMine] = useState<Capture[]>([]);
+  const reload = useCallback(() => {
+    void invoke<Capture[]>("captures_list", { projectId })
+      .then((all) => setMine(all.filter((c) => c.task === task.id)))
+      .catch(() => {});
+  }, [projectId, task.id]);
+  useEffect(reload, [reload]);
+
+  /** L'horodatage fait l'identité d'une capture : on n'en pose pas deux dans
+   *  la même seconde, et il reste lisible dans le fichier. */
+  const drop = async (stamp: string) => {
+    await invoke("capture_delete", { projectId, stamp }).catch(() => {});
+    reload();
+  };
+
+  /** Capturer ne coûte rien : une ligne, Entrée, c'est écrit. */
+  const jotDown = async (text: string) => {
+    await invoke("capture_create", {
+      projectId,
+      capture: { text, url: "", service: "", task: task.id },
+      stamp: new Date().toLocaleString("fr-FR", {
+        dateStyle: "short",
+        timeStyle: "short",
+      }),
+    }).catch(() => {});
+    reload();
+  };
 
   const intervene = () => {
     const text = steer.trim();
@@ -64,12 +219,111 @@ export default function TaskDetail({
   };
 
   return (
-    <Modal title={task.title} subtitle={t("taskDetail.updated", { when: task.updated })} onClose={onClose}>
+    <Modal
+      title={task.title}
+      subtitle={t("taskDetail.updated", { when: task.updated })}
+      onClose={onClose}
+      wide={aside}
+      fill
+    >
+      {/* Deux colonnes, et la coupure n'est pas décorative : **à gauche le
+          travail, à droite ce qui l'encadre.** La demande, les sous-tâches, ce
+          qui tourne et ce qui en est sorti se lisent dans l'ordre du temps. Le
+          but, les décisions et la frontière, eux, ne bougent pas pendant qu'on
+          travaille — on y revient, on ne les parcourt pas.
+
+          Chaque colonne défile chez elle (`fill` sur la modale) : déplier une
+          section à droite ne doit pas décaler ce qu'on lisait à gauche. */}
       <div {...cn("TaskDetail")}>
-        {task.request !== task.title && (
-          <section>
-            <h3 {...cn("section")}>{t("taskDetail.request")}</h3>
-            <p {...cn("body")}>{task.request}</p>
+        <div {...cn("split")}>
+          <div {...cn("main")}>
+            {task.request !== task.title && (
+              <section>
+                <h3 {...cn("section")}>{t("taskDetail.request")}</h3>
+                <p {...cn("body")}>{task.request}</p>
+              </section>
+            )}
+
+            {/* Les sous-tâches : l'état du **travail**, pas un sommaire.
+                Cliquables — c'est de là qu'on ouvre la suivante, et sans ça il
+                fallait refermer pour retourner au tableau. */}
+            {kids.length > 0 && (
+              <section>
+                <h3 {...cn("section")}>{t("taskDetail.subtasks")}</h3>
+                <ul {...cn("kids")}>
+                  {kids.map((k) => (
+                    <li key={k.id}>
+                      <button {...cn("kid")} onClick={() => onOpen(k.id)}>
+                        <span {...cn("kidDot", { [k.state]: true })} />
+                        <span {...cn("kidName")}>{k.title}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+        {/* **Le cadrage : cinq lignes à arbitrer avant qu'une seule ne soit
+            écrite.** C'est le seul écran que la charte autorise à être soigné —
+            c'est là que l'humain apporte quelque chose, donc c'est là que va le
+            soin.
+
+            Il n'apparaît que dans cet état. Ailleurs ce serait un compte rendu
+            de plus, et un compte rendu dit ce qui **a été** fait quand celui-ci
+            dit ce qui **va** l'être. */}
+        {task.state === "cadrage" && (
+          <section {...cn("framing")}>
+            <h3 {...cn("framingHead")}>
+              <Glasses size={13} strokeWidth={1.75} />
+              {t("taskDetail.framing")}
+            </h3>
+
+            <div {...cn("said")}>{task.grasp}</div>
+
+            {task.touch.length > 0 && (
+              <div {...cn("field")}>
+                <span {...cn("fieldName")}>{t("taskDetail.touch")}</span>
+                <ul {...cn("files")}>
+                  {task.touch.map((f) => (
+                    <li key={f}>{f}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {task.proof && (
+              <div {...cn("field")}>
+                <span {...cn("fieldName")}>{t("taskDetail.proof")}</span>
+                <span>{task.proof}</span>
+              </div>
+            )}
+
+            {/* Corriger en une phrase plutôt que rejeter : on ne renvoie pas
+                quelqu'un à zéro pour un mot de travers. */}
+            <div {...cn("steer")}>
+              <textarea
+                value={fix}
+                placeholder={t("taskDetail.fixHint")}
+                onChange={(e) => setFix(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || e.shiftKey) return;
+                  e.preventDefault();
+                  if (!fix.trim()) return;
+                  onReframe(fix.trim());
+                  setFix("");
+                }}
+              />
+              <button
+                {...cn(":btn", ":sm")}
+                disabled={!fix.trim()}
+                onClick={() => {
+                  onReframe(fix.trim());
+                  setFix("");
+                }}
+              >
+                {t("taskDetail.reframe")}
+              </button>
+            </div>
           </section>
         )}
 
@@ -169,18 +423,136 @@ export default function TaskDetail({
           </section>
         )}
 
-        {task.commit && (
-          <div {...cn("commit")}>
-            <GitCommitHorizontal size={13} strokeWidth={1.75} />
-            {t("taskDetail.closedBy")} <code>{task.commit}</code>
+            {task.commit && (
+              <div {...cn("commit")}>
+                <GitCommitHorizontal size={13} strokeWidth={1.75} />
+                {t("taskDetail.closedBy")} <code>{task.commit}</code>
+              </div>
+            )}
           </div>
-        )}
 
+          {/* Pas de bouton pour la replier. Elle n'apparaît que quand il y a
+              quelque chose dedans — la cacher demanderait de savoir qu'elle
+              existe, et ce qu'on cache est ce qu'on oublie. */}
+          {aside && (
+            <div {...cn("aside")}>
+              {/* Trois panneaux de même forme, ouverts par défaut.
+                  `<details>` plutôt qu'un état à nous : le repli est une chose
+                  que le navigateur sait faire, au clavier comme à la souris, et
+                  c'est déjà l'idiome du déroulé pour les pensées et les
+                  commandes. Douze choses ne se reconnaissent d'un coup d'œil
+                  que si elles se ressemblent d'un écran à l'autre. */}
+              {task.goal && (
+                <Panel
+                  label={t("taskDetail.goal")}
+                  icon={<Target size={13} strokeWidth={1.75} />}
+                >
+                  <div {...cn("prose")}>
+                    <Markdown projectId={projectId}>{task.goal}</Markdown>
+                  </div>
+                </Panel>
+              )}
+
+              {task.decisions && (
+                <Panel
+                  label={t("taskDetail.decisions")}
+                  icon={<Gavel size={13} strokeWidth={1.75} />}
+                >
+                  <div {...cn("prose")}>
+                    <Markdown projectId={projectId}>{task.decisions}</Markdown>
+                  </div>
+                </Panel>
+              )}
+
+              {/* **Cette liste appartient à l'agent.** C'est ce qu'il déclare
+                  ne pas avoir couvert en cadrant — tes remarques à toi ont leur
+                  panneau en dessous. Les mêler serait pire qu'inélégant :
+                  `task_set_frontier` réécrit la liste en entier, donc le jour
+                  où il en sort ce qu'il vient de découper, il envoie la sienne
+                  et les tiennes disparaissent sans un mot.
+
+                  Tu peux en retirer — machine propose, humain élague — mais tu
+                  n'y écris pas. Des puces et pas des cases : un élément en sort
+                  en **devenant une tâche**, pas en se rayant. */}
+              <Panel
+                label={t("taskDetail.frontier")}
+                icon={<CircleDashed size={13} strokeWidth={1.75} />}
+              >
+                <ul {...cn("frontier")}>
+                  {task.frontier.map((item, i) => (
+                    <li key={i}>
+                      <span>{item}</span>
+                      <button
+                        {...cn("drop")}
+                        title={t("common.remove")}
+                        onClick={() => setFrontier(task.frontier.filter((_, j) => j !== i))}
+                      >
+                        <X size={11} strokeWidth={2.5} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+
+              </Panel>
+
+              {/* Tes remarques. **Des captures**, pas un champ de plus sur la
+                  tâche : la charte a déjà l'objet — « capturer ne coûte rien »,
+                  une observation qui devient du travail. Elles restent comptées
+                  avec les autres du projet, parce qu'être rattachée à un but dit
+                  *où* elles appartiennent, pas qu'elles sont traitées. */}
+              <Panel
+                label={t("taskDetail.remarks")}
+                icon={<MessageSquarePlus size={13} strokeWidth={1.75} />}
+              >
+                {mine.length > 0 && (
+                  <ul {...cn("remarks")}>
+                    {mine.map((c) => (
+                      <Remark
+                        key={c.stamp}
+                        at={c.stamp}
+                        text={c.text}
+                        onDrop={() => void drop(c.stamp)}
+                      />
+                    ))}
+                  </ul>
+                )}
+
+                <input
+                  {...cn("add")}
+                  value={jot}
+                  placeholder={t("taskDetail.jot")}
+                  onChange={(e) => setJot(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter") return;
+                    const text = jot.trim();
+                    if (!text) return;
+                    setJot("");
+                    void jotDown(text);
+                  }}
+                />
+              </Panel>
+            </div>
+          )}
+        </div>
+
+        {/* Fermer à gauche, engager à droite — et l'ordre du balisage compte
+            autant que `space-between` : c'est lui qui décide de la tabulation
+            et de ce qu'un lecteur d'écran annonce en premier. */}
         <div {...cn("actions")}>
+          <button {...cn(":btn", ":ghost")} onClick={onClose}>
+            {t("common.close")}
+          </button>
+
           {task.state === "en_attente" && (
             <button {...cn(":btn", ":primary")} disabled={busy} onClick={onRun}>
               <Play size={13} strokeWidth={1.75} />
               {t("services.run")}
+            </button>
+          )}
+          {task.state === "cadrage" && (
+            <button {...cn(":btn", ":primary")} disabled={busy} onClick={onApprove}>
+              <Check size={13} strokeWidth={2} />
+              {t("taskDetail.approve")}
             </button>
           )}
           {task.state === "a_valider" && (
@@ -197,9 +569,6 @@ export default function TaskDetail({
               {t("commit.title")}
             </button>
           )}
-          <button {...cn(":btn", ":ghost")} onClick={onClose}>
-            {t("common.close")}
-          </button>
         </div>
       </div>
     </Modal>

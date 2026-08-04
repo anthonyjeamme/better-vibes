@@ -151,7 +151,11 @@ export default function BottomBar({ projectId }: { projectId: string }) {
       </TabStrip>
 
       <pre {...cn("body")} ref={body} onScroll={onScroll}>
-        {lines.length ? <Ansi lines={lines} /> : t("services.noOutput")}
+        {lines.length ? (
+          <Ansi lines={lines} projectId={projectId} />
+        ) : (
+          t("services.noOutput")
+        )}
       </pre>
 
       {/* The question is asked where the output is, and takes the last lines

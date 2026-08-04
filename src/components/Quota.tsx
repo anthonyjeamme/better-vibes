@@ -25,6 +25,13 @@ const cn = getClassName(styles);
  * frame, no failure message: a permanent panel that complains is noise, and
  * the explanation is in the modal for whoever goes looking.
  *
+ * Cette règle vaut **avant** d'avoir montré quelque chose, pas après. Une
+ * lecture ratée ne fait plus disparaître le panneau : elle laisse les derniers
+ * chiffres connus, en retrait, avec le bouton pour réessayer. Sinon le geste
+ * faisait s'évanouir le bloc *et* emportait la façon de le rattraper — deux
+ * cas très différents, « je n'ai jamais rien eu » et « cette lecture-ci a
+ * échoué », traités par une seule condition.
+ *
  * **Re-reading is manual, and that's temporary.** Nothing refreshes on its
  * own: opening the window, changing mode, opening the modal — otherwise the
  * value stays the one from the last glance. The button is the shortcut while
@@ -46,12 +53,16 @@ export default function Quota() {
     void readPlan(true).finally(() => setBusy(false));
   };
 
+  // Les chiffres sont d'avant : on le dit sur eux, sans les retirer.
+  const stale = !!plan.unavailable;
+
   return (
-    <div {...cn(":panel", "Quota")}>
+    <div {...cn(":panel", "Quota", { stale })}>
       <div {...cn(":panel-title")}>
         <Gauge size={12} strokeWidth={1.75} />
         {t("plan.title")}
         {plan.tier && <span {...cn("tier")}>{plan.tier}</span>}
+        {stale && <span {...cn("stale")}>{t("plan.stale")}</span>}
         <button
           {...cn(":icon", "refresh")}
           title={t("plan.refresh")}

@@ -24,6 +24,7 @@ const en = {
   },
 
   menu: {
+    resetLayout: "Reset the layout",
     prefs: "Preferences",
     technique: "Technique",
     usage: "Usage",
@@ -118,7 +119,9 @@ const en = {
   tasks: {
     title: "Tasks",
     none: "Nothing open.",
+    noTaskYet: "{n} with no task",
     toDiscuss: "to discuss",
+    toFrame: "to approve",
     toCheck: "to check",
     running: "running",
     waiting: "waiting",
@@ -127,6 +130,7 @@ const en = {
   },
 
   plan: {
+    stale: "not refreshed",
     title: "Plan",
     refresh: "Refresh plan usage",
     resets: "{name} — resets {when}",
@@ -225,6 +229,7 @@ const en = {
   },
 
   notes: {
+    attach: "Attach a file",
     title: "Notes",
     trigger: "Project scratch notes",
     placeholder: "Throw your ideas in here.\nA badly written line is enough.",
@@ -346,6 +351,18 @@ const en = {
   taskDetail: {
     updated: "updated {when}",
     request: "Request",
+    framing: "What it understood",
+    touch: "Files",
+    proof: "Proof",
+    approve: "Approve and run",
+    reframe: "Correct",
+    fixHint: "A sentence to put it right — Enter",
+    subtasks: "Subtasks",
+    goal: "The goal",
+    decisions: "What we settled",
+    frontier: "Left, with no task yet",
+    remarks: "My remarks",
+    jot: "A remark, one line — Enter",
     transcript: "Transcript",
     starting: "Agent starting…",
     done: "What was done",
@@ -534,6 +551,9 @@ const en = {
   },
 
   conversation: {
+    noColour: "No colour",
+    outline: "Your messages",
+    backToAsk: "Back to this request",
     nothingRecorded: "nothing was recorded",
     micUnavailable: "microphone unavailable — {error}",
     orElse: "…or write your own answer below.",

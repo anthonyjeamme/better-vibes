@@ -3,6 +3,8 @@ import { stamp, stampId } from "./lib/stamp";
 
 export type TaskState =
   | "en_attente"
+  /** L'agent a lu, il n'a rien écrit, et il rend ce qu'il a compris. */
+  | "cadrage"
   | "en_cours"
   | "a_valider"
   | "terminee"
@@ -31,6 +33,31 @@ export interface Task {
    * what gets noticed along the way had none, so it was lost. Empty is normal.
    */
   notes: string;
+  /** Ce que l'agent a compris de la demande, reformulé. Vide avant cadrage. */
+  grasp: string;
+  /** Les fichiers qu'il compte toucher. Une prédiction, pas une promesse. */
+  touch: string[];
+  /** Comment il prouvera que c'est juste. */
+  proof: string;
+  /** Ce dont il n'est pas sûr. Non vide, la tâche part en `bloquee`. */
+  unsure: string;
+  /**
+   * Ce qu'on vise, et **à quoi on saura que c'est fini**.
+   *
+   * Ce qui distingue un **but** d'une tâche : une tâche porte sa méthode de
+   * preuve, un but porte sa définition de fin. Vide pour l'écrasante majorité
+   * des tâches — une retouche n'a pas de but, elle a une demande.
+   */
+  goal: string;
+  /** Les arbitrages pris en discutant, avec leur raison. Local au but. */
+  decisions: string;
+  /**
+   * **Ce qui reste et n'a pas encore de tâche.**
+   *
+   * Ce qui empêche `3/7` de mentir : une progression dérivée ne dit la vérité
+   * que si la liste est complète. Une liste de choses, jamais un plan.
+   */
+  frontier: string[];
   checks: Check[];
   /** The commit that closed the task — empty while it isn't closed. */
   commit: string;
@@ -102,6 +129,40 @@ export const tasks = {
 
   setCommit: (projectId: string, id: string, commit: string) =>
     invoke<Task>("task_set_commit", { projectId, id, commit, stamp: stamp() }),
+
+  /**
+   * Le cadrage rendu par l'agent, avant qu'il n'écrive quoi que ce soit.
+   *
+   * Le Rust décide de l'état : `cadrage` si rien ne coince, `bloquee` s'il a un
+   * doute — une tâche ambiguë remonte en question au lieu de partir en travaux.
+   */
+  setFraming: (
+    projectId: string,
+    id: string,
+    f: { grasp: string; touch: string[]; proof: string; unsure: string }
+  ) =>
+    invoke<Task>("task_set_framing", {
+      projectId,
+      id,
+      ...f,
+      stamp: stamp(),
+    }),
+
+  /**
+   * La frontière, réécrite en entier — ajout comme retrait.
+   *
+   * En entier parce que le geste qui compte est le **retrait** : un élément
+   * quitte la liste en devenant une sous-tâche. Une liste qui ne fait que
+   * grandir cesse d'être un compte honnête, et `3/7 · 2 sans tâche` se remet à
+   * mentir dans l'autre sens.
+   */
+  setFrontier: (projectId: string, id: string, frontier: string[]) =>
+    invoke<Task>("task_set_frontier", {
+      projectId,
+      id,
+      frontier,
+      stamp: stamp(),
+    }),
 
   /** Corrects the nature. A value outside the vocabulary unclassifies. */
   setNature: (projectId: string, id: string, nature: string) =>

@@ -22,10 +22,30 @@ const cn = getClassName(styles);
 export default function Ref({
   path,
   block,
+  label,
+  onOpen,
   onRemove,
 }: {
   path: string;
   block: boolean;
+  /**
+   * Ce qu'on lit, quand le nom de fichier ne dit rien.
+   *
+   * Une tâche s'appelle `20260803120001.md` sur le disque. Afficher ça, c'est
+   * exactement ce qu'on reprochait aux identifiants bruts dans le fil : un
+   * nombre à quatorze chiffres n'apprend rien à personne.
+   */
+  label?: string;
+  /**
+   * Ce qu'il y a derrière, quand il y a quelque chose.
+   *
+   * Le commentaire ci-dessous disait « pas un lien : un fichier qu'on ne sait
+   * pas afficher n'a rien derrière ». C'était vrai d'une pièce jointe et ça
+   * l'est resté. Ce ne l'est plus d'une tâche ou d'une conversation : là, il y
+   * a un écran qui sait l'ouvrir. L'affordance suit donc l'existence de
+   * l'action, elle ne la précède pas.
+   */
+  onOpen?: () => void;
   onRemove?: () => void;
 }) {
   if (isImage(path)) {
@@ -33,14 +53,27 @@ export default function Ref({
   }
 
   return (
-    <span {...cn("Ref", { block, removable: !!onRemove })}>
-      {/* Not a link: a file we can't display has nothing behind it, and an
-          affordance that leads nowhere is worse than none. The full path is in
-          the tooltip, which is what you want when you're checking you attached
-          the right thing. */}
-      <span {...cn("body")} title={path}>
+    <span {...cn("Ref", { block, removable: !!onRemove, live: !!onOpen })}>
+      {/* Un lien **seulement s'il mène quelque part**. Un fichier qu'on ne sait
+          pas afficher n'a rien derrière, et une affordance qui ne mène nulle
+          part est pire que rien ; une tâche, elle, s'ouvre. Le chemin complet
+          reste dans l'infobulle — c'est ce qu'on veut quand on vérifie qu'on a
+          joint la bonne chose. */}
+      <span
+        {...cn("body")}
+        title={path}
+        role={onOpen ? "button" : undefined}
+        tabIndex={onOpen ? 0 : undefined}
+        onClick={onOpen}
+        onKeyDown={(e) => {
+          if (onOpen && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            onOpen();
+          }
+        }}
+      >
         <FileText size={12} strokeWidth={1.75} />
-        <span {...cn("name")}>{niceName(path)}</span>
+        <span {...cn("name")}>{label || niceName(path)}</span>
       </span>
       {onRemove && (
         <button

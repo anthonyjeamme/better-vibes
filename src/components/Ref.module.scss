@@ -74,3 +74,17 @@
   max-width: 100%;
   vertical-align: baseline;
 }
+
+/* Une puce qui mène quelque part le dit — et seulement elle.
+ *
+ * Le curseur et un fond qui s'affirme au survol, rien de plus : elle reste ce
+ * qu'elle est, une mention dans une phrase, pas un bouton posé au milieu du
+ * texte. */
+.Ref.live > .body {
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+}

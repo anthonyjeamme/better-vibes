@@ -28,6 +28,17 @@ pub struct Capture {
     pub text: String,
     /// Relative path to the shot, extracted from the markdown line.
     pub shot: String,
+    /// Le but auquel elle est rattachée, s'il y en a un.
+    ///
+    /// Une remarque jetée sur un but lui appartient — sans ce lien, elle
+    /// retomberait dans le tas du projet et il faudrait la retrouver à la main
+    /// pour la découper. Vide reste le cas courant : une capture prise sur une
+    /// page n'appartient à aucun but, personne ne sait lequel à ce moment-là.
+    ///
+    /// **Elle reste comptée avec les autres.** Être rattachée dit *où* elle
+    /// appartient, pas qu'elle est traitée — elle attend toujours un humain.
+    #[serde(default)]
+    pub task: String,
     /// The same context, but usable: URL, selector, coordinates.
     ///
     /// The line above is written for a human; this one for the machine. Two
@@ -63,11 +74,14 @@ pub fn captures_list(
         let mut context = String::new();
         let mut data = String::new();
         let mut shot = String::new();
+        let mut task = String::new();
         let mut body = Vec::new();
         for line in lines {
             let t = line.trim();
             if let Some(c) = t.strip_prefix("<!-- contexte -->") {
                 context = c.trim().to_string();
+            } else if let Some(b) = t.strip_prefix("<!-- but -->") {
+                task = b.trim().to_string();
             } else if let Some(d) = t.strip_prefix("<!-- repere -->") {
                 data = d.trim().trim_end_matches("-->").trim().to_string();
             } else if let Some(rest) = t.strip_prefix("![](") {
@@ -84,6 +98,7 @@ pub fn captures_list(
                 text,
                 shot,
                 data,
+                task,
             });
         }
     }
@@ -239,6 +254,9 @@ pub struct CaptureInput {
     /// Relative path to the shot of the spot, if there is one.
     #[serde(default)]
     pub shot: String,
+    /// L'identifiant du but auquel la rattacher. Vide : elle va au tas.
+    #[serde(default)]
+    pub task: String,
 }
 
 /// `stamp` is supplied by the interface: the system knows how to format a date
@@ -283,6 +301,12 @@ pub fn capture_create(
             "<!-- contexte --> {service}{}{spot}\n",
             capture.url
         ));
+    }
+    // Un commentaire HTML, comme le contexte et le repère : invisible à la
+    // lecture du markdown, greppable, et à côté du texte plutôt que dedans.
+    if !capture.task.is_empty() {
+        entry.push_str(&format!("<!-- but --> {}
+", capture.task.trim()));
     }
     if !capture.data.is_empty() {
         // A single line, no newline: the comment must stay invisible and the

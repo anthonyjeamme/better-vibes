@@ -20,6 +20,10 @@ import { join } from "node:path";
 
 const HOOK = /\buse[A-Z]\w*\s*\(/;
 const RETURN = /^ {2}(return|if \(.*\) return)\b/;
+/** `if (…) {` au premier niveau : ce qu'il y a dedans peut sortir. */
+const GUARD_OPEN = /^ {2}if \(.*\{\s*$/;
+const GUARD_SHUT = /^ {2}\}/;
+const NESTED_RETURN = /^ {4}return\b/;
 const FUNCTION = /^(export default function|export function|function|const \w+ = \()/;
 
 function walk(dir) {
@@ -33,9 +37,16 @@ const found = [];
 for (const file of walk("src").filter((f) => /\.tsx?$/.test(f))) {
   const lines = readFileSync(file, "utf8").split("\n");
   let ret = null;
+  /** Dans un `if (…) {` de premier niveau : un `return` y est une sortie. */
+  let inGuard = false;
   lines.forEach((line, i) => {
-    if (FUNCTION.test(line)) ret = null;
+    if (FUNCTION.test(line)) {
+      ret = null;
+      inGuard = false;
+    } else if (GUARD_OPEN.test(line)) inGuard = true;
+    else if (GUARD_SHUT.test(line)) inGuard = false;
     else if (RETURN.test(line)) ret = i + 1;
+    else if (inGuard && NESTED_RETURN.test(line)) ret = i + 1;
     else if (
       ret &&
       line.startsWith("  ") &&

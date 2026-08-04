@@ -55,9 +55,13 @@
     color: var(--text);
   }
 
+  /* Pendant qu'on le porte, l'original devient un creux.
+   *
+   * Il ne suit plus le curseur — c'est la copie du calque qui le fait — mais il
+   * garde sa place : elle dit d'où l'onglet vient, et c'est elle qui se
+   * referme quand on relâche ailleurs. Un trou net serait un onglet fermé. */
   &.dragging {
-    z-index: 2;
-    opacity: 0.9;
+    opacity: 0.25;
   }
 }
 
@@ -130,4 +134,30 @@
   gap: 2px;
   flex: 0 0 auto;
   padding: 0 2px 0 10px;
+}
+
+/* L'onglet porté, dans le calque de glisser.
+ *
+ * Arrondi sur les quatre coins : posé sur la rangée, un onglet ne l'est qu'en
+ * haut parce qu'il est solidaire de ce qu'il y a dessous. Soulevé, il ne l'est
+ * plus — c'est un objet dans la main. L'ombre dit la même chose, et le curseur
+ * `grabbing` la troisième fois.
+ *
+ * Il ne se survole pas et ne se clique pas : ce n'est pas l'onglet, c'en est
+ * l'image le temps du geste. */
+.ghost {
+  border-radius: 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 26px var(--shadow);
+  color: var(--text);
+  cursor: grabbing;
+  // Une hauteur à lui : dans la rangée elle venait de l'étirement du parent,
+  // et un calque n'a pas de parent qui l'étire.
+  height: 26px;
+  pointer-events: none;
+
+  .pick {
+    cursor: grabbing;
+  }
 }

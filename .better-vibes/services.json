@@ -2,11 +2,13 @@
   "services": [
     {
       "id": "tauri-app",
-      "name": "Better Vibes (app Tauri)",
+      "name": "Better Vibes",
       "dir": "",
       "command": "pnpm tauri dev",
-      "port": 1431,
-      "description": "Application desktop Tauri (webview React/Vite + backend Rust) — devUrl fixé sur le port Vite 1431."
+      "port": null,
+      "description": "Application desktop Tauri (webview React/Vite + backend Rust) — devUrl fixé sur le port Vite 1431.",
+      "kind": "service",
+      "locks": []
     }
   ]
 }

@@ -370,6 +370,19 @@ fn all_tools() -> Value {
                         "type": "string",
                         "enum": ["bug", "feature", "chore"],
                         "description": "ce que la tâche est. `bug` : quelque chose marchait ou devrait marcher et ne marche pas. `feature` : quelque chose de neuf. `chore` : remaniement, nettoyage, mise à jour — rien ne doit changer à l'écran. Omets si aucune ne va : mieux vaut pas classé que mal classé."
+                    },
+                    "goal": {
+                        "type": "string",
+                        "description": "RÉSERVÉ AUX BUTS. Un but est une grosse chose qu'on va découper en sous-tâches — « éditeur de cinématique », « refonte de l'inspecteur ». Écris ce qu'on vise ET à quoi on saura que c'est fini. Une tâche ordinaire n'a pas de but : elle a une demande, et ce champ reste vide. Si tu fournis `parent`, n'y touche pas — c'est le parent qui porte le but."
+                    },
+                    "decisions": {
+                        "type": "string",
+                        "description": "RÉSERVÉ AUX BUTS. Ce qui a été tranché en discutant, et pourquoi. Omets le champ si rien n'a été tranché.\n\nLA FORME, et elle n'est pas négociable — une décision se lit en deux temps : **une phrase en gras** qui énonce le choix, puis une ou deux phrases qui donnent la raison. Rien d'autre. On doit pouvoir ne lire que le gras et avoir tous les arbitrages. Trois phrases par décision au plus : une justification qui déborde n'est pas plus convaincante, elle est seulement moins relue.\n\nCE QUI N'Y VA PAS. Un fait qui reste vrai EN DEHORS de ce but. Le test : « est-ce que ça vaudrait encore pour une autre feature du même domaine ? » Si oui, ce n'est pas une décision de ce but — c'est un fait de domaine ou de projet. Le réexpliquer ici le condamne à être réexpliqué la fois suivante, et c'est ce qui fait gonfler les décisions sans qu'on voie pourquoi. Dis-le plutôt en une ligne dans la conversation : l'humain décidera de le promouvoir.\n\nUne décision longue est presque toujours un fait rangé au mauvais niveau, pas une décision compliquée."
+                    },
+                    "frontier": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "RÉSERVÉ AUX BUTS. Ce qui reste à faire et n'a PAS encore de sous-tâche : les zones d'ombre, les questions ouvertes, ce dont on a parlé sans le découper. Une ligne par élément, pas de date, pas d'ordre, pas d'estimation — c'est une liste de choses, jamais un plan. Ce champ empêche la progression de mentir : sans lui, « 3 sur 7 » laisse croire à une fin qui n'existe pas. Ce qui devient une sous-tâche en sort."
                     }
                 },
                 "required": ["title"], "additionalProperties": false
@@ -743,6 +756,17 @@ Dernières lignes :
                     })
                     .unwrap_or_default(),
                 args.get("nature").and_then(Value::as_str).map(str::to_string),
+                args.get("goal").and_then(Value::as_str).map(str::to_string),
+                args.get("decisions").and_then(Value::as_str).map(str::to_string),
+                args.get("frontier")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             )?;
             Ok(text_result(format!(
                 "Tâche créée : {} — « {} », en_attente.",

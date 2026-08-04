@@ -194,8 +194,12 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         let rank = |t: &crate::tasks::Task| match t.state {
             EnCours => 0,
             Bloquee => 1,
-            AValider => 2,
-            EnAttente => 3,
+            // Un cadrage attend un geste, et il l'attend **avant** qu'une ligne
+            // soit écrite : il passe devant ce qui est déjà fait et n'attend
+            // qu'un regard.
+            Cadrage => 2,
+            AValider => 3,
+            EnAttente => 4,
             Terminee | Echouee => 9,
         };
         let mut open: Vec<&crate::tasks::Task> = tasks.iter().filter(|t| rank(t) < 9).collect();

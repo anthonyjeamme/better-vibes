@@ -8,9 +8,12 @@ import type {
 } from "lexical";
 import type { JSX } from "react";
 import Ref from "../Ref";
+import { whatIs } from "../../lib/refable";
+import { openTask } from "../../store/openTask";
+import { openConversation } from "../../store/openConversation";
 
 export type SerializedRefNode = Spread<
-  { path: string },
+  { path: string; label?: string },
   SerializedLexicalNode
 >;
 
@@ -27,22 +30,32 @@ export type SerializedRefNode = Spread<
  */
 export class RefNode extends DecoratorNode<JSX.Element> {
   __path: string;
+  /**
+   * Ce qu'on lit à la place du nom de fichier, quand il y a mieux à lire.
+   *
+   * Une pièce jointe se nomme d'elle-même : `capture.png` dit ce que c'est.
+   * Une tâche non — `20260803120001.md` ne dit rien, et c'est précisément le
+   * reproche qu'on avait fait aux identifiants affichés bruts. Le libellé
+   * voyage donc avec la référence, du menu jusqu'au fichier et retour.
+   */
+  __label: string;
 
   static getType(): string {
     return "ref";
   }
 
   static clone(node: RefNode): RefNode {
-    return new RefNode(node.__path, node.__key);
+    return new RefNode(node.__path, node.__label, node.__key);
   }
 
-  constructor(path: string, key?: NodeKey) {
+  constructor(path: string, label = "", key?: NodeKey) {
     super(key);
     this.__path = path;
+    this.__label = label;
   }
 
   static importJSON(json: SerializedRefNode): RefNode {
-    return $createRefNode(json.path).updateFromJSON(json);
+    return $createRefNode(json.path, json.label).updateFromJSON(json);
   }
 
   updateFromJSON(json: LexicalUpdateJSON<SerializedRefNode>): this {
@@ -50,7 +63,11 @@ export class RefNode extends DecoratorNode<JSX.Element> {
   }
 
   exportJSON(): SerializedRefNode {
-    return { ...super.exportJSON(), path: this.__path };
+    return {
+      ...super.exportJSON(),
+      path: this.__path,
+      ...(this.__label ? { label: this.__label } : {}),
+    };
   }
 
   createDOM(): HTMLElement {
@@ -105,8 +122,12 @@ export class RefNode extends DecoratorNode<JSX.Element> {
     return this.__path;
   }
 
+  getLabel(): string {
+    return this.__label;
+  }
+
   decorate(): JSX.Element {
-    return <Chip nodeKey={this.__key} path={this.__path} />;
+    return <Chip nodeKey={this.__key} path={this.__path} label={this.__label} />;
   }
 }
 
@@ -118,11 +139,30 @@ export class RefNode extends DecoratorNode<JSX.Element> {
  * node it was made from may have been cloned since — Lexical states are
  * immutable — and holding the instance would delete a stale one.
  */
-function Chip({ nodeKey, path }: { nodeKey: NodeKey; path: string }) {
+function Chip({
+  nodeKey,
+  path,
+  label,
+}: {
+  nodeKey: NodeKey;
+  path: string;
+  label?: string;
+}) {
   const [editor] = useLexicalComposerContext();
+  // Ce que la puce désigne décide de ce qu'un clic fait — et cette lecture-là
+  // vit dans `refable`, avec l'écriture qui lui correspond.
+  const what = whatIs(path);
   return (
     <Ref
       path={path}
+      label={label}
+      onOpen={
+        what?.kind === "task"
+          ? () => openTask(what.id)
+          : what?.kind === "conversation"
+            ? () => openConversation(what.id)
+            : undefined
+      }
       block={false}
       onRemove={() =>
         editor.update(() => {
@@ -133,8 +173,8 @@ function Chip({ nodeKey, path }: { nodeKey: NodeKey; path: string }) {
   );
 }
 
-export function $createRefNode(path: string): RefNode {
-  return new RefNode(path);
+export function $createRefNode(path: string, label = ""): RefNode {
+  return new RefNode(path, label);
 }
 
 export function $isRefNode(node: unknown): node is RefNode {

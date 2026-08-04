@@ -7,19 +7,19 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import {
-  Columns2,
-  Copy,
-  Hash,
-  Mic,
-  Paperclip,
-  Plus,
-  Send,
-  Square,
-  X,
-} from "lucide-react";
+import { Columns2, Copy, CornerUpLeft, Hash, List, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import ContextRing from "../components/ContextRing";
 import {
   useContextMenu,
@@ -28,8 +28,8 @@ import {
 import Select from "../components/Select";
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
-import Stream from "../components/Stream";
-import TabStrip from "../components/TabStrip";
+import Stream, { asksOf } from "../components/Stream";
+import TabStrip, { TabGhost } from "../components/TabStrip";
 import getClassName from "../lib/classname";
 import { niceName } from "../lib/path";
 import Composer, { type ComposerHandle } from "../components/composer/Composer";
@@ -38,6 +38,7 @@ import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { useQuiet } from "../store/prefs";
 import { streamOf, useAcpStream, type Entry } from "../store/acpStream";
+import { useOpenConversation } from "../store/openConversation";
 import styles from "./Conversations.module.scss";
 
 const cn = getClassName(styles);
@@ -160,6 +161,51 @@ function Chip({
  */
 const LOCAL = [RENAME, CLEAR];
 
+/**
+ * Un message sur une ligne, pour une liste.
+ *
+ * Le **début** : c'est là qu'on demande. La fin est souvent du contexte collé,
+ * et un sommaire qui montre la fin de chaque message montre la même chose à
+ * chaque ligne.
+ *
+ * Et il dit quand il a coupé. Une première ligne qui s'arrête net sans rien
+ * après se lit comme le message entier — on passe à côté de la bonne entrée
+ * parce qu'elle a l'air trop brève pour être elle.
+ */
+const firstLine = (text: string) => {
+  const clean = text.trim();
+  const [head = ""] = clean.split("\n");
+  const line = head.trim() || clean;
+  const cut = line.length > 120 ? line.slice(0, 120) : line;
+  return cut === clean ? cut : `${cut}…`;
+};
+
+/**
+ * Le cadre auquel un onglet appartient.
+ *
+ * Un cadre porte le nom de la conversation qui l'a fondé, et cette
+ * conversation-là a un `pane` **vide** — c'est ce qui laisse les anciens
+ * fichiers lisibles sans migration. Lire `c.pane` seul rangerait donc tous les
+ * cadres solitaires ensemble, sous la clé `""`.
+ */
+const paneOf = (c: Conversation) => c.pane || c.id;
+
+/**
+ * Ce qui précède le libellé d'un onglet.
+ *
+ * Nommé ici parce que **deux surfaces le dessinent** : la rangée, et la copie
+ * qu'on porte pendant un glisser. Deux versions du même onglet, c'est un
+ * onglet qui change d'apparence en le prenant en main.
+ *
+ * Le bloc-notes porte son icône, les fils portent leur pastille : une couleur
+ * ne veut rien dire sur une note — elle ne colore aucun message et ne se
+ * choisit nulle part.
+ */
+function leadOf(c: Conversation, onColor: (color: string) => void) {
+  if (c.kind === "notes") return <NotebookPen size={11} strokeWidth={1.75} />;
+  return <ColorDot conv={c} onColor={onColor} />;
+}
+
 /** Named once: the ring sends it and `route` is asked about it. */
 const COMPACT = "/compact";
 
@@ -256,6 +302,9 @@ function Thread({
     if (!el || !content) return;
 
     const pin = () => {
+      // La barre aussi : un tour qui grandit sous toi change celui où tu es, et
+      // aucun événement de défilement ne le dit.
+      spy();
       if (!stick.current) return;
       el.scrollTop = el.scrollHeight;
     };
@@ -291,6 +340,81 @@ function Thread({
     stick.current = true;
   };
 
+  /**
+   * Quel tour tu lis, et donc ce que tu as demandé pour l'obtenir.
+   *
+   * **Lu dans la mise en page, pas dans l'état.** Chaque tour est une vraie
+   * boîte portant sa demande (`Stream`, `data-ask`) ; celui où l'on est est
+   * celui dont le haut est passé au-dessus du bord et dont le bas ne l'est pas
+   * encore. C'est un fait sur l'écran, et l'écran est le seul à le connaître.
+   *
+   * Vide tant que le message du tour est visible : il n'y a rien à rappeler de
+   * ce qu'on peut lire.
+   */
+  const [reading, setReading] = useState("");
+
+  /**
+   * Aller au n-ième tour, ou à celui qu'on lit si `n` est absent.
+   *
+   * À la main plutôt qu'avec `scrollIntoView` : celui-ci colle la boîte au bord
+   * exact, sous la barre, et ignore la marge du fil. Et il prend la main —
+   * aller quelque part exprès est justement le geste qui dit « arrête de suivre
+   * le bas ».
+   */
+  const goToTurn = (n?: number) => {
+    const el = box.current;
+    const content = stack.current;
+    if (!el || !content) return;
+    const boxes = content.querySelectorAll<HTMLElement>("[data-ask]");
+    const edge = el.getBoundingClientRect().top;
+    const target =
+      n === undefined
+        ? [...boxes].find((b) => {
+            const r = b.getBoundingClientRect();
+            return r.top <= edge + 2 && r.bottom > edge + 2;
+          })
+        : boxes[n];
+    if (!target) return;
+    el.scrollTop += target.getBoundingClientRect().top - edge - 10;
+    stick.current = false;
+    spy();
+  };
+
+  const spy = () => {
+    const el = box.current;
+    const content = stack.current;
+    if (!el || !content) return;
+    // Deux pixels de jeu : à la frontière exacte les deux rectangles
+    // s'arrondissent l'un contre l'autre et la barre clignote au défilement.
+    const edge = el.getBoundingClientRect().top + 2;
+    let found = "";
+    for (const turn of content.querySelectorAll<HTMLElement>("[data-ask]")) {
+      const r = turn.getBoundingClientRect();
+      if (r.top <= edge && r.bottom > edge) found = turn.dataset.ask ?? "";
+    }
+    setReading(found);
+  };
+
+  /**
+   * Le sommaire de la conversation : tes messages, et rien d'autre.
+   *
+   * Une autre question que celle de la barre. Elle répond « qu'est-ce qui a
+   * produit ce que je lis » ; celui-ci répond « où est le moment où j'ai parlé
+   * de X ». Deux échelles de la même perte de repères.
+   *
+   * **Dans l'ordre du fil**, du plus ancien au plus récent : un sommaire qui
+   * court à l'envers du document qu'il indexe oblige à retourner le sens de
+   * lecture à chaque coup d'œil.
+   */
+  const asks = asksOf(s.entries);
+  const outline = useContextMenu(
+    asks.map((text, i) => ({
+      label: firstLine(text),
+      onSelect: () => goToTurn(i),
+    })),
+    { anchor: true, disabled: asks.length === 0 }
+  );
+
   /** Scrolling up means taking over — and you only hand back by coming down. */
   const kept = useRef(0);
   const follow = () => {
@@ -300,6 +424,7 @@ function Thread({
     // loose on one line too many and never latches again.
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     kept.current = el.scrollTop;
+    spy();
   };
 
   /**
@@ -603,13 +728,20 @@ function Thread({
   if (conv.kind === "notes") {
     return (
       <div {...cn("thread", "notesTab", { hidden: !visible })} ref={root}>
-        <Notes projectId={projectId} />
+        <Notes projectId={projectId} bare />
       </div>
     );
   }
 
   return (
-    <div {...cn("thread", { hidden: !visible })} ref={root}>
+    /* La couleur de la conversation, passée au fil par une variable plutôt que
+     * par une propriété traversant quatre composants. Elle ne pilotait qu'une
+     * pastille de neuf pixels ; le fil est là où elle sert. */
+    <div
+      {...cn("thread", { hidden: !visible })}
+      ref={root}
+      style={{ ["--convo" as string]: hexOf(conv.color) }}
+    >
       {s.permission && (
         <div {...cn("permission")}>
           <div {...cn("what")}>
@@ -660,6 +792,24 @@ function Thread({
       )}
 
       <div {...cn("body")} ref={box} onScroll={follow}>
+        {/* Ce que tu as demandé pour obtenir ce que tu lis.
+         *
+         * Elle flotte : l'enveloppe est collante et **haute de zéro pixel**, la
+         * barre est en absolu dedans. Une barre qui prendrait sa hauteur
+         * pousserait tout le fil vers le bas à l'instant où elle apparaît — le
+         * texte sauterait sous l'œil, en plein défilement. */}
+        <div {...cn("hereWrap")}>
+          {reading && (
+            <button
+              {...cn("here")}
+              title={t("conversation.backToAsk")}
+              onClick={() => goToTurn()}
+            >
+              <CornerUpLeft size={11} strokeWidth={2} />
+              <span {...cn("hereText")}>{reading}</span>
+            </button>
+          )}
+        </div>
         {/* The whole transcript in a single element: it's the one whose height
             we observe. Without that level, we'd have to observe every message. */}
         <div {...cn("stack")} ref={stack}>
@@ -938,6 +1088,18 @@ function Thread({
 
               Not while a turn runs, though: compacting would queue behind it
               and rewrite the memory under the answer being written. */}
+          {/* À gauche de la jauge, et au même écart des réglages : ces deux-là
+              sont des choses qu'on règle, ces deux-ci des choses qu'on lit. */}
+          <button
+            {...cn(":icon", "outline")}
+            title={t("conversation.outline")}
+            disabled={asks.length === 0}
+            onClick={outline.open}
+          >
+            <List size={13} strokeWidth={1.75} />
+          </button>
+          {outline.portal}
+
           <ContextRing
             usage={s.usage}
             onCompact={
@@ -1100,9 +1262,9 @@ const freshId = () => `c${Date.now().toString(36)}${(seq++).toString(36)}`;
 function moveWithin(list: Conversation[], id: string, to: number) {
   const from = list.findIndex((c) => c.id === id);
   if (from < 0) return list;
-  const pane = list[from].pane || list[from].id;
+  const pane = paneOf(list[from]);
   const slots = list.reduce<number[]>(
-    (acc, c, i) => ((c.pane || c.id) === pane ? [...acc, i] : acc),
+    (acc, c, i) => (paneOf(c) === pane ? [...acc, i] : acc),
     []
   );
   const target = slots[Math.min(to, slots.length - 1)];
@@ -1299,10 +1461,105 @@ export default function Conversations({ projectId }: { projectId: string }) {
   }, [active]);
 
   /** The frames, in the file's order. */
+  /**
+   * « Ouvre cette conversation », dit depuis une note.
+   *
+   * Activée **dans son propre volet** : elle est déjà quelque part, et la
+   * déplacer pour la montrer casserait la disposition qu'on a choisie.
+   */
+  useOpenConversation(
+    useCallback(
+      (id: string) => {
+        const found = list.find((c) => c.id === id);
+        if (found) setActive((a) => ({ ...a, [paneOf(found)]: id }));
+      },
+      [list]
+    )
+  );
+
+  /**
+   * Le seuil du glisser, **au-dessus du retour anticipé**.
+   *
+   * `useSensors` est un hook. Posé plus bas, il n'était pas appelé au premier
+   * rendu d'un projet sans conversation, puis l'était au suivant — et React
+   * refuse de continuer. Tous les hooks avant la première sortie, sans
+   * exception.
+   */
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } })
+  );
+
+  /**
+   * Un onglet passe d'un cadre à l'autre.
+   *
+   * **Un seul contexte de glisser, au-dessus des trois.** Chaque rangée avait
+   * le sien, borné à elle par `restrictToParentElement` : l'onglet ne pouvait
+   * littéralement pas sortir de sa ligne.
+   *
+   * On lâche **sur un onglet**, et c'est lui qui désigne le cadre d'arrivée :
+   * le nom d'un cadre est l'identifiant de la conversation qui l'a fondé, un
+   * détail de rangement dont la souris n'a pas à connaître l'existence.
+   *
+   * Relâcher dans le vide ne fait rien : un glisser abandonné doit ressembler à
+   * un glisser abandonné.
+   */
+  /**
+   * L'onglet qu'on tient, le temps du geste.
+   *
+   * Gardé ici et pas dans la rangée : le calque est dessiné **au-dessus des
+   * trois cadres**, comme le contexte de glisser, sinon il serait à nouveau
+   * découpé par celui d'où l'onglet part.
+   */
+  const [carried, setCarried] = useState<Conversation | null>(null);
+
+  const onDragEnd = (e: DragEndEvent) => {
+    setCarried(null);
+    const from = list.find((c) => c.id === String(e.active.id));
+    const onto = list.find((c) => c.id === String(e.over?.id ?? ""));
+    if (!from || !onto || from.id === onto.id) return;
+
+    const target = paneOf(onto);
+    const tabs = list.filter((c) => paneOf(c) === target);
+    const to = tabs.findIndex((c) => c.id === onto.id);
+
+    // Même cadre : c'est un réordonnancement, et la règle existe déjà.
+    if (paneOf(from) === target) {
+      setList((l) => moveWithin(l, from.id, to));
+      void invoke("conversation_move", { projectId, id: from.id, to }).catch(
+        () => {}
+      );
+      return;
+    }
+
+    // L'écran d'abord, le disque ensuite — comme partout ici.
+    setList((l) => {
+      const rest = l.filter((c) => c.id !== from.id);
+      const at = rest.findIndex((c) => c.id === onto.id);
+      // `pane` reçoit la clé du cadre, celle que `paneOf` rend : un onglet
+      // déplacé vers un cadre solitaire porte l'identifiant de son fondateur,
+      // pas la chaîne vide qui voudrait dire « je suis seul ».
+      const moved = { ...from, pane: target };
+      return [...rest.slice(0, at), moved, ...rest.slice(at)];
+    });
+    setActive((a) => ({ ...a, [target]: from.id }));
+    void invoke("conversation_regroup", {
+      projectId,
+      id: from.id,
+      beside: onto.id,
+      to,
+      // Un rangement refusé par le disque laisserait l'écran en avance sur le
+      // fichier : on ne devine pas, on relit.
+    }).catch(() =>
+      void invoke<Conversation[]>("conversations_list", { projectId })
+        .then(setList)
+        .catch(() => {})
+    );
+  };
+
   const panes = useMemo(() => {
     const out: { id: string; tabs: Conversation[] }[] = [];
     for (const c of list) {
-      const key = c.pane || c.id;
+      const key = paneOf(c);
       const found = out.find((p) => p.id === key);
       if (found) found.tabs.push(c);
       else out.push({ id: key, tabs: [c] });
@@ -1325,6 +1582,20 @@ export default function Conversations({ projectId }: { projectId: string }) {
   }
 
   return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      // Horizontal seulement : les rangées sont à la même hauteur. Mais **pas**
+      // `restrictToParentElement` — c'est lui qui enfermait l'onglet.
+      modifiers={[restrictToHorizontalAxis]}
+      onDragStart={(e) =>
+        setCarried(list.find((c) => c.id === String(e.active.id)) ?? null)
+      }
+      // Échap pendant le geste : le calque doit partir aussi, sinon il reste un
+      // onglet fantôme accroché au curseur.
+      onDragCancel={() => setCarried(null)}
+      onDragEnd={onDragEnd}
+    >
     <div {...cn("Conversations")}>
       {panes.map((pane, i) => {
         const current =
@@ -1383,16 +1654,14 @@ export default function Conversations({ projectId }: { projectId: string }) {
           >
             <section {...cn("pane")}>
               <TabStrip
+                // Le contexte de glisser est au-dessus : c'est ce qui permet à
+                // un onglet de changer de cadre.
+                shared
                 items={pane.tabs.map((t) => ({
                   id: t.id,
                   label: t.title || "Untitled",
                   title: t.title,
-                  lead: (
-                    <ColorDot
-                      conv={t}
-                      onColor={(color) => void recolor(t.id, color)}
-                    />
-                  ),
+                  lead: leadOf(t, (color) => void recolor(t.id, color)),
                 }))}
                 active={current.id}
                 closable={list.length > 1}
@@ -1494,5 +1763,19 @@ export default function Conversations({ projectId }: { projectId: string }) {
         );
       })}
     </div>
+
+      {/* Ce qu'on porte, dessiné hors de tout découpage. */}
+      <DragOverlay dropAnimation={null}>
+        {carried && (
+          <TabGhost
+            item={{
+              id: carried.id,
+              label: carried.title || "Untitled",
+              lead: leadOf(carried, () => {}),
+            }}
+          />
+        )}
+      </DragOverlay>
+    </DndContext>
   );
 }

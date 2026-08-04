@@ -55,6 +55,16 @@ export function useContextMenu(
      */
     anchor?: boolean;
     /**
+     * Prévenu quand il s'en va, **par quelque moyen que ce soit**.
+     *
+     * Un menu se referme de six façons — Échap, un clic dehors, un défilement,
+     * un redimensionnement, la fenêtre qui perd le focus, un choix — et seule
+     * la dernière passe par l'appelant. Sans ce rappel, une surface qui tient
+     * un état pendant que le menu est ouvert (ce qu'on a tapé pour filtrer, par
+     * exemple) le garde pour toujours après une fermeture qu'elle n'a pas vue.
+     */
+    onClose?: () => void;
+    /**
      * Something to read above the choices.
      *
      * A menu is a list of verbs; sometimes the thing you're about to act on has
@@ -65,7 +75,20 @@ export function useContextMenu(
      */
     head?: ReactNode;
   } = {}
-): { open: (e: React.MouseEvent) => void; portal: ReactNode } {
+): {
+  open: (e: React.MouseEvent) => void;
+  /**
+   * Ouvrir à un point, sans geste de souris.
+   *
+   * Pour ce qui n'est pas déclenché par un clic — une touche, par exemple. La
+   * garde sur le nombre d'entrées n'est **pas** reprise ici : l'appelant vient
+   * souvent de les charger, et les lire depuis cette fermeture donnerait celles
+   * du rendu précédent, c'est-à-dire aucune. C'est donc à lui de ne pas ouvrir
+   * sur du vide, et il est le seul à pouvoir le savoir.
+   */
+  openAt: (x: number, y: number) => void;
+  portal: ReactNode;
+} {
   const [at, setAt] = useState<
     { x: number; y: number } | { rect: DOMRect } | null
   >(null);
@@ -73,10 +96,34 @@ export function useContextMenu(
   /** What opened the menu. Anchored only: see `open`. */
   const trigger = useRef<Element | null>(null);
 
+  /**
+   * L'entrée mise en avant, celle qu'Entrée choisit.
+   *
+   * **Toujours une, dès l'ouverture.** Un menu ouvert sans rien de désigné
+   * demande une flèche avant de rendre le moindre service ; ici la première
+   * entrée est déjà la réponse, et pour une liste filtrée en tapant, c'est
+   * presque toujours la bonne.
+   */
+  const [hot, setHot] = useState(0);
+
+  /** Les rangs qu'on peut atteindre : ni les traits, ni ce qui est éteint. */
+  const reachable = options.flatMap((o, i) =>
+    o !== "separator" && !o.disabled ? [i] : []
+  );
+
+  const bye = useRef(opts.onClose);
+  bye.current = opts.onClose;
+
   const close = useCallback(() => {
     setAt(null);
     trigger.current = null;
+    bye.current?.();
   }, []);
+
+  const openAt = (x: number, y: number) => {
+    if (opts.disabled) return;
+    setAt({ x, y });
+  };
 
   const open = (e: React.MouseEvent) => {
     if (opts.disabled || options.length === 0) return;
@@ -159,6 +206,39 @@ export function useContextMenu(
       if (e.key === "Escape") {
         e.stopPropagation();
         close();
+        return;
+      }
+
+      /**
+       * Les flèches et Entrée, **prises avant tout le monde**.
+       *
+       * En capture, et avec `preventDefault` : sans ça, la flèche déplace le
+       * curseur dans le champ qui a ouvert le menu et Entrée y insère une
+       * ligne — on choisirait dans la liste *et* on écrirait dans le texte.
+       * Le menu est au premier plan, il prend le clavier tant qu'il y est.
+       *
+       * Enroulé aux deux bouts : une liste qui bute en haut oblige à compter
+       * ses flèches, alors que la dernière entrée est à un cran de la
+       * première.
+       */
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (reachable.length === 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        const from = reachable.indexOf(hot);
+        const next = (from + step + reachable.length) % reachable.length;
+        setHot(reachable[from === -1 ? 0 : next]);
+        return;
+      }
+
+      if (e.key === "Enter") {
+        const chosen = options[hot];
+        if (!chosen || chosen === "separator" || chosen.disabled) return;
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+        chosen.onSelect();
       }
     };
     document.addEventListener("mousedown", away, true);
@@ -174,7 +254,20 @@ export function useContextMenu(
       window.removeEventListener("blur", close);
       document.removeEventListener("scroll", close, true);
     };
-  }, [at, close]);
+  }, [at, close, hot, options, reachable]);
+
+  // Le premier atteignable à chaque ouverture, et à chaque fois que la liste
+  // change sous le doigt : en tapant pour filtrer, la mise en avant doit
+  // revenir en tête plutôt que rester sur un rang qui désigne autre chose.
+  useEffect(() => {
+    setHot(reachable[0] ?? 0);
+  }, [at, options.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Suivre la sélection quand la liste déborde : naviguer à l'aveugle sous le
+  // bord ne sert à rien.
+  useEffect(() => {
+    menu.current?.querySelector("[data-hot]")?.scrollIntoView({ block: "nearest" });
+  }, [hot]);
 
   const portal =
     at &&
@@ -187,15 +280,22 @@ export function useContextMenu(
           ) : (
             <button
               key={i}
-              {...cn("item", { danger: o.danger })}
+              {...cn("item", { danger: o.danger, hot: i === hot })}
+              data-hot={i === hot ? "" : undefined}
               disabled={o.disabled}
+              // La souris reprend la main sur les flèches : deux entrées mises
+              // en avant en même temps, l'une sous le curseur et l'autre non,
+              // et on ne sait plus laquelle Entrée choisit.
+              onMouseEnter={() => setHot(i)}
               onClick={() => {
                 close();
                 o.onSelect();
               }}
             >
               {o.icon && <span {...cn("icon")}>{o.icon}</span>}
-              {o.label}
+              {/* Dans une balise à lui : c'est **lui** qui doit céder quand
+                  l'entrée est trop longue, pas l'icône ni la coche. */}
+              <span {...cn("label")}>{o.label}</span>
             </button>
           )
         )}
@@ -203,7 +303,7 @@ export function useContextMenu(
       document.body
     );
 
-  return { open, portal };
+  return { open, openAt, portal };
 }
 
 /**

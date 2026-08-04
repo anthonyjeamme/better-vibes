@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { openUrl } from "../lib/browser";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -237,18 +238,9 @@ export default function Services({ projectId }: { projectId: string }) {
       const port = s.port ?? row?.detectedPort ?? null;
       // Alive isn't enough: we only open when the port answers.
       if (port && row?.ready !== false) {
-        const url = `http://localhost:${port}`;
-        // Where to open is a preference, not an obvious answer: some want their
-        // extensions and their sessions, others the annotatable preview.
-        const where = await invoke<Record<string, string>>("settings_read", {
-          projectId,
-        }).catch(() => ({}) as Record<string, string>);
-
-        if (where.browser === "external") {
-          await invoke("open_external", { url });
-        } else {
-          await invoke("open_preview", { url, title: s.name, projectId });
-        }
+        // Where to open is a preference, and it lives in `lib/browser` — a
+        // log that prints a URL asks exactly the same question.
+        await openUrl(projectId, `http://localhost:${port}`, s.name);
         return;
       }
       if (!row?.running || Date.now() > deadline) return;

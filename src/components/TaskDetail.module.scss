@@ -2,6 +2,190 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  // La modale est en `fill` : elle ne défile plus, c'est à nous de le faire.
+  // Sans `min-height: 0`, une colonne pleine pousse la boîte au lieu de
+  // défiler — le défaut classique d'un enfant flex, et il ne se voit qu'une
+  // fois le contenu long.
+  min-height: 0;
+  flex: 1;
+}
+
+.split {
+  display: flex;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+}
+
+/* À gauche le travail : la demande, les sous-tâches, ce qui tourne, ce qui en
+ * est sorti. Ça se lit dans l'ordre du temps. */
+.main {
+  flex: 1.15 1 0;
+  min-width: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  // La barre de défilement ne doit pas coller au texte quand elle apparaît.
+  padding-right: 2px;
+
+  // Même raison qu'à droite : dans une colonne flex, une section se laisse
+  // écraser plutôt que de déborder.
+  > * {
+    flex: 0 0 auto;
+  }
+}
+
+/* À droite ce qui encadre le travail, et qui ne bouge pas pendant qu'on
+ * travaille : on y revient, on ne le parcourt pas.
+ *
+ * **Presque la moitié, pas une marge.** Trois cents pixels en faisaient une
+ * colonne d'appoint : le but s'y pliait en quatre mots par ligne alors qu'il
+ * est la chose qu'on vient lire. Un but bien écrit pèse autant que le travail
+ * qu'il commande, et la mesure doit le dire. */
+.aside {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-left: 18px;
+  border-left: 1px solid var(--border);
+
+  // La barre ne doit pas coller au texte quand elle paraît.
+  padding-right: 2px;
+}
+
+/* Un panneau : un bandeau pleine largeur, et ce qu'il replie.
+ *
+ * Encadré et sur un fond plus sombre que la colonne : c'est ce qui dit qu'il
+ * est **une chose**, avec un dedans et un dehors, et pas un titre suivi de
+ * texte. Sans le cadre, le chevron ne promet rien de repliable. */
+/* **`flex: 0 0 auto` — c'est lui qui répare le rognage.**
+ *
+ * La colonne est un conteneur flex : sans ça, ses enfants se font écraser
+ * jusqu'à tenir dans la hauteur disponible au lieu de déborder, et
+ * `overflow: hidden` juste en dessous transforme l'écrasement en coupe nette.
+ * On ne voyait pas une barre manquante, on voyait un panneau réduit. */
+.panel {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-0);
+  overflow: hidden;
+}
+
+.panelHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  user-select: none;
+
+  // Le triangle du navigateur, retiré : on met le nôtre, à droite, et deux
+  // marqueurs pour un seul repli se lisent comme un défaut.
+  list-style: none;
+  &::-webkit-details-marker {
+    display: none;
+  }
+
+  &:hover {
+    background: var(--surface-2);
+  }
+
+  // L'icône du bandeau : trois cadres gris se confondent, trois dessins se
+  // reconnaissent avant d'être lus.
+  > svg:first-child {
+    flex: 0 0 auto;
+    color: var(--text-faint);
+  }
+}
+
+// Le nom prend la place restante : c'est lui qui pousse le chevron à droite.
+.panelName {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Il tourne, il ne change pas de dessin : c'est le mouvement qui dit l'état,
+ * et l'œil le suit sans avoir à comparer deux icônes. */
+.chevron {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  transition: transform var(--t);
+
+  .panel[open] & {
+    transform: rotate(180deg);
+  }
+}
+
+.panelBody {
+  padding: 2px 11px 11px;
+}
+
+/* Les sous-tâches : une ligne chacune, et on ouvre. */
+.kids {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.kid {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+  }
+}
+
+/* La même pastille que dans la liste : douze choses ne se reconnaissent d'un
+ * coup d'œil que si elles se ressemblent d'un écran à l'autre. */
+.kidDot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-faint);
+
+  &.en_cours,
+  &.a_valider {
+    background: var(--warn);
+  }
+  &.bloquee,
+  &.echouee {
+    background: var(--danger);
+  }
+  &.terminee {
+    background: var(--ok);
+  }
+}
+
+.kidName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .section {
@@ -204,7 +388,211 @@
   }
 }
 
+/* Ce qui ferme à gauche, ce qui engage à droite.
+ *
+ * Le geste qui coûte se pose du côté où va la main quand elle a décidé ; celui
+ * qui annule reste où l'on repart. Côte à côte, on cliquait « lancer » en
+ * voulant fermer. */
 .actions {
   display: flex;
+  justify-content: space-between;
   gap: 8px;
+  flex: 0 0 auto;
+}
+
+/* La frontière : des puces, pas des cases.
+ *
+ * Rien à cocher — un élément en sort en **devenant une tâche**, pas en se
+ * rayant. Une case à cocher promettrait qu'on peut le clore ici, et ce serait
+ * faux. La croix, elle, retire ce qui n'avait pas lieu d'être. */
+.frontier {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text);
+
+  li {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+
+    &::marker {
+      color: var(--text-faint);
+    }
+    &:hover .drop {
+      opacity: 1;
+    }
+  }
+
+  > li > span {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+// Elle n'apparaît qu'au survol de sa ligne : trois croix alignées en
+// permanence font d'une liste de remarques une liste de choses à supprimer.
+.drop {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-faint);
+  opacity: 0;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--danger);
+  }
+}
+
+/* Les remarques : l'heure **au-dessus**, puis ce qui a été vu.
+ *
+ * À gauche, une colonne de dates mangeait le tiers de la largeur pour une
+ * information qu'on ne lit qu'en second — et le texte se pliait en quatre mots
+ * par ligne à côté. La hauteur, elle, ne coûte rien : le panneau défile déjà.
+ *
+ * L'heure reste, parce qu'une remarque se lit dans l'ordre où elle est venue —
+ * c'est un journal, pas une liste de courses, et deux remarques proches dans le
+ * temps se répondent souvent. */
+.remarks {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.remark {
+  display: flex;
+  flex-direction: column;
+
+  &:hover .drop {
+    opacity: 1;
+  }
+}
+
+// L'heure et la croix sur la même ligne : la croix se range au bout d'une ligne
+// qui ne sert à rien d'autre, plutôt que de flotter à côté du texte.
+.remarkHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 1px;
+}
+
+.when {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+/* Le champ qui nourrit la liste. Sans cadre au repos : c'est la fin de la
+ * liste, pas un formulaire — et un formulaire dans un panneau de lecture
+ * demanderait qu'on décide d'y aller. */
+.add {
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+  user-select: text;
+
+  &::placeholder {
+    color: var(--text-faint);
+  }
+  &:hover {
+    border-color: var(--border);
+  }
+  &:focus {
+    border-color: var(--n-600);
+    background: var(--surface-1);
+  }
+}
+
+/* Le cadrage : ce qu'il a compris, avant qu'une ligne soit écrite.
+ *
+ * **Le seul bloc que la charte autorise à être soigné.** C'est là que l'humain
+ * apporte quelque chose — tout le reste est de la plomberie — donc c'est là que
+ * va le soin. Encadré et posé sur un fond à lui : ce n'est pas une section de
+ * plus dans une pile, c'est une chose qui attend un geste. */
+.framing {
+  padding: 12px 14px 14px;
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 6%, var(--surface-0));
+}
+
+.framingHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 10px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--warn);
+}
+
+/* La reformulation, en premier et en plus grand que le reste.
+ *
+ * C'est la ligne qui attrape un malentendu, et la seule qu'on lira si on n'en
+ * lit qu'une. Le reste — fichiers, preuve — la précise. */
+.said {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.field {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  user-select: text;
+}
+
+.fieldName {
+  flex: 0 0 auto;
+  padding-top: 1px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+
+// Des chemins : en mono, parce qu'on les compare du regard plutôt qu'on ne les
+// lit — c'est là qu'un dossier inattendu saute aux yeux.
+.files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-muted);
 }

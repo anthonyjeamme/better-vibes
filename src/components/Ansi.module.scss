@@ -1,0 +1,20 @@
+/* Une adresse dans un déroulé.
+ *
+ * Elle garde la couleur que le programme lui a donnée — `currentColor` — parce
+ * que la recolorer effacerait ce qu'il a dit pour y mettre notre convention.
+ * Ce qu'on ajoute, c'est un soulignement discret : de quoi dire « ceci s'ouvre »
+ * sans transformer une ligne de log en page web.
+ *
+ * `pointer` au survol, et le trait qui s'affirme : la découverte se fait à la
+ * souris, comme partout ailleurs dans cette application. */
+.link {
+  color: currentColor;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration-color: currentColor;
+  }
+}

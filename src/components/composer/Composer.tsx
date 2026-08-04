@@ -9,7 +9,9 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSelection,
   $insertNodes,
+  $isRangeSelection,
   $isDecoratorNode,
   $isElementNode,
   $isLineBreakNode,
@@ -23,26 +25,100 @@ import {
   type RootNode,
 } from "lexical";
 import getClassName from "../../lib/classname";
+import type { Part } from "../../lib/notedoc";
+import { LINK } from "../../lib/browser";
 import { BlobNode, $createBlobNode, $isBlobNode } from "./BlobNode";
 import { RefNode, $createRefNode, $isRefNode } from "./RefNode";
 import styles from "./Composer.module.scss";
 
 const cn = getClassName(styles);
 
+/** Le retour à la ligne, nommé pour ne pas l'écrire en littéral partout. */
+const NL = "\n";
+
 /** What the field can be asked to do from outside. */
 export interface ComposerHandle {
-  /** Name an attachment where the caret is. */
-  insertRef: (path: string) => void;
+  /** Name an attachment — or anything else that is a file — at the caret. */
+  insertRef: (path: string, label?: string) => void;
   /** Dictation, and anything else that writes for you. */
   insertText: (text: string) => void;
   /** Replaces everything — choosing a command from the list. */
   setText: (text: string) => void;
+  /** Replaces everything with a document: text **and** the files it names. */
+  setDoc: (parts: Part[]) => void;
   /** A folded wall of text, at the caret. */
   insertBlob: (path: string, body: string) => void;
   clear: () => void;
   focus: () => void;
   /** The message as it would go out, and the files it already names. */
   read: () => { text: string; used: string[] };
+  /**
+   * The document as **nodes**: text, and the things it points at.
+   *
+   * `read` flattens everything to the string the agent receives — that is its
+   * job, and a label has no place in it. Saving a note is the opposite need:
+   * the shape has to survive, or reopening rebuilds a name from a filename and
+   * the title you chose is gone.
+   */
+  readDoc: () => Part[];
+  /**
+   * Où est le curseur, à l'écran, et ce qu'il y a juste avant lui.
+   *
+   * Pour poser un menu au bon endroit et décider s'il a lieu d'être. La
+   * position vient de la sélection du navigateur et non du nœud Lexical : un
+   * paragraphe fait toute la largeur, le curseur non, et un menu aligné sur le
+   * bloc s'ouvrirait à gauche pendant qu'on écrit à droite.
+   */
+  caret: () => { x: number; y: number; before: string } | null;
+  /** Retire les `n` caractères qui précèdent le curseur. */
+  dropTyped: (n: number) => void;
+}
+
+/**
+ * The document, walked node by node — keeping its shape.
+ *
+ * The twin of `drain`, and deliberately beside it: one flattens to the string
+ * the agent receives, the other keeps what a string cannot carry. Two callers,
+ * two needs, and the day the walk changes both are on the same screen.
+ *
+ * Consecutive text is joined rather than emitted piece by piece: what comes out
+ * of here is written to a file, and a hundred fragments would make it a hundred
+ * lines of nothing.
+ */
+function harvest(root: RootNode): Part[] {
+  const out: Part[] = [];
+  const text = (s: string) => {
+    const last = out[out.length - 1];
+    if (typeof last === "string") out[out.length - 1] = last + s;
+    else out.push(s);
+  };
+
+  const walk = (node: LexicalNode, top: boolean) => {
+    if ($isRefNode(node)) {
+      const label = node.getLabel();
+      out.push(label ? { path: node.getPath(), label } : { path: node.getPath() });
+      return;
+    }
+    if ($isBlobNode(node)) return void text(node.getPath());
+    if ($isTextNode(node)) return void text(node.getTextContent());
+    if ($isLineBreakNode(node)) return void text(NL);
+    if ($isDecoratorNode(node)) return;
+    if ($isElementNode(node)) {
+      node.getChildren().forEach((k) => walk(k, false));
+      if (top) text(NL);
+    }
+  };
+
+  root.getChildren().forEach((n) => walk(n, true));
+  // Le dernier retour est celui que l'éditeur pose derrière son dernier
+  // paragraphe, pas une ligne vide que quelqu'un a voulue. Sans ça une note
+  // gagne une ligne à chaque enregistrement.
+  const last = out[out.length - 1];
+  if (typeof last === "string" && last.endsWith(NL)) {
+    out[out.length - 1] = last.slice(0, -1);
+    if (out[out.length - 1] === "") out.pop();
+  }
+  return out;
 }
 
 /**
@@ -96,11 +172,13 @@ function Wiring({
   onFiles,
   onBlob,
   onLeave,
+  onLink,
   blobAt,
 }: {
   handle: Ref<ComposerHandle>;
   onText: (text: string) => void;
-  onSend: () => void;
+  /** Absent where there is nobody to send to: Enter then does what Enter does. */
+  onSend?: () => void;
   /** A key the surrounding screen wants first — the command list. True eats it. */
   onKey: (e: KeyboardEvent) => boolean;
   /** Files pasted. Writes them, and returns where they landed. */
@@ -109,6 +187,14 @@ function Wiring({
   onBlob: (body: string) => Promise<string>;
   /** The state, on the way out: the draft has to survive the tab going away. */
   onLeave: (state: string) => void;
+  /**
+   * Une adresse, ouverte depuis le texte. Absent : rien n'est cliquable.
+   *
+   * L'appelant décide **où** ça s'ouvre — c'est un réglage de projet, et
+   * l'éditeur n'a pas à le connaître. Lui sait seulement qu'on a désigné un
+   * lien.
+   */
+  onLink?: (url: string) => void;
   /** Above this many lines or characters, a paste becomes a block. */
   blobAt: { lines: number; chars: number };
 }) {
@@ -123,13 +209,50 @@ function Wiring({
    * Held in a box updated during the render, the handlers are registered once
    * and always read the current one.
    */
-  const cb = useRef({ onText, onSend, onKey, onFiles, onBlob, blobAt });
-  cb.current = { onText, onSend, onKey, onFiles, onBlob, blobAt };
+  const cb = useRef({ onText, onSend, onKey, onFiles, onBlob, onLink, blobAt });
+  cb.current = { onText, onSend, onKey, onFiles, onBlob, onLink, blobAt };
+
+  /**
+   * Ctrl+clic ouvre une adresse écrite dans le texte.
+   *
+   * **Avec le modificateur, jamais sans.** Dans un éditeur, un clic pose le
+   * curseur : c'est le geste de loin le plus fréquent, et le détourner parce
+   * qu'on a cliqué sur un mot qui ressemble à une URL rendrait le champ
+   * imprévisible — on ne pourrait plus corriger une adresse mal tapée. Le
+   * modificateur est la convention de tous les éditeurs de code, et c'est là
+   * qu'on la prend.
+   *
+   * On lit le nœud sous le curseur plutôt que d'analyser le document : la seule
+   * question est « qu'y a-t-il **là** », et le navigateur y répond exactement.
+   */
+  useEffect(() => {
+    const root = editor.getRootElement();
+    if (!root) return;
+    const click = (e: MouseEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      const open = cb.current.onLink;
+      if (!open) return;
+      const pos = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+      const node = pos?.offsetNode;
+      if (!node || node.nodeType !== Node.TEXT_NODE) return;
+      const text = node.textContent ?? "";
+      for (const m of text.matchAll(LINK)) {
+        if (pos.offset >= m.index && pos.offset <= m.index + m[0].length) {
+          e.preventDefault();
+          e.stopPropagation();
+          open(m[0]);
+          return;
+        }
+      }
+    };
+    root.addEventListener("click", click, true);
+    return () => root.removeEventListener("click", click, true);
+  }, [editor]);
 
   useImperativeHandle(handle, () => ({
-    insertRef: (path) =>
+    insertRef: (path, label) =>
       editor.update(() => {
-        $insertNodes([$createRefNode(path), $createTextNode(" ")]);
+        $insertNodes([$createRefNode(path, label), $createTextNode(" ")]);
       }),
     insertText: (text) =>
       editor.update(() => {
@@ -142,6 +265,37 @@ function Wiring({
         $getRoot().clear().append(p);
         p.selectEnd();
       }),
+    /**
+     * A whole document, reopened.
+     *
+     * `setText` couldn't do it: it makes a single text node, and a newline
+     * inside one is a character Lexical never turns into a line break — a
+     * forty-line note came back as one endless paragraph.
+     *
+     * So the line breaks become paragraphs, which is what they are, and the
+     * files become the nodes they were. Nothing is selected at the end: this
+     * runs on opening, and moving the caret would scroll a note you hadn't
+     * started reading.
+     */
+    setDoc: (parts) =>
+      editor.update(() => {
+        const root = $getRoot().clear();
+        let line = $createParagraphNode();
+        root.append(line);
+        for (const part of parts) {
+          if (typeof part !== "string") {
+            line.append($createRefNode(part.path, part.label));
+            continue;
+          }
+          const [first, ...rest] = part.split("\n");
+          if (first) line.append($createTextNode(first));
+          for (const next of rest) {
+            line = $createParagraphNode();
+            root.append(line);
+            if (next) line.append($createTextNode(next));
+          }
+        }
+      }),
     insertBlob: (path, body) =>
       editor.update(() => {
         $insertNodes([$createBlobNode(path, body), $createParagraphNode()]);
@@ -152,6 +306,28 @@ function Wiring({
       }),
     focus: () => editor.focus(),
     read: () => editor.getEditorState().read(() => drain($getRoot())),
+    readDoc: () => editor.getEditorState().read(() => harvest($getRoot())),
+    caret: () => {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return null;
+      const range = sel.getRangeAt(0);
+      // Un curseur sans épaisseur donne un rectangle plat mais placé ; les
+      // rectangles de client sont vides en début de ligne, d'où le repli sur
+      // celui du conteneur.
+      const r = range.getBoundingClientRect();
+      const node = range.startContainer;
+      const before =
+        node.nodeType === Node.TEXT_NODE
+          ? (node.textContent ?? "").slice(0, range.startOffset).slice(-1)
+          : "";
+      return { x: r.left || r.x, y: r.bottom || r.y, before };
+    },
+    dropTyped: (n) =>
+      editor.update(() => {
+        const sel = $getSelection();
+        if (!$isRangeSelection(sel)) return;
+        for (let i = 0; i < n; i++) sel.deleteCharacter(true);
+      }),
   }));
 
   // What is written, in plain text, for the command list above the field.
@@ -194,7 +370,20 @@ function Wiring({
             e.preventDefault();
             return true;
           }
+          /**
+           * Entrée envoie — **là où il y a quelque chose à envoyer**.
+           *
+           * Dans une note il n'y a personne au bout : la touche doit faire ce
+           * qu'elle fait dans tout éditeur, aller à la ligne. Sans `onSend`
+           * elle était interceptée puis jetée, et taper Entrée ne produisait
+           * rien du tout — la pire des trois réponses possibles.
+           *
+           * `false` rend la touche à Lexical plutôt que d'insérer un saut à la
+           * main : c'est lui qui sait ce qu'un retour signifie à cet endroit du
+           * document, et une insertion maison casserait l'annulation.
+           */
           if (e.key === "Enter" && !e.shiftKey) {
+            if (!cb.current.onSend) return false;
             e.preventDefault();
             cb.current.onSend();
             return true;
@@ -284,6 +473,7 @@ export default function Composer({
   onFiles,
   onBlob,
   onLeave,
+  onLink,
   blobAt,
 }: {
   handle: Ref<ComposerHandle>;
@@ -292,11 +482,12 @@ export default function Composer({
   placeholder: string;
   disabled?: boolean;
   onText: (text: string) => void;
-  onSend: () => void;
+  onSend?: () => void;
   onKey: (e: KeyboardEvent) => boolean;
   onFiles: (files: File[]) => Promise<string[]>;
   onBlob: (body: string) => Promise<string>;
   onLeave: (state: string) => void;
+  onLink?: (url: string) => void;
   blobAt: { lines: number; chars: number };
 }) {
   return (
@@ -306,8 +497,10 @@ export default function Composer({
         nodes: [RefNode, BlobNode],
         editable: !disabled,
         editorState: initial,
-        // Nothing formats here: the theme only names what we style ourselves.
-        theme: { paragraph: styles.paragraph },
+        // Rien ne se met en forme ici, et les paragraphes sont réglés par une
+        // règle sur la racine (`.input p`) plutôt que par ce thème : elle ne
+        // peut pas les manquer, et il n'y a qu'un endroit à corriger.
+        theme: {},
         // A broken editor must not take the window with it. It says so in the
         // console and the field goes on: losing a draft is bad, losing the
         // whole screen is worse.
@@ -333,6 +526,7 @@ export default function Composer({
         onFiles={onFiles}
         onBlob={onBlob}
         onLeave={onLeave}
+        onLink={onLink}
         blobAt={blobAt}
       />
     </LexicalComposer>

@@ -1,0 +1,8 @@
+- ctrl + maj + v -> coller le texte sans mettre en fichier joint
+- Problème de proportion des fenetres !
+- Quand on colle un texte -> pouvoir le voir dans la conversation ? (clique sur l'élément ? déplié ? --> dépend du mode ?)
+- Pouvoir copier des blocs ```
+- Une pseudo conversation qui envoie des taches ? et les taches peuvent poser des questions ?
+- Tache créé affiche l'id, faut un petit bouton ?
+- Vérifier si stop stop bien les services !
+- Afficher le temps des taches !

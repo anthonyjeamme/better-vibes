@@ -17,6 +17,7 @@ import CommitConfirm from "../components/CommitConfirm";
 import Deploys from "../components/Deploys";
 import Git from "../components/Git";
 import { parseTaskResult, taskPrompt, tasks as api, type Task } from "../tasks";
+import { framePrompt, parseFraming } from "../lib/framing";
 import type { Project } from "../types";
 import Conversation from "./Conversation";
 import Conversations from "./Conversations";
@@ -41,9 +42,13 @@ const ORDER: Record<Task["state"], number> = {
   // “To discuss” comes first: it's the only state where someone is waiting for
   // an answer from you to be able to carry on.
   bloquee: 0,
-  a_valider: 1,
-  en_cours: 2,
-  en_attente: 3,
+  // Puis le cadrage : il attend un regard, et il l'attend **avant** qu'une
+  // ligne soit écrite. Le laisser derrière ce qui est déjà fait, ce serait
+  // relire des diffs pendant qu'une intention attend d'être validée.
+  cadrage: 1,
+  a_valider: 2,
+  en_cours: 3,
+  en_attente: 4,
   echouee: 4,
   terminee: 5,
 };
@@ -69,6 +74,10 @@ export default function Workspace({
   const [list, setList] = useState<Task[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [running, setRunning] = useState<string | null>(null);
+  /** La tâche dont on attend le cadrage. Distincte de `running` : rien ne
+   *  s'écrit pendant ce tour-là, et les deux fins de tour ne font pas la même
+   *  chose. */
+  const [framing, setFraming] = useState<string | null>(null);
   const [committing, setCommitting] = useState<Task | null>(null);
   const [gitKey, setGitKey] = useState(0);
   const s = useAcpStream();
@@ -179,6 +188,28 @@ export default function Workspace({
    * End of turn: we only file the result when **no turn is in flight any**
    * **more**. Otherwise a steering message would close the task prematurely.
    */
+  /**
+   * Fin du tour de cadrage : on range les quatre champs et on s'arrête là.
+   *
+   * Rien ne s'exécute derrière — c'est tout l'objet. Si l'agent n'a rien rendu
+   * d'exploitable, la tâche retombe en attente plutôt que de partir en travaux
+   * sur un cadrage qu'on n'a pas pu lire.
+   */
+  useEffect(() => {
+    if (!framing || s.turnSeq === 0 || s.inFlight > 0) return;
+    if (consumed.current === s.turnSeq) return;
+    consumed.current = s.turnSeq;
+
+    const id = framing;
+    setFraming(null);
+
+    void (async () => {
+      const f = parseFraming(s.lastTurnText);
+      if (f) await api.setFraming(projectId, id, f);
+      await reload();
+    })();
+  }, [framing, s.turnSeq, s.inFlight, s.lastTurnText, projectId, reload]);
+
   useEffect(() => {
     if (!running || s.turnSeq === 0 || s.inFlight > 0) return;
     if (consumed.current === s.turnSeq) return;
@@ -225,6 +256,25 @@ export default function Workspace({
   // arbitration in the conversation. The two-step rule.
   const needsAnswer = s.permission !== null && view !== "conversation";
 
+  /**
+   * Premier temps : il lit, il ne touche à rien, il rend ce qu'il a compris.
+   *
+   * C'est l'invariant 1, et il n'existait nulle part : on validait le diff
+   * faute de pouvoir valider l'intention. Cinq lignes lues avant coûtent cent
+   * fois moins que quatre cents lignes de diff après.
+   */
+  const frame = async (task: Task) => {
+    if (running) return;
+    setFraming(task.id);
+    try {
+      await stream.start(projectId);
+      await stream.prompt(framePrompt(task.request), { echoText: task.request });
+    } catch (e) {
+      setFraming(null);
+      console.error(e);
+    }
+  };
+
   const run = async (task: Task) => {
     if (running) return;
     setRunning(task.id);
@@ -255,7 +305,7 @@ export default function Workspace({
     setPrompting(false);
     const task = await api.create(projectId, text);
     await reload();
-    void run(task);
+    void frame(task);
   };
 
   const capture = async () => {
@@ -453,6 +503,24 @@ export default function Workspace({
       {open && (
         <TaskDetail
           task={open}
+          // Les enfants viennent d'ici : le détail ne connaît qu'une tâche, et
+          // la filiation se lit dans la liste complète — c'est déjà comme ça
+          // que le tableau calcule sa progression.
+          kids={list.filter((k) => k.parent === open.id)}
+          onOpen={setOpenId}
+          // Valider le cadrage, c'est lancer : l'exécution part avec le brief
+          // qu'on vient de lire, pas avec la demande d'origine.
+          onApprove={() => void run(open)}
+          // Corriger plutôt que rejeter. On repart en cadrage avec la phrase en
+          // plus — l'agent n'a pas à tout reprendre pour un mot de travers.
+          onReframe={(fix) => {
+            setFraming(open.id);
+            void stream.prompt(framePrompt(`${open.request}
+
+Correction : ${fix}`), {
+              echoText: fix,
+            });
+          }}
           projectId={projectId}
           busy={running !== null}
           onClose={() => setOpenId(null)}

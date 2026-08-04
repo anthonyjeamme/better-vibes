@@ -35,6 +35,31 @@ export interface TabItem {
   title?: string;
 }
 
+/**
+ * L'onglet qu'on porte, pendant qu'on le déplace.
+ *
+ * **Une copie, dessinée ailleurs.** La rangée est en `overflow: hidden` — il le
+ * faut, quinze onglets doivent défiler et non déborder — et un onglet tiré
+ * hors d'elle était donc découpé net au bord du cadre. On voyait une chose
+ * disparaître, pas une chose qu'on déplace.
+ *
+ * `DragOverlay` la dessine dans un calque au niveau du document, que rien ne
+ * découpe. L'original reste en place, en creux, pour dire d'où ça vient.
+ *
+ * Arrondi **sur les quatre coins**, et une ombre : posé sur la rangée, un
+ * onglet n'est arrondi qu'en haut parce qu'il est solidaire de ce qu'il y a
+ * dessous. Soulevé, il ne l'est plus — c'est un objet dans la main, et il doit
+ * en avoir la forme.
+ */
+export function TabGhost({ item }: { item: TabItem }) {
+  return (
+    <div {...cn("tab", "ghost")}>
+      {item.lead && <span {...cn("slotLead")}>{item.lead}</span>}
+      <span {...cn("pick")}>{item.label}</span>
+    </div>
+  );
+}
+
 function Tab({
   item,
   on,
@@ -234,6 +259,7 @@ export default function TabStrip({
   onCreate,
   children,
   className,
+  shared = false,
 }: {
   items: TabItem[];
   active: string;
@@ -257,6 +283,18 @@ export default function TabStrip({
   /** The end-of-row actions: new tab, split… */
   children?: ReactNode;
   className?: string;
+  /**
+   * Le glisser est tenu **au-dessus**, par l'appelant.
+   *
+   * Une rangée seule enferme ses onglets : son contexte s'arrête à elle, et
+   * `restrictToParentElement` interdit même d'en sortir — c'est ce qu'on veut
+   * pour le navigateur ou la barre du bas, où il n'existe qu'une rangée.
+   *
+   * Trois cadres côte à côte, c'est l'inverse : déplacer un onglet de l'un vers
+   * l'autre demande **un seul** contexte qui les voit tous. Il ne peut donc pas
+   * vivre ici, et la rangée se contente alors de déclarer ses onglets triables.
+   */
+  shared?: boolean;
 }) {
   // A movement threshold, or a simple click becomes a drag and the tab no
   // longer selects.
@@ -271,15 +309,7 @@ export default function TabStrip({
     if (to >= 0) onReorder(String(a.id), to);
   };
 
-  return (
-    <DndContext
-      sensors={sensors}
-      collisionDetection={closestCenter}
-      // Horizontal, and **never outside the container**: a tab dragged past the
-      // row draws itself over the rest of the screen.
-      modifiers={[restrictToHorizontalAxis, restrictToParentElement]}
-      onDragEnd={onDragEnd}
-    >
+  const row = (
       <div {...cn("TabStrip").merge(className)}>
         {/* The tabs scroll, the actions don't: they stay reachable even with
             fifteen tabs open. */}
@@ -330,6 +360,20 @@ export default function TabStrip({
 
         {children && <div {...cn("actions")}>{children}</div>}
       </div>
+  );
+
+  if (shared) return row;
+
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      // Horizontal, and **never outside the container**: a tab dragged past the
+      // row draws itself over the rest of the screen.
+      modifiers={[restrictToHorizontalAxis, restrictToParentElement]}
+      onDragEnd={onDragEnd}
+    >
+      {row}
     </DndContext>
   );
 }

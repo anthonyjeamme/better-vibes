@@ -22,6 +22,7 @@ const cn = getClassName(styles);
 
 const LABEL: Record<TaskState, string> = {
   en_attente: "tasks.waiting",
+  cadrage: "tasks.toFrame",
   en_cours: "tasks.running",
   a_valider: "tasks.toCheck",
   terminee: "tasks.done",

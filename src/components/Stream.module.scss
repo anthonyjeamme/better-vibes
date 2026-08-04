@@ -12,6 +12,25 @@
   flex: 0 0 auto;
 }
 
+/* Un tour : ta demande et tout ce qu'elle a produit.
+ *
+ * Une vraie boîte, pas `display: contents` : c'est elle qu'on mesure pour
+ * savoir dans quel tour on se trouve, et une boîte sans géométrie ne se mesure
+ * pas.
+ *
+ * `gap: inherit` plutôt que dix pixels réécrits ici : l'espacement du fil est
+ * déclaré une fois, dans la colonne qui l'accueille. Une valeur en deux
+ * exemplaires, c'est deux endroits à changer et un à oublier. */
+.turn {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  // Sans ça, un seul enfant trop large tient toute la boîte ouverte et le fil
+  // se met à défiler horizontalement.
+  min-width: 0;
+}
+
 .error {
   display: flex;
   align-items: flex-start;
@@ -25,24 +44,48 @@
   font-size: 11px;
   line-height: 1.5;
   white-space: pre-wrap;
+  // Une trace d'erreur est faite de chemins et de piles d'appels : c'est le
+  // texte le plus susceptible de n'avoir aucune espace où se couper.
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
-// Toi : encadré, compact, nettement délimité.
-// L'agent : pleine largeur, sans cadre — c'est le contenu principal.
+/* Toi : encadré, compact, nettement délimité.
+ * L'agent : pleine largeur, sans cadre — c'est le contenu principal.
+ *
+ * **Il portait la même tenue que tout le reste.** Cadre arrondi, fond à peine
+ * plus clair, bordure fine : exactement la description d'un groupe d'outils ou
+ * d'une ligne de diff. Il ne manquait pas de contraste, il manquait une
+ * catégorie — au milieu de quatre diffs, on ne le distinguait plus.
+ *
+ * D'où la couleur. C'est la seule chose colorée du fil qui ne soit pas un état
+ * (échec, avertissement, terminé), donc elle ne peut être confondue avec rien.
+ * Et c'est **celle de la conversation** : elle ne pilotait qu'une pastille de
+ * neuf pixels, elle pilote maintenant la chose qu'on lit. Un réglage qui
+ * existait déjà et ne servait pas, plutôt qu'un réglage de plus.
+ *
+ * Le repli sur `--border-strong` n'est pas décoratif : une conversation sans
+ * couleur choisie doit rester lisible, pas devenir un cadre gris cassé. */
 .user {
   position: relative;
   align-self: flex-start;
   max-width: 88%;
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
   border-radius: 10px;
   padding: 8px 12px 10px;
+  border: 1px solid
+    color-mix(in srgb, var(--convo, var(--border-strong)) 55%, transparent);
+  /* `--surface-3`, la plus claire des surfaces : les outils et les diffs sont
+   * en `--surface-1`, le fond du fil est en `--surface-1`. Ton message devient
+   * donc le bloc le plus clair de l'écran — même sans couleur choisie, il ne se
+   * confond avec rien. La teinte, quand elle existe, ajoute l'identité par
+   * dessus ; elle ne porte pas la distinction à elle seule. */
+  background: color-mix(in srgb, var(--convo, transparent) 12%, var(--surface-3));
 
   // Un message envoyé pendant un tour reste distinct : en relisant, on doit
   // savoir si l'agent a dévié seul ou si on l'a réorienté.
   &.steering {
     border-color: color-mix(in srgb, var(--warn) 55%, transparent);
-    background: color-mix(in srgb, var(--warn) 8%, var(--surface-2));
+    background: color-mix(in srgb, var(--warn) 10%, var(--surface-3));
   }
 }
 
@@ -92,10 +135,33 @@
   margin-top: 6px;
 }
 
+/* Ce que tu as écrit, tel quel — mais un mot sans espace se coupe.
+ *
+ * `pre-wrap` respecte tes retours à la ligne ; il ne sait rien faire d'un
+ * chemin de cent caractères. Même règle que la prose de l'agent, pour la même
+ * raison : la colonne ne doit pas s'élargir sous le texte. */
 .text {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   line-height: 1.55;
   color: var(--text);
+}
+
+/* Ce que tu as écrit se lit à pleine force.
+ *
+ * Le fil est une alternance : ta demande, puis ce qu'elle a produit. Depuis
+ * qu'un tour est une vraie boîte, ton message en est littéralement la tête —
+ * autant qu'il se lise comme telle. Un demi-pixel de plus et la couleur pleine
+ * suffisent : ce n'est pas un titre, c'est une phrase qu'on doit retrouver. */
+.user .text {
+  font-size: 13.5px;
+  color: var(--text-strong);
+}
+
+// Ton nom prend la couleur de la conversation, comme le cadre : la même chose
+// dite deux fois au même endroit se lit comme une seule.
+.user .label {
+  color: color-mix(in srgb, var(--convo, var(--text-faint)) 70%, var(--text-muted));
 }
 
 .agent {
@@ -266,9 +332,21 @@
   }
 }
 
-// Ce que l'outil est : ça ne cède jamais.
+/* Ce que l'outil est. Il cède en **dernier**, pas jamais.
+ *
+ * « Jamais » se tenait tant que le détail pouvait céder à sa place. En colonne
+ * très étroite il n'y a plus assez à céder, et un nom qui refuse de rétrécir
+ * pousse le badge d'état hors du cadre — or `.tools` découpe, donc l'état
+ * disparaissait purement et simplement. Entre un nom abrégé et un état
+ * invisible, le choix n'est pas discutable.
+ *
+ * L'ordre est tenu par le facteur de rétrécissement, cent contre un : le
+ * détail absorbe presque tout avant que le nom ne bouge d'un pixel. */
 .toolsName {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -279,7 +357,8 @@
  * un chemin de quatre-vingts caractères non. */
 .toolsBrief {
   min-width: 0;
-  flex: 1 1 auto;
+  // Cent contre un : c'est ce qui fait qu'il s'abrège bien avant le nom.
+  flex: 1 100 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -340,7 +419,11 @@
 .workingHead {
   display: flex;
   align-items: center;
-  gap: 8px;
+  // Six pixels de pastille et sept d'écart : le mot tombe à treize, la colonne
+  // où commence le texte d'une bulle (un pixel de bord, douze de remplissage).
+  // À huit il tombait à quatorze, et une ligne décalée d'un pixel de celle du
+  // dessus se voit sans qu'on sache dire pourquoi.
+  gap: 7px;
   width: 100%;
   padding: 3px 0;
   border: 0;
@@ -348,6 +431,17 @@
   color: var(--text-faint);
   font: inherit;
   font-size: 11.5px;
+  // **Partagée, et c'est tout l'enjeu.** Trois tailles de police cohabitent sur
+  // cette ligne — le mot à 11,5, les secondes et le nom de l'outil à 10,5. Sans
+  // hauteur de ligne commune, chacune se fabrique une boîte d'une hauteur
+  // différente, et les centrer aligne les boîtes, pas les lignes de base : les
+  // secondes s'asseyaient plus bas que le mot.
+  //
+  // Une ligne de base commune serait plus juste encore, mais `align-items:
+  // baseline` ne marcherait pas ici : `overflow: hidden` sur le nom de l'outil
+  // en fait une boîte de défilement, dont la ligne de base est le bas — il
+  // remonterait au lieu de s'aligner.
+  line-height: 1.5;
   text-align: left;
   cursor: pointer;
 

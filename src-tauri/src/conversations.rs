@@ -167,6 +167,72 @@ pub fn conversation_move(
     Ok(list)
 }
 
+/// Move a tab **to another frame**, at a given rank.
+///
+/// Reordering within a frame already existed; this is the other half — and it
+/// could not be expressed with it, since `conversation_move` reasons inside one
+/// `pane` and never changes it.
+///
+/// **The frame is designated by one of its tabs**, not by its identifier.
+/// A pane's name is the id of whichever conversation founded it, which is a
+/// detail of how frames are stored; the caller has a tab under the cursor, and
+/// that is what it knows. Asking it to translate would be leaking our storage
+/// into the interface.
+///
+/// The rank is a position **among the target's tabs**, and it is clamped rather
+/// than refused: a drop past the last tab means “at the end”, which is exactly
+/// what someone doing it expects.
+#[tauri::command]
+pub fn conversation_regroup(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    id: String,
+    // `beside` : un onglet du cadre visé. Vide, c'est un cadre à soi.
+    beside: String,
+    to: usize,
+) -> Result<Vec<Conversation>, String> {
+    let mut list = load(&store, &project_id);
+
+    let Some(from) = list.iter().position(|c| c.id == id) else {
+        return Ok(list);
+    };
+    // A frame is named after the tab that founded it; an empty `pane` means the
+    // conversation is its own frame.
+    let pane_of = |c: &Conversation| {
+        if c.pane.is_empty() { c.id.clone() } else { c.pane.clone() }
+    };
+    let target = if beside.is_empty() {
+        list[from].id.clone()
+    } else {
+        match list.iter().find(|c| c.id == beside) {
+            Some(c) => pane_of(c),
+            None => return Ok(list),
+        }
+    };
+
+    let mut moved = list.remove(from);
+    moved.pane = target.clone();
+
+    // Where the target frame's tabs sit in the flat list, once ours is out.
+    let slots: Vec<usize> = list
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| pane_of(c) == target)
+        .map(|(i, _)| i)
+        .collect();
+
+    let at = match slots.get(to) {
+        Some(&i) => i,
+        // Past the last one, or an empty frame: at the end of that frame, and
+        // failing that at the end of the list.
+        None => slots.last().map(|&i| i + 1).unwrap_or(list.len()),
+    };
+    list.insert(at.min(list.len()), moved);
+
+    save(&store, &project_id, &list)?;
+    Ok(list)
+}
+
 /// The choice is made: this tab is no longer waiting for anything.
 #[tauri::command]
 pub fn conversation_ready(
