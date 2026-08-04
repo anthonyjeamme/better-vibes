@@ -1,6 +1,6 @@
 [package]
 name = "better-vibes"
-version = "0.3.1"
+version = "0.4.0"
 description = "Un atelier pour piloter des agents, pas un IDE."
 authors = ["better-vibes"]
 license = ""
