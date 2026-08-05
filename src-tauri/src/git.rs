@@ -21,6 +21,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 
 use crate::projects::SharedStore;
+use crate::held::held;
 
 /// How deep we look for repositories. Past that we assume we're in data, not in
 /// code.
@@ -676,7 +677,7 @@ pub async fn git_pending_analysis(
             .collect::<Vec<_>>()
             .join(",")
     );
-    if let Some(hit) = analysis_cache().lock().unwrap().get(&key) {
+    if let Some(hit) = held(&analysis_cache()).get(&key) {
         return Ok(hit.clone());
     }
 
@@ -777,7 +778,7 @@ pub async fn git_pending_analysis(
 
     // Only successes are remembered: a failure must stay retryable.
     {
-        let mut c = analysis_cache().lock().unwrap();
+        let mut c = held(&analysis_cache());
         // A crude guard rail — we keep a few releases, not a journal.
         if c.len() > 32 {
             c.clear();

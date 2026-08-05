@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
+use crate::held::held;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -75,19 +76,48 @@ fn entry_id(v: &Value) -> Option<String> {
     }
 }
 
-fn remembered_session(app: &AppHandle, key: &str) -> Option<String> {
+/// The session a conversation should open, and **how**.
+///
+/// `true` means the id is not ours: it is somebody else's session, and we are
+/// to branch off it rather than reload it. The distinction lives in the pointer
+/// file because that is where the answer to “what do I open” already lives, and
+/// because a fork ordered just before a crash must still happen on reopening —
+/// the work was promised, the tab exists, and there is nowhere else to keep
+/// that promise.
+fn remembered_session(app: &AppHandle, key: &str) -> Option<(String, bool)> {
     let raw = std::fs::read_to_string(sessions_file(app)?).ok()?;
-    entry_id(serde_json::from_str::<Value>(&raw).ok()?.get(key)?)
+    let entry = serde_json::from_str::<Value>(&raw).ok()?.get(key)?.clone();
+    let fork = entry.get("fork").and_then(Value::as_bool).unwrap_or(false);
+    entry_id(&entry).map(|id| (id, fork))
 }
 
 fn remember_session(app: &AppHandle, key: &str, session_id: &str, kind: &str) {
+    write_pointer(app, key, json!({ "id": session_id, "kind": kind }));
+}
+
+/// « À l'ouverture, détache-toi de cette session-là. »
+///
+/// On n'appelle pas `session/fork` ici : il faudrait un processus, et le seul
+/// qui tourne est celui du parent — il y ferait naître un moteur complet dont
+/// personne ne se servirait jamais, en plus de celui que l'enfant ouvrira. On
+/// écrit l'intention, et c'est le processus de l'enfant qui la réalise, une
+/// fois, chez lui.
+fn remember_fork(app: &AppHandle, key: &str, parent_session: &str) {
+    write_pointer(
+        app,
+        key,
+        json!({ "id": parent_session, "kind": "conversation", "fork": true }),
+    );
+}
+
+fn write_pointer(app: &AppHandle, key: &str, entry: Value) {
     let Some(path) = sessions_file(app) else { return };
     let mut map = std::fs::read_to_string(&path)
         .ok()
         .and_then(|r| serde_json::from_str::<Value>(&r).ok())
         .unwrap_or_else(|| json!({}));
     if let Some(obj) = map.as_object_mut() {
-        obj.insert(key.to_string(), json!({ "id": session_id, "kind": kind }));
+        obj.insert(key.to_string(), entry);
     }
     let _ = crate::fsx::write_atomic(&path, map.to_string());
 }
@@ -311,18 +341,32 @@ fn spawn_failed(e: std::io::Error) -> String {
 fn write_msg(stdin: &Arc<Mutex<ChildStdin>>, msg: &Value) -> Result<(), String> {
     let mut line = serde_json::to_string(msg).map_err(|e| e.to_string())?;
     line.push('\n');
-    let mut guard = stdin.lock().unwrap();
+    let mut guard = held(&stdin);
     guard
         .write_all(line.as_bytes())
         .and_then(|_| guard.flush())
         .map_err(|e| e.to_string())
 }
 
-impl Agent {
+/// What a request needs, and nothing else — so it can be taken **out from
+/// under the lock**.
+///
+/// The three handles are already shared; only `Agent` isn't. And a request
+/// waits up to `REQUEST_TIMEOUT` on a lock that is the one for *every*
+/// conversation (see `boot`): waiting while holding it would put the whole
+/// interface behind one answer. We take what we need, we let go, then we wait.
+#[derive(Clone)]
+struct Wire {
+    next_id: Arc<AtomicI64>,
+    pending: Pending,
+    stdin: Arc<Mutex<ChildStdin>>,
+}
+
+impl Wire {
     fn request(&self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = sync_channel(1);
-        self.pending.lock().unwrap().insert(id, tx);
+        held(&self.pending).insert(id, tx);
 
         write_msg(
             &self.stdin,
@@ -333,10 +377,24 @@ impl Agent {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(e)) => Err(e.to_string()),
             Err(_) => {
-                self.pending.lock().unwrap().remove(&id);
+                held(&self.pending).remove(&id);
                 Err(format!("no answer from the agent for `{method}`"))
             }
         }
+    }
+}
+
+impl Agent {
+    fn wire(&self) -> Wire {
+        Wire {
+            next_id: self.next_id.clone(),
+            pending: self.pending.clone(),
+            stdin: self.stdin.clone(),
+        }
+    }
+
+    fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.wire().request(method, params)
     }
 
     fn notify(&self, method: &str, params: Value) -> Result<(), String> {
@@ -387,7 +445,7 @@ fn spawn_reader(
                 }
                 // an answer to one of our requests
                 (Some(id), None) => {
-                    if let Some(tx) = pending.lock().unwrap().remove(&id) {
+                    if let Some(tx) = held(&pending).remove(&id) {
                         let payload = if let Some(err) = msg.get("error") {
                             Err(err.clone())
                         } else {
@@ -405,7 +463,7 @@ fn spawn_reader(
                         if let Some(t) =
                             params.pointer("/update/content/text").and_then(Value::as_str)
                         {
-                            turn_text.lock().unwrap().push_str(t);
+                            held(&turn_text).push_str(t);
                         }
                     }
                     let _ = app.emit(
@@ -655,7 +713,7 @@ pub fn oneshot(
                         reply(&stdin, id, json!({ "outcome": { "outcome": "cancelled" } }));
                     }
                     (Some(id), None) => {
-                        if let Some(tx) = pending.lock().unwrap().remove(&id) {
+                        if let Some(tx) = held(&pending).remove(&id) {
                             let payload = match msg.get("error") {
                                 Some(e) => Err(e.clone()),
                                 None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
@@ -671,7 +729,7 @@ pub fn oneshot(
                                 .pointer("/params/update/content/text")
                                 .and_then(Value::as_str)
                             {
-                                collected.lock().unwrap().push_str(t);
+                                held(&collected).push_str(t);
                             }
                         }
                     }
@@ -685,7 +743,7 @@ pub fn oneshot(
     let call = |method: &str, params: Value, wait: Duration| -> Result<Value, String> {
         let id = next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = sync_channel(1);
-        pending.lock().unwrap().insert(id, tx);
+        held(&pending).insert(id, tx);
         write_msg(
             &stdin,
             &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
@@ -719,7 +777,7 @@ pub fn oneshot(
             .and_then(Value::as_str)
             .ok_or("pas de sessionId")?
             .to_string();
-        *noted.lock().unwrap() = session_id.clone();
+        *held(&noted) = session_id.clone();
 
         // The model is a resource to allocate per task, not a global setting.
         // Extracting commands from config files has no reason to run on the most
@@ -750,7 +808,7 @@ pub fn oneshot(
             timeout,
         )?;
 
-        Ok(collected.lock().unwrap().clone())
+        Ok(held(&collected).clone())
     };
 
     let out = run();
@@ -759,7 +817,7 @@ pub fn oneshot(
     // A one-off analysis isn't a conversation: it has no business in what we
     // offer to resume. We erase what we created, never anything else.
     // autre chose.
-    let id = born.lock().unwrap().clone();
+    let id = held(&born).clone();
     if !id.is_empty() {
         if let Some(dir) = crate::sessions::home() {
             let file = dir
@@ -801,7 +859,7 @@ pub async fn acp_start(
 ) -> Result<Value, String> {
     let kind = kind.unwrap_or_else(|| "conversation".into());
     let cwd = {
-        let guard = store.lock().unwrap();
+        let guard = held(&store);
         guard
             .get(&project_id)
             .ok_or_else(|| format!("unknown project: {project_id}"))?
@@ -842,7 +900,7 @@ fn boot(
     // So: a look under the lock, the boot outside, and the insertion under the
     // lock again.
     {
-        let mut guard = state.0.lock().unwrap();
+        let mut guard = held(&state.0);
         if let Some(agent) = guard.get_mut(&key) {
             let alive = matches!(agent.child.try_wait(), Ok(None));
             if alive && agent.cwd == cwd {
@@ -948,15 +1006,28 @@ fn boot(
     // Resume rather than start over: closing a window must not erase a
     // conversation. `session/load` is part of the spec, and the agent finds all
     // its context again.
-    let previous = remembered_session(&app, &key);
+    //
+    // **Or branch off, which is the same gesture aimed elsewhere.** A fork
+    // opens on somebody else's session and takes its history without touching
+    // it — hence a *new* id in the answer, where a load gives back the one we
+    // asked for. It happens here, in the child's own process, and once: the
+    // pointer is rewritten below with the real id, so a second start is an
+    // ordinary reload.
     let mut resumed = false;
     let mut session = Value::Null;
 
-    if let Some(id) = previous {
+    if let Some((id, forking)) = remembered_session(&app, &key) {
+        let method = if forking { "session/fork" } else { "session/load" };
         match agent.request(
-            "session/load",
+            method,
             json!({ "sessionId": id, "cwd": cwd, "mcpServers": mcp }),
         ) {
+            // A fork that names no session gives us nothing to hold: we can't
+            // fall back on the id we sent, it belongs to the parent, and
+            // adopting it would have two conversations writing into one memory.
+            Ok(v) if forking && v.get("sessionId").is_none() => {
+                log::warn!("[acp] le fork n'a rendu aucune session, on repart à neuf")
+            }
             Ok(v) => {
                 resumed = true;
                 // The answer doesn't always carry the id: we keep ours.
@@ -990,7 +1061,7 @@ fn boot(
     // instance. Whoever arrives second gives way and kills its own: two agents
     // on one session would each answer half the messages.
     {
-        let mut guard = state.0.lock().unwrap();
+        let mut guard = held(&state.0);
         if let Some(other) = guard.get_mut(&key) {
             if matches!(other.child.try_wait(), Ok(None)) && other.cwd == cwd {
                 let theirs = other.info.clone();
@@ -1017,7 +1088,7 @@ fn transcript_path(
     project_id: &str,
     conversation: &str,
 ) -> Option<PathBuf> {
-    let root = store.lock().unwrap().get(project_id)?.path;
+    let root = held(&store).get(project_id)?.path;
     let dir = root.join(".better-vibes").join("logs");
     let _ = std::fs::create_dir_all(&dir);
     let slug: String = conversation
@@ -1105,18 +1176,18 @@ pub async fn acp_prompt(
             .map_err(|e| format!("situation interrompue : {e}"))?
     };
 
-    let guard = state.0.lock().unwrap();
+    let guard = held(&state.0);
     let agent = guard
         .get(&key)
         .ok_or("aucune session ouverte pour cette conversation")?;
 
     let id = agent.next_id.fetch_add(1, Ordering::SeqCst);
     let (tx, rx) = sync_channel(1);
-    agent.pending.lock().unwrap().insert(id, tx);
+    held(&agent.pending).insert(id, tx);
 
     // New turn, new text.
     let turn_text = agent.turn_text.clone();
-    turn_text.lock().unwrap().clear();
+    held(&turn_text).clear();
 
     // The situation goes out **at the head of every turn**, never in the system
     // prompt: it must be fresh, and at that position it isn't cached anyway.
@@ -1164,7 +1235,7 @@ pub async fn acp_prompt(
     let convo = conversation.clone();
     std::thread::spawn(move || {
         let outcome = rx.recv_timeout(Duration::from_secs(60 * 30));
-        let said = turn_text.lock().unwrap().clone();
+        let said = held(&turn_text).clone();
         let payload = match outcome {
             Ok(Ok(v)) => json!({ "ok": true, "result": v, "text": said }),
             Ok(Err(e)) => json!({ "ok": false, "error": e, "text": said }),
@@ -1172,7 +1243,7 @@ pub async fn acp_prompt(
                 // L'attente est finie, l'entrée ne sert plus : sans ce retrait,
                 // chaque tour expiré laissait son émetteur dans la carte pour
                 // la vie de la session — `request()` nettoie, ici on oubliait.
-                pending.lock().unwrap().remove(&id);
+                held(&pending).remove(&id);
                 json!({
                     "ok": false,
                     "error": "turn with no answer (timed out)",
@@ -1198,7 +1269,7 @@ pub fn acp_respond_permission(
     option_id: Option<String>,
 ) -> Result<(), String> {
     let key = format!("{project_id}/{conversation}");
-    let guard = state.0.lock().unwrap();
+    let guard = held(&state.0);
     let agent = guard
         .get(&key)
         .ok_or("aucune session ouverte pour cette conversation")?;
@@ -1239,14 +1310,14 @@ pub async fn acp_steer(
     // Write under the lock, wait outside it: holding it would make every
     // conversation wait for one.
     let rx = {
-        let guard = state.0.lock().unwrap();
+        let guard = held(&state.0);
         let agent = guard
             .get(&key)
             .ok_or("aucune session ouverte pour cette conversation")?;
 
         let id = agent.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = sync_channel(1);
-        agent.pending.lock().unwrap().insert(id, tx);
+        held(&agent.pending).insert(id, tx);
 
         write_msg(
             &agent.stdin,
@@ -1296,14 +1367,14 @@ pub async fn acp_set_config(
     // would make **every** conversation wait for one — the same pattern as
     // `acp_prompt`, and the same lesson as elsewhere in this file.
     let rx = {
-        let guard = state.0.lock().unwrap();
+        let guard = held(&state.0);
         let agent = guard
             .get(&key)
             .ok_or("aucune session ouverte pour cette conversation")?;
 
         let id = agent.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = sync_channel(1);
-        agent.pending.lock().unwrap().insert(id, tx);
+        held(&agent.pending).insert(id, tx);
 
         write_msg(
             &agent.stdin,
@@ -1335,7 +1406,7 @@ pub fn acp_cancel(
     conversation: String,
 ) -> Result<(), String> {
     let key = format!("{project_id}/{conversation}");
-    let guard = state.0.lock().unwrap();
+    let guard = held(&state.0);
     let agent = guard
         .get(&key)
         .ok_or("aucune session ouverte pour cette conversation")?;
@@ -1347,7 +1418,7 @@ pub fn acp_cancel(
 #[tauri::command]
 pub fn acp_stop(state: tauri::State<'_, AcpState>, project_id: String, conversation: String) {
     let key = format!("{project_id}/{conversation}");
-    if let Some(agent) = state.0.lock().unwrap().remove(&key) {
+    if let Some(agent) = held(&state.0).remove(&key) {
         kill_tree_detached(agent.child);
     }
 }
@@ -1368,12 +1439,51 @@ pub fn acp_adopt(
     let key = format!("{project_id}/{conversation}");
     // An agent already running would hold the old session: we cut it, it will be
     // reborn on the right one.
-    if let Some(agent) = state.0.lock().unwrap().remove(&key) {
+    if let Some(agent) = held(&state.0).remove(&key) {
         kill_tree_detached(agent.child);
     }
     // We only adopt from the resume picker, which shows only conversations: so
     // this is one.
     remember_session(&app, &key, &session_id, "conversation");
+}
+
+/// Points a fresh conversation at the session it should branch off.
+///
+/// Branching is the whole reason a fork beats a blank thread. What you want to
+/// hand off, you have just spent twenty messages explaining; a new conversation
+/// would mean explaining it again, and worse than the first time. The child
+/// takes the parent's history and gets **its own id** — two memories from here
+/// on, neither writing into the other's.
+///
+/// **Nothing runs here.** We read the parent's session id, we write a pointer,
+/// we return: no IPC, no process, nothing that could hang while an agent waits
+/// on the tool call this came from. `boot` does the branching, in the child's
+/// own process, and if it fails the child opens a fresh session — a fork
+/// degraded into a plain conversation with a brief, which is worth much more
+/// than an error.
+///
+/// **The parent must be running**, and it is: the only caller is its own agent,
+/// mid-turn.
+pub fn fork_session(
+    app: &AppHandle,
+    project_id: &str,
+    parent: &str,
+    child: &str,
+) -> Result<String, String> {
+    let state = app.state::<AcpState>();
+    let session_id = {
+        let guard = held(&state.0);
+        guard
+            .get(&format!("{project_id}/{parent}"))
+            .map(|a| a.session_id.clone())
+            .ok_or("the conversation being forked has no agent open")?
+    };
+    if session_id.is_empty() {
+        return Err("the conversation being forked has no session yet".into());
+    }
+
+    remember_fork(app, &format!("{project_id}/{child}"), &session_id);
+    Ok(session_id)
 }
 
 /// Starting over on a conversation.
@@ -1390,7 +1500,7 @@ pub fn acp_reset(
     conversation: String,
 ) {
     let key = format!("{project_id}/{conversation}");
-    if let Some(agent) = state.0.lock().unwrap().remove(&key) {
+    if let Some(agent) = held(&state.0).remove(&key) {
         kill_tree_detached(agent.child);
     }
     forget_session(&app, &key);
@@ -1398,7 +1508,7 @@ pub fn acp_reset(
 
 /// Called when the application closes: no agent outlives it.
 pub fn shutdown(state: &AcpState) {
-    for (_, mut agent) in state.0.lock().unwrap().drain() {
+    for (_, mut agent) in held(&state.0).drain() {
         kill_tree(&mut agent.child);
     }
 }

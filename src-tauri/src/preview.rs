@@ -28,6 +28,7 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
 use serde_json::Value;
+use crate::held::held;
 use tauri::{
     webview::WebviewBuilder, window::WindowBuilder, AppHandle, Emitter, LogicalPosition,
     LogicalSize, Manager, WebviewUrl,
@@ -137,7 +138,7 @@ fn set_rect(wv: &tauri::webview::Webview, x: f64, y: f64, w: f64, h: f64) {
 /// A window's visible tab.
 fn active_of(app: &AppHandle, label: &str) -> Result<tauri::webview::Webview, String> {
     let id = {
-        let reg = registry().lock().unwrap();
+        let reg = held(&registry());
         let tabs = reg
             .get(label)
             .ok_or_else(|| format!("no preview named {label}"))?;
@@ -150,7 +151,7 @@ fn active_of(app: &AppHandle, label: &str) -> Result<tauri::webview::Webview, St
 }
 
 fn snapshot(label: &str) -> (Vec<Tab>, usize) {
-    let reg = registry().lock().unwrap();
+    let reg = held(&registry());
     match reg.get(label) {
         Some(t) => (t.list.clone(), t.active),
         None => (Vec::new(), 0),
@@ -235,7 +236,7 @@ fn q(s: &str) -> String {
 /// that follows (layout, selection, closing) treats it like the others.
 fn open_home(app: &AppHandle, label: &str, project_id: &str) -> Result<String, String> {
     let id = {
-        let mut reg = registry().lock().unwrap();
+        let mut reg = held(&registry());
         let tabs = reg.entry(label.to_string()).or_default();
         if tabs.project.is_empty() {
             tabs.project = project_id.to_string();
@@ -292,7 +293,7 @@ fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -
     let mut builder = WebviewBuilder::new(id, WebviewUrl::External(target))
                 .initialization_script(&script)
                 .on_navigation(move |u| {
-                    let mut reg = registry().lock().unwrap();
+                    let mut reg = held(&registry());
                     if let Some(tabs) = reg.get_mut(&win) {
                         if let Some(t) = tabs.list.iter_mut().find(|t| t.id == me) {
                             t.url = u.to_string();
@@ -362,7 +363,7 @@ fn spawn_tab_at(
     focus: bool,
 ) -> Result<String, String> {
     let id = {
-        let mut reg = registry().lock().unwrap();
+        let mut reg = held(&registry());
         let tabs = reg.entry(label.to_string()).or_default();
         if tabs.project.is_empty() {
             tabs.project = project_id.to_string();
@@ -374,7 +375,7 @@ fn spawn_tab_at(
     attach(app, label, &id, url, project_id)?;
 
     {
-        let mut reg = registry().lock().unwrap();
+        let mut reg = held(&registry());
         let tabs = reg.entry(label.to_string()).or_default();
         let at = after
             .and_then(|src| tabs.list.iter().position(|t| t.id == src))
@@ -500,8 +501,8 @@ pub async fn open_preview(
             relayout(&watcher, &watched);
         }
         if let tauri::WindowEvent::Destroyed = event {
-            insets().lock().unwrap().remove(&watched);
-            registry().lock().unwrap().remove(&watched);
+            held(&insets()).remove(&watched);
+            held(&registry()).remove(&watched);
         }
     });
 
@@ -542,7 +543,7 @@ pub async fn preview_tab_open(
 #[tauri::command]
 pub fn preview_tab_select(app: AppHandle, label: String, id: String) -> Result<(), String> {
     {
-        let mut reg = registry().lock().unwrap();
+        let mut reg = held(&registry());
         let tabs = reg
             .get_mut(&label)
             .ok_or_else(|| format!("no preview named {label}"))?;
@@ -560,7 +561,7 @@ pub fn preview_tab_select(app: AppHandle, label: String, id: String) -> Result<(
 #[tauri::command]
 pub fn preview_tab_close(app: AppHandle, label: String, id: String) -> Result<(), String> {
     let emptied = {
-        let mut reg = registry().lock().unwrap();
+        let mut reg = held(&registry());
         let tabs = reg
             .get_mut(&label)
             .ok_or_else(|| format!("no preview named {label}"))?;
@@ -603,7 +604,7 @@ pub fn preview_tab_close(app: AppHandle, label: String, id: String) -> Result<()
 #[tauri::command]
 pub fn preview_tab_move(app: AppHandle, label: String, id: String, to: usize) -> Result<(), String> {
     {
-        let mut reg = registry().lock().unwrap();
+        let mut reg = held(&registry());
         let tabs = reg
             .get_mut(&label)
             .ok_or_else(|| format!("no preview named {label}"))?;
@@ -641,7 +642,7 @@ pub fn preview_tab_move(app: AppHandle, label: String, id: String, to: usize) ->
 #[tauri::command]
 pub fn preview_tab_rename(app: AppHandle, label: String, id: String, name: String) {
     {
-        let mut reg = registry().lock().unwrap();
+        let mut reg = held(&registry());
         if let Some(tabs) = reg.get_mut(&label) {
             if let Some(t) = tabs.list.iter_mut().find(|t| t.id == id) {
                 t.name = name.trim().to_string();
@@ -655,7 +656,7 @@ pub fn preview_tab_rename(app: AppHandle, label: String, id: String, name: Strin
 #[tauri::command]
 pub fn preview_tab_title(app: AppHandle, label: String, id: String, title: String) {
     {
-        let mut reg = registry().lock().unwrap();
+        let mut reg = held(&registry());
         if let Some(tabs) = reg.get_mut(&label) {
             if let Some(t) = tabs.list.iter_mut().find(|t| t.id == id) {
                 t.title = title;
@@ -681,7 +682,7 @@ pub fn preview_bounds(
     if let Some(window) = app.get_window(&label) {
         let (w, h) = logical_size(&window);
         if w > 0.0 && h > 0.0 {
-            insets().lock().unwrap().insert(
+            held(&insets()).insert(
                 label.clone(),
                 Insets {
                     left: x,
@@ -711,7 +712,7 @@ pub async fn preview_navigate(app: AppHandle, label: String, url: String) -> Res
     // the others, at the same rank, with the same identity — you don't see it
     // close and reopen.
     let materialize = {
-        let reg = registry().lock().unwrap();
+        let reg = held(&registry());
         let tabs = reg
             .get(&label)
             .ok_or_else(|| format!("no preview named {label}"))?;
@@ -722,7 +723,7 @@ pub async fn preview_navigate(app: AppHandle, label: String, url: String) -> Res
     if let Some((id, project)) = materialize {
         attach(&app, &label, &id, &url, &project)?;
         {
-            let mut reg = registry().lock().unwrap();
+            let mut reg = held(&registry());
             if let Some(tabs) = reg.get_mut(&label) {
                 if let Some(t) = tabs.list.iter_mut().find(|t| t.id == id) {
                     t.home = false;

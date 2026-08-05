@@ -12,6 +12,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::projects::SharedStore;
 use crate::services::Supervisor;
+use crate::held::held;
 
 /// How many open tasks we name before pointing at the folder.
 ///
@@ -115,7 +116,7 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
     // Without this marker, the agent answers like a hermetic chat: it asks
     // again which project we're talking about and ignores the vocabulary of the
     // tool it runs in. Four lines are enough to bring it in.
-    if let Some(p) = store.lock().unwrap().get(project_id) {
+    if let Some(p) = held(&store).get(project_id) {
         out.push_str(&format!(
             "Tu réponds depuis better-vibes, le poste de travail du projet « {} » ({}).\n\
              better-vibes tient les tâches, les captures, les services, les notes et les\n\

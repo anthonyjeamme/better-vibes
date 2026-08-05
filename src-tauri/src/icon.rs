@@ -17,6 +17,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::projects::SharedStore;
+use crate::held::held;
 
 /// Where we look, in order. First found wins.
 ///
@@ -88,7 +89,7 @@ pub async fn project_icon(
     project_id: String,
 ) -> Result<ProjectIcon, String> {
     let none = ProjectIcon { src: None, custom: false };
-    let Some(root) = store.lock().unwrap().get(&project_id).map(|p| p.path) else {
+    let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
         return Ok(none);
     };
     tauri::async_runtime::spawn_blocking(move || seen(&root))
@@ -176,7 +177,7 @@ pub async fn project_pick_icon(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<ProjectIcon, String> {
-    let Some(root) = store.lock().unwrap().get(&project_id).map(|p| p.path) else {
+    let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
         return Ok(ProjectIcon { src: None, custom: false });
     };
 
@@ -225,7 +226,7 @@ pub async fn project_clear_icon(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<ProjectIcon, String> {
-    let Some(root) = store.lock().unwrap().get(&project_id).map(|p| p.path) else {
+    let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
         return Ok(ProjectIcon { src: None, custom: false });
     };
     tauri::async_runtime::spawn_blocking(move || {

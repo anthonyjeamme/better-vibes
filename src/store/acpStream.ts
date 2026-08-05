@@ -110,6 +110,27 @@ export type Entry =
       summary?: string;
     }
   | {
+      /**
+       * A conversation opened **beside** this one, and still running.
+       *
+       * The row is the whole point of a fork. Work sent somewhere you can't see
+       * is work you'll never learn finished — so the thread that ordered it
+       * keeps a mark, the mark says where it stands, and clicking it goes
+       * there. Everything the fork produces stays in its own tab; what comes
+       * back here is one line.
+       *
+       * Its state is not the fork's opinion of itself: it's whether its thread
+       * is busy. A fork has no way of declaring victory that we'd be right to
+       * trust, and a turn that ends is a fact.
+       */
+      kind: "fork";
+      /** The conversation. Serves as identity and as the click target. */
+      id: string;
+      title: string;
+      state: "running" | "done" | "failed";
+      reason?: string;
+    }
+  | {
       kind: "error";
       text: string;
       /**
@@ -513,6 +534,51 @@ function markCompaction(
 }
 
 /**
+ * Quelle conversation suit laquelle.
+ *
+ * Le lien vit dans le fichier — un fork porte le nom de son parent — mais il
+ * faut aussi le savoir **dans le sens de la lecture** : quand un tour se
+ * termine, la question est « à qui dois-je le dire ». D'où cette table, remplie
+ * à l'ouverture du fork et rétablie au chargement de la liste.
+ */
+const forkOf = new Map<string, string>();
+
+/**
+ * Une conversation vient d'être ouverte à côté de `parent`.
+ *
+ * La ligne est posée **ici** et pas dans l'interface : c'est une entrée du fil,
+ * au même titre qu'un message, et elle doit survivre au démontage de la colonne
+ * comme le reste.
+ */
+export function spawnFork(parent: string, fork: string, title: string) {
+  forkOf.set(fork, parent);
+  push(parent, { kind: "fork", id: fork, title, state: "running" });
+}
+
+/** Le lien retrouvé au chargement, sans rien changer à ce qui est affiché. */
+export function linkFork(parent: string, fork: string) {
+  forkOf.set(fork, parent);
+}
+
+/** Met à jour la ligne que `parent` garde sur `fork`. */
+function markFork(
+  parent: string,
+  fork: string,
+  c: { state: "running" | "done" | "failed"; reason?: string }
+) {
+  const entries = stateOf(parent).entries;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.kind === "fork" && e.id === fork) {
+      const next = entries.slice();
+      next[i] = { ...e, ...c };
+      set(parent, { entries: next });
+      return;
+    }
+  }
+}
+
+/**
  * La dernière chose que tu as demandée, dans ce qui est déjà à l'écran.
  *
  * Un recadrage (`steering`) n'ouvre pas un tour : le renvoyer enverrait la
@@ -540,6 +606,9 @@ export const COMPACT = "/compact";
  * en tête (`acp.rs`, `acp_prompt`).
  */
 const NOTHING_COMPACTED = "rien n'a été compacté — la commande n'a pas été reconnue";
+
+/** Un fork qu'on retrouve « en cours » au chargement : il ne l'est plus. */
+const STOPPED_ON_CLOSE = "interrompue à la fermeture — ouvre-la pour voir où elle en est";
 
 /** The running row takes the text the agent hands back, chunk by chunk. */
 function appendSummary(key: string, text: string) {
@@ -630,10 +699,9 @@ function wire(): Promise<unknown> {
 
           const cmd = stateOf(key).commandTurn;
 
-          // A `/compact` we asked for: the adapter sends **no banner** for it —
-          // only the summary it just wrote. We don't need one, we're the ones
-          // who sent the command. Its text joins the row we already drew rather
-          // than becoming a second thing about the same event.
+          // A `/compact` we asked for: what arrives between the two banners is
+          // the summary it just wrote. Its text joins the row we already drew
+          // rather than becoming a second thing about the same event.
           if (cmd === COMPACT) {
             appendSummary(key, text);
             break;
@@ -778,23 +846,28 @@ function wire(): Promise<unknown> {
       // la fin du tour **est** sa fin. On lit `before`, le `set` ci-dessus ayant
       // déjà effacé `commandTurn`.
       //
-      // **Mais un tour qui finit ne prouve rien.** Un tour finit toujours. On
-      // annonçait donc « terminé » à chaque fois, y compris quand rien n'avait
-      // été compacté — et pendant une heure le chiffre du contexte semblait faux
-      // alors que c'était la bannière qui mentait. Le détecteur, lui, sait : il
-      // a ouvert une ligne « en cours » s'il a vu passer un vrai compactage.
-      // Sans cette ligne, il ne s'est rien passé, et on le dit.
+      // **Mais un tour qui finit ne prouve rien.** Un tour finit toujours, et on
+      // annonçait « terminé » à chaque fois, y compris quand rien n'avait été
+      // compacté.
+      //
+      // Ce qui tranche, c'est la ligne elle-même. On en a ouvert une « en
+      // cours » en envoyant la commande, avant d'avoir la moindre nouvelle :
+      // c'est une promesse, pas un constat. Seul un bandeau de l'adaptateur la
+      // referme. Donc **une ligne encore ouverte à la fin du tour est une
+      // promesse non tenue** — personne n'a compacté.
+      //
+      // Chercher l'inverse était l'erreur : on prenait « une ligne en cours
+      // existe » pour la preuve du compactage, alors que réussir est justement
+      // ce qui l'éteint. Un vrai compactage se voyait donc refuser après coup,
+      // sous sa propre ligne « TERMINÉ ».
       if (before.commandTurn === COMPACT) {
-        const seen = before.entries.some(
-          (e) => e.kind === "compact" && e.state === "running"
-        );
+        const last = before.entries.filter((e) => e.kind === "compact").pop();
         if (!t.ok) {
           markCompaction(key, { state: "failed", reason: errorText(t.error) });
-        } else if (seen) {
-          markCompaction(key, { state: "done" });
-        } else {
-          push(key, { kind: "compact", state: "failed", reason: NOTHING_COMPACTED });
+        } else if (last?.state === "running") {
+          markCompaction(key, { state: "failed", reason: NOTHING_COMPACTED });
         }
+        // Sinon le bandeau a déjà dit ce qu'il en était : on ne le double pas.
       } else if (!t.ok) {
         // Rien n'a été écrit pendant ce tour : on peut proposer de le refaire
         // sans risquer de faire deux fois ce qui a déjà été fait.
@@ -805,6 +878,22 @@ function wire(): Promise<unknown> {
           text: errorText(t.error),
           ...(asked ? { resend: asked } : {}),
         });
+      }
+
+      // Un fork qui se tait, c'est un fork qui a fini.
+      //
+      // **On ne lui demande pas son avis.** Il n'a aucun moyen de déclarer sa
+      // victoire qu'on aurait raison de croire — il croit toujours avoir fini —
+      // alors que la fin d'un tour est un fait. Et tant qu'il en reste un en
+      // vol, on ne dit rien : il enchaîne peut-être sur ce qu'on vient de lui
+      // écrire.
+      const parent = forkOf.get(key);
+      if (parent && inFlight === 0) {
+        markFork(
+          parent,
+          key,
+          t.ok ? { state: "done" } : { state: "failed", reason: errorText(t.error) }
+        );
       }
 
       // The queue goes now, and only now. After an interruption too: that's
@@ -924,7 +1013,16 @@ export function streamOf(key: string) {
             projectId,
             conversation: key,
           });
-          if (saved.length > 0) {
+          // Une ligne de fork encore « en cours » dans un fil qu'on relit vient
+          // forcément d'avant la fermeture : rien ne tourne au démarrage. On ne
+          // la maquille pas en « terminé » — on ne sait pas où elle en était —
+          // on dit ce qu'on sait, et le clic mène là où elle s'est arrêtée.
+          const seed = saved.map((e) =>
+            e.kind === "fork" && e.state === "running"
+              ? { ...e, state: "failed" as const, reason: STOPPED_ON_CLOSE }
+              : e
+          );
+          if (seed.length > 0) {
             // The whole transcript, capped by `MAX_ENTRIES` like any other.
             //
             // A lower ceiling was tried here, on a wrong diagnosis: reopening a
@@ -933,7 +1031,7 @@ export function streamOf(key: string) {
             // cap cured nothing and cost something real — you scrolled to the
             // top and your own request wasn't there, so the conversation began
             // in the middle of an answer.
-            set(key, { entries: saved, turnStart: saved.length });
+            set(key, { entries: seed, turnStart: seed.length });
           }
         }
         set(key, {
@@ -1019,6 +1117,11 @@ export function streamOf(key: string) {
       }
       if (!opts.steering) set(key, { turnStart: stateOf(key).entries.length });
       set(key, { commandTurn: opts.command ?? null });
+      // Recadrer un fork le remet au travail : le fil qui l'a ouvert doit
+      // cesser de le donner pour terminé, sinon la ligne conseille d'aller lire
+      // un compte rendu qui est en train d'être réécrit.
+      const parentOfThis = forkOf.get(key);
+      if (parentOfThis) markFork(parentOfThis, key, { state: "running" });
       set(key, {
         inFlight: stateOf(key).inFlight + 1,
         busySince: stateOf(key).busySince || Date.now(),

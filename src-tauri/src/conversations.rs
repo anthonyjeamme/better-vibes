@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::projects::SharedStore;
+use crate::held::held;
 
 const DIR: &str = ".better-vibes";
 const FILE: &str = "conversations.json";
@@ -49,6 +50,16 @@ pub struct Conversation {
     /// one doesn't.
     #[serde(default)]
     pub kind: String,
+    /// The conversation this one was **split off from**, when it was.
+    ///
+    /// A fork is a conversation like the others — it holds nothing exclusively,
+    /// it is closed and reopened the same way. The link is not ownership: it is
+    /// the only thing that lets the parent thread say *this is running beside
+    /// me*, and it is what a fork is for.
+    ///
+    /// Empty for anything opened by hand, which is nearly everything.
+    #[serde(default)]
+    pub parent: String,
 }
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
@@ -111,6 +122,7 @@ pub fn conversation_create(
         // Undetermined until the human has chosen: a fresh tab is waiting, and
         // it's the choice that gives it its nature.
         kind: String::new(),
+        parent: String::new(),
     };
     match after.and_then(|a| list.iter().position(|c| c.id == a)) {
         Some(n) => list.insert(n + 1, fresh),
@@ -298,6 +310,74 @@ pub fn conversation_delete(
     Ok(list)
 }
 
+/// The clock alone isn't enough: two forks asked for in the same millisecond
+/// would carry the same name. The counter removes the doubt, as it does on the
+/// interface side.
+fn fresh_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    format!("f{ms:x}{:x}", SEQ.fetch_add(1, Ordering::SeqCst))
+}
+
+/// Opens a conversation **beside** another one, and remembers where it came
+/// from.
+///
+/// A tab of the same frame, not a frame of its own: a fork must not take a
+/// third of the screen from work that is still the main thread. You reach it in
+/// one click, and until you do it costs nothing but a tab.
+///
+/// It is written to the file before anything starts. A fork whose agent dies at
+/// boot must stay reachable — otherwise the work would have been ordered and
+/// there would be nowhere left to read what became of it.
+pub fn spawn_fork(
+    store: &SharedStore,
+    project_id: &str,
+    parent: &str,
+    title: &str,
+) -> Result<Conversation, String> {
+    let mut list = load(store, project_id);
+    let at = list
+        .iter()
+        .position(|c| c.id == parent)
+        .ok_or_else(|| format!("unknown conversation: {parent}"))?;
+    let pane = if list[at].pane.is_empty() {
+        list[at].id.clone()
+    } else {
+        list[at].pane.clone()
+    };
+
+    let fresh = Conversation {
+        id: fresh_id(),
+        title: title.trim().to_string(),
+        pane,
+        // Nothing to choose: the fork's nature is settled by the fact of being
+        // one. The picker would be asking a question already answered.
+        pending: false,
+        color: String::new(),
+        kind: String::new(),
+        parent: parent.to_string(),
+    };
+    list.insert(at + 1, fresh.clone());
+    save(store, project_id, &list)?;
+    Ok(fresh)
+}
+
+/// Was this conversation split off from another?
+///
+/// Read from the file rather than kept in memory: a fork survives a restart,
+/// and so must the rule that a fork does not fork.
+pub fn parent_of(store: &SharedStore, project_id: &str, id: &str) -> String {
+    load(store, project_id)
+        .into_iter()
+        .find(|c| c.id == id)
+        .map(|c| c.parent)
+        .unwrap_or_default()
+}
+
 const TITLE_PROMPT: &str = r#"Voici le premier message d'un développeur dans une conversation avec un agent de code.
 
 Donne un titre court qui nomme le sujet, dans la langue du message, quatre mots maximum. Aucun guillemet, aucune ponctuation finale, rien d'autre que le titre.
@@ -318,7 +398,7 @@ pub async fn conversation_suggest_title(
     text: String,
 ) -> Result<String, String> {
     let cwd = {
-        let guard = store.lock().unwrap();
+        let guard = held(&store);
         guard
             .get(&project_id)
             .ok_or_else(|| format!("unknown project: {project_id}"))?

@@ -12,6 +12,7 @@
 use serde::Serialize;
 
 use crate::projects::SharedStore;
+use crate::held::held;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,7 +163,7 @@ pub async fn sessions_list(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Vec<PastSession>, String> {
-    let Some(root) = store.lock().unwrap().get(&project_id).map(|p| p.path) else {
+    let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
         return Ok(Vec::new());
     };
     let kinds = crate::acp::session_kinds(&app);
@@ -343,7 +344,7 @@ pub async fn session_tail(
     session_id: String,
     limit: usize,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let Some(root) = store.lock().unwrap().get(&project_id).map(|p| p.path) else {
+    let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
         return Ok(Vec::new());
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -373,7 +374,7 @@ pub async fn session_delete(
     project_id: String,
     session_id: String,
 ) -> Result<(), String> {
-    let Some(root) = store.lock().unwrap().get(&project_id).map(|p| p.path) else {
+    let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
         return Err(format!("unknown project: {project_id}"));
     };
     // A session id is a UUID: nothing else may pass.

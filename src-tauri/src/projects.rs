@@ -13,6 +13,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager, State};
+use crate::held::held;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -199,12 +200,12 @@ fn id_for(path: &Path) -> String {
 
 #[tauri::command]
 pub fn list_projects(store: State<'_, SharedStore>) -> Vec<Project> {
-    store.lock().unwrap().sorted()
+    held(&store).sorted()
 }
 
 #[tauri::command]
 pub fn get_project(store: State<'_, SharedStore>, id: String) -> Option<Project> {
-    let mut p = store.lock().unwrap().get(&id)?;
+    let mut p = held(&store).get(&id)?;
     p.missing = !p.path.is_dir();
     Some(p)
 }
@@ -235,7 +236,7 @@ pub async fn pick_project(app: AppHandle, store: State<'_, SharedStore>) -> Resu
         return Ok(None);
     };
 
-    let mut store = store.lock().unwrap();
+    let mut store = held(&store);
     let project = store.upsert(path);
     store.save();
     Ok(Some(project))
@@ -247,7 +248,7 @@ pub fn set_project_status(
     id: String,
     status: ProjectStatus,
 ) -> Vec<Project> {
-    let mut store = store.lock().unwrap();
+    let mut store = held(&store);
     if let Some(p) = store.find_mut(&id) {
         p.status = status;
     }
@@ -258,7 +259,7 @@ pub fn set_project_status(
 /// Files a project under a group. An empty name takes it out.
 #[tauri::command]
 pub fn set_project_group(store: State<'_, SharedStore>, id: String, group: String) -> Vec<Project> {
-    let mut store = store.lock().unwrap();
+    let mut store = held(&store);
     if let Some(p) = store.find_mut(&id) {
         p.group = group.trim().chars().take(40).collect();
     }
@@ -274,7 +275,7 @@ pub fn set_project_group(store: State<'_, SharedStore>, id: String, group: Strin
 #[tauri::command]
 pub fn rename_project_group(store: State<'_, SharedStore>, from: String, to: String) -> Vec<Project> {
     let to: String = to.trim().chars().take(40).collect();
-    let mut store = store.lock().unwrap();
+    let mut store = held(&store);
     for p in store.all_mut() {
         if p.group == from {
             p.group = to.clone();
@@ -286,7 +287,7 @@ pub fn rename_project_group(store: State<'_, SharedStore>, from: String, to: Str
 
 #[tauri::command]
 pub fn rename_project(store: State<'_, SharedStore>, id: String, name: String) -> Vec<Project> {
-    let mut store = store.lock().unwrap();
+    let mut store = held(&store);
     if let Some(p) = store.find_mut(&id) {
         let trimmed = name.trim();
         if !trimmed.is_empty() {
@@ -300,7 +301,7 @@ pub fn rename_project(store: State<'_, SharedStore>, id: String, name: String) -
 /// Removes it from the list. Never touches the disk.
 #[tauri::command]
 pub fn forget_project(store: State<'_, SharedStore>, id: String) -> Vec<Project> {
-    let mut store = store.lock().unwrap();
+    let mut store = held(&store);
     store.registry.projects.retain(|p| p.id != id);
     store.save();
     store.sorted()
@@ -310,7 +311,7 @@ pub fn forget_project(store: State<'_, SharedStore>, id: String) -> Vec<Project>
 pub fn reveal_in_explorer(app: AppHandle, store: State<'_, SharedStore>, id: String) {
     use tauri_plugin_opener::OpenerExt;
 
-    let Some(project) = store.lock().unwrap().get(&id) else {
+    let Some(project) = held(&store).get(&id) else {
         return;
     };
     if let Err(e) = app.opener().reveal_item_in_dir(&project.path) {
@@ -406,7 +407,7 @@ pub fn ensure_ignore(root: &Path) {
 
 /// Stamps the opening. Called by the windows layer.
 pub fn touch_opened(store: &SharedStore, id: &str) {
-    let mut store = store.lock().unwrap();
+    let mut store = held(&store);
     let mut root = None;
     if let Some(p) = store.find_mut(id) {
         p.last_opened_at = Some(now_ms());

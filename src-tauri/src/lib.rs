@@ -11,6 +11,7 @@ mod envfiles;
 mod fsx;
 mod icon;
 mod git;
+mod held;
 mod jobs;
 mod mcp;
 mod notes;
@@ -18,6 +19,7 @@ mod plan;
 mod prefs;
 mod preview;
 mod projects;
+mod runs;
 mod secrets;
 mod services;
 mod sessions;
@@ -27,6 +29,7 @@ mod shots;
 mod situation;
 mod tasks;
 mod usage;
+mod vigil;
 mod voice;
 mod windows;
 
@@ -66,13 +69,28 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
-            }
+            /* **Le journal existe aussi en version installée.**
+             *
+             * Il était réservé au développement, et c'est exactement l'inverse
+             * de ce qu'il faut : en développement on a la console sous les
+             * yeux. C'est l'application installée qui tombe sans témoin — on a
+             * cherché la trace d'un plantage à quatre fenêtres et il n'y avait
+             * rien à lire, parce qu'il n'y avait rien d'écrit.
+             *
+             * `Info` ici, `Warn` là-bas : le développement raconte tout, la
+             * version publiée ne garde que ce qui compte le jour où quelque
+             * chose ne va pas. Treize kilo-octets sur trois jours au niveau
+             * `Info` — la retenue n'est pas une question de place, c'est qu'un
+             * journal qu'on ne peut pas lire d'un coup d'œil ne se lit pas. */
+            app.handle().plugin(
+                tauri_plugin_log::Builder::default()
+                    .level(if cfg!(debug_assertions) {
+                        log::LevelFilter::Info
+                    } else {
+                        log::LevelFilter::Warn
+                    })
+                    .build(),
+            )?;
 
             let store = projects::Store::load(app.handle())?;
             app.manage(Mutex::new(store));
@@ -80,6 +98,21 @@ pub fn run() {
             app.manage(acp::AcpState::default());
             app.manage(services::Supervisor::default());
             app.manage(mcp::start(app.handle().clone())?);
+
+            /* La session précédente est-elle partie proprement ?
+             *
+             * Posé **avant** l'ouverture de la fenêtre : c'est un fait sur le
+             * lancement, pas sur ce qu'on affiche. Et lu avant d'être réécrit,
+             * sinon on efface la preuve qu'on cherchait. */
+            // Après le journal, jamais avant : un crochet qui écrit dans un
+            // journal qui n'existe pas encore écrit dans le vide.
+            vigil::watch_panics();
+
+            if let Some(when) = vigil::arm(app.handle()) {
+                log::warn!(
+                    "[vigil] la session précédente (démarrée à {when}) ne s'est pas arrêtée                      normalement : plantage, arrêt forcé, ou mémoire épuisée. Ce qui suit                      est un nouveau départ."
+                );
+            }
 
             windows::open_launcher_window(app.handle(), windows::LAUNCHER)?;
             Ok(())
@@ -142,6 +175,7 @@ pub fn run() {
             services::service_start,
             services::service_stop,
             services::service_logs,
+            runs::run_start,
             domains::domains_read,
             envfiles::env_files,
             envfiles::env_read,
@@ -228,6 +262,10 @@ pub fn run() {
                 if let Some(sup) = handle.try_state::<services::Supervisor>() {
                     services::shutdown(&sup);
                 }
+                // En dernier : la marque ne doit tomber qu'une fois le reste
+                // rangé. Retirée trop tôt, une mort pendant l'arrêt passerait
+                // pour un départ propre.
+                vigil::disarm(handle);
             }
         });
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Brain, ChevronRight, Copy, FileDiff, Hammer, Layers, RotateCw, Terminal, TriangleAlert } from "lucide-react";
+import { Brain, ChevronRight, Copy, FileDiff, GitBranch, Hammer, Layers, RotateCw, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { baseName } from "../lib/path";
@@ -11,6 +11,7 @@ import Ref from "./Ref";
 import type { Diff, Entry } from "../store/acpStream";
 import { Markdown } from "./Markdown";
 import ServiceWidget from "./ServiceWidget";
+import { openConversation } from "../store/openConversation";
 import styles from "./Stream.module.scss";
 import { translate, useLocale, useT } from "../i18n";
 import { NAME, usePrefs } from "../store/prefs";
@@ -455,6 +456,13 @@ const COMPACT_STATE = {
   failed: "stream.compactFailedState",
 } as const;
 
+/** Same three, said about a thread rather than about a memory. */
+const FORK_STATE = {
+  running: "stream.forkRunning",
+  done: "stream.forkDone",
+  failed: "stream.forkFailedState",
+} as const;
+
 /**
  * A message, with the one gesture you make on it: take it away.
  *
@@ -582,6 +590,42 @@ function EntryView({
           <Markdown projectId={projectId}>{e.summary}</Markdown>
         </div>
       </details>
+    );
+  }
+
+  /**
+   * Ce qui tourne à côté.
+   *
+   * **Une ligne, et une seule, pour tout un fil.** C'est la contrepartie du
+   * fork : le travail part ailleurs pour que celui-ci reste lisible, donc ce
+   * qui revient ici doit tenir en une ligne. Tout le reste — les outils, les
+   * essais, le compte rendu — est dans l'onglet, à un clic.
+   *
+   * Même famille que le compactage : personne n'a parlé, quelque chose
+   * *tourne*. Mais celle-ci **se clique**, et c'est ce qui la justifie. Un
+   * travail lancé dans un endroit qu'on ne voit pas est un travail dont on
+   * n'apprendra jamais la fin ; la ligne est le chemin du retour, et sans elle
+   * le fork serait une fuite.
+   *
+   * L'état n'est pas l'avis du fork sur lui-même — il se croit toujours fini —
+   * c'est celui de son fil : occupé, ou plus.
+   */
+  if (e.kind === "fork") {
+    return (
+      <button
+        {...cn("fork", { fork: e.state })}
+        onClick={() => openConversation(e.id)}
+        title={translate("stream.forkGo")}
+      >
+        {e.state === "running" ? (
+          <span {...cn("pulse")} />
+        ) : (
+          <GitBranch size={12} strokeWidth={1.75} />
+        )}
+        <span {...cn("forkTitle")}>{e.title}</span>
+        {e.reason && <span {...cn("forkWhy")}>{e.reason}</span>}
+        <span {...cn("forkState")}>{translate(FORK_STATE[e.state])}</span>
+      </button>
     );
   }
 

@@ -314,14 +314,19 @@ export default function ProjectSettings({
         <section>
           <h3 {...cn("section")}>{t("tasks.title")}</h3>
           <p {...cn("hint")}>{t("projectSettings.tasksHint")}</p>
+          {/* Trois crans, et l'ordre est celui de l'engagement : parler, puis
+              classer, puis lâcher un fil qui tourne sans toi. On compare à la
+              valeur, pas à un booléen — le troisième cran ne se laissait pas
+              distinguer du deuxième quand le test était `=== "on"`. */}
           <div {...cn("choices")}>
             {[
               { id: "", label: t("projectSettings.conversationsOnly") },
               { id: "on", label: t("projectSettings.agentTasks") },
+              { id: "fork", label: t("projectSettings.agentForks") },
             ].map((o) => (
               <button
                 key={o.id || "off"}
-                {...cn("choice", { on: (tasks === "on") === (o.id === "on") })}
+                {...cn("choice", { on: tasks === o.id })}
                 onClick={() => {
                   setTasks(o.id);
                   setSetting("tasks", o.id);

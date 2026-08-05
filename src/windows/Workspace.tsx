@@ -127,6 +127,35 @@ export default function Workspace({
     ) as [string, number][];
   }, [list]);
 
+  /**
+   * Une commande longue vient d'être lancée par l'agent : on la montre.
+   *
+   * **C'est le seul endroit qui puisse le faire.** L'agent parle au Rust par
+   * MCP ; le Rust annonce, et la fenêtre qui tient la barre du bas ouvre
+   * l'onglet. Sans ça, la seule façon d'apprendre qu'un build tourne serait de
+   * sonder le superviseur en boucle.
+   *
+   * Filtré sur le projet : quatre fenêtres écoutent le même événement, et trois
+   * d'entre elles n'ont rien à voir avec ce build.
+   *
+   * `show` et non `logs` : `logs` est un bouton, il bascule. Une deuxième
+   * commande lancée pendant qu'on lit la première refermerait la barre au
+   * moment où elle a le plus à dire.
+   */
+  useEffect(
+    () =>
+      subscribe(
+        listen<{ projectId: string; id: string; name: string }>(
+          "runs://started",
+          (e) => {
+            if (e.payload.projectId !== projectId) return;
+            bottom.show(e.payload.id, e.payload.name);
+          }
+        )
+      ),
+    [projectId]
+  );
+
   // An area that empties must not leave an empty screen with no explanation.
   useEffect(() => {
     if (lens && !zones.some(([id]) => id === lens)) setLens(null);

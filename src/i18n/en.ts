@@ -322,9 +322,10 @@ const en = {
     spokenHint:
       "Two-letter code — `fr`, `en`, `pt`… Empty to auto-detect. Setting it stops transcription from switching language mid-sentence.",
     tasksHint:
-      "Whether the agent can create and update tasks on its own. Off, a conversation stays a conversation. Running a task from the board works either way.",
+      "What the agent may undertake on its own, by notches. Running a task from the board works either way. At the last notch it can open a conversation beside its own: it inherits the context, works in parallel, and a clickable mark stays in the thread that ordered it.",
     conversationsOnly: "Conversations only",
     agentTasks: "Agent can use tasks",
+    agentForks: "… and open parallel conversations",
     arbiter: "Technical arbiter",
     arbiterHint:
       "Who decides architecture, dependencies, data model. Named, the agent stops at those questions instead of deciding. Empty, everything is decided here.",
@@ -488,6 +489,10 @@ const en = {
     compactRunning: "running",
     compactDone: "done",
     compactFailedState: "failed",
+    forkRunning: "working",
+    forkDone: "to read",
+    forkFailedState: "stopped",
+    forkGo: "Open this conversation",
     midTurn: "mid-turn",
     thinking: "Thinking",
     you: "you",

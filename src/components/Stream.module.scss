@@ -708,6 +708,86 @@
   }
 }
 
+/* Ce qui tourne à côté.
+ *
+ * La même ligne que le compactage, au même endroit du regard : ce sont deux
+ * choses qui *arrivent au fil* sans que personne ait parlé.
+ *
+ * Une différence, et elle change tout : celle-ci est un bouton. Le fork n'a de
+ * sens que si le retour est à un clic — sinon on a envoyé du travail dans un
+ * endroit qu'on ne regarde pas. D'où le curseur, le survol, et le titre de
+ * l'onglet à la place d'une phrase à nous : c'est ce nom-là qu'on cherchera
+ * des yeux dans la barre d'onglets. */
+.fork {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-1);
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+  }
+}
+
+.forkTitle {
+  flex: 0 0 auto;
+  color: var(--text);
+}
+
+/* Cède la place en premier, comme la raison d'un compactage raté. */
+.forkWhy {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+}
+
+.forkState {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.fork-running {
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface-1));
+
+  .forkState {
+    color: var(--accent);
+  }
+}
+
+/* Fini : le vert, et c'est le moment où la ligne demande qu'on aille lire. */
+.fork-done .forkState {
+  color: var(--ok);
+}
+
+/* Un fil qui s'est arrêté sur une erreur, ou qu'on a coupé en fermant. En
+   `warn` : le travail n'est pas perdu, il est resté en chemin — et le clic mène
+   exactement là où il s'est arrêté. */
+.fork-failed {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 8%, var(--surface-1));
+
+  .forkWhy,
+  .forkState {
+    color: var(--warn);
+  }
+}
+
 /* Ce que la conversation retient désormais à la place de ce qui a été dit.
    Le trait à gauche : c'est rapporté, pas dit — même signe que la pensée. */
 .compactBody {

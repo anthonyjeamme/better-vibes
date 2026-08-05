@@ -20,6 +20,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::projects::SharedStore;
 use crate::services::{self, Supervisor};
+use crate::held::held;
 
 /// Who an MCP session belongs to: a project, and the conversation it speaks
 /// from.
@@ -45,7 +46,7 @@ pub struct McpServer {
 impl McpServer {
     /// Returns the conversation's URL, creating its token if needed.
     pub fn url_for(&self, project_id: &str, conversation: &str) -> String {
-        let mut tokens = self.tokens.lock().unwrap();
+        let mut tokens = held(&self.tokens);
         if let Some((token, _)) = tokens
             .iter()
             .find(|(_, c)| c.project_id == project_id && c.conversation == conversation)
@@ -64,13 +65,13 @@ impl McpServer {
     }
 
     fn caller_of(&self, token: &str) -> Option<Caller> {
-        self.tokens.lock().unwrap().get(token).cloned()
+        held(&self.tokens).get(token).cloned()
     }
 
     /// Drops off a question's answer. With no recipient we do nothing: the
     /// question may have expired while we were thinking.
     pub fn answer(&self, ask_id: u64, text: String) {
-        if let Some(tx) = self.asks.lock().unwrap().remove(&ask_id) {
+        if let Some(tx) = held(&self.asks).remove(&ask_id) {
             let _ = tx.send(text);
         }
     }
@@ -240,31 +241,45 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
 /// captures from the preview — keeps working: the human decides, and nobody
 /// needs a tool for that.
 pub fn tasks_enabled(app: &AppHandle, project_id: &str) -> bool {
+    matches!(level(app, project_id).as_str(), "on" | "fork")
+}
+
+/// May the agent open a conversation **beside** this one?
+///
+/// The third notch, and it is deliberately the last: a fork spends a whole
+/// agent process and produces work nobody is watching. Turning it on says *I
+/// want threads that run without me*, which is a different thing from wanting
+/// tasks — and it is not the default for anyone.
+pub fn forks_enabled(app: &AppHandle, project_id: &str) -> bool {
+    level(app, project_id) == "fork"
+}
+
+/// How much of the workshop this project opens to its agent. Empty = nothing,
+/// and that's what a project says when it has never been asked.
+fn level(app: &AppHandle, project_id: &str) -> String {
     let store = app.state::<crate::projects::SharedStore>();
     crate::settings::settings_read(store, project_id.to_string())
         .get("tasks")
-        .map(|v| v.trim() == "on")
-        .unwrap_or(false)
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default()
 }
 
-fn tools(with_tasks: bool) -> Value {
+fn tools(with_tasks: bool, with_forks: bool) -> Value {
     let all = all_tools();
     let Some(list) = all.as_array() else {
         return all;
     };
-    if with_tasks {
-        return json!(list);
-    }
-    // The five task tools share the same prefix. We remove them from the list
-    // rather than refuse them at call time: a tool announced then refused costs
-    // a turn and some trust.
+    // We remove them from the list rather than refuse them at call time: a tool
+    // announced then refused costs a turn and some trust.
     json!(list
         .iter()
         .filter(|t| {
-            !t.get("name")
-                .and_then(Value::as_str)
-                .map(|n| n.starts_with("task"))
-                .unwrap_or(false)
+            match t.get("name").and_then(Value::as_str).unwrap_or("") {
+                // The five task tools share the same prefix.
+                n if n.starts_with("task") => with_tasks,
+                "fork" => with_forks,
+                _ => true,
+            }
         })
         .cloned()
         .collect::<Vec<_>>())
@@ -288,6 +303,19 @@ fn all_tools() -> Value {
                     "timeoutMs": { "type": "number", "description": "délai maximum d'attente, 60000 par défaut" }
                 },
                 "required": ["id"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "run_start",
+            "description": "Lance une commande longue que l'ATELIER possède et affiche — installation de dépendances, build ponctuel, publication, migration. À utiliser dès qu'une commande shell dure plus de quelques secondes : lancée par toi, elle est invisible (l'appel d'outil se termine avant elle, et l'humain lit « terminé » alors que rien n'est fini) ; lancée par ici, elle apparaît dans la barre du bas avec sa sortie en direct, son état et un bouton pour l'arrêter. Rend un identifiant à passer à `service_logs` pour lire la suite. Pour ce qui est DÉCLARÉ dans le projet, utilise `service_start` — lui seul connaît les verrous.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "ce qu'on lira sur l'onglet — trois mots, pas la ligne de commande" },
+                    "command": { "type": "string", "description": "la commande, telle qu'on la taperait" },
+                    "dir": { "type": "string", "description": "dossier de lancement, relatif à la racine ; vide = la racine" }
+                },
+                "required": ["command"], "additionalProperties": false
             }
         },
         {
@@ -329,6 +357,18 @@ fn all_tools() -> Value {
                     }
                 },
                 "required": ["question"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "fork",
+            "description": "Ouvre une conversation PARALLÈLE à partir de celle-ci et lui confie un travail. Elle hérite de tout ce qu'on vient de se dire — tu n'as rien à réexpliquer — puis part de son côté : elle travaille pendant que ce fil-ci continue. Deux usages, un seul outil : quand un travail va produire beaucoup de bruit (essais, lectures, allers-retours) et que ce fil doit rester lisible ; et quand tu veux lancer quelque chose sans bloquer la conversation. Rend la main TOUT DE SUITE, sans le résultat : un repère s'affiche ici, l'humain ira le lire quand il voudra. N'attends rien d'elle dans ce tour-ci. À ne pas utiliser pour ce qui tient en une réponse — un fil de plus a un coût.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "ce qu'on lira sur l'onglet — trois ou quatre mots, le sujet et pas le verbe" },
+                    "brief": { "type": "string", "description": "ce qu'elle doit faire : le but, la limite de ce qu'elle touche, et à quoi on verra que c'est fait. Écris-le pour quelqu'un qui a lu cette conversation — c'est le cas — mais nomme quand même les fichiers et les décisions qui comptent." }
+                },
+                "required": ["title", "brief"], "additionalProperties": false
             }
         },
         {
@@ -441,12 +481,29 @@ fn dispatch(app: &AppHandle, token: &str, method: &str, params: Value) -> Result
             // The list depends on the project: it's the one saying whether it
             // opens its tasks. The token identifies the caller, as for
             // `tools/call`.
-            let with_tasks = app
-                .state::<McpServer>()
-                .caller_of(token)
+            let caller = app.state::<McpServer>().caller_of(token);
+            let with_tasks = caller
+                .as_ref()
                 .map(|c| tasks_enabled(app, &c.project_id))
                 .unwrap_or(false);
-            Ok(json!({ "tools": tools(with_tasks) }))
+            // **A fork does not fork.** Not a matter of taste: nothing is
+            // watching a fork, so a chain of them would run three levels deep
+            // with no one able to say what is going on. The rule is enforced at
+            // call time too — the file outlives this list — but it belongs here
+            // first, so the temptation never appears.
+            let with_forks = caller
+                .as_ref()
+                .map(|c| {
+                    forks_enabled(app, &c.project_id)
+                        && crate::conversations::parent_of(
+                            &app.state::<SharedStore>(),
+                            &c.project_id,
+                            &c.conversation,
+                        )
+                        .is_empty()
+                })
+                .unwrap_or(false);
+            Ok(json!({ "tools": tools(with_tasks, with_forks) }))
         }
         "tools/call" => {
             let caller = app
@@ -467,6 +524,31 @@ fn dispatch(app: &AppHandle, token: &str, method: &str, params: Value) -> Result
 fn text_result(text: String) -> Value {
     json!({ "content": [{ "type": "text", "text": text }] })
 }
+
+/// What we tell a fork about **its own condition**, before its brief.
+///
+/// Not a style guide. A fork works in a place nobody is looking at, and every
+/// rule here follows from that one fact: what serves a conversation someone is
+/// reading live — thinking out loud, announcing the plan, asking as you go —
+/// serves nothing here, and buries the three lines that do.
+///
+/// Written by us and not by the agent that asks for the fork: it is the frame,
+/// and a frame one may choose not to set is not one. The brief goes after,
+/// last, so it is what the model reads with the most attention.
+const FORK_RULES: &str = "Tu es une conversation parallèle. On vient de t'ouvrir depuis un autre fil, qui continue sans toi pendant que tu travailles.
+
+Ce que ça change :
+
+- **Personne ne te lit en direct.** Tu es un onglet à côté. C'est ton DERNIER message qui sera lu, et souvent lui seul.
+- **Finis par un compte rendu court** : ce que tu as fait, ce qui a changé dans le dépôt, ce qui reste ou ce qui bloque. Quelques lignes. Pas de titres, pas de plan, pas de récapitulatif de ton raisonnement.
+- **Pas de préambule.** N'annonce pas ce que tu vas faire : fais-le.
+- **Tu ne poses pas de question pour avancer.** Tu as le contexte du fil dont tu sors — sers-t'en. S'il te manque vraiment quelque chose, dis-le en une phrase et arrête-toi : quelqu'un viendra te répondre ici même.
+- **Reste dans le périmètre du brief.** Ce que tu découvres à côté, nomme-le dans ton compte rendu ; ne le corrige pas au passage.
+- **Tu n'ouvres pas de conversation parallèle à ton tour.**
+
+Le brief :
+
+";
 
 fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Result<Value, String> {
     let project_id = caller.project_id.as_str();
@@ -653,6 +735,38 @@ Dernières lignes :
             }))
         }
 
+        // Le seul outil qui **crée** ce qu'il lance.
+        //
+        // Les autres agissent sur du déclaré, dont l'identifiant existe déjà —
+        // d'où le `find(&id)?` qui les précède. Ici l'identifiant naît du
+        // lancement, et c'est ce qu'on rend : sans lui, personne ne pourrait
+        // relire la sortie de ce qu'il vient de démarrer.
+        "run_start" => {
+            let command = args
+                .get("command")
+                .and_then(Value::as_str)
+                .ok_or("paramètre `command` manquant")?
+                .to_string();
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let dir = args.get("dir").and_then(Value::as_str).map(str::to_string);
+
+            let started = tauri::async_runtime::block_on(crate::runs::run_start(
+                app.clone(),
+                project_id.to_string(),
+                name,
+                command,
+                dir,
+            ))?;
+            Ok(text_result(format!(
+                "lancé : {} (identifiant {} — `service_logs` avec cet identifiant pour lire la suite)",
+                started.name, started.id
+            )))
+        }
+
         // --- the question
         //
         // Blocking, and that's the point: the agent really stops. It's only
@@ -670,7 +784,7 @@ Dernières lignes :
                 .next_ask
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            server.asks.lock().unwrap().insert(ask_id, tx);
+            held(&server.asks).insert(ask_id, tx);
 
             let _ = app.emit(
                 "acp://ask",
@@ -692,10 +806,97 @@ Dernières lignes :
             match rx.recv_timeout(std::time::Duration::from_secs(1800)) {
                 Ok(answer) => Ok(text_result(answer)),
                 Err(_) => {
-                    server.asks.lock().unwrap().remove(&ask_id);
+                    held(&server.asks).remove(&ask_id);
                     Err("pas de réponse — la question est restée sans suite.".into())
                 }
             }
+        }
+
+        // --- the fork
+        //
+        // Everything here happens **before** anyone works: a tab in the file, a
+        // session split off, an event. The interface is the one that starts the
+        // process and sends the brief — it owns the columns, and a conversation
+        // that exists on disk but on no screen would be work ordered into the
+        // void.
+        //
+        // It returns at once, and that is the whole feature. An agent that
+        // waited for its fork would have paid for a second process to do
+        // sequentially what it already did well alone.
+        "fork" => {
+            if !forks_enabled(app, project_id) {
+                return Err(
+                    "les conversations parallèles ne sont pas activées sur ce projet".into(),
+                );
+            }
+            // The list said no, and the file says no again. A session opened
+            // before the setting changed keeps its announced tools for its whole
+            // life: only the call can be the last word.
+            if !crate::conversations::parent_of(&store, project_id, &caller.conversation)
+                .is_empty()
+            {
+                return Err("une conversation parallèle n'en ouvre pas d'autre : fais le travail et rends ton compte rendu".into());
+            }
+
+            let title = args
+                .get("title")
+                .and_then(Value::as_str)
+                .ok_or("paramètre `title` manquant")?;
+            let brief = args
+                .get("brief")
+                .and_then(Value::as_str)
+                .filter(|b| !b.trim().is_empty())
+                .ok_or("paramètre `brief` manquant")?;
+
+            let child =
+                crate::conversations::spawn_fork(&store, project_id, &caller.conversation, title)?;
+
+            // **A failed fork is not a failure.** Without the inherited session
+            // the child starts fresh — `boot` opens one when no pointer is
+            // remembered — and works from the brief alone. That is a degraded
+            // fork, not a dead one, and we say which of the two the caller got:
+            // it is the only one who could compensate.
+            let inherited = match crate::acp::fork_session(
+                app,
+                project_id,
+                &caller.conversation,
+                &child.id,
+            ) {
+                Ok(_) => true,
+                Err(e) => {
+                    log::warn!("[fork] contexte non hérité ({e}) : démarrage sur le brief seul");
+                    false
+                }
+            };
+
+            // Deux champs pour deux usages, et surtout pas un seul redécoupé à
+            // l'arrivée : `prompt` part au modèle, `brief` s'affiche. Le fil du
+            // fork montre ce qu'on lui a demandé, pas les consignes de cadrage
+            // — elles sont vraies pour lui, elles n'apprennent rien à qui vient
+            // lire.
+            let _ = app.emit(
+                "forks://spawned",
+                json!({
+                    "projectId": project_id,
+                    "parent": caller.conversation,
+                    "id": child.id,
+                    "title": child.title,
+                    "prompt": format!("{FORK_RULES}{brief}"),
+                    "brief": brief,
+                }),
+            );
+
+            Ok(text_result(if inherited {
+                format!(
+                    "« {} » est ouverte à côté et démarre avec tout le contexte de ce fil. Ne l'attends pas : reprends ici, son compte rendu s'écrira dans son onglet.",
+                    child.title
+                )
+            } else {
+                format!(
+                    "« {} » est ouverte à côté, mais le contexte de ce fil n'a PAS pu lui être transmis : elle ne connaît que le brief. Ne l'attends pas — et si le brief supposait ce qu'on s'est dit ici, dis-le à l'humain, c'est lui qui pourra la remettre sur les rails.",
+                    child.title
+                )
+            }))
         }
 
         // --- tasks

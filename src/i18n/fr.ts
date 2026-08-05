@@ -322,9 +322,10 @@ const fr: Partial_<Catalogue> = {
     spokenHint:
       "Code à deux lettres — `fr`, `en`, `pt`… Vide pour détecter automatiquement. Le fixer empêche la transcription de changer de langue en cours de phrase.",
     tasksHint:
-      "Si l'agent peut créer et mettre à jour des tâches de lui-même. Désactivé, une conversation reste une conversation. Lancer une tâche depuis l'atelier marche dans les deux cas.",
+      "Ce que l'agent peut entreprendre de lui-même, par crans. Lancer une tâche depuis l'atelier marche dans tous les cas. Au dernier cran, il peut ouvrir une conversation à côté de la sienne : elle hérite du contexte, travaille en parallèle, et un repère cliquable reste dans le fil d'origine.",
     conversationsOnly: "Conversations seulement",
     agentTasks: "L'agent peut utiliser les tâches",
+    agentForks: "… et ouvrir des conversations parallèles",
     arbiter: "Arbitre technique",
     arbiterHint:
       "Qui décide de l'architecture, des dépendances, du modèle de données. Nommé, l'agent s'arrête à ces questions au lieu de trancher. Vide, tout se décide ici.",
@@ -488,6 +489,10 @@ const fr: Partial_<Catalogue> = {
     compactRunning: "en cours",
     compactDone: "terminé",
     compactFailedState: "échec",
+    forkRunning: "travaille",
+    forkDone: "à lire",
+    forkFailedState: "arrêtée",
+    forkGo: "Ouvrir cette conversation",
     midTurn: "en cours de tour",
     thinking: "Réflexion",
     you: "toi",

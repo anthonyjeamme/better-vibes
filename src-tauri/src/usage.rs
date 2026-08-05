@@ -49,6 +49,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::Serialize;
 
 use crate::projects::SharedStore;
+use crate::held::held;
 
 /// Prices per million tokens, in dollars.
 ///
@@ -470,7 +471,7 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
     // resource but this read's private cache, and two simultaneous openings of
     // the screen should precisely serialise rather than scan the same bytes
     // twice. The main thread waits for nothing — we're inside `spawn_blocking`.
-    let mut cache = cache().lock().unwrap();
+    let mut cache = held(&cache());
     for path in files {
         let len = path.metadata().map(|m| m.len()).unwrap_or(0);
         let scan = cache.entry(path.clone()).or_default();
@@ -544,7 +545,7 @@ pub async fn usage_read(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Usage, String> {
-    let Some(root) = store.lock().unwrap().get(&project_id).map(|p| p.path) else {
+    let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
         return Ok(Usage::default());
     };
     let kinds = crate::acp::session_kinds(&app);

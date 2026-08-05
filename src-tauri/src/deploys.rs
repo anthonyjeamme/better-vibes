@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 use crate::projects::SharedStore;
+use crate::held::held;
 
 const DIR: &str = ".better-vibes";
 const FILE: &str = "deploys.json";
@@ -196,7 +197,7 @@ fn keys_for(app: &tauri::AppHandle, target: &Target) -> Vec<Key> {
         .into_iter()
         .filter(|k| k.provider == target.provider)
         .collect();
-    if let Some(best) = worked().lock().unwrap().get(&target.id) {
+    if let Some(best) = held(&worked()).get(&target.id) {
         keys.sort_by_key(|k| k.id != *best);
     }
     keys

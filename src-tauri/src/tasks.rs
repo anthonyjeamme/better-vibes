@@ -32,6 +32,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::projects::SharedStore;
+use crate::held::held;
 
 const DIR: &str = ".better-vibes";
 const SUB: &str = "tasks";
@@ -582,7 +583,7 @@ pub async fn tasks_decompose(
     text: String,
 ) -> Result<Vec<Proposed>, String> {
     let cwd = {
-        let guard = store.lock().unwrap();
+        let guard = held(&store);
         guard
             .get(&project_id)
             .ok_or_else(|| format!("unknown project: {project_id}"))?
@@ -751,7 +752,7 @@ pub async fn captures_resolve(
     }
 
     let cwd = {
-        let guard = store.lock().unwrap();
+        let guard = held(&store);
         guard
             .get(&project_id)
             .ok_or_else(|| format!("unknown project: {project_id}"))?

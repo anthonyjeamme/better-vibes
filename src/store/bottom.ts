@@ -67,6 +67,26 @@ export const bottom = {
     });
   },
 
+  /**
+   * Montrer une sortie **sans jamais la refermer**.
+   *
+   * Le jumeau de `logs`, et la différence est tout le sujet : `logs` est un
+   * bouton, donc il bascule — appuyer deux fois range ce qu'on vient d'ouvrir.
+   * Ici personne n'appuie. C'est l'agent qui lance une commande, et une seconde
+   * commande pendant qu'on lit la première refermerait la barre au moment
+   * précis où elle a le plus à dire.
+   *
+   * Un geste bascule ; une nouvelle se montre.
+   */
+  show: (id: string, name: string) => {
+    const known = state.tabs.some((t) => t.id === id);
+    set({
+      open: true,
+      active: id,
+      tabs: known ? state.tabs : [...state.tabs, { kind: "logs", id, name }],
+    });
+  },
+
   select: (id: string) => set({ active: id }),
 
   /**

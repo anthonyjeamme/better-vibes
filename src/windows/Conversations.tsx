@@ -18,6 +18,7 @@ import {
 } from "@dnd-kit/core";
 import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Columns2, Copy, CornerUpLeft, Hash, List, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import ContextRing from "../components/ContextRing";
@@ -37,7 +38,14 @@ import { useT } from "../i18n";
 import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { useQuiet } from "../store/prefs";
-import { streamOf, useAcpStream, type Entry } from "../store/acpStream";
+import { subscribe } from "../lib/subscribe";
+import {
+  linkFork,
+  spawnFork,
+  streamOf,
+  useAcpStream,
+  type Entry,
+} from "../store/acpStream";
 import { useOpenConversation } from "../store/openConversation";
 import styles from "./Conversations.module.scss";
 
@@ -53,6 +61,8 @@ interface Conversation {
   color: string;
   /** Empty = an agent thread. `notes` = the project's scratch pad. */
   kind: string;
+  /** La conversation dont celle-ci a été détachée. Vide pour presque toutes. */
+  parent: string;
 }
 
 /**
@@ -436,14 +446,40 @@ function Thread({
     { anchor: true, disabled: asks.length === 0 }
   );
 
-  /** Scrolling up means taking over — and you only hand back by coming down. */
+  /**
+   * Monter, c'est prendre la main — et on ne la rend qu'en redescendant.
+   *
+   * **Ce qu'on ne mesure plus.** La règle disait « collé si le bas est à moins
+   * de quatre-vingts pixels », et elle en tirait les deux conclusions à la
+   * fois : loin du bas, donc lâché. C'est faux, parce que le fil grandit tout
+   * seul. Quand une grosse tranche arrive d'un coup — un bloc de code, un
+   * résultat d'outil, un résumé de compactage — la hauteur augmente avant que
+   * l'événement de défilement de notre propre recalage ne soit distribué : on
+   * lisait alors la nouvelle hauteur avec l'ancienne position, l'écart
+   * dépassait quatre-vingts pixels, et **le fil se décrochait tout seul**. Le
+   * recalage suivant renonçait, et le message envoyé restait hors de l'écran.
+   * D'où l'intermittence : il fallait que la tranche fasse plus de quatre-vingts
+   * pixels dans une seule image.
+   *
+   * **Ce qu'on mesure à la place.** Deux faits distincts, et un seul suffit à
+   * décider. Être en bas rattache — c'est un fait sur la position, pas sur la
+   * hauteur. Et sinon, on ne lâche que si la position a *reculé* : le contenu
+   * qui pousse ne fait jamais remonter le curseur, seul l'humain le fait. Une
+   * hauteur qui change ne dit donc plus rien, et c'était bien le problème.
+   */
   const kept = useRef(0);
   const follow = () => {
     const el = box.current;
     if (!el) return;
-    // “At the bottom” to within eighty pixels: to the pixel, the rule comes
-    // loose on one line too many and never latches again.
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    // « En bas » à quatre-vingts pixels près : au pixel, la règle se défait sur
+    // une ligne de trop et ne raccroche plus jamais. Prioritaire sur le reste —
+    // un coup de molette vers le haut alors qu'on est déjà en bas ne devrait pas
+    // décrocher pour deux pixels.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
+      stick.current = true;
+    } else if (el.scrollTop < kept.current - 1) {
+      stick.current = false;
+    }
     kept.current = el.scrollTop;
     spy();
   };
@@ -1416,6 +1452,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
         color: "",
         // Undetermined: it's the choice in the picker that fixes it.
         kind: "",
+        parent: "",
       };
       // The tab appears at the moment of the click. We're the ones drawing its
       // identifier, so nothing hinges on the call returning: the file will only
@@ -1492,9 +1529,55 @@ export default function Conversations({ projectId }: { projectId: string }) {
   // always at least one conversation.
   useEffect(() => {
     void invoke<Conversation[]>("conversations_list", { projectId })
-      .then((l) => (l.length > 0 ? setList(l) : create({})))
+      .then((l) => {
+        if (l.length === 0) return create({});
+        // Le lien parent/fork est dans le fichier ; la table qui sert à
+        // remonter une fin de tour, elle, est en mémoire. On la rétablit ici,
+        // sinon un fork rouvert travaillerait sans que son fil d'origine
+        // l'apprenne jamais.
+        for (const c of l) if (c.parent) linkFork(c.parent, c.id);
+        setList(l);
+      })
       .catch(() => {});
   }, [projectId, create]);
+
+  /**
+   * Un agent vient d'ouvrir une conversation à côté de la sienne.
+   *
+   * Rust a écrit l'onglet et détaché la session ; ce qui reste ne peut se faire
+   * qu'ici : **démarrer le fil et lui envoyer son brief**. Le processus est né
+   * d'une colonne, pas d'un fichier.
+   *
+   * On n'attend pas le démarrage pour afficher — `prompt` ouvre la session s'il
+   * le faut. Ce qui compte, c'est que le repère apparaisse dans le fil parent
+   * au moment où l'agent a demandé, pas trente secondes plus tard.
+   */
+  useEffect(
+    () =>
+      subscribe(
+        listen<{
+          projectId: string;
+          parent: string;
+          id: string;
+          title: string;
+          prompt: string;
+          brief: string;
+        }>("forks://spawned", (e) => {
+          const f = e.payload;
+          if (f.projectId !== projectId) return;
+
+          void invoke<Conversation[]>("conversations_list", { projectId })
+            .then(setList)
+            .catch(() => {});
+
+          spawnFork(f.parent, f.id, f.title);
+          void streamOf(f.id)
+            .prompt(f.prompt, { echoText: f.brief })
+            .catch(() => {});
+        })
+      ),
+    [projectId]
+  );
 
   useEffect(() => {
     localStorage.setItem("conv:active", JSON.stringify(active));

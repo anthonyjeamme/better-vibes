@@ -39,6 +39,7 @@ fn bg(app: &AppHandle) -> tauri::window::Color {
 }
 
 use crate::projects::{self, Project, SharedStore};
+use crate::held::held;
 
 pub const LAUNCHER: &str = "launcher";
 
@@ -50,7 +51,7 @@ impl WindowMap {
     /// Looks for a window **other than** `except` already showing this project.
     /// Purges entries whose window no longer exists along the way.
     fn holder(&self, app: &AppHandle, project_id: &str, except: &str) -> Option<String> {
-        let mut map = self.0.lock().unwrap();
+        let mut map = held(&self.0);
         map.retain(|label, _| app.get_webview_window(label).is_some());
         map.iter()
             .find(|(label, id)| id.as_str() == project_id && label.as_str() != except)
@@ -65,7 +66,7 @@ impl WindowMap {
     }
 
     fn clear(&self, label: &str) {
-        self.0.lock().unwrap().remove(label);
+        held(&self.0).remove(label);
     }
 }
 
@@ -134,7 +135,7 @@ pub fn open_project(
     }
 
     projects::touch_opened(&store, &id);
-    let project = { store.lock().unwrap().get(&id) };
+    let project = { held(&store).get(&id) };
     let Some(project) = project else {
         return Err(format!("projet inconnu : {id}"));
     };
@@ -170,7 +171,7 @@ pub async fn open_project_in_new_window(
         }
     }
 
-    let project = { store.lock().unwrap().get(&id) };
+    let project = { held(&store).get(&id) };
     let Some(project) = project else {
         return Err(format!("projet inconnu : {id}"));
     };

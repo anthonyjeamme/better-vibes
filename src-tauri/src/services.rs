@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::projects::SharedStore;
+use crate::held::held;
 
 const DIR: &str = ".better-vibes";
 const FILE: &str = "services.json";
@@ -495,8 +496,8 @@ pub fn status_of(
     project_id: &str,
     services: Vec<Service>,
 ) -> Vec<ServiceStatus> {
-    let mut running = sup.running.lock().unwrap();
-    let mut exits = sup.exits.lock().unwrap();
+    let mut running = held(&sup.running);
+    let mut exits = held(&sup.exits);
 
     // A process can be dead without us asking: we observe it here rather than
     // keep a watchdog thread.
@@ -513,7 +514,7 @@ pub fn status_of(
                 .lock()
                 .unwrap()
                 .get(&k)
-                .and_then(|cell| *cell.lock().unwrap());
+                .and_then(|cell| *held(&cell));
             // **The observed port wins over the declared port**, and the
             // opposite was a flaw. The declared one is an intention, the
             // observed one is a fact: when Vite or Next falls back to 3001
@@ -656,8 +657,8 @@ pub fn start_of(
     // First examination, before launching anything: in the common case it avoids
     // a process created for nothing. It isn't enough — see below.
     {
-        let mut running = sup.running.lock().unwrap();
-        let mut exits = sup.exits.lock().unwrap();
+        let mut running = held(&sup.running);
+        let mut exits = held(&sup.exits);
         reap(&mut running, &mut exits);
         if let Some(state) = refusal(&running, project_id, &k, &service.locks) {
             return Ok(state);
@@ -709,8 +710,8 @@ pub fn start_of(
     // map: going to fetch it by its key would kill the one already holding the
     // place, not ours.
     let lost: Option<(Start, Child)> = {
-        let mut running = sup.running.lock().unwrap();
-        let mut exits = sup.exits.lock().unwrap();
+        let mut running = held(&sup.running);
+        let mut exits = held(&sup.exits);
         reap(&mut running, &mut exits);
 
         match refusal(&running, project_id, &k, &service.locks) {
@@ -765,8 +766,8 @@ pub fn start_of(
         );
     }
 
-    sup.detected.lock().unwrap().insert(k.clone(), detected);
-    sup.logs.lock().unwrap().insert(k, logs);
+    held(&sup.detected).insert(k.clone(), detected);
+    held(&sup.logs).insert(k, logs);
 
     let _ = app.emit("service://changed", &project_id);
     Ok(Start::Started)
@@ -795,7 +796,7 @@ pub fn stop_of(
     service_id: &str,
 ) -> Result<(), String> {
     let k = key(&project_id, &service_id);
-    if let Some(mut r) = sup.running.lock().unwrap().remove(&k) {
+    if let Some(mut r) = held(&sup.running).remove(&k) {
         kill_tree(&mut r.child);
     }
     let _ = app.emit("service://changed", &project_id);
@@ -813,14 +814,14 @@ pub fn service_logs(
         .lock()
         .unwrap()
         .get(&k)
-        .map(|l| l.lock().unwrap().clone())
+        .map(|l| held(&l).clone())
         .unwrap_or_default()
 }
 
 /// Cut everything — called when the application closes.
 /// No service outlives the app (invariant 6).
 pub fn shutdown(sup: &Supervisor) {
-    let mut running = sup.running.lock().unwrap();
+    let mut running = held(&sup.running);
     for (_, mut r) in running.drain() {
         kill_tree(&mut r.child);
     }
@@ -938,14 +939,14 @@ fn pipe_into(
             // Le reniflage travaille sur le texte nettoyé : un numéro entouré
             // de codes de couleur ne ressemble plus à un numéro, et le motif ne
             // le trouvait pas. Un service coloré ne rapportait jamais son port.
-            if detected.lock().unwrap().is_none() {
+            if held(&detected).is_none() {
                 if let Some(port) = sniff_port(&line) {
-                    *detected.lock().unwrap() = Some(port);
+                    *held(&detected) = Some(port);
                     log::info!("[service {k}] port seen: {port}");
                 }
             }
             {
-                let mut guard = logs.lock().unwrap();
+                let mut guard = held(&logs);
                 if guard.len() >= LOG_CAP {
                     guard.remove(0);
                 }
@@ -955,7 +956,7 @@ fn pipe_into(
             // with its own tools, and it survives the app being stopped.
             if let Some(f) = &file {
                 use std::io::Write;
-                let mut f = f.lock().unwrap();
+                let mut f = held(&f);
                 let _ = writeln!(f, "{line}");
             }
         }
