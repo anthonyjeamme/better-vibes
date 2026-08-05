@@ -261,6 +261,42 @@ export default function Workspace({
    * says it. */
   useOpenTask(useCallback((id: string) => setOpenId(id), []));
 
+  /**
+   * « Lance cette tâche », demandé depuis une conversation.
+   *
+   * **Le lancement reste ici**, et c'est volontaire : il ouvre la session,
+   * envoie le brief et surveille la fin du tour. Rust ne sait rien faire de
+   * tout ça, et le dupliquer là-bas ferait deux chemins de lancement à tenir
+   * d'accord. L'outil MCP ne fait donc que **demander** — c'est l'atelier qui
+   * exécute, exactement comme quand on clique.
+   *
+   * **Et notre bascule en `en_cours` sert d'accusé de réception.** `task_start`
+   * l'attend sur le disque avant de répondre : s'il ne la voit pas, il dit à
+   * l'agent que la tâche n'est **pas** partie, au lieu d'annoncer un lancement
+   * qui n'a eu lieu nulle part. Rien à ajouter pour ça — le premier geste de
+   * `run` est déjà ce signal.
+   *
+   * Le projet est filtré : quatre fenêtres ouvertes, et un lancement demandé
+   * dans l'une partirait dans les quatre.
+   *
+   * Au-dessus du retour anticipé, comme tous les hooks ici — et `run` n'existe
+   * que plus bas, d'où la boîte qu'on renseigne après lui.
+   */
+  const launch = useRef<{ run?: (t: Task) => Promise<void>; list: Task[] }>({
+    list: [],
+  });
+  useEffect(
+    () =>
+      subscribe(
+        listen<{ projectId: string; id: string }>("tasks://start", (e) => {
+          if (e.payload.projectId !== projectId) return;
+          const task = launch.current.list.find((t) => t.id === e.payload.id);
+          if (task) void launch.current.run?.(task);
+        })
+      ),
+    [projectId]
+  );
+
   if (!ready) return <div {...cn("booting")} />;
 
   // A pending permission would block the task silently: a discreet signal,
@@ -308,6 +344,11 @@ export default function Workspace({
       console.error(e);
     }
   };
+
+  // Ce que l'écouteur ci-dessus appellera. Renseigné ici parce que `run` et
+  // `list` n'existent qu'à partir d'ici ; tant qu'il ne l'est pas, un
+  // lancement demandé ne trouve personne, ce qui est exactement vrai.
+  launch.current = { run, list };
 
   const create = async () => {
     const text = draft.trim();

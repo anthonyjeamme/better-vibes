@@ -6,8 +6,10 @@
  * boucle locale. C'est ce qui lui permettra de devenir tel quel le script de
  * contenu d'une extension Chrome ou Firefox — seule l'adresse changera.
  *
- * Deux valeurs sont substituées à l'injection : __BV_ENDPOINT__ et
- * __BV_PROJECT__.
+ * Trois valeurs sont substituées à l'injection : __BV_ENDPOINT__, __BV_PROJECT__
+ * et __BV_TAB__. L'adresse porte un laissez-passer tiré au hasard au démarrage
+ * — sans lui le serveur refuse, et c'est ce qui empêche un site quelconque de
+ * poster à notre place en balayant la boucle locale.
  *
  * Geste : on maintient Alt, la page passe en désignation, l'élément sous le
  * curseur se souligne. On appuie, on parle, on relâche.
@@ -33,9 +35,15 @@
   const post = (payload) => {
     // Corps en text/plain : requête « simple » au sens CORS, donc pas de
     // pré-vol. Un pré-vol raté rendrait le geste muet sans rien dire.
+    //
+    // `no-cors` parce qu'on n'a rien à lire : la réponse est vide, et le
+    // serveur n'a donc plus à s'ouvrir à toutes les origines pour qu'elle
+    // arrive. Ce qui nous autorise à parler ne tient pas à d'où l'on vient,
+    // mais au laissez-passer que l'ENDPOINT porte dans son chemin.
     try {
       fetch(ENDPOINT, {
         method: "POST",
+        mode: "no-cors",
         body: JSON.stringify({ project: PROJECT, tab: TAB, ...payload }),
         keepalive: true,
       }).catch(() => {});
@@ -440,7 +448,8 @@
   // partait donc dans le vide, sans que rien ne le dise.
   //
   // On rend les trois gestes du navigateur, et c'est nous qui posons l'onglet.
-  const OPEN = ENDPOINT.replace(/\/annotate$/, "/open");
+  // Même laissez-passer, autre geste : on ne change que le verbe du chemin.
+  const OPEN = ENDPOINT.replace("/annotate/", "/open/");
 
   /** L'adresse d'un lien, si c'en est une qu'on sait ouvrir. */
   const linkOf = (el) => {
@@ -454,6 +463,7 @@
     try {
       fetch(OPEN, {
         method: "POST",
+        mode: "no-cors",
         body: JSON.stringify({ project: PROJECT, tab: TAB, url, focus }),
         keepalive: true,
       }).catch(() => {});

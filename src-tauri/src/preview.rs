@@ -268,9 +268,12 @@ fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -
         .get_window(label)
         .ok_or_else(|| format!("no window {label}"))?;
 
+    // Le laissez-passer voyage dans le chemin : c'est ce qui distingue notre
+    // script d'un site quelconque qui balaierait la boucle locale. Il n'est
+    // glissé qu'ici, à l'injection, et n'apparaît nulle part dans la page.
     let endpoint = {
         let mcp = app.state::<crate::mcp::McpServer>();
-        format!("http://127.0.0.1:{}/annotate", mcp.port)
+        format!("http://127.0.0.1:{}/annotate/{}", mcp.port, mcp.gate)
     };
     let script = ANNOTATE
         .replace("__BV_ENDPOINT__", &endpoint)

@@ -300,6 +300,7 @@ name = "better-vibes"
 version = "0.4.10"
 dependencies = [
  "chrono",
+ "getrandom 0.4.3",
  "image",
  "keyring",
  "log",

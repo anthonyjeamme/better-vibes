@@ -410,6 +410,12 @@ fn spawn_reader(
     app: AppHandle,
     project_id: String,
     key: String,
+    // Le dossier de la session, porté ici plutôt que relu dans `AcpState` :
+    // c'est ce fil qui répond aux demandes de fichier, et il répond pendant
+    // qu'un autre tient le verrou de l'état. L'aller-retour se déciderait donc
+    // sur un verrou déjà pris. Le dossier ne change jamais de la vie d'un
+    // agent — on le copie une fois.
+    cwd: String,
     reader: impl BufRead + Send + 'static,
     pending: Pending,
     stdin: Arc<Mutex<ChildStdin>>,
@@ -437,6 +443,7 @@ fn spawn_reader(
                         &app,
                         &project_id,
                         &key,
+                        &cwd,
                         &stdin,
                         id,
                         &method,
@@ -578,10 +585,88 @@ fn refuse(stdin: &Arc<Mutex<ChildStdin>>, id: i64, params: &Value) {
     }
 }
 
+/// `a/b/../c` → `a/c`, **sans toucher au disque**.
+///
+/// Purement lexical, et c'est la propriété qu'on cherche : un `..` ne doit pas
+/// pouvoir sortir du projet en s'appuyant sur ce qui existe. On résout d'abord
+/// le texte, on vérifie ensuite le réel.
+fn normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut parts = path.components().peekable();
+    let mut out = match parts.peek() {
+        Some(Component::Prefix(_)) => {
+            let c = parts.next().expect("peeked");
+            PathBuf::from(c.as_os_str())
+        }
+        _ => PathBuf::new(),
+    };
+    for c in parts {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(s) => out.push(s),
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Ce qu'on répond à un chemin qui sort du projet.
+///
+/// Le refus **dit pourquoi** : sans raison, l'agent réessaie le même chemin
+/// autrement, et ce sont deux tours perdus à contourner une porte qui ne
+/// s'ouvrira pas.
+const OUTSIDE: &str =
+    "refused: path outside the project folder — this client only reads and writes inside the session cwd";
+
+/// Le chemin demandé par l'agent, **s'il tombe dans le dossier de la session**.
+///
+/// C'est nous qui touchons le disque, pas lui : ces deux méthodes sont le seul
+/// endroit où un agent obtient un fichier par notre main. Sans porte, il
+/// obtenait n'importe lequel de la machine — `~/.ssh`, `%APPDATA%`, le coffre
+/// d'un autre projet — alors que la session a déclaré un dossier et un seul.
+///
+/// Deux passes, et il en faut deux. Le `..` est résolu **à la lettre**, avant
+/// tout accès au disque : `projet/../../secrets` ne doit pas dépendre de ce qui
+/// existe pour être refusé. Puis le plus profond des ancêtres **existants** est
+/// résolu pour de bon, afin qu'un lien symbolique posé dans le projet ne serve
+/// pas de tunnel vers le dehors.
+///
+/// On rend `None` plutôt qu'un chemin corrigé : un client qui écrit ailleurs
+/// que là où on lui a dit est pire qu'un client qui refuse.
+fn within(root: &str, raw: &str) -> Option<PathBuf> {
+    if raw.is_empty() {
+        return None;
+    }
+    let root = Path::new(root);
+    let asked = Path::new(raw);
+    let full = normalize(&if asked.is_absolute() {
+        asked.to_path_buf()
+    } else {
+        root.join(asked)
+    });
+
+    let real_root = root.canonicalize().ok()?;
+    let mut probe = full.as_path();
+    let anchor = loop {
+        match probe.canonicalize() {
+            Ok(c) => break c,
+            // Le fichier n'existe pas encore — c'est le cas normal d'une
+            // écriture. On remonte jusqu'à ce qui existe, et c'est ça qu'on
+            // interroge.
+            Err(_) => probe = probe.parent()?,
+        }
+    };
+    anchor.starts_with(&real_root).then_some(full)
+}
+
 fn handle_agent_request(
     app: &AppHandle,
     project_id: &str,
     key: &str,
+    cwd: &str,
     stdin: &Arc<Mutex<ChildStdin>>,
     id: i64,
     method: &str,
@@ -592,7 +677,12 @@ fn handle_agent_request(
     match method {
         "fs/read_text_file" => {
             let path = params.get("path").and_then(Value::as_str).unwrap_or("");
-            match std::fs::read_to_string(path) {
+            let Some(path) = within(cwd, path) else {
+                log::warn!("[acp] lecture refusée hors du projet : {path}");
+                reply_err(stdin, id, -32000, OUTSIDE);
+                return;
+            };
+            match std::fs::read_to_string(&path) {
                 Ok(content) => reply(stdin, id, json!({ "content": content })),
                 Err(e) => reply_err(stdin, id, -32000, &format!("cannot read: {e}")),
             }
@@ -600,10 +690,15 @@ fn handle_agent_request(
         "fs/write_text_file" => {
             let path = params.get("path").and_then(Value::as_str).unwrap_or("");
             let content = params.get("content").and_then(Value::as_str).unwrap_or("");
-            if let Some(parent) = Path::new(path).parent() {
+            let Some(path) = within(cwd, path) else {
+                log::warn!("[acp] écriture refusée hors du projet : {path}");
+                reply_err(stdin, id, -32000, OUTSIDE);
+                return;
+            };
+            if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            match std::fs::write(path, content) {
+            match std::fs::write(&path, content) {
                 Ok(()) => reply(stdin, id, Value::Null),
                 Err(e) => reply_err(stdin, id, -32000, &format!("cannot write: {e}")),
             }
@@ -689,6 +784,7 @@ pub fn oneshot(
         let pending = pending.clone();
         let collected = collected.clone();
         let stdin = stdin.clone();
+        let root = cwd.to_string();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
@@ -703,9 +799,18 @@ pub fn oneshot(
                             .pointer("/params/path")
                             .and_then(Value::as_str)
                             .unwrap_or("");
-                        match std::fs::read_to_string(path) {
-                            Ok(c) => reply(&stdin, id, json!({ "content": c })),
-                            Err(e) => reply_err(&stdin, id, -32000, &e.to_string()),
+                        // Même porte que pour une vraie conversation. Une
+                        // analyse jetable a encore moins de raisons de sortir
+                        // du dossier qu'on lui a donné.
+                        match within(&root, path) {
+                            Some(p) => match std::fs::read_to_string(&p) {
+                                Ok(c) => reply(&stdin, id, json!({ "content": c })),
+                                Err(e) => reply_err(&stdin, id, -32000, &e.to_string()),
+                            },
+                            None => {
+                                log::warn!("[acp oneshot] lecture refusée hors du projet : {path}");
+                                reply_err(&stdin, id, -32000, OUTSIDE);
+                            }
                         }
                     }
                     (Some(id), Some(other)) => {
@@ -970,6 +1075,7 @@ fn boot(
         // listens on. Sending the key made the whole stream land in a slot
         // nobody was watching — you wrote, nothing answered.
         conversation.to_string(),
+        cwd.clone(),
         BufReader::new(stdout),
         pending.clone(),
         stdin.clone(),

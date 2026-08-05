@@ -36,6 +36,18 @@ pub struct Caller {
 
 pub struct McpServer {
     pub port: u16,
+    /// **Le laissez-passer des gestes venus de la page observée.**
+    ///
+    /// `/annotate` et `/open` ne peuvent pas s'authentifier par leur origine :
+    /// ils partent d'un site quelconque, et c'est bien le but — le script sera
+    /// un jour celui d'une extension. Ce qui les distingue d'un site hostile
+    /// n'est donc pas d'où ils viennent, mais **ce qu'ils savent** : cette
+    /// valeur, que nous seuls glissons dans le script au moment de l'injecter.
+    ///
+    /// Un seul pour toute l'application, et non un par onglet : il ne sépare
+    /// rien, il ouvre. Ce qui sépare les projets, ce sont les jetons de session
+    /// ci-dessous.
+    pub gate: String,
     /// token -> caller
     tokens: Mutex<HashMap<String, Caller>>,
     /// Questions in flight: id -> where the answer comes back.
@@ -53,7 +65,7 @@ impl McpServer {
         {
             return format!("http://127.0.0.1:{}/mcp/{token}", self.port);
         }
-        let token = new_token(&format!("{project_id}/{conversation}"), tokens.len());
+        let token = new_token();
         tokens.insert(
             token.clone(),
             Caller {
@@ -77,29 +89,57 @@ impl McpServer {
     }
 }
 
-/// The observed page doesn't share our origin: without this header the browser
-/// throws the answer away and the gesture fails without a word.
-fn cors<R: std::io::Read>(r: tiny_http::Response<R>) -> tiny_http::Response<R> {
-    r.with_header(
-        tiny_http::Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..])
-            .expect("valid header"),
-    )
+/// Un jeton imprévisible, tiré du générateur du système.
+///
+/// **La boucle locale n'est pas une clôture**, et c'était l'erreur de la
+/// recette précédente : un FNV du nom du projet mêlé à l'horloge. Aussi long à
+/// lire, et devinable par qui sait quel projet est ouvert et à quelle seconde
+/// la conversation a commencé. Or n'importe quelle page web ouverte dans
+/// n'importe quel navigateur de la machine peut poster sur `127.0.0.1` — le
+/// port éphémère se balaie, il n'y en a que quelques dizaines de milliers.
+///
+/// Seize octets du système d'exploitation : l'énumération n'a plus d'objet.
+fn new_token() -> String {
+    let mut bytes = [0u8; 16];
+    // Sans entropie, on ne sait pas fermer la porte — et on préfère ne pas
+    // ouvrir du tout plutôt que d'ouvrir avec une serrure en carton.
+    getrandom::fill(&mut bytes).expect("le générateur d'aléa du système est indisponible");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn new_token(seed: &str, n: usize) -> String {
-    // No cryptography here: the server only listens on the loopback and the
-    // token is there to separate projects, not to resist an attack.
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in seed.as_bytes().iter().chain(&n.to_le_bytes()) {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    let t = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    format!("{:016x}{:016x}", h, t ^ h)
+/// Comparaison à temps constant. Deux jetons de même longueur ne se distinguent
+/// pas au chronomètre : on ne laisse pas deviner un préfixe à la fois.
+fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
+
+/// Le type de contenu annoncé est-il de ceux qu'on accepte ici ?
+///
+/// Second tour de clé, jamais la serrure. Ce qu'il apporte est étroit mais
+/// gratuit : un navigateur ne peut envoyer `application/json` à une autre
+/// origine sans un pré-vol, auquel nous ne répondons pas — le JSON-RPC devient
+/// donc hors de portée d'une page, jeton ou pas.
+fn content_type_is(request: &tiny_http::Request, allowed: &[&str]) -> bool {
+    request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Content-Type"))
+        .is_some_and(|h| {
+            let value = h.value.as_str().to_ascii_lowercase();
+            let mime = value.split(';').next().unwrap_or("").trim();
+            allowed.contains(&mime)
+        })
+}
+
+/// Combien de temps on laisse à l'atelier pour prendre un lancement.
+///
+/// Deux secondes en tout : le temps d'un événement, d'un rendu React et d'une
+/// écriture de fichier, pas plus. Trop court, on dirait « personne » à un écran
+/// qui allait répondre ; trop long, on fait attendre l'agent — et l'humain
+/// devant lui — sur une réponse qui sera négative.
+const PICKUP_TRIES: u32 = 20;
+const PICKUP_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Starts the server and returns its state. Ephemeral port chosen by the
 /// system.
@@ -127,6 +167,7 @@ pub fn start(app: AppHandle) -> Result<McpServer, String> {
 
     Ok(McpServer {
         port,
+        gate: new_token(),
         tokens: Mutex::new(HashMap::new()),
         asks: Mutex::new(HashMap::new()),
         next_ask: std::sync::atomic::AtomicU64::new(1),
@@ -148,6 +189,41 @@ fn since_ms(stamp: i64) -> String {
     }
 }
 
+/// Le segment qui suit un préfixe de chemin : `/annotate/abcd?x=1` → `abcd`.
+///
+/// Rend une chaîne vide plutôt que rien quand il manque : un laissez-passer
+/// absent et un laissez-passer faux se refusent exactement pareil, et les
+/// distinguer ne servirait qu'à celui qui cherche.
+fn after<'a>(url: &'a str, prefix: &str) -> &'a str {
+    url.strip_prefix(prefix)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .and_then(|rest| rest.split(['/', '?']).next())
+        .unwrap_or("")
+}
+
+/// Le corps d'un geste venu de la page observée, **s'il a le droit d'être là**.
+///
+/// La page est distante et quelconque : on ne peut ni l'authentifier par son
+/// origine, ni compter sur CORS, qui n'empêche pas d'émettre une requête mais
+/// seulement d'en lire la réponse — et un ordre qu'on n'a pas besoin de relire
+/// passait donc en entier. Le laissez-passer est la seule chose que nous soyons
+/// seuls à savoir.
+fn gesture(app: &AppHandle, request: &mut tiny_http::Request, prefix: &str) -> Option<Value> {
+    if !same(after(&request.url().to_string(), prefix), &app.state::<McpServer>().gate) {
+        log::warn!("[mcp] {prefix} sans laissez-passer valable — ignoré");
+        return None;
+    }
+    // Corps en `text/plain` : c'est ce qu'envoie un `fetch` sur une chaîne, et
+    // c'est ce qui évite un pré-vol au script injecté (voir `annotate.js`).
+    if !content_type_is(request, &["text/plain", "application/json"]) {
+        log::warn!("[mcp] {prefix} : type de contenu refusé");
+        return None;
+    }
+    let mut body = String::new();
+    let _ = std::io::Read::read_to_string(&mut request.as_reader(), &mut body);
+    serde_json::from_str(&body).ok()
+}
+
 fn serve(app: &AppHandle, mut request: tiny_http::Request) {
         {
             // The agent also opens a GET stream for messages coming out of the
@@ -157,17 +233,21 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
                 return;
             }
 
+            let url = request.url().to_string();
+
             // The annotation gesture, from the script injected into the observed
             // page. It can't talk to us over IPC — Tauri forbids that to remote
             // origins — so it comes through here, exactly as a browser extension
             // will.
-            if request.url().starts_with("/annotate") {
-                let mut body = String::new();
-                let _ = std::io::Read::read_to_string(&mut request.as_reader(), &mut body);
-                if let Ok(v) = serde_json::from_str::<Value>(&body) {
-                    let _ = app.emit("preview://annotate", v);
-                }
-                let _ = request.respond(cors(tiny_http::Response::empty(204)));
+            if url.starts_with("/annotate") {
+                let code = match gesture(app, &mut request, "/annotate") {
+                    Some(v) => {
+                        let _ = app.emit("preview://annotate", v);
+                        204
+                    }
+                    None => 403,
+                };
+                let _ = request.respond(tiny_http::Response::empty(code));
                 return;
             }
 
@@ -175,23 +255,43 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
             // `window.open`. Même chemin que l'annotation, et pour la même
             // raison — la page est distante, elle ne peut pas nous parler
             // autrement.
-            if request.url().starts_with("/open") {
-                let mut body = String::new();
-                let _ = std::io::Read::read_to_string(&mut request.as_reader(), &mut body);
-                if let Ok(v) = serde_json::from_str::<Value>(&body) {
-                    crate::preview::open_from_page(app, &v);
-                }
-                let _ = request.respond(cors(tiny_http::Response::empty(204)));
+            if url.starts_with("/open") {
+                let code = match gesture(app, &mut request, "/open") {
+                    Some(v) => {
+                        crate::preview::open_from_page(app, &v);
+                        204
+                    }
+                    None => 403,
+                };
+                let _ = request.respond(tiny_http::Response::empty(code));
                 return;
             }
 
-            let token = request
-                .url()
-                .trim_start_matches("/mcp/")
-                .split('?')
-                .next()
-                .unwrap_or("")
-                .to_string();
+            // **Le jeton vaut pour tout, pas seulement pour agir.**
+            //
+            // Il n'était réclamé qu'à `tools/call` : `initialize`, `ping` et
+            // `tools/list` répondaient à qui frappait. Ça ne donnait rien à
+            // faire, mais ça donnait à lire — la liste des outils d'un projet,
+            // c'est-à-dire l'inventaire de ce qu'il y aurait à obtenir. Une
+            // porte s'ouvre ou ne s'ouvre pas ; elle ne s'entrouvre pas pour
+            // les questions.
+            let Some(caller) = app
+                .state::<McpServer>()
+                .caller_of(after(&url, "/mcp"))
+            else {
+                log::warn!("[mcp] jeton de session inconnu — requête ignorée");
+                let _ = request.respond(tiny_http::Response::empty(404));
+                return;
+            };
+
+            // Le JSON-RPC parle JSON. L'exiger met l'endroit hors de portée
+            // d'une page web : elle ne peut pas poser ce type sur une autre
+            // origine sans un pré-vol, et nous ne répondons à aucun.
+            if !content_type_is(&request, &["application/json"]) {
+                log::warn!("[mcp] type de contenu refusé sur /mcp");
+                let _ = request.respond(tiny_http::Response::empty(415));
+                return;
+            }
 
             let mut body = String::new();
             if std::io::Read::read_to_string(&mut request.as_reader(), &mut body).is_err() {
@@ -213,7 +313,7 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
             let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
             let params = msg.get("params").cloned().unwrap_or(Value::Null);
 
-            let payload = match dispatch(app, &token, method, params) {
+            let payload = match dispatch(app, &caller, method, params) {
                 Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
                 Err(message) => json!({
                     "jsonrpc": "2.0", "id": id,
@@ -447,6 +547,17 @@ fn all_tools() -> Value {
             }
         },
         {
+            "name": "task_start",
+            "description": "Lance une tâche en attente : l'atelier ouvre l'exécution avec son cadrage. À n'appeler que si l'humain vient de le demander — on ne lance jamais parce qu'on a cru comprendre. Rend une erreur explicite si rien ne l'a prise en charge : dans ce cas elle n'est PAS partie, dis-le tel quel plutôt que d'annoncer un lancement.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" }
+                },
+                "required": ["id"], "additionalProperties": false
+            }
+        },
+        {
             "name": "task_set_result",
             "description": "Écrit ce que tu as fait et bascule la tâche en a_valider. Trois temps, et un seul est obligatoire : ce qui a été fait, ce que tu as vu sans le faire, ce qui reste à vérifier.",
             "inputSchema": {
@@ -476,7 +587,7 @@ fn all_tools() -> Value {
     ])
 }
 
-fn dispatch(app: &AppHandle, token: &str, method: &str, params: Value) -> Result<Value, String> {
+fn dispatch(app: &AppHandle, caller: &Caller, method: &str, params: Value) -> Result<Value, String> {
     match method {
         "initialize" => Ok(json!({
             "protocolVersion": "2025-06-18",
@@ -488,11 +599,7 @@ fn dispatch(app: &AppHandle, token: &str, method: &str, params: Value) -> Result
             // The list depends on the project: it's the one saying whether it
             // opens its tasks. The token identifies the caller, as for
             // `tools/call`.
-            let caller = app.state::<McpServer>().caller_of(token);
-            let with_tasks = caller
-                .as_ref()
-                .map(|c| tasks_enabled(app, &c.project_id))
-                .unwrap_or(false);
+            let with_tasks = tasks_enabled(app, &caller.project_id);
             // **La liste est la même pour un fork que pour son parent**, et ce
             // n'est pas une négligence.
             //
@@ -512,23 +619,16 @@ fn dispatch(app: &AppHandle, token: &str, method: &str, params: Value) -> Result
             //
             // La règle survit intacte : elle est appliquée à l'appel, où elle
             // ne coûte qu'un tour, et dans le cas rare où l'agent essaie.
-            let with_forks = caller
-                .as_ref()
-                .map(|c| forks_enabled(app, &c.project_id))
-                .unwrap_or(false);
+            let with_forks = forks_enabled(app, &caller.project_id);
             Ok(json!({ "tools": tools(with_tasks, with_forks) }))
         }
         "tools/call" => {
-            let caller = app
-                .state::<McpServer>()
-                .caller_of(token)
-                .ok_or("session inconnue")?;
             let name = params
                 .get("name")
                 .and_then(Value::as_str)
                 .ok_or("outil non nommé")?;
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-            call_tool(app, &caller, name, args)
+            call_tool(app, caller, name, args)
         }
         other => Err(format!("méthode inconnue : {other}")),
     }
@@ -1120,6 +1220,67 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 task.id,
                 task.state.as_str()
             )))
+        }
+
+        /* Lancer une tâche depuis la conversation.
+         *
+         * **Le cadrage vient d'ici.** Une tâche part quand l'humain valide son
+         * brief dans l'atelier — sauf que le brief, on vient d'en parler dans
+         * le fil. Le renvoyer cliquer ailleurs, c'est lui demander de recopier
+         * à la main ce qu'on vient de se dire.
+         *
+         * **Et l'outil ne ment pas sur ce qui s'est passé.** C'est l'écran qui
+         * lance — il ouvre la session et envoie le brief, Rust ne sait pas
+         * faire ça seul — donc si aucune fenêtre d'atelier n'écoute, l'ordre
+         * tombe dans le vide. Un outil qui répondrait « lancée » dans ce cas
+         * serait la pire panne possible : l'humain croit que ça tourne, rien ne
+         * tourne, et personne ne le découvre avant le lendemain.
+         *
+         * On vérifie donc **le fait, pas l'intention** : l'atelier bascule la
+         * tâche en `en_cours` comme premier geste du lancement, et c'est ce
+         * basculement qu'on attend sur le disque. Pas d'accusé de réception à
+         * inventer, pas de canal de plus — l'effet est déjà observable, il
+         * suffit de le regarder. */
+        "task_start" => {
+            let id = id_arg()?;
+            let task = crate::tasks::get_of(&store, project_id, &id)?;
+            if task.state.as_str() == "en_cours" {
+                return Err(format!("{} tourne déjà.", task.id));
+            }
+            // Une seule exécution à la fois, et l'atelier le refusera de son
+            // côté : autant le dire ici plutôt que de laisser expirer l'attente
+            // et rendre « personne ne l'a prise », qui serait faux.
+            if let Some(busy) = crate::tasks::list_of(&store, project_id)
+                .into_iter()
+                .find(|t| t.state.as_str() == "en_cours")
+            {
+                return Err(format!(
+                    "« {} » tourne déjà — une exécution à la fois. {} reste en attente.",
+                    busy.title, task.id
+                ));
+            }
+
+            let _ = app.emit(
+                "tasks://start",
+                serde_json::json!({ "projectId": project_id, "id": id }),
+            );
+
+            for _ in 0..PICKUP_TRIES {
+                std::thread::sleep(PICKUP_WAIT);
+                if crate::tasks::get_of(&store, project_id, &id)
+                    .map(|t| t.state.as_str() == "en_cours")
+                    .unwrap_or(false)
+                {
+                    return Ok(text_result(format!(
+                        "{} est lancée — « {} ». Son exécution se suit dans l'atelier.",
+                        task.id, task.title
+                    )));
+                }
+            }
+            Err(format!(
+                "{} n'a PAS été lancée : aucune fenêtre d'atelier ouverte sur ce projet ne l'a prise. Elle reste en attente.",
+                task.id
+            ))
         }
 
         "task_set_result" => {
