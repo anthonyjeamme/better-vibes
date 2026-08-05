@@ -186,9 +186,16 @@ export default function Services({ projectId }: { projectId: string }) {
    */
   const [blocked, setBlocked] = useState<Record<string, Start | null>>({});
 
-  /** Which service the bar is showing, so the button can say “hide”. */
+  /**
+   * Which service the bar is showing, so the button can say “hide”.
+   *
+   * **N'importe lequel des volets compte.** Depuis le partage il y en a deux, et
+   * ne regarder que le premier faisait dire « afficher » à un bouton dont la
+   * sortie était déjà à l'écran, à droite.
+   */
   const bar = useBottom();
-  const logsOf = bar.open ? bar.active : null;
+  const inTheBar = bar.open ? bar.panes.map((p) => p.active) : [];
+  const showing = (id: string) => inTheBar.includes(id);
 
   const start = async (s: Service) => {
     setError(null);
@@ -364,7 +371,7 @@ export default function Services({ projectId }: { projectId: string }) {
     }
 
     items.push({
-      label: t(logsOf === s.id ? "services.hideOutput" : "services.viewOutput"),
+      label: t(showing(s.id) ? "services.hideOutput" : "services.viewOutput"),
       icon: <ScrollText size={13} strokeWidth={1.75} />,
       onSelect: () => openLogs(s),
     });
@@ -563,7 +570,7 @@ export default function Services({ projectId }: { projectId: string }) {
                 {/* The log was reachable by clicking the name — so invisible. A
                     feature nothing announces doesn't exist. */}
                 <button
-                  {...cn(":icon", logsOf === s.id ? "active" : undefined)}
+                  {...cn(":icon", showing(s.id) ? "active" : undefined)}
                   title={t("services.viewOutput")}
                   onClick={() => openLogs(s)}
                 >

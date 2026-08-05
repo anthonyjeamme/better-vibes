@@ -290,6 +290,41 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         }
     }
 
+    // --- les commandes lancées
+    //
+    // **C'est le filet de sécurité de tout le dispositif.** Une commande
+    // détachée annonce sa fin en se glissant dans le tour en cours — mais un
+    // tour se termine, souvent quelques secondes après le lancement, et il n'y a
+    // alors plus rien où se glisser. Le préambule, lui, part à chaque tour :
+    // ce qui est arrivé trop tard pour être dit est ici, et n'a réveillé
+    // personne pour autant. Ni tiré, ni poussé.
+    //
+    // Séparé des services parce que ce n'en sont pas : rien ne les déclare, ils
+    // n'ont pas de port, et on ne les relance pas. Les confondre ferait chercher
+    // dans `services.json` un identifiant qui n'y sera jamais.
+    {
+        let sup = app.state::<Supervisor>();
+        let runs = crate::runs::recent(&sup, project_id);
+        if !runs.is_empty() {
+            let line: Vec<String> = runs
+                .iter()
+                .map(|(id, name, code)| {
+                    let state = match code {
+                        None => "en cours".to_string(),
+                        Some(0) => "terminée (0)".to_string(),
+                        Some(c) => format!("ÉCHOUÉE ({c})"),
+                    };
+                    format!("{name} [{id}] {state}")
+                })
+                .collect();
+            gap(&mut state);
+            state.push_str(&format!("Commandes lancées : {}\n", line.join(" · ")));
+            state.push_str(
+                "Leur sortie se lit avec service_logs et cet identifiant.\n",
+            );
+        }
+    }
+
     // --- unsorted captures
     //
     // **The word was never explained**, and an agent said so: of everything in

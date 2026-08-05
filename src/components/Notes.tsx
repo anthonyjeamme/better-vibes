@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ListTodo, MessagesSquare, NotebookPen } from "lucide-react";
+import { ListTodo, MessagesSquare, NotebookPen, Search } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
+import { clearFind, findIn } from "../lib/findIn";
 import { formatDoc, parseDoc } from "../lib/notedoc";
 import { openUrl } from "../lib/browser";
 import { matching, refables, type Refable } from "../lib/refable";
@@ -132,6 +133,19 @@ export default function Notes({
    * s'est rien passé.
    */
   const onKey = (e: KeyboardEvent) => {
+    /**
+     * Ctrl+F ouvre la recherche.
+     *
+     * **Dans la note, pas dans la page.** Le raccourci du navigateur cherche
+     * dans tout ce qui est affiché — les onglets, la barre du bas, le fil d'à
+     * côté — et rend donc une réponse sans rapport avec la question. Ici il n'y
+     * a qu'un texte, et c'est celui-là qu'on veut fouiller.
+     */
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
+      setFinding("");
+      setAt(0);
+      return true;
+    }
     if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const at = editor.current?.caret();
       if (at && at.before && !/\s/.test(at.before)) return false;
@@ -169,6 +183,38 @@ export default function Notes({
     if (e.key.length === 1) setTyped(typed + e.key);
     return false;
   };
+
+  /**
+   * Chercher dans la note.
+   *
+   * `null` tant que la barre est fermée : « fermée » et « ouverte mais vide »
+   * ne sont pas le même état, et les confondre rouvrirait la barre à chaque
+   * effacement du champ.
+   *
+   * Le rang tourne — Entrée descend, Maj+Entrée remonte, et on repasse par le
+   * début sans avoir à compter. `findIn` le ramène dans les bornes et nous rend
+   * celui qu'il a retenu ; on le range, ce qui stabilise l'effet au tour
+   * suivant.
+   */
+  const [finding, setFinding] = useState<string | null>(null);
+  const [at, setAt] = useState(0);
+  const [count, setCount] = useState(0);
+  const area = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (finding === null) {
+      clearFind();
+      return;
+    }
+    const found = findIn(area.current, finding, at);
+    setCount(found.count);
+    if (found.count > 0 && found.at !== at) setAt(found.at);
+  }, [finding, at]);
+
+  // Le surlignage vit dans le document, pas dans ce composant : personne ne
+  // l'effacerait si l'onglet disparaissait pendant qu'on cherche.
+  useEffect(() => clearFind, []);
 
   const change = useCallback(() => {
     if (!loaded.current) return;
@@ -238,16 +284,52 @@ export default function Notes({
         </div>
       )}
 
-      {/* Posé **par-dessus**, en haut à droite. C'est un accusé, pas un élément
-          de mise en page : il apparaît, il s'efface, et il ne doit jamais
-          décaler d'un pixel le texte qu'on est en train d'écrire. */}
-      {bare && <span {...cn("state", "afloat", { state })}>{said}</span>}
+      {/* Posée par-dessus, en haut à droite : elle apparaît et disparaît, et
+          rien de ce qu'on lit ne doit bouger d'un pixel quand elle le fait. */}
+      {finding !== null && (
+        <div {...cn("find")}>
+          <Search size={11} strokeWidth={1.75} />
+          <input
+            {...cn("findBox")}
+            ref={box}
+            autoFocus
+            value={finding}
+            placeholder={t("notes.find")}
+            onChange={(e) => {
+              setFinding(e.target.value);
+              // Un mot neuf, une recherche neuve : garder le rang ferait
+              // atterrir sur la douzième occurrence d'un autre mot.
+              setAt(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setFinding(null);
+                editor.current?.focus();
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                setAt(at + (e.shiftKey ? -1 : 1));
+              }
+            }}
+          />
+          {/* Le compte plutôt qu'un simple « trouvé » : savoir qu'il y en a
+              trente change ce qu'on fait ensuite. */}
+          <span {...cn("findCount")}>
+            {finding === ""
+              ? ""
+              : count === 0
+                ? t("notes.findNone")
+                : `${at + 1}/${count}`}
+          </span>
+        </div>
+      )}
 
-      <div {...cn("area", { bare })}>
+      <div {...cn("area", { bare })} ref={area}>
         <Composer
           handle={editor}
           initial={null}
-          placeholder={t("notes.placeholder")}
+          // Pas de texte de substitution : une page blanche dans un onglet qui
+          // s'appelle « Notes » n'a pas besoin qu'on lui explique ce qu'elle
+          // est. Il ne servait qu'à occuper le vide, et il l'occupait mal.
           onText={change}
           // Pas d'envoi : une note est déjà arrivée. Absent plutôt que vide,
           // sinon Entrée est interceptée puis jetée, et n'écrit rien.

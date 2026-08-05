@@ -2,6 +2,9 @@
   height: 100%;
   display: grid;
   grid-template-rows: auto 1fr;
+  // Un chemin de projet à rallonge ne doit pas élargir le lanceur : voir
+  // `Workspace.module.scss`.
+  grid-template-columns: minmax(0, 1fr);
   outline: none;
 }
 

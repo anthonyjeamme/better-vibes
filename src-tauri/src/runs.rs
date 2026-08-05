@@ -28,6 +28,7 @@
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::held::held;
 use crate::projects::SharedStore;
 use crate::services::{start_of, wait_ready, Kind, Ready, Service, Start, Supervisor};
 
@@ -56,6 +57,91 @@ pub struct Launched {
     /// À passer à `service_logs` et `service_stop` : c'est la même clé.
     pub id: String,
     pub name: String,
+    /// A-t-elle fini avant qu'on rende la main ? Faux dès qu'on n'a pas attendu.
+    pub finished: bool,
+    /// Le code de sortie, quand on l'a attendu. `None` sinon — et `None` ne veut
+    /// jamais dire zéro.
+    pub code: Option<i32>,
+}
+
+/// Le nom qu'on a donné à une exécution, par identifiant.
+///
+/// **Le superviseur ne peut pas le retenir**, et c'est normal : il oublie
+/// l'entrée avec le processus, et un code de sortie n'a pas de nom. Or c'est
+/// justement une fois finie qu'on veut la nommer — « Publication 0.4.5 a
+/// échoué » se lit, « run-1785930197258 a échoué » ne se lit pas.
+///
+/// Une table qui ne grandit que d'une ligne par commande lancée, et qui meurt
+/// avec l'application : ce n'est pas de l'état de travail, c'est un souvenir de
+/// session.
+fn names() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static N: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::OnceLock::new();
+    N.get_or_init(Default::default)
+}
+
+/// Les exécutions dont on peut encore dire quelque chose, pour ce projet.
+///
+/// **Les vivantes d'abord et toutes**, puis les dernières finies. La coupure
+/// n'est pas une économie de place : le préambule part à chaque tour, et une
+/// liste qui grandit toute la journée finit par ne plus être lue — exactement
+/// le raisonnement de `MAX_TASKS` juste à côté.
+///
+/// L'ordre vient de l'identifiant, qui est un horodatage : le plus récent
+/// d'abord, sans qu'on ait à retenir une date de plus.
+pub fn recent(sup: &Supervisor, project_id: &str) -> Vec<(String, String, Option<i32>)> {
+    const DONE_MAX: usize = 3;
+    let known = crate::services::known_of(sup, project_id);
+    let names = held(&names());
+    let named = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_string());
+
+    let mut live: Vec<(String, String, Option<i32>)> = known
+        .iter()
+        .filter(|(id, code)| code.is_none() && is_run(id))
+        .map(|(id, _)| (id.clone(), named(id), None))
+        .collect();
+    let mut done: Vec<(String, String, Option<i32>)> = known
+        .iter()
+        .filter(|(id, code)| code.is_some() && is_run(id))
+        .map(|(id, code)| (id.clone(), named(id), *code))
+        .collect();
+
+    live.sort_by(|a, b| b.0.cmp(&a.0));
+    done.sort_by(|a, b| b.0.cmp(&a.0));
+    done.truncate(DONE_MAX);
+    live.extend(done);
+    live
+}
+
+/// Une exécution, telle que la barre du bas la liste.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    pub id: String,
+    pub name: String,
+    pub running: bool,
+    /// Le code de sortie, quand elle est finie. `None` sur une vivante, et
+    /// `None` aussi sur une arrêtée à la main — jamais zéro par défaut.
+    pub code: Option<i32>,
+}
+
+/// Ce que l'interface doit lister à côté des services.
+///
+/// Le pendant de `services_read` pour ce qui n'est déclaré nulle part : sans
+/// cette porte, la barre du bas ne peut montrer que ce qu'on y a déjà ouvert, et
+/// une commande jamais cliquée n'existe pour personne.
+#[tauri::command]
+pub fn runs_list(app: AppHandle, project_id: String) -> Vec<Row> {
+    let sup = app.state::<Supervisor>();
+    recent(&sup, &project_id)
+        .into_iter()
+        .map(|(id, name, code)| Row {
+            id,
+            name,
+            running: code.is_none(),
+            code,
+        })
+        .collect()
 }
 
 /// Combien de temps on accepte de guetter une exécution.
@@ -75,22 +161,38 @@ const WATCH_MAX: std::time::Duration = std::time::Duration::from_secs(86_400);
 ///
 /// `wait_ready` sait déjà le faire : une exécution est un `Kind::Build`, donc
 /// elle se juge sur sa fin. On ne réécrit pas cette attente, on s'en sert.
-fn watch(app: &AppHandle, project_id: &str, conversation: &str, service: Service) {
+/// Ce que rend une attente, dit une fois pour les deux qui s'en servent.
+fn verdict_of(v: Ready) -> Option<Option<i32>> {
+    match v {
+        Ready::Done(code) => Some(Some(code)),
+        // Arrêtée à la main : elle est bien finie, mais aucun code ne la décrit
+        // honnêtement. `None` veut dire « on ne sait pas », jamais « zéro ».
+        Ready::Failed(code) => Some(code),
+        // Toujours vivante : on ne conclut pas.
+        Ready::Timeout => None,
+        Ready::Ready | Ready::Unverifiable => Some(None),
+    }
+}
+
+/// `notify` dit s'il faut aussi **prévenir l'agent**, ou seulement l'écran.
+/// Faux quand l'appelant a attendu : il reçoit le verdict par son propre appel,
+/// et le lui glisser une seconde fois dans le tour lui ferait lire deux fois la
+/// même nouvelle.
+fn watch(
+    app: &AppHandle,
+    project_id: &str,
+    conversation: &str,
+    service: Service,
+    notify: bool,
+) {
     let app = app.clone();
     let project_id = project_id.to_string();
     let conversation = conversation.to_string();
     std::thread::spawn(move || {
         let sup = app.state::<Supervisor>();
-        let verdict = wait_ready(&sup, &project_id, &service, WATCH_MAX);
-        let code = match verdict {
-            Ready::Done(code) => Some(code),
-            // Arrêtée à la main : elle est bien finie, mais aucun code ne la
-            // décrit honnêtement. `null` veut dire « on ne sait pas », et c'est
-            // exactement l'état.
-            Ready::Failed(code) => code,
-            // Toujours vivante après une journée : on se retire sans rien dire.
-            Ready::Timeout => return,
-            Ready::Ready | Ready::Unverifiable => None,
+        // Toujours vivante après une journée : on se retire sans rien dire.
+        let Some(code) = verdict_of(wait_ready(&sup, &project_id, &service, WATCH_MAX)) else {
+            return;
         };
         let _ = app.emit(
             "runs://ended",
@@ -100,6 +202,7 @@ fn watch(app: &AppHandle, project_id: &str, conversation: &str, service: Service
                 "id": service.id,
                 "name": service.name,
                 "code": code,
+                "notify": notify,
             }),
         );
     });
@@ -117,6 +220,17 @@ fn watch(app: &AppHandle, project_id: &str, conversation: &str, service: Service
 /// ce moment-là, j'ai lancé ça ». Une conversation est le seul endroit qui
 /// garde l'ordre des choses. Facultatif : l'interface peut lancer sans qu'aucun
 /// fil ne l'ait demandé.
+///
+/// `wait` **tient le tour ouvert**, et ce n'est pas un confort. Un agent ne sait
+/// pas patienter : son tour se termine quelques secondes après le lancement, et
+/// une fin qui arrive deux minutes plus tard n'a plus aucun tour où se glisser.
+/// Attendre est donc le seul moyen d'enchaîner sur un résultat — construire
+/// puis publier, par exemple. Le prix est réel : pendant ce temps l'appelant ne
+/// peut rien faire d'autre, un appel d'outil étant synchrone dans son tour.
+///
+/// D'où le défaut à **faux** : on détache, et la fin s'invite dans le tour si
+/// elle le trouve encore ouvert. On n'attend que quand le résultat commande la
+/// suite.
 #[tauri::command]
 pub async fn run_start(
     app: AppHandle,
@@ -125,6 +239,8 @@ pub async fn run_start(
     command: String,
     dir: Option<String>,
     conversation: Option<String>,
+    wait: Option<bool>,
+    timeout_ms: Option<u64>,
 ) -> Result<Launched, String> {
     let command = command.trim().to_string();
     if command.is_empty() {
@@ -158,15 +274,22 @@ pub async fn run_start(
         locks: Vec::new(),
     };
 
+    held(&names()).insert(id.clone(), name.clone());
+
     let handle = app.clone();
     let conversation = conversation.unwrap_or_default();
+    let wait = wait.unwrap_or(false);
+    let patience = std::time::Duration::from_millis(timeout_ms.unwrap_or(600_000));
     tauri::async_runtime::spawn_blocking(move || {
         let store = handle.state::<SharedStore>();
         let sup = handle.state::<Supervisor>();
         let watched = service.clone();
         match start_of(&handle, &store, &sup, &project_id, service) {
             Ok(Start::Started) => {
-                watch(&handle, &project_id, &conversation, watched);
+                // Le guetteur tourne dans les deux cas — l'écran a besoin de
+                // l'événement pour retourner sa ligne — mais il ne parle à
+                // l'agent que si l'agent n'a pas attendu.
+                watch(&handle, &project_id, &conversation, watched.clone(), !wait);
                 /* **On prévient l'écran, on ne le laisse pas deviner.**
                  *
                  * C'est l'agent qui lance, pas l'humain : sans cet événement,
@@ -186,7 +309,16 @@ pub async fn run_start(
                         "name": name,
                     }),
                 );
-                Ok(Launched { id, name })
+                if !wait {
+                    return Ok(Launched { id, name, finished: false, code: None });
+                }
+                // On attend ici, dans le fil de `spawn_blocking` — jamais sur
+                // celui de l'interface. Le dépassement n'est pas une erreur : la
+                // commande vit toujours, et son identifiant reste bon.
+                match verdict_of(wait_ready(&sup, &project_id, &watched, patience)) {
+                    Some(code) => Ok(Launched { id, name, finished: true, code }),
+                    None => Ok(Launched { id, name, finished: false, code: None }),
+                }
             }
             Ok(other) => Err(format!("lancement refusé : {other:?}")),
             Err(e) => Err(e),

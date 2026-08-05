@@ -71,7 +71,8 @@
 // shapes.
 .req {
   display: grid;
-  grid-template-columns: 16px 90px 1fr;
+  // Voir `Workspace.module.scss` : une piste `1fr` a pour minimum son contenu.
+  grid-template-columns: 16px 90px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   padding: 7px 0;
@@ -182,7 +183,7 @@
 
 .choices {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 

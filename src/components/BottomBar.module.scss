@@ -41,10 +41,13 @@
 // The row sits on the layer under the body, so the active tab — which takes
 // the body's colour — ties itself to the output below it. The same relation as
 // the browser's tabs to their page.
+//
+// `--surface-0` et non `--frame` : c'est la teinte qu'emploient les cadres de
+// conversation pour exactement ce rôle, et deux fonds différents pour le même
+// rapport onglet/contenu se lisent comme deux composants différents.
 .tabs {
   flex: 0 0 auto;
-  padding-left: 4px;
-  background: var(--frame);
+  background: var(--surface-0);
   border-bottom: 1px solid var(--border);
 }
 
@@ -62,6 +65,188 @@
   }
 }
 
+// La liste et les volets, côte à côte.
+.main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+}
+
+/* Tout ce qui a une sortie, ouvert ou non.
+ *
+ * **À gauche et permanente**, parce qu'elle répond à « je regarde quoi » — la
+ * question qu'on se pose avant d'avoir choisi. Les onglets, eux, répondent à
+ * « qu'est-ce que j'ai sorti sur l'établi », ce qui suppose qu'on ait déjà
+ * choisi. Deux questions, deux surfaces.
+ *
+ * Étroite et fixe : c'est une table des matières, pas une colonne de lecture.
+ * Ce qui doit respirer, c'est la sortie à droite. */
+.list {
+  flex: 0 0 auto;
+  width: 190px;
+  min-height: 0;
+  padding: 6px 4px;
+  overflow-y: auto;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.group + .group {
+  margin-top: 8px;
+}
+
+.groupTitle {
+  padding: 2px 8px 4px;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  border-radius: 5px;
+
+  &:hover {
+    background: var(--surface-2);
+
+    .fav {
+      opacity: 1;
+    }
+  }
+
+  // Affichée dans un volet : le lien entre la liste et ce qu'on lit doit se
+  // voir, sinon on cherche des yeux ce qu'on vient d'ouvrir.
+  &.on {
+    background: var(--surface-3);
+  }
+}
+
+.itemOpen {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 4px 2px 4px 8px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Un service qu'on n'a jamais lancé n'a rien à raconter : il s'efface au profit
+   de ce qui tourne. Il reste là et reste cliquable — le déclarer est déjà dire
+   qu'il compte — mais il ne réclame plus le regard.
+ *
+ * Les deux règles ont la même spécificité, donc c'est l'ordre qui tranche :
+ * « ouvert » passe après « éteint », sinon un service au repos qu'on vient de
+ * cliquer resterait pâle dans le volet qu'il occupe. */
+.item.idle .itemOpen {
+  color: var(--text-faint);
+}
+
+.item.on .itemOpen {
+  color: var(--text);
+}
+
+.itemName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* L'état, sans rien ouvrir. C'est ce que la liste apporte de plus qu'une
+   rangée d'onglets : on voit ce qui tourne et ce qui a raté d'un coup d'œil. */
+.dot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  border: 1px solid var(--text-faint);
+
+  &.running {
+    background: var(--ok);
+    border-color: var(--ok);
+  }
+  &.done {
+    background: var(--text-faint);
+  }
+  &.failed {
+    background: var(--danger);
+    border-color: var(--danger);
+  }
+}
+
+/* Discrète au repos, et c'est voulu : on épingle une fois, on lit tous les
+   jours. Une étoile toujours visible sur chaque ligne ferait une colonne
+   d'étoiles à la place d'une liste de noms. */
+.fav {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+  opacity: 0;
+
+  &:hover {
+    color: var(--text);
+  }
+  // Épinglée : toujours visible, et remplie. Le remplissage lui-même est posé
+  // sur l'icône en React — `fill` hérité du bouton perd contre le
+  // `fill="none"` que lucide écrit en attribut sur le `<svg>`.
+  &.on {
+    opacity: 1;
+    color: var(--warn);
+  }
+}
+
+/* Un volet : sa rangée d'onglets, et sa sortie sous elle.
+ *
+ * **Le même cadre qu'une colonne de conversation** — fond, bord, coins, et le
+ * `overflow: hidden` qui fait que la rangée épouse l'arrondi du haut. Une même
+ * chose se dessine pareil partout : un onglet de la barre du bas et un onglet
+ * de conversation font le même métier, et on n'apprend un geste qu'une fois. */
+.pane {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+/* Le volet visé par le prochain clic, et **seulement en partage** : seul, un
+   volet qui annonce avoir le focus répond à une question que personne ne se
+   pose.
+ *
+ * `outline` avec un décalage négatif, et surtout pas une bordure : une bordure
+ * s'ajoute à la boîte, donc elle pousse le contenu d'un pixel en haut et à
+ * gauche au moment où le volet prend le focus — le texte sautait à chaque
+ * clic. Un `outline` ne participe pas à la mise en page. */
+.pane.focused {
+  outline: 1px solid var(--accent-soft);
+  outline-offset: -1px;
+}
+
 /* The output itself.
  *
  * `pre` with no wrapping, and that's the whole point of the bar: a log line is
@@ -69,7 +254,8 @@
  * it readable is gone. It scrolls sideways instead — the one place in this
  * application where that is the right answer. */
 .body {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 0;
   margin: 0;
   padding: 8px 10px;
@@ -80,7 +266,14 @@
   color: var(--n-200);
   font-family: var(--mono);
   font-size: 11.5px;
-  line-height: 1.5;
+  /* **En pixels entiers, jamais en facteur.** `1.5` sur une police de 11,5 px
+     donne des lignes de 17,25 px : une ligne sur quatre tombe sur un pixel
+     entier, les trois autres à un quart, une moitié et trois quarts. Le
+     navigateur pose alors les glyphes sur le pixel écran le plus proche, et
+     certaines lignes se retrouvent décalées d'un demi-pixel par rapport à leurs
+     voisines — visible sur du monospace aligné en colonnes, invisible sur de la
+     prose, ce qui explique qu'on ne l'ait vu qu'ici. */
+  line-height: 17px;
   white-space: pre;
   user-select: text;
 }

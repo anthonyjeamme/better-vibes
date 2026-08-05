@@ -1146,6 +1146,36 @@ export function streamOf(key: string) {
     },
 
     /**
+     * Glisse une nouvelle à l'agent **sans jamais le réveiller**.
+     *
+     * Le jumeau de `steer`, à une chose près qui est tout le sujet : `steer`
+     * retombe sur `prompt` quand l'injection est refusée, parce qu'un humain qui
+     * écrit veut être lu quoi qu'il arrive. Ici personne n'écrit — c'est une
+     * commande qui se termine — et ouvrir un tour pour l'annoncer à un agent au
+     * repos coûterait un tour entier, en plein milieu de ton fil, pour une
+     * information que le préambule de situation lui donnera gratuitement au
+     * prochain message.
+     *
+     * L'adaptateur refuse déjà de lui-même : `acp_steer` demande
+     * `idleBehavior: promptRequired`, donc un tour qui vient de finir rend la
+     * main au lieu d'en démarrer un fantôme. On ne rattrape pas ce refus, et
+     * c'est la seule différence qui compte.
+     *
+     * **Rien n'est poussé dans le transcrit.** La nouvelle y est déjà — la ligne
+     * de la commande vient de basculer — et l'écrire une seconde fois en
+     * message donnerait une phrase que personne n'a tapée sous ton avatar.
+     */
+    async notify(text: string) {
+      const projectId = projects.get(key);
+      if (!projectId) return;
+      const st = stateOf(key);
+      if (!st.canSteer || st.inFlight === 0) return;
+      await invoke("acp_steer", { projectId, conversation: key, text }).catch(
+        () => {}
+      );
+    },
+
+    /**
      * Sends a turn. `steering` marks a message sent **while** a turn is
      * running — it stays visible in the transcript, distinguished, so you know
      * on re-reading who redirected what.
@@ -1270,12 +1300,27 @@ export function streamOf(key: string) {
      * doesn't announce it, or if it answers `promptRequired` — the turn ended
      * between our decision and the message arriving — we send normally.
      * Nothing is lost either way.
+     *
+     * **Jamais dans un tour de commande, et celui-là n'est pas un repli mais un
+     * refus.** Un `/compact` n'est pas une conversation à laquelle on ajoute une
+     * phrase : c'est une instruction au harnais, qui réécrit la mémoire du fil.
+     * Y glisser un message l'interrompt — `API Error: Request was aborted` — et
+     * on perd le compactage sans rien gagner : ce qui est écrit part quand même,
+     * mais après, dans la file, ce qui était de toute façon le bon moment.
+     *
+     * Écrire pendant qu'un compactage tourne est le geste le plus naturel du
+     * monde : il dure deux minutes et demie, et on ne va pas regarder l'écran
+     * fixement en attendant. C'était donc une panne quotidienne.
      */
     async steer(text: string) {
       const projectId = projects.get(key);
       if (!projectId) return;
 
-      if (stateOf(key).canSteer && stateOf(key).inFlight > 0) {
+      if (
+        stateOf(key).canSteer &&
+        stateOf(key).inFlight > 0 &&
+        !stateOf(key).commandTurn
+      ) {
         try {
           const res = await invoke<{ outcome?: string }>("acp_steer", {
             projectId,

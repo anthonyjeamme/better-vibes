@@ -28,12 +28,28 @@
   p {
     margin: 0;
   }
+
+  /* Le gras, à la mesure de l'écran plutôt qu'à celle du navigateur.
+   *
+   * Lexical rend un `<strong>` sans qu'on ait rien à déclarer, et le défaut du
+   * navigateur est `700` — sur un texte de 12,5 pixels, ça ne se lit plus comme
+   * un accent mais comme une autre police. `600` avec la couleur pleine dit la
+   * même chose et reste dans la même famille. */
+  strong {
+    font-weight: 600;
+    color: var(--text-strong);
+  }
 }
 
-// Laid over the first line rather than being a node: a placeholder inside the
-// document is one more thing the editor has to know isn't content. Aligned by
-// hand on the padding of the box next door — the one number that has to be
-// kept in step, and it is the reason it is written here rather than guessed.
+/* Posé sur la première ligne plutôt que d'être un nœud : un texte de
+ * substitution dans le document est une chose de plus dont l'éditeur doit
+ * savoir que ce n'est pas du contenu.
+ *
+ * **Ces deux nombres ne valent que pour le champ de conversation** : ils
+ * recopient sa marge, bord compris. Le seul autre endroit qui accueillait cet
+ * éditeur — les notes — n'a plus de substitut du tout, donc il n'y a plus de
+ * second cas à satisfaire. Le jour où il y en aura un, ce sera à lui de les
+ * redéclarer : la marge appartient à la boîte, pas à l'éditeur. */
 .placeholder {
   position: absolute;
   top: 8px;

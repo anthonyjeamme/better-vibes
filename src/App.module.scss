@@ -2,6 +2,10 @@
   height: 100%;
   display: grid;
   grid-template-rows: var(--tb-height) 1fr;
+  // La racine de tout. Une colonne implicite en `auto` a pour minimum le
+  // contenu le plus large de l'application entière — voir l'explication dans
+  // `Workspace.module.scss`, et `scripts/check-tracks.mjs` qui monte la garde.
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .body {

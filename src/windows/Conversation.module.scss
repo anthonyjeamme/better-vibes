@@ -2,6 +2,9 @@
   min-height: 0;
   display: grid;
   grid-template-rows: 1fr auto auto;
+  // Un chemin ou une commande dans le déroulé ne doit pas élargir la fenêtre :
+  // voir `Workspace.module.scss`.
+  grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
 }
 

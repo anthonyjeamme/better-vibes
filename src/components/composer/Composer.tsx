@@ -25,10 +25,11 @@ import {
   type RootNode,
 } from "lexical";
 import getClassName from "../../lib/classname";
-import type { Part } from "../../lib/notedoc";
+import { boldly, type Part } from "../../lib/notedoc";
 import { LINK } from "../../lib/browser";
 import { BlobNode, $createBlobNode, $isBlobNode } from "./BlobNode";
 import { RefNode, $createRefNode, $isRefNode } from "./RefNode";
+import { lineKeys } from "./lines";
 import styles from "./Composer.module.scss";
 
 const cn = getClassName(styles);
@@ -120,7 +121,13 @@ function harvest(root: RootNode): Part[] {
       return;
     }
     if ($isBlobNode(node)) return void text(node.getPath());
-    if ($isTextNode(node)) return void text(node.getTextContent());
+    if ($isTextNode(node)) {
+      // Le gras rompt la coulée de texte : c'est une part à lui, et c'est ce
+      // qui permet à `formatDoc` de décider comment l'écrire sans jamais
+      // relire ce qu'il vient d'écrire.
+      if (node.hasFormat("bold")) return void out.push({ bold: node.getTextContent() });
+      return void text(node.getTextContent());
+    }
     if ($isLineBreakNode(node)) return void text(NL);
     if ($isDecoratorNode(node)) return;
     if ($isElementNode(node)) {
@@ -161,7 +168,14 @@ function drain(root: RootNode): { text: string; used: string[] } {
       out.push($isBlobNode(node) ? `\n${p}\n` : p);
       return;
     }
-    if ($isTextNode(node)) return void out.push(node.getTextContent());
+    if ($isTextNode(node)) {
+      // L'agent lit du markdown : `**…**` est la seule façon fidèle de lui dire
+      // ce qu'on a mis en gras. Même règle d'écriture que pour le fichier — une
+      // seule fonction, sinon le champ et la note diraient la même chose de
+      // deux façons.
+      const body = node.getTextContent();
+      return void out.push(node.hasFormat("bold") ? boldly(body) : body);
+    }
     if ($isLineBreakNode(node)) return void out.push("\n");
     if ($isDecoratorNode(node)) return;
     if ($isElementNode(node)) {
@@ -318,6 +332,10 @@ function Wiring({
         root.append(line);
         for (const part of parts) {
           if (typeof part !== "string") {
+            if ("bold" in part) {
+              line.append($createTextNode(part.bold).toggleFormat("bold"));
+              continue;
+            }
             line.append($createRefNode(part.path, part.label));
             continue;
           }
@@ -445,6 +463,43 @@ function Wiring({
             cb.current.onSend();
             return true;
           }
+          /**
+           * Ctrl+B met en gras.
+           *
+           * À la main, parce que l'éditeur est en texte brut : `RichTextPlugin`
+           * apporterait la commande, mais aussi les titres, les listes et le
+           * collage enrichi — tout un format pour une touche. La marque de gras
+           * existe déjà sur les nœuds de texte, elle n'attendait que qu'on
+           * l'actionne.
+           *
+           * Sur une sélection vide, ça n'échoue pas : Lexical retient le format
+           * pour ce qui va être tapé, exactement comme partout ailleurs.
+           */
+          if (
+            (e.ctrlKey || e.metaKey) &&
+            !e.altKey &&
+            !e.shiftKey &&
+            e.key.toLowerCase() === "b"
+          ) {
+            e.preventDefault();
+            editor.update(() => {
+              const sel = $getSelection();
+              if ($isRangeSelection(sel)) sel.formatText("bold");
+            });
+            return true;
+          }
+          /**
+           * Couper une ligne, en déplacer une : voir `lines`.
+           *
+           * **En dernier**, après tout ce qui peut avoir une raison de vouloir
+           * la touche avant — la liste de commandes, le menu de références,
+           * l'envoi. Ces raccourcis-là ne réclament rien à personne : ils
+           * occupent des combinaisons qui, ici, ne faisaient rien.
+           */
+          if (lineKeys(editor, e)) {
+            e.preventDefault();
+            return true;
+          }
           return false;
         },
         COMMAND_PRIORITY_LOW
@@ -549,7 +604,8 @@ export default function Composer({
   handle: Ref<ComposerHandle>;
   /** A serialised state to reopen, when coming back to a tab. */
   initial: string | null;
-  placeholder: string;
+  /** Absent là où la page blanche se passe d'explication — une note. */
+  placeholder?: string;
   disabled?: boolean;
   onText: (text: string) => void;
   onSend?: () => void;
@@ -582,11 +638,18 @@ export default function Composer({
     >
       <PlainTextPlugin
         contentEditable={
-          <ContentEditable
-            {...cn("input")}
-            aria-placeholder={placeholder}
-            placeholder={<div {...cn("placeholder")}>{placeholder}</div>}
-          />
+          /* **Absent, pas vide.** Sans texte à proposer il ne faut pas de
+             boîte du tout : une boîte vide reste dans le flux, et Lexical
+             signale un `aria-placeholder` qui n'annonce rien. */
+          placeholder ? (
+            <ContentEditable
+              {...cn("input")}
+              aria-placeholder={placeholder}
+              placeholder={<div {...cn("placeholder")}>{placeholder}</div>}
+            />
+          ) : (
+            <ContentEditable {...cn("input")} />
+          )
         }
         ErrorBoundary={LexicalErrorBoundary}
       />

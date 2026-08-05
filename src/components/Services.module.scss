@@ -181,6 +181,10 @@
   width: 34px;
   display: grid;
   grid-template-areas: "stack";
+  // La largeur est fixée juste au-dessus, mais un élément de flex garde un
+  // minimum fondé sur son contenu : sans ça, l'icône empilée pourrait encore
+  // pousser. Voir `Workspace.module.scss`.
+  grid-template-columns: minmax(0, 1fr);
   place-content: center;
   place-items: center;
   border: 0;

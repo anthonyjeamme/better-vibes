@@ -32,6 +32,12 @@ const cases: [name: string, input: string, want: string[]][] = [
     ['"--> "', '"src/shellpath.rs:106:8" path'],
   ],
   [
+    // La barre de tête fait partie du chemin : sans elle il n'est plus absolu.
+    "un chemin absolu garde sa barre de début",
+    "update /src/components/Notes.tsx",
+    ['"update "', '"/src/components/Notes.tsx" path'],
+  ],
+  [
     "un avertissement, avec l'identifiant qu'il désigne",
     "warning: function `login_path` is never used",
     ['"warning" warn', '": function "', '"`login_path`" code', '" is never used"'],

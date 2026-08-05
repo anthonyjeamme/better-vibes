@@ -55,6 +55,23 @@ summary {
     opacity var(--t);
 }
 
+/* Ce qu'une recherche a trouvé.
+ *
+ * **Ici et pas dans un module**, parce qu'un surlignage nommé n'est pas une
+ * classe : `CSS.highlights` l'enregistre sous un nom global, et un module qui
+ * hacherait ce nom peindrait quelque chose que personne n'a enregistré.
+ *
+ * Deux niveaux : le lot, discret, dit « il y en a d'autres et voilà où » ; celle
+ * du moment est pleine, parce que c'est la seule qu'on regarde. Voir
+ * `lib/findIn.ts` — le document, lui, n'est pas touché. */
+::highlight(find-all) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+::highlight(find-at) {
+  background: var(--accent);
+  color: var(--text-strong);
+}
+
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;

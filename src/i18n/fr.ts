@@ -220,6 +220,10 @@ const fr: Partial_<Catalogue> = {
 
   bottom: {
     close: "Masquer la barre — Ctrl+ù",
+    split: "Partager en deux",
+    services: "Services",
+    commands: "Commandes",
+    favourite: "Épingler en haut",
   },
 
   context: {
@@ -239,6 +243,8 @@ const fr: Partial_<Catalogue> = {
     saving: "enregistrement",
     saved: "enregistré",
     failed: "échec",
+    find: "Chercher dans la note",
+    findNone: "rien",
   },
 
   app: {

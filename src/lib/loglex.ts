@@ -64,8 +64,13 @@ const TOKEN = new RegExp(
     //   - Windows absolu, reconnaissable à sa lettre de lecteur ;
     //   - tout ce qui finit par une extension, avec sa ligne et sa colonne
     //     quand un compilateur les donne.
+    //
+    // La barre de tête est **facultative et fait partie du chemin**. Le motif
+    // exigeait un segment avant chaque séparateur, donc `/src/App.tsx`
+    // s'accrochait à partir de `src` et laissait son `/` en gris : un chemin
+    // absolu coupé de ce qui le rend absolu.
     "(?<path>[A-Za-z]:\\\\[^\\s\"'<>|]+" +
-      "|(?:[\\w.@~-]+[\\\\/])+[\\w.@-]+\\.[A-Za-z]\\w*(?::\\d+(?::\\d+)?)?" +
+      "|[\\\\/]?(?:[\\w.@~-]+[\\\\/])+[\\w.@-]+\\.[A-Za-z]\\w*(?::\\d+(?::\\d+)?)?" +
       `|${L}[\\w.@-]+\\.(?:rs|ts|tsx|js|jsx|mjs|json|scss|css|toml|lock|md|exe|log|html|yml|yaml)(?::\\d+(?::\\d+)?)?${R})`,
 
     // Une quantité : une taille, une durée, un pourcentage. C'est le chiffre

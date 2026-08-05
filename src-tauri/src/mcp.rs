@@ -307,13 +307,15 @@ fn all_tools() -> Value {
         },
         {
             "name": "run_start",
-            "description": "Lance une commande longue que l'ATELIER possède et affiche — installation de dépendances, build ponctuel, publication, migration. À utiliser dès qu'une commande shell dure plus de quelques secondes : lancée par toi, elle est invisible (l'appel d'outil se termine avant elle, et l'humain lit « terminé » alors que rien n'est fini) ; lancée par ici, elle apparaît dans la barre du bas avec sa sortie en direct, son état et un bouton pour l'arrêter. Rend un identifiant à passer à `service_logs` pour lire la suite. Pour ce qui est DÉCLARÉ dans le projet, utilise `service_start` — lui seul connaît les verrous.",
+            "description": "Lance une commande longue que l'ATELIER possède et affiche — installation de dépendances, build ponctuel, publication, migration. À utiliser dès qu'une commande shell dure plus de quelques secondes : lancée par toi, elle est invisible (l'appel d'outil se termine avant elle, et l'humain lit « terminé » alors que rien n'est fini) ; lancée par ici, elle apparaît dans le fil, dans le bandeau au-dessus du champ de saisie et dans la barre du bas, avec sa sortie en direct et un bouton pour l'arrêter. Deux façons de s'en servir : `wait: true` quand le RÉSULTAT COMMANDE LA SUITE — tu récupères le code de sortie et, s'il a échoué, les dernières lignes ; sinon on te rend la main tout de suite, et la fin viendra te trouver. Pour ce qui est DÉCLARÉ dans le projet, utilise `service_start` — lui seul connaît les verrous.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string", "description": "ce qu'on lira sur l'onglet — trois mots, pas la ligne de commande" },
                     "command": { "type": "string", "description": "la commande, telle qu'on la taperait" },
-                    "dir": { "type": "string", "description": "dossier de lancement, relatif à la racine ; vide = la racine" }
+                    "dir": { "type": "string", "description": "dossier de lancement, relatif à la racine ; vide = la racine" },
+                    "wait": { "type": "boolean", "description": "attendre le verdict au lieu de rendre la main. Mets-le à vrai dès que tu dois enchaîner sur le résultat : un tour qui se termine ne peut plus rien apprendre, et personne ne te réveillera. Faux par défaut — tu es alors prévenu de la fin si ton tour dure encore, et la situation te le rappellera au tour suivant sinon." },
+                    "timeoutMs": { "type": "number", "description": "délai maximum d'attente, 600000 par défaut. Le dépasser n'est pas une erreur : la commande continue et son identifiant reste bon." }
                 },
                 "required": ["command"], "additionalProperties": false
             }
@@ -772,6 +774,8 @@ Dernières lignes :
                 .unwrap_or("")
                 .to_string();
             let dir = args.get("dir").and_then(Value::as_str).map(str::to_string);
+            let wait = args.get("wait").and_then(Value::as_bool).unwrap_or(false);
+            let timeout = args.get("timeoutMs").and_then(Value::as_u64);
 
             let started = tauri::async_runtime::block_on(crate::runs::run_start(
                 app.clone(),
@@ -780,11 +784,45 @@ Dernières lignes :
                 command,
                 dir,
                 Some(caller.conversation.clone()),
+                Some(wait),
+                timeout,
             ))?;
-            Ok(text_result(format!(
-                "lancé : {} (identifiant {} — `service_logs` avec cet identifiant pour lire la suite)",
-                started.name, started.id
-            )))
+
+            if !started.finished {
+                return Ok(text_result(format!(
+                    "lancé : {} (identifiant {}). {}",
+                    started.name,
+                    started.id,
+                    if wait {
+                        "Le délai est passé et elle tourne toujours — `service_logs` avec cet identifiant pour suivre, `service_stop` pour l'arrêter."
+                    } else {
+                        "Ne l'attends pas : sa fin te sera glissée dans ce tour si tu y es encore, et rappelée dans la situation sinon. `service_logs` avec cet identifiant pour lire la sortie."
+                    }
+                )));
+            }
+
+            // **La sortie vient avec l'échec, et seulement avec lui.** Un
+            // succès n'a rien à raconter — c'est tout l'intérêt d'un code de
+            // sortie — alors qu'un échec sans ses lignes oblige à un second
+            // appel pour apprendre ce qui s'est passé, et à ce compte-là
+            // attendre n'aura servi à rien.
+            let tail = || {
+                let all = services::service_logs(sup.clone(), project_id.to_string(), started.id.clone());
+                all[all.len().saturating_sub(40)..].join("\n")
+            };
+            Ok(text_result(match started.code {
+                Some(0) => format!("« {} » a réussi (code 0).", started.name),
+                Some(c) => format!(
+                    "« {} » a ÉCHOUÉ (code {c}).\n\nDernières lignes :\n{}",
+                    started.name,
+                    tail()
+                ),
+                None => format!(
+                    "« {} » s'est arrêtée sans code — arrêtée à la main, sans doute.\n\nDernières lignes :\n{}",
+                    started.name,
+                    tail()
+                ),
+            }))
         }
 
         // --- the question

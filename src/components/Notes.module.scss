@@ -3,6 +3,55 @@
   flex-direction: column;
   min-height: 220px;
   flex: 1 1 auto;
+  // Le repère de la barre de recherche : elle flotte au-dessus du texte.
+  position: relative;
+}
+
+/* La barre de recherche, posée par-dessus.
+ *
+ * Elle ne prend aucune place dans le flux : une barre qui s'insère pousse tout
+ * le texte vers le bas à l'instant où on la demande, donc la ligne qu'on
+ * cherchait saute avant même qu'on ait tapé une lettre. */
+.find {
+  position: absolute;
+  top: 6px;
+  right: 12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  // Opaque : elle se pose sur du texte, et un fond translucide rendrait les
+  // deux illisibles.
+  background: var(--surface-2);
+  color: var(--text-faint);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 35%);
+}
+
+.findBox {
+  width: 150px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+
+  &::placeholder {
+    color: var(--text-faint);
+  }
+}
+
+// Largeur réservée : le compte passe de « 1/9 » à « 10/12 » en tapant, et sans
+// elle la barre respirerait à chaque frappe.
+.findCount {
+  min-width: 38px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
 }
 
 .state {
@@ -92,7 +141,6 @@
  * contour autour de l'éditeur ne délimitait rien qui ne l'était pas. On garde
  * le fond du panneau et on laisse le texte respirer jusqu'aux bords. */
 .Notes.bare {
-  position: relative;
   padding: 0;
 }
 
@@ -103,18 +151,7 @@
   padding: 12px 14px 14px;
 }
 
-/* L'accusé d'enregistrement, posé par-dessus le texte.
- *
- * En absolu et non dans le flux : c'est une nouvelle qui va et vient, et une
- * ligne qui apparaît puis disparaît décalerait le texte sous l'œil à chaque
- * frappe. Rien ne bouge pendant qu'on écrit — c'est la règle.
- *
- * `pointer-events: none` : il n'y a rien à y faire, et il se trouve pile là où
- * on clique pour placer le curseur en fin de première ligne. */
-.state.afloat {
-  position: absolute;
-  top: 6px;
-  right: 14px;
-  z-index: 1;
-  pointer-events: none;
-}
+/* Il y avait ici un « Enregistré » flottant en haut à droite. Il disait ce qui
+ * arrive à chaque fois, une seconde après chaque frappe — donc il ne disait
+ * rien. Ce qui informe, c'est l'échec, et l'échec a sa ligne rouge sous le
+ * cadre. On garde celle-là. */

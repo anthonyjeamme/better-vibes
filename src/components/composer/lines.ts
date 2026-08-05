@@ -1,0 +1,243 @@
+import {
+  $createParagraphNode,
+  $getRoot,
+  $getSelection,
+  $isElementNode,
+  $isLineBreakNode,
+  $isRangeSelection,
+  $isRootNode,
+  $parseSerializedNode,
+  type LexicalEditor,
+  type LexicalNode,
+  type RootNode,
+} from "lexical";
+
+/**
+ * Les deux gestes de l'éditeur de code, sur les lignes.
+ *
+ * Couper une ligne sans la sélectionner, la remonter d'un cran : ce sont des
+ * réflexes, pas des fonctions qu'on va chercher. Quelqu'un qui range ses notes
+ * les tape sans y penser, et un champ qui ne les connaît pas oblige à
+ * sélectionner à la souris ce qu'on savait déjà faire au clavier.
+ *
+ * **Le problème, c'est que « une ligne » n'existe pas dans le document.** Une
+ * note rouverte est faite de paragraphes — c'est ce que `setDoc` reconstruit
+ * depuis le fichier. Une note qu'on vient de taper est faite d'un seul
+ * paragraphe traversé de sauts de ligne — c'est ce que fait Entrée dans un
+ * éditeur en texte brut. Et un collage mélange les deux. Trois formes pour la
+ * même chose à l'écran.
+ *
+ * On ne code donc pas les trois : on les ramène à une seule. `$flatten` remonte
+ * chaque saut de ligne au rang de séparateur de paragraphe, après quoi **une
+ * ligne est un enfant de la racine**, sans exception. La conversion ne change
+ * rien à ce qui est enregistré — `drain` comme `harvest` rendent exactement un
+ * `\n` pour un saut comme pour une fin de paragraphe — et rien à ce qu'on voit,
+ * les paragraphes n'ayant pas de marge ici.
+ */
+
+/**
+ * Une ligne, un enfant de la racine.
+ *
+ * Sans effet sur un document déjà à plat : les opérations peuvent l'appeler
+ * sans se demander qui l'a fait avant elles.
+ */
+export function $flatten(root: RootNode): void {
+  for (const child of root.getChildren()) {
+    if (!$isElementNode(child)) continue;
+    // Le paragraphe qui reçoit la suite. Il change à chaque saut rencontré, et
+    // ce qui vient après part dans le nouveau.
+    let host = child;
+    for (const kid of child.getChildren()) {
+      if ($isLineBreakNode(kid)) {
+        const next = $createParagraphNode();
+        host.insertAfter(next, false);
+        kid.remove();
+        host = next;
+      } else if (host !== child) {
+        host.append(kid);
+      }
+    }
+  }
+}
+
+/** Le rang de la ligne où se trouve un bout de la sélection, -1 s'il est ailleurs. */
+function rankOf(node: LexicalNode, root: RootNode, offset: number): number {
+  // Une sélection posée sur la racine elle-même désigne ses enfants par
+  // l'index : c'est le cas d'un document vide, ou d'un bloc pris en entier.
+  if ($isRootNode(node)) {
+    return Math.min(offset, Math.max(0, root.getChildrenSize() - 1));
+  }
+  let n: LexicalNode = node;
+  for (;;) {
+    const parent = n.getParent();
+    if (!parent || $isRootNode(parent)) break;
+    n = parent;
+  }
+  const key = n.getKey();
+  return root.getChildren().findIndex((c) => c.getKey() === key);
+}
+
+/** De quelle ligne à quelle ligne va la sélection. */
+function $span(root: RootNode): { from: number; to: number } | null {
+  const sel = $getSelection();
+  if (!$isRangeSelection(sel)) return null;
+  const a = rankOf(sel.anchor.getNode(), root, sel.anchor.offset);
+  const b = rankOf(sel.focus.getNode(), root, sel.focus.offset);
+  if (a < 0 || b < 0) return null;
+  return { from: Math.min(a, b), to: Math.max(a, b) };
+}
+
+/**
+ * Déplacer les lignes couvertes par la sélection, d'un cran.
+ *
+ * **On déplace la ligne d'à côté, pas la sélection.** Le résultat est le même à
+ * l'écran, mais les lignes sélectionnées gardent leurs nœuds : le curseur les
+ * suit tout seul, sans qu'on ait à le replacer — et replacer un curseur au
+ * milieu d'un déplacement est exactement là où ce genre de raccourci devient
+ * pénible.
+ */
+export function $moveLines(dir: -1 | 1): void {
+  const root = $getRoot();
+  $flatten(root);
+  const span = $span(root);
+  if (!span) return;
+  const kids = root.getChildren();
+  const other = dir < 0 ? span.from - 1 : span.to + 1;
+  // Au bord, rien. Ne pas boucler est une réponse, et c'est celle de tous les
+  // éditeurs.
+  if (other < 0 || other >= kids.length) return;
+  if (dir < 0) kids[span.to].insertAfter(kids[other], false);
+  else kids[span.from].insertBefore(kids[other], false);
+}
+
+/**
+ * Un nœud et tout ce qu'il porte, en neuf.
+ *
+ * **Par la sérialisation, et pas par `clone`** : celui de Lexical rend un
+ * jumeau qui porte la *même* clé — c'est sa mécanique interne de mutation, pas
+ * une copie. Reconstruire à la main, à l'inverse, obligerait ce fichier à
+ * connaître les puces, les blocs repliés et tout ce qu'on ajoutera après ;
+ * `$parseSerializedNode` passe par le registre de l'éditeur, donc ce qu'il sait
+ * afficher, il sait le copier.
+ *
+ * **La descente est à nous.** `exportJSON` ne sérialise que le nœud : les
+ * enfants sont ajoutés par le parcours de Lexical, pas par la méthode. Sans
+ * cette récursion, dupliquer une ligne rendait une ligne vide — ce que le test
+ * a dit tout de suite.
+ */
+function $copyOf(node: LexicalNode): LexicalNode {
+  const copy = $parseSerializedNode(node.exportJSON());
+  if ($isElementNode(node) && $isElementNode(copy)) {
+    for (const kid of node.getChildren()) copy.append($copyOf(kid));
+  }
+  return copy;
+}
+
+/**
+ * Dupliquer les lignes couvertes par la sélection, au-dessus ou en dessous.
+ *
+ * Les originaux ne bougent pas : le curseur reste où il était, sans qu'on ait à
+ * le replacer.
+ */
+export function $dupLines(dir: -1 | 1): void {
+  const root = $getRoot();
+  $flatten(root);
+  const span = $span(root);
+  if (!span) return;
+  const kids = root.getChildren();
+  const copies = kids.slice(span.from, span.to + 1).map($copyOf);
+  if (dir < 0) {
+    // Chacune juste avant la première : elles s'empilent dans l'ordre.
+    for (const copy of copies) kids[span.from].insertBefore(copy, false);
+    return;
+  }
+  let anchor: LexicalNode = kids[span.to];
+  for (const copy of copies) {
+    anchor.insertAfter(copy, false);
+    anchor = copy;
+  }
+}
+
+/** Le texte de la ligne du curseur. Ne retire rien. */
+export function $lineText(): string | null {
+  const root = $getRoot();
+  $flatten(root);
+  const span = $span(root);
+  if (!span) return null;
+  return root.getChildren()[span.from]?.getTextContent() ?? null;
+}
+
+/** Retire la ligne du curseur, et pose le curseur sur celle qui prend sa place. */
+export function $dropLine(): void {
+  const root = $getRoot();
+  const span = $span(root);
+  if (!span) return;
+  root.getChildren()[span.from]?.remove();
+  // Une racine sans enfant fait lever `setEditorState` au remontage : il reste
+  // toujours une ligne, quitte à ce qu'elle soit vide.
+  if (root.getChildrenSize() === 0) {
+    const empty = $createParagraphNode();
+    root.append(empty);
+    empty.selectStart();
+    return;
+  }
+  const now = root.getChildren()[Math.min(span.from, root.getChildrenSize() - 1)];
+  if ($isElementNode(now)) now.selectStart();
+}
+
+/**
+ * Les raccourcis de ligne. Rend `true` si la touche a été consommée.
+ *
+ * Ctrl+X **sur une sélection vide** coupe la ligne entière : c'est la
+ * convention, et sans elle la touche ne fait rien du tout à cet endroit — on ne
+ * retire donc aucun comportement, on remplit un vide. Avec une sélection, on ne
+ * touche à rien : un couper ordinaire est un couper ordinaire.
+ */
+export function lineKeys(editor: LexicalEditor, e: KeyboardEvent): boolean {
+  if (
+    e.altKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    (e.key === "ArrowUp" || e.key === "ArrowDown")
+  ) {
+    // Maj duplique, sans Maj déplace : les deux gestes se lisent l'un dans
+    // l'autre, et c'est ce qui les rend faciles à retenir.
+    const dir = e.key === "ArrowUp" ? -1 : 1;
+    editor.update(() => (e.shiftKey ? $dupLines(dir) : $moveLines(dir)));
+    return true;
+  }
+
+  if (
+    (e.ctrlKey || e.metaKey) &&
+    !e.shiftKey &&
+    !e.altKey &&
+    e.key.toLowerCase() === "x"
+  ) {
+    const out = { collapsed: false, text: null as string | null };
+    editor.getEditorState().read(() => {
+      const sel = $getSelection();
+      out.collapsed = $isRangeSelection(sel) && sel.isCollapsed();
+    });
+    if (!out.collapsed) return false;
+
+    editor.update(() => {
+      out.text = $lineText();
+    });
+    if (out.text === null) return false;
+
+    /**
+     * **Copier d'abord, retirer ensuite.**
+     *
+     * Un couper qui n'écrit rien dans le presse-papiers est une perte sèche :
+     * la ligne a disparu de l'écran et n'est nulle part. On enchaîne donc sur
+     * l'écriture plutôt que de la lancer à côté — si elle échoue, la note est
+     * intacte et on n'a rien à rattraper.
+     */
+    void navigator.clipboard.writeText(`${out.text}\n`).then(() => {
+      editor.update(() => $dropLine());
+    });
+    return true;
+  }
+
+  return false;
+}

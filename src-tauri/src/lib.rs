@@ -176,6 +176,7 @@ pub fn run() {
             services::service_stop,
             services::service_logs,
             runs::run_start,
+            runs::runs_list,
             domains::domains_read,
             envfiles::env_files,
             envfiles::env_read,

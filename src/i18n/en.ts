@@ -220,6 +220,10 @@ const en = {
 
   bottom: {
     close: "Hide the bar — Ctrl+ù",
+    split: "Split in two",
+    services: "Services",
+    commands: "Commands",
+    favourite: "Pin to the top",
   },
 
   context: {
@@ -239,6 +243,8 @@ const en = {
     saving: "saving",
     saved: "saved",
     failed: "failed",
+    find: "Search the note",
+    findNone: "nothing",
   },
 
   app: {

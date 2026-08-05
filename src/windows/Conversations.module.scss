@@ -1032,6 +1032,11 @@
 
 // Le sommaire : un bouton qui lit, posé du côté de la jauge et non des
 // réglages. Il ne pousse rien — la jauge garde son `margin-left: auto`.
+// L'historique, et la jauge qui le suit : c'est ici que la ligne se coupe en
+// deux. À gauche ce qu'on règle — le modèle, l'effort —, à droite ce qu'on lit.
+// La marge automatique est portée par le premier des deux, donc ils voyagent
+// ensemble ; posée sur la jauge, elle laissait l'historique du mauvais côté.
 .outline {
   flex: 0 0 auto;
+  margin-left: auto;
 }

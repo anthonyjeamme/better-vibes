@@ -44,7 +44,10 @@
 // alignées, ce qui rend l'anomalie visible sans la lire.
 .req {
   display: grid;
-  grid-template-columns: 16px 90px 1fr;
+  // `minmax(0, …)` : la troisième colonne porte des chemins et des versions,
+  // et une piste `1fr` a pour minimum son contenu le plus large — voir
+  // l'explication dans `Workspace.module.scss`.
+  grid-template-columns: 16px 90px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   padding: 5px 0;

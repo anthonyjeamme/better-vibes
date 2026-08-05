@@ -23,19 +23,91 @@ export type Target = { kind: "logs"; id: string; name: string };
  * a height, it holds a list — so it's a store and not an event.
  */
 const KEY = "bottom:height";
+const LAYOUT = "bottom:layout";
 
-interface State {
-  open: boolean;
+/**
+ * Un volet : ses onglets, et celui qu'il montre.
+ *
+ * **Les onglets appartiennent au volet, pas à la barre.** Une rangée unique
+ * pilotant celui qui a le focus ressemblait à un partage sans en être un : les
+ * deux côtés se disputaient la même liste, et déplacer un onglet changeait ce
+ * que l'autre montrait. Un partage sert à composer deux arrangements — un pour
+ * ce qu'on lit, un pour ce qu'on compare — donc chacun a les siens.
+ */
+interface Pane {
   tabs: Target[];
   /** The tab on screen. Empty when there is none. */
   active: string;
+}
+
+interface State {
+  open: boolean;
+  /**
+   * Un volet, ou deux. Jamais plus : trois journaux dans une barre haute de
+   * deux cents pixels, ce sont trois colonnes de trente caractères — exactement
+   * le défaut que cette barre existe pour corriger.
+   */
+  panes: Pane[];
+  /**
+   * Le volet que le prochain clic vise.
+   *
+   * Sans lui, ouvrir quelque chose pendant un partage remplacerait toujours le
+   * même côté, et l'autre deviendrait un cul-de-sac qu'on ne peut plus changer
+   * sans refermer le partage.
+   */
+  focus: number;
   height: number;
+}
+
+/**
+ * L'arrangement, retrouvé au lancement.
+ *
+ * Même règle que la hauteur juste à côté, et §7 la dit pour tout : un réglage
+ * de disposition se fait **une fois**, pas chaque matin. Composer un partage —
+ * le serveur à gauche, le build à droite — et le refaire à chaque démarrage,
+ * c'est le travail de rangement qu'on prétend supprimer.
+ *
+ * **Les exécutions ne sont pas restaurées.** Une commande vit dans le
+ * superviseur, qui meurt avec l'application : son onglet rouvrirait sur « aucune
+ * sortie », c'est-à-dire sur un mensonge poli. Les services, eux, sont déclarés
+ * dans le dépôt et se retrouvent toujours. La convention du préfixe est celle de
+ * `runs::is_run`, et elle est publique — l'agent la lit dans chaque identifiant
+ * qu'on lui rend.
+ *
+ * Ce qui n'est pas restauré : **l'ouverture**. Retrouver son arrangement est un
+ * service ; se voir imposer un tiers d'écran de journal au démarrage n'en est
+ * pas un.
+ */
+function restore(): Pick<State, "panes" | "focus"> {
+  const blank = { panes: [{ tabs: [], active: "" }], focus: 0 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAYOUT) ?? "null") as {
+      panes?: Pane[];
+      focus?: number;
+    } | null;
+    if (!saved?.panes?.length) return blank;
+    const panes = saved.panes
+      .map((p) => {
+        const tabs = (p.tabs ?? []).filter((tb) => !tb.id.startsWith("run-"));
+        return {
+          tabs,
+          active: tabs.some((tb) => tb.id === p.active)
+            ? p.active
+            : (tabs[0]?.id ?? ""),
+        };
+      })
+      .filter((p) => p.tabs.length > 0);
+    if (panes.length === 0) return blank;
+    return { panes, focus: Math.min(saved.focus ?? 0, panes.length - 1) };
+  } catch {
+    // Un stockage illisible ne doit pas empêcher la barre d'exister.
+    return blank;
+  }
 }
 
 let state: State = {
   open: false,
-  tabs: [],
-  active: "",
+  ...restore(),
   // Remembered, like every other size you drag: a layout adjustment is made
   // once, not on every launch (§7).
   height: Number(localStorage.getItem(KEY)) || 240,
@@ -45,7 +117,43 @@ const listeners = new Set<() => void>();
 
 function set(next: Partial<State>) {
   state = { ...state, ...next };
+  // Écrit à chaque changement plutôt qu'à la fermeture : une application qu'on
+  // tue — et §6 dit qu'on la tue — n'a pas de fermeture propre où sauver.
+  if ("panes" in next || "focus" in next) {
+    localStorage.setItem(
+      LAYOUT,
+      JSON.stringify({ panes: state.panes, focus: state.focus })
+    );
+  }
   listeners.forEach((l) => l());
+}
+
+/** Le volet visé, borné : un focus qui déborde vaut le premier volet. */
+function focused(): number {
+  return Math.min(state.focus, state.panes.length - 1);
+}
+
+/** Réécrit un volet, laissant l'autre exactement où il est. */
+function patch(at: number, next: Partial<Pane>): Pane[] {
+  return state.panes.map((p, i) => (i === at ? { ...p, ...next } : p));
+}
+
+/**
+ * Poser une sortie **dans le volet visé**, sans que l'appelant sache lequel.
+ *
+ * Toutes les entrées — la liste, un clic depuis une conversation, le panneau
+ * des services — passent par ici, et aucune n'a à connaître l'existence du
+ * partage. C'est le seul endroit qui traduit « ouvre ça » en « ouvre ça, à
+ * droite ».
+ */
+function open(id: string, name: string): Pane[] {
+  const at = focused();
+  const pane = state.panes[at];
+  const known = pane.tabs.some((t) => t.id === id);
+  return patch(at, {
+    active: id,
+    tabs: known ? pane.tabs : [...pane.tabs, { kind: "logs", id, name }],
+  });
 }
 
 export const bottom = {
@@ -58,13 +166,10 @@ export const bottom = {
    * else would be a button that lies about its own state.
    */
   logs: (id: string, name: string) => {
-    const known = state.tabs.some((t) => t.id === id);
-    if (known && state.open && state.active === id) return set({ open: false });
-    set({
-      open: true,
-      active: id,
-      tabs: known ? state.tabs : [...state.tabs, { kind: "logs", id, name }],
-    });
+    if (state.open && state.panes[focused()]?.active === id) {
+      return set({ open: false });
+    }
+    set({ open: true, panes: open(id, name) });
   },
 
   /**
@@ -79,36 +184,129 @@ export const bottom = {
    * Un geste bascule ; une nouvelle se montre.
    */
   show: (id: string, name: string) => {
-    const known = state.tabs.some((t) => t.id === id);
-    set({
-      open: true,
-      active: id,
-      tabs: known ? state.tabs : [...state.tabs, { kind: "logs", id, name }],
-    });
+    set({ open: true, panes: open(id, name) });
   },
 
-  select: (id: string) => set({ active: id }),
+  /** Un onglet cliqué : il passe devant, **dans son volet**, qui prend le focus. */
+  select: (pane: number, id: string) =>
+    set({ focus: pane, panes: patch(pane, { active: id }) }),
+
+  /** Quel volet le prochain clic vise. */
+  focusPane: (pane: number) => set({ focus: pane }),
 
   /**
-   * Closes a tab. The last one takes the bar with it — an empty bar holding
-   * its height for nothing is a strip you'd have to close a second time.
+   * Ouvre — ou referme — le second volet.
+   *
+   * Il démarre **sur la même sortie que celui d'où il sort**, et c'est
+   * délibéré : un volet vide demanderait « et maintenant ? » au moment précis
+   * où on vient de dire ce qu'on voulait. On dédouble, puis on change l'un des
+   * deux — le geste est le même que dans n'importe quel éditeur.
+   *
+   * Il part avec **un seul onglet**, pas la copie de la rangée : ce qu'on veut
+   * à droite, c'est une chose précise à comparer, pas un double de l'établi.
+   *
+   * En refermant, c'est le volet **visé** qui part. Fermer toujours le second
+   * ferait disparaître ce qu'on regarde quand c'est lui qu'on regardait.
    */
-  closeTab: (id: string) => {
-    const at = state.tabs.findIndex((t) => t.id === id);
-    const tabs = state.tabs.filter((t) => t.id !== id);
-    if (tabs.length === 0) return set({ tabs, active: "", open: false });
+  split: () => {
+    if (state.panes.length > 1) {
+      const at = focused();
+      return set({ panes: state.panes.filter((_, i) => i !== at), focus: 0 });
+    }
+    const from = state.panes[0];
+    const tab = from.tabs.find((t) => t.id === from.active);
+    if (!tab) return;
+    set({ panes: [from, { tabs: [tab], active: tab.id }], focus: 1 });
+  },
+
+  /**
+   * Closes a tab. The last one takes its pane with it — an empty pane holding
+   * its width for nothing is a strip you'd have to close a second time — and
+   * the last pane takes the bar.
+   */
+  closeTab: (pane: number, id: string) => {
+    const p = state.panes[pane];
+    if (!p) return;
+    const at = p.tabs.findIndex((t) => t.id === id);
+    const tabs = p.tabs.filter((t) => t.id !== id);
+
+    if (tabs.length === 0) {
+      if (state.panes.length === 1) {
+        return set({ panes: [{ tabs: [], active: "" }], open: false });
+      }
+      return set({ panes: state.panes.filter((_, i) => i !== pane), focus: 0 });
+    }
+
     // The neighbour on the left, failing that the one on the right: the eye
     // stays where the closed tab was rather than jumping to the end.
     const next = tabs[Math.max(0, at - 1)];
-    set({ tabs, active: state.active === id ? next.id : state.active });
+    set({
+      panes: patch(pane, {
+        tabs,
+        active: p.active === id ? next.id : p.active,
+      }),
+    });
   },
 
-  move: (id: string, to: number) => {
-    const from = state.tabs.findIndex((t) => t.id === id);
-    if (from < 0 || to < 0 || to >= state.tabs.length) return;
-    const tabs = [...state.tabs];
+  /**
+   * Fait passer un onglet **d'un volet à l'autre**.
+   *
+   * Sans ça, le partage se compose une seule fois — au moment de le créer — et
+   * corriger son choix demande de refermer et recommencer. Or c'est en lisant
+   * qu'on se rend compte que c'est l'autre sortie qu'on voulait à droite.
+   *
+   * Déjà présent à l'arrivée : on ne double pas, on l'active. Deux onglets pour
+   * la même sortie dans la même rangée, c'est un choix qui n'en est pas un.
+   *
+   * Un volet vidé par le départ **s'en va**, comme lorsqu'on ferme son dernier
+   * onglet : la règle est la même parce que le fait l'est.
+   */
+  moveTo: (from: number, to: number, id: string, at: number) => {
+    if (from === to) return;
+    const src = state.panes[from];
+    const dst = state.panes[to];
+    if (!src || !dst) return;
+    const tab = src.tabs.find((t) => t.id === id);
+    if (!tab) return;
+
+    const left = src.tabs.filter((t) => t.id !== id);
+    const already = dst.tabs.some((t) => t.id === id);
+    const landed = already
+      ? dst.tabs
+      : [...dst.tabs.slice(0, at), tab, ...dst.tabs.slice(at)];
+
+    if (left.length === 0) {
+      // Le volet de départ disparaît : il ne reste que celui d'arrivée, qui
+      // devient le seul, donc le premier.
+      return set({
+        panes: [{ tabs: landed, active: id }],
+        focus: 0,
+      });
+    }
+
+    const next = state.panes.map((p, i) => {
+      if (i === from) {
+        return {
+          tabs: left,
+          // Celui qui partait était affiché : le volet retombe sur son voisin
+          // de gauche plutôt que sur du vide.
+          active: p.active === id ? left[Math.max(0, at - 1)]?.id ?? left[0].id : p.active,
+        };
+      }
+      if (i === to) return { tabs: landed, active: id };
+      return p;
+    });
+    set({ panes: next, focus: to });
+  },
+
+  move: (pane: number, id: string, to: number) => {
+    const p = state.panes[pane];
+    if (!p) return;
+    const from = p.tabs.findIndex((t) => t.id === id);
+    if (from < 0 || to < 0 || to >= p.tabs.length) return;
+    const tabs = [...p.tabs];
     tabs.splice(to, 0, ...tabs.splice(from, 1));
-    set({ tabs });
+    set({ panes: patch(pane, { tabs }) });
   },
 
   close: () => set({ open: false }),
@@ -120,7 +318,7 @@ export const bottom = {
    * on an empty strip would be a shortcut that appears to do nothing.
    */
   toggle: () => {
-    if (state.tabs.length === 0) return;
+    if (state.panes.every((p) => p.tabs.length === 0)) return;
     set({ open: !state.open });
   },
 

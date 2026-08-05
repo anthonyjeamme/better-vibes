@@ -293,6 +293,43 @@ function Thread({
    */
   const [parked, setParked] = useState<string | null>(null);
 
+  /**
+   * Ce qu'on était en train d'écrire, **au-delà de la session**.
+   *
+   * `onLeave` sauve déjà le brouillon quand l'onglet disparaît, et c'est le bon
+   * moment pour lui : il sérialise tout le document, refs et pavés compris, ce
+   * qu'on ne veut pas refaire à chaque touche frappée à côté d'un mur de texte
+   * collé. Mais il ne se déclenche qu'au démontage — donc jamais si on ferme
+   * l'application sur l'onglet qu'on regardait. Un message écrit puis perdu au
+   * redémarrage, c'est du travail que l'outil a mangé.
+   *
+   * On garde donc **le texte**, à chaque frappe, en plus de l'état sérialisé.
+   * Deux filets pour deux moments : l'état exact quand on change d'onglet, le
+   * texte brut quand la fenêtre s'en va. Le second perd la mise en forme des
+   * refs — elles reviennent sous leur écriture, qui reste juste — et c'est le
+   * prix d'un filet qui ne coûte rien à poser.
+   */
+  const draftKey = `draft:${projectId}:${conv.id}`;
+  const keepDraft = useCallback(
+    (text: string) => {
+      if (text.trim()) localStorage.setItem(draftKey, text);
+      else localStorage.removeItem(draftKey);
+    },
+    [draftKey]
+  );
+
+  /**
+   * Rendu **une fois par montage du champ**, et seulement s'il n'y a rien de
+   * mieux. Un état sérialisé mis de côté est plus fidèle : on ne l'écrase pas.
+   */
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!visible || restored.current || parked) return;
+    restored.current = true;
+    const saved = localStorage.getItem(draftKey);
+    if (saved) composer.current?.setText(saved);
+  }, [visible, parked, draftKey]);
+
   const root = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -693,6 +730,7 @@ function Thread({
     const where = route(text, LOCAL, s.commands);
     if (where.to === "local") {
       composer.current?.clear();
+      keepDraft("");
       if (where.name === RENAME.name) {
         if (where.arg) onRename(where.arg);
       } else {
@@ -717,6 +755,10 @@ function Thread({
     }
 
     composer.current?.clear();
+    // `clear()` ne repasse pas par `onText` : sans ça le brouillon gardé
+    // ressuscitait au redémarrage suivant, sous le message qu'on venait
+    // pourtant d'envoyer.
+    keepDraft("");
     setAttached([]);
     setThumbs({});
     // Below the three ways out — an answer, a command, a message — because all
@@ -1170,6 +1212,7 @@ function Thread({
               blobAt={BLOB_AT}
               onText={(text) => {
                 setDraft(text);
+                keepDraft(text);
                 setDismissed(false);
                 setPick(0);
               }}
@@ -1703,11 +1746,32 @@ export default function Conversations({ projectId }: { projectId: string }) {
           projectId: string;
           conversation: string;
           id: string;
+          name: string;
           code: number | null;
+          notify: boolean;
         }>("runs://ended", (e) => {
           const r = e.payload;
           if (r.projectId !== projectId || !r.conversation) return;
           endRun(r.conversation, r.id, r.code);
+
+          // L'agent l'apprend **s'il est encore en train de travailler**, et
+          // sinon pas du tout — la situation le lui dira au tour suivant. C'est
+          // le seul endroit où l'on choisit de ne pas prévenir, et c'est
+          // délibéré : réveiller quelqu'un pour lui dire qu'un build a fini,
+          // c'est voler l'écran à celui qui lit.
+          //
+          // Faux quand l'appelant a attendu : il a déjà son verdict.
+          if (!r.notify) return;
+          const verdict =
+            r.code === 0
+              ? "a réussi (code 0)"
+              : r.code === null
+                ? "s'est arrêtée sans code — arrêtée à la main, sans doute"
+                : `a ÉCHOUÉ (code ${r.code})`;
+          void streamOf(r.conversation).notify(
+            `[atelier] La commande « ${r.name} » ${verdict}. ` +
+              `Sa sortie se lit avec service_logs et l'identifiant ${r.id}.`
+          );
         })
       ),
     [projectId]

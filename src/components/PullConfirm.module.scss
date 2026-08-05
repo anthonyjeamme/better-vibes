@@ -76,7 +76,9 @@
 // the commits you were reading beside it.
 .columns {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  // Voir `Workspace.module.scss` : un nom de branche à rallonge dans une piste
+  // `1fr` élargit la modale au lieu de se laisser couper.
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   min-height: 0;
   margin-top: 12px;

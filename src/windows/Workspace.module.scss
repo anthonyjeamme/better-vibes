@@ -1,7 +1,27 @@
+/* La fenêtre, et **rien de ce qu'elle contient ne peut l'élargir**.
+ *
+ * C'est la cause de fond du bogue « tout l'écran est poussé », revenu deux
+ * fois : chaque fois on avait corrigé le coupable du jour — une ligne de log,
+ * un chemin, une commande — sans jamais fermer la porte par laquelle ils
+ * passaient tous.
+ *
+ * La porte : une piste de grille en `auto` ou en `1fr` a pour **minimum le
+ * contenu le plus large qu'elle porte**, et ce minimum l'emporte sur la largeur
+ * du conteneur. `1fr` se lit `minmax(auto, 1fr)`, et c'est ce `auto` qui fait le
+ * dégât. Une seule URL insécable dans la barre du bas — une trace d'erreur avec
+ * ses `http://127.0.0.1:1431/node_modules/…` — et la grille entière devient plus
+ * large que la fenêtre. La rangée du haut est alors étirée à cette largeur-là,
+ * et la troisième colonne de conversation sort de l'écran.
+ *
+ * `minmax(0, …)` dit que le minimum est zéro. Chaque rangée se débrouille alors
+ * chez elle, avec son propre `overflow`, ce qui est exactement le contrat qu'on
+ * croyait avoir. Une ligne, et la classe de bogue disparaît — y compris pour ce
+ * qu'on ajoutera demain. */
 .Workspace {
   height: 100%;
   display: grid;
   grid-template-rows: 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
 }
 
@@ -15,7 +35,10 @@
 // ce qui arrive · ce qui se fait · l'environnement.
 .body {
   display: grid;
-  grid-template-columns: 280px 1fr 300px;
+  // `minmax(0, 1fr)` et non `1fr` : même raison qu'au-dessus. Le déroulé d'une
+  // conversation est fait de chemins et de commandes, donc la colonne du milieu
+  // est celle qui a le plus de chances d'être poussée.
+  grid-template-columns: 280px minmax(0, 1fr) 300px;
   gap: 14px;
   padding: 14px 16px;
   overflow: hidden;
@@ -24,7 +47,7 @@
   // Sous 1200px, la colonne d'entrée passe derrière : on garde le travail et
   // l'environnement.
   @media (max-width: 1200px) {
-    grid-template-columns: 1fr 300px;
+    grid-template-columns: minmax(0, 1fr) 300px;
 
     .inbox {
       display: none;

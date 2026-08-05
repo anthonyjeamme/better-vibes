@@ -1,10 +1,17 @@
 // It sits on the knobs' line, so it behaves like one: same height, no weight
 // of its own, and it gives its space away rather than taking any.
+//
+// **Ce n'est plus lui qui se pousse à droite.** Il portait un `margin-left:
+// auto`, et l'écart allait donc du dernier réglage jusqu'à lui — laissant
+// l'historique coincé du côté des réglages, alors qu'il appartient à l'autre
+// famille : ce qu'on lit, pas ce qu'on règle. C'est l'historique qui pousse
+// maintenant, et la jauge le suit. Deux marges automatiques n'auraient pas fait
+// l'affaire : en flex, l'espace libre se partage **à parts égales** entre
+// elles, ce qui aurait posé l'historique au milieu de la ligne.
 .ContextRing {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  margin-left: auto;
   padding: 2px;
   border: 1px solid transparent;
   border-radius: 6px;

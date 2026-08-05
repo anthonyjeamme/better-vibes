@@ -262,7 +262,11 @@ pub enum Start {
 ///
 /// Called before any decision: a lock held by an already-dead process would
 /// block everyone until the interface's next poll.
-fn reap(running: &mut HashMap<String, Running>, exits: &mut HashMap<String, i32>) {
+fn reap(
+    sup: &Supervisor,
+    running: &mut HashMap<String, Running>,
+    exits: &mut HashMap<String, i32>,
+) {
     let dead: Vec<(String, i32)> = running
         .iter_mut()
         .filter_map(|(k, r)| match r.child.try_wait() {
@@ -272,6 +276,23 @@ fn reap(running: &mut HashMap<String, Running>, exits: &mut HashMap<String, i32>
         .collect();
     for (k, code) in dead {
         running.remove(&k);
+        // **La mort est constatée ici et nulle part ailleurs**, donc c'est ici
+        // qu'elle s'écrit. Sans cette ligne, une sortie qui s'arrête ne dit pas
+        // si le programme a fini, s'il est tombé, ou si c'est nous qui avons
+        // cessé de lire — et le code de sortie, qui répond exactement à ça,
+        // n'était visible nulle part dans le journal.
+        //
+        // Ordre des verrous : `running`, `exits`, puis `logs`. Personne ne fait
+        // l'inverse — `service_logs` et `note` ne prennent que `logs`.
+        note(
+            sup,
+            &k,
+            &if code == 0 {
+                "terminé (code 0)".to_string()
+            } else {
+                format!("terminé, code {code}")
+            },
+        );
         exits.insert(k, code);
     }
 }
@@ -491,6 +512,36 @@ pub async fn services_status(
     .map_err(|e| format!("reading service state was interrupted: {e}"))
 }
 
+/// Tout ce que le superviseur retient encore pour un projet : l'identifiant, et
+/// son code de sortie s'il est mort.
+///
+/// `status_of` juste en dessous répond sur une liste **qu'on lui donne** — il
+/// part des services déclarés. Ici on part de l'autre bout : ce qui tourne ou a
+/// tourné, y compris ce qui n'est écrit dans aucun `services.json`. C'est la
+/// seule façon de retrouver une exécution ad hoc, qui n'existe que parce qu'on
+/// l'a lancée.
+///
+/// `None` veut dire vivant, `Some(code)` fini. On ne rend pas de nom : le
+/// superviseur l'oublie avec le processus, et c'est à celui qui a lancé de s'en
+/// souvenir.
+pub fn known_of(sup: &Supervisor, project_id: &str) -> Vec<(String, Option<i32>)> {
+    let mut running = held(&sup.running);
+    let mut exits = held(&sup.exits);
+    reap(sup, &mut running, &mut exits);
+
+    let prefix = format!("{project_id}:");
+    let mut out: Vec<(String, Option<i32>)> = running
+        .keys()
+        .filter_map(|k| k.strip_prefix(&prefix).map(|id| (id.to_string(), None)))
+        .collect();
+    out.extend(
+        exits
+            .iter()
+            .filter_map(|(k, c)| k.strip_prefix(&prefix).map(|id| (id.to_string(), Some(*c)))),
+    );
+    out
+}
+
 pub fn status_of(
     sup: &Supervisor,
     project_id: &str,
@@ -501,7 +552,7 @@ pub fn status_of(
 
     // A process can be dead without us asking: we observe it here rather than
     // keep a watchdog thread.
-    reap(&mut running, &mut exits);
+    reap(sup, &mut running, &mut exits);
 
     services
         .into_iter()
@@ -659,7 +710,7 @@ pub fn start_of(
     {
         let mut running = held(&sup.running);
         let mut exits = held(&sup.exits);
-        reap(&mut running, &mut exits);
+        reap(sup, &mut running, &mut exits);
         if let Some(state) = refusal(&running, project_id, &k, &service.locks) {
             return Ok(state);
         }
@@ -712,7 +763,7 @@ pub fn start_of(
     let lost: Option<(Start, Child)> = {
         let mut running = held(&sup.running);
         let mut exits = held(&sup.exits);
-        reap(&mut running, &mut exits);
+        reap(sup, &mut running, &mut exits);
 
         match refusal(&running, project_id, &k, &service.locks) {
             Some(state) => Some((state, child)),
@@ -789,6 +840,26 @@ pub async fn service_stop(
     .map_err(|e| format!("stopping was interrupted: {e}"))?
 }
 
+/// Écrit une ligne **à nous** dans la sortie d'un service.
+///
+/// Le journal ne contient que ce que le programme a dit. Quand on l'arrête, il
+/// ne dit rien — il meurt au milieu d'une phrase — et la sortie s'arrête sans
+/// qu'on sache si c'est la fin, une panne, ou l'affichage qui a lâché. Trois
+/// jours plus tard on relit ça et il n'y a aucune différence entre « arrêté » et
+/// « planté ».
+///
+/// Le tiret cadratin en tête pour qu'on voie tout de suite que la ligne ne vient
+/// pas du programme : ce n'est pas sa voix, c'est celle de l'atelier.
+fn note(sup: &Supervisor, k: &str, text: &str) {
+    if let Some(l) = held(&sup.logs).get(k) {
+        let mut guard = held(&l);
+        if guard.len() >= LOG_CAP {
+            guard.remove(0);
+        }
+        guard.push(format!("— {text}"));
+    }
+}
+
 pub fn stop_of(
     app: &AppHandle,
     sup: &Supervisor,
@@ -796,6 +867,12 @@ pub fn stop_of(
     service_id: &str,
 ) -> Result<(), String> {
     let k = key(&project_id, &service_id);
+    // La note **avant** de tuer : le fil de lecture pousse encore des lignes, et
+    // l'écrire après la ferait apparaître au milieu des dernières, comme si le
+    // programme avait continué à parler après l'arrêt.
+    if held(&sup.running).contains_key(&k) {
+        note(sup, &k, "arrêté depuis l'atelier");
+    }
     if let Some(mut r) = held(&sup.running).remove(&k) {
         kill_tree(&mut r.child);
     }
