@@ -1,5 +1,6 @@
 import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { parseAnsi, type Span } from "../lib/ansi";
+import { highlight } from "../lib/loglex";
 import getClassName from "../lib/classname";
 import { LINK, openUrl } from "../lib/browser";
 import styles from "./Ansi.module.scss";
@@ -59,7 +60,11 @@ function styleOf(s: Span): CSSProperties {
  * verte. On ajoute le soulignement et rien d'autre — recolorer serait effacer
  * ce que le programme a dit pour y mettre notre propre convention.
  */
-function withLinks(text: string, open: (url: string) => void): ReactNode[] {
+function withLinks(
+  text: string,
+  open: (url: string) => void,
+  rest: (text: string, key: string) => ReactNode
+): ReactNode[] {
   const out: ReactNode[] = [];
   let at = 0;
   // `matchAll` plutôt qu'une boucle sur `exec` : `LINK` est global et partagé,
@@ -67,7 +72,7 @@ function withLinks(text: string, open: (url: string) => void): ReactNode[] {
   // deux — le genre de panne qui ne se voit qu'avec deux liens à l'écran.
   for (const m of text.matchAll(LINK)) {
     const url = m[0];
-    if (m.index > at) out.push(text.slice(at, m.index));
+    if (m.index > at) out.push(rest(text.slice(at, m.index), `t${at}`));
     out.push(
       <a
         key={m.index}
@@ -85,9 +90,39 @@ function withLinks(text: string, open: (url: string) => void): ReactNode[] {
   }
   // Rien trouvé : on rend la chaîne telle quelle plutôt qu'un tableau d'un
   // élément. Le cas courant, et il ne doit rien coûter.
-  if (at === 0) return [text];
-  if (at < text.length) out.push(text.slice(at));
+  if (at === 0) return [rest(text, "t0")];
+  if (at < text.length) out.push(rest(text.slice(at), `t${at}`));
   return out;
+}
+
+/**
+ * Le sens qu'on ajoute nous-mêmes, faute que l'outil en ait mis.
+ *
+ * **Seulement sur un tronçon que le programme n'a pas coloré.** La règle est
+ * celle des liens juste au-dessus, et elle vaut pour la même raison : recolorer
+ * ce qui l'a déjà été serait effacer ce que le programme a dit pour y mettre
+ * notre convention. Quand il parle, on se tait.
+ *
+ * En pratique il ne parle presque jamais — on lui demande `NO_COLOR` — donc
+ * c'est presque toujours nous. Mais le jour où un outil passe outre, c'est lui
+ * qui a raison sur sa propre sortie.
+ */
+function withMarks(text: string, key: string): ReactNode {
+  const pieces = highlight(text);
+  if (pieces.length === 1 && !pieces[0].mark) return text;
+  return (
+    <span key={key}>
+      {pieces.map((p, i) =>
+        p.mark ? (
+          <span key={i} {...cn("mark", { [p.mark]: true })}>
+            {p.text}
+          </span>
+        ) : (
+          p.text
+        )
+      )}
+    </span>
+  );
 }
 
 export default function Ansi({
@@ -113,13 +148,23 @@ export default function Ansi({
               s'écrase et le déroulé perd son rythme. */}
           {spans.length === 0
             ? " "
-            : spans.map((s, j) => (
-                <span key={j} style={styleOf(s)}>
-                  {projectId
-                    ? withLinks(s.text, (url) => void openUrl(projectId, url))
-                    : s.text}
-                </span>
-              ))}
+            : spans.map((s, j) => {
+                // Coloré par le programme : on ne touche à rien. Sinon on
+                // apporte le sens qu'il n'a pas donné.
+                const plain = (t: string, k: string) =>
+                  s.fg ? t : withMarks(t, k);
+                return (
+                  <span key={j} style={styleOf(s)}>
+                    {projectId
+                      ? withLinks(
+                          s.text,
+                          (url) => void openUrl(projectId, url),
+                          plain
+                        )
+                      : plain(s.text, "t0")}
+                  </span>
+                );
+              })}
         </div>
       ))}
     </>

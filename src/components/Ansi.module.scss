@@ -18,3 +18,45 @@
     text-decoration-color: currentColor;
   }
 }
+
+/* Le sens qu'on ajoute quand l'outil n'a rien coloré.
+ *
+ * **Les variables du thème, jamais une teinte écrite ici.** Les mêmes logs se
+ * relisent en clair comme en sombre, et c'est exactement l'argument qui a fait
+ * passer les couleurs ANSI par des variables — il n'y a pas de raison que les
+ * nôtres fassent autrement.
+ *
+ * Dosage volontairement bas. On colore ce qui a un sens le même partout — un
+ * verdict, un chemin, une quantité, un identifiant cité — et rien d'autre : une
+ * sortie entièrement colorée est aussi illisible qu'une sortie entièrement
+ * grise, pour la raison opposée. */
+.mark {
+  &.ok {
+    color: var(--ansi-green);
+  }
+  &.bad {
+    color: var(--ansi-red);
+  }
+  &.warn {
+    color: var(--ansi-yellow);
+  }
+
+  /* Un chemin : la teinte des liens sans le soulignement. On ne l'ouvre pas —
+     pas encore — donc rien ne doit promettre qu'un clic ferait quelque chose. */
+  &.path {
+    color: var(--ansi-cyan);
+  }
+
+  /* Une quantité : c'est le chiffre qu'on relit d'un build à l'autre, et il se
+     retrouve d'un coup d'œil s'il ne ressemble pas au reste de la ligne. */
+  &.num {
+    color: var(--ansi-blue);
+  }
+
+  /* Un identifiant cité par l'outil : ce qu'il désigne, dans un message qui
+     parle de lui. Les accents graves restent visibles — les retirer ferait
+     perdre la citation à la copie. */
+  &.code {
+    color: var(--ansi-magenta);
+  }
+}
