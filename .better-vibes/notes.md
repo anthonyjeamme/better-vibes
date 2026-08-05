@@ -17,11 +17,26 @@
 
 
 """
-7. En attente
-Committer et publier les corrections de /compact — c'est bloquant à l'usage.
-Le fil par tâche — principe validé, jamais construit : le cadrage tourne encore dans main.
-La mémoire de domaine — la promotion n'a pas de destination.
+7. En attente — révisé le 2026-08-05
+Le fil par tâche — la brique manquante existe enfin : `fork` ouvre un fil avec un
+  brief, mesuré, il hérite au prix de lecture. Personne n'a relié tâche → fork.
+  Le lancement depuis le tableau part toujours dans `main`, une à la fois.
+La mémoire de domaine — la promotion n'a toujours pas de destination.
 AskPanel dans le détail d'une tâche.
 Le runner macOS GitHub Actions — proposé trois fois.
 .better-vibes/tasks/ toujours pas ignoré.
+
+Fait depuis : /compact corrigé et publié (0.4.1) ; le fork marche pour de vrai
+depuis 0.4.10 — il était livré cassé depuis 0.4.2 et n'avait jamais été exercé
+de bout en bout.
+
+Ce qui reste ouvert de la session du 5 :
+- L'état d'une tâche lancée vit dans la fenêtre (`running`, un `useState`), pas
+  dans le fichier. Recharger lève le gris ET perd le ramassage du résultat : la
+  tâche reste `en_cours` pour toujours, sans que rien ne le dise.
+- Rien n'annonce « le tour est fini, c'est à toi ». Un gris qui disparaît n'est
+  pas une annonce — c'est le §7 de la charte qu'on ne tient pas chez nous.
+- Pourquoi un tour se termine parfois sur `result_type=user` sans répondre. On
+  relance automatiquement depuis 0.4.11, mais la cause n'est pas établie ;
+  suspect : l'injection par `_session/steering`.
 """

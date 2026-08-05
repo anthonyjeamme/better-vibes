@@ -117,6 +117,22 @@ the code, the files already read — and **decisions**. Knowledge can be
 inherited; a fork starts warm and reuses the prefix cache. Decisions get
 written down.
 
+**Measured, 2026-08-05, so nobody has to take it on faith.** A fork's first
+call: 188 913 tokens read from cache, 3 104 written, 2 fresh. The parent's turn
+twelve seconds earlier had read 187 462 — the child landed on its entries. Only
+the brief is paid at write price; the whole inheritance comes back at read
+price, about a tenth.
+
+Two things to know before re-measuring, both of which cost an hour the first
+time. `session/fork` **copies the parent's session file** and appends to it, so
+the child's file contains the parent's turns too: comparing the two files and
+keeping only the timestamps unique to the child is what isolates the fork. And
+the entry cache is keyed by **request prefix**, not by session — which means the
+announced tool list opens that prefix. Removing one tool from a child (we did,
+to enforce "a fork does not fork") invalidates everything after it, and the
+whole inheritance goes back to full price. That rule now lives at call time
+only.
+
 > **The brief written in the task is the truth; the fork is only a comfort.**
 
 If a task only works after a fork, it isn't a task, it's a continuation: not
@@ -679,6 +695,21 @@ environment variables.
 
 It isn't free: it follows. Four surfaces, and only one by default.
 
+**And one duty that isn't a surface: never make anyone wait for nothing.** Much
+of the time spent working this way isn't spent working — it's spent waiting, and
+above all wondering *what to look at* while waiting. That is a cost the tool
+creates and therefore owes. Concretely, three refusals. A thing that finishes
+comes to find you; you don't go and poll it. A screen never shows a state
+without saying what it now expects of you — a grey button that lifts is not an
+announcement. And nothing blocks a person who could be moving on: whoever wants
+to floor it can floor it.
+
+> **Waiting has to be earned. Idle waiting is a defect, like a crash.**
+
+This is what tells apart two designs that both "work". A verdict you have to go
+and ask for and a verdict that arrives are not the same tool, and the difference
+is not comfort — it's the number of things a human can hold at once.
+
 **The default screen is not a conversation, it's what is waiting for the human.**
 Sorted by "who is blocked on me". You no longer choose where to look — the
 system says.
@@ -901,6 +932,19 @@ Claude Code is **not** natively ACP: it goes through the
 `@zed-industries/claude-code-acp` adapter. **To spike before any UI**: what
 actually crosses the adapter (permissions, diffs, plan mode, skills, slash
 commands). Support for remote agents is WIP in the spec.
+
+**MCP tool calls are cut at 60 s, by the engine, whatever we announce.**
+Measured 2026-08-05: 63.1 s between launch and the call coming back on a
+`ping -n 600` asked to wait. Our own `timeoutMs` said 600 000 and meant nothing
+— the client gives up first, and the agent gets `The operation timed out` while
+the command carries on perfectly happily. Nothing in what we vendor sets it:
+neither `MCP_TIMEOUT` nor `MCP_TOOL_TIMEOUT` appears in `node_modules`, so it
+lives inside the Claude Code binary.
+
+What this forbids: designing any tool whose value depends on waiting longer than
+a minute. What it demands: a long wait must **hand back an identifier before it
+can be cut**, and the end must come find the agent afterwards — otherwise a
+timeout leaves it with nothing at all, not even a way to ask again.
 
 ---
 
