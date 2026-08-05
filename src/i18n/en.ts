@@ -602,6 +602,8 @@ const en = {
     send: "Send — Enter",
     removeQueued: "Remove from queue",
     openLogs: "See the output",
+    stopRun: "Stop",
+    dismissRun: "Dismiss",
     runRunning: "running",
     runDone: "done",
     runFailed: "failed",

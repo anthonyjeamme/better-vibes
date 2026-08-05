@@ -912,6 +912,50 @@ fn last_redraw(line: &str) -> &str {
     line.rsplit('\r').next().unwrap_or(line)
 }
 
+/// Le texte qu'un programme a vraiment écrit.
+///
+/// **L'UTF-8 d'abord**, et sans condition : tout ce qui a été écrit ce siècle —
+/// cargo, node, pnpm, git — l'écrit en UTF-8, et il se reconnaît sans ambiguïté.
+/// Un texte valide en UTF-8 n'est presque jamais du hasard.
+///
+/// **Sinon la page de codes OEM.** C'est celle des outils natifs de Windows, et
+/// on la demande au système au lieu de la deviner : elle vaut 850 sur une
+/// machine française, 437 sur une américaine, et se tromper de table produit
+/// des accents faux — ce qu'on essaie précisément d'éviter.
+///
+/// On n'a jamais eu le choix entre « juste » et « approximatif » ici : on
+/// l'avait entre deux approximations. Décoder de travers donnait `Dur�e`,
+/// refuser de décoder coupait le journal au premier accent. La troisième
+/// option, c'est de demander.
+#[cfg(windows)]
+fn decode(bytes: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    use windows::Win32::Globalization::{GetOEMCP, MultiByteToWideChar, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
+    unsafe {
+        let cp = GetOEMCP();
+        let flags = MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0);
+        let n = MultiByteToWideChar(cp, flags, bytes, None);
+        if n <= 0 {
+            return String::from_utf8_lossy(bytes).into_owned();
+        }
+        let mut wide = vec![0u16; n as usize];
+        let m = MultiByteToWideChar(cp, flags, bytes, Some(&mut wide));
+        if m <= 0 {
+            return String::from_utf8_lossy(bytes).into_owned();
+        }
+        String::from_utf16_lossy(&wide[..m as usize])
+    }
+}
+
+/// Ailleurs, tout est en UTF-8 depuis longtemps : le remplacement suffit, et il
+/// ne se déclenchera pas.
+#[cfg(not(windows))]
+fn decode(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 /// Une ligne, **quel que soit ce que le programme a écrit dedans**.
 ///
 /// `BufRead::lines()` exige de l'UTF-8 et rend une erreur sinon. Avec
@@ -920,15 +964,13 @@ fn last_redraw(line: &str) -> &str {
 /// s'arrêtait net.
 ///
 /// Sur un Windows français c'est la règle et non l'exception — les outils
-/// natifs écrivent dans la page de codes OEM, donc `ping` rend un `ê` en
-/// `0xEA`, invalide en UTF-8. Le journal s'arrêtait **au premier accent**, et
-/// le thread mourait aussitôt après en émettant `service://ended` : l'atelier
-/// annonçait « terminé » sur une commande qui continuait de tourner, sortie
-/// vide à l'appui. C'est exactement ce qu'on cherchait à ne plus jamais faire.
+/// natifs écrivent dans la page de codes OEM. Le journal s'arrêtait **au
+/// premier accent**, et le thread mourait aussitôt après en émettant
+/// `service://ended` : l'atelier annonçait « terminé » sur une commande qui
+/// continuait de tourner, sortie vide à l'appui. C'est exactement ce qu'on
+/// cherchait à ne plus jamais faire.
 ///
-/// On lit donc des octets jusqu'au saut de ligne, et on décode en remplaçant ce
-/// qui ne passe pas. Un caractère de travers est infiniment préférable à une
-/// commande qu'on croit finie.
+/// On lit donc des octets jusqu'au saut de ligne, et `decode` les interprète.
 fn read_line_lossy(reader: &mut impl BufRead) -> Option<String> {
     let mut buf = Vec::new();
     match reader.read_until(b'\n', &mut buf) {
@@ -937,7 +979,7 @@ fn read_line_lossy(reader: &mut impl BufRead) -> Option<String> {
             while matches!(buf.last(), Some(b'\n' | b'\r')) {
                 buf.pop();
             }
-            Some(String::from_utf8_lossy(&buf).into_owned())
+            Some(decode(&buf))
         }
     }
 }

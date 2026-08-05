@@ -602,6 +602,8 @@ const fr: Partial_<Catalogue> = {
     send: "Envoyer — Entrée",
     removeQueued: "Retirer de la file",
     openLogs: "Voir la sortie",
+    stopRun: "Arrêter",
+    dismissRun: "Écarter",
     runRunning: "en cours",
     runDone: "terminée",
     runFailed: "échec",

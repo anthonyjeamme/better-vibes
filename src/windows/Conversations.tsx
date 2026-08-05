@@ -1049,25 +1049,52 @@ function Thread({
       {runs.length > 0 && (
         <div {...cn("runs")}>
           {runs.map((r) => (
-            <button
-              key={r.id}
-              {...cn("run", { [r.state]: true })}
-              title={t("conversation.openLogs")}
-              onClick={() => {
-                bottom.show(r.id, r.name);
-                api.seenRun(r.id);
-              }}
-            >
-              <span {...cn("runDot", { [r.state]: true })} />
-              <span {...cn("runName")}>{r.name}</span>
-              <span {...cn("runState")}>
-                {r.state === "running"
-                  ? t("conversation.runRunning")
-                  : r.state === "done"
-                    ? t("conversation.runDone")
-                    : t("conversation.runFailed")}
-              </span>
-            </button>
+            <div key={r.id} {...cn("run", { [r.state]: true })}>
+              <button
+                {...cn("runOpen")}
+                title={t("conversation.openLogs")}
+                onClick={() => {
+                  bottom.show(r.id, r.name);
+                  api.seenRun(r.id);
+                }}
+              >
+                <span {...cn("runDot", { [r.state]: true })} />
+                <span {...cn("runName")}>{r.name}</span>
+                <span {...cn("runState")}>
+                  {r.state === "running"
+                    ? t("conversation.runRunning")
+                    : r.state === "done"
+                      ? t("conversation.runDone")
+                      : t("conversation.runFailed")}
+                </span>
+              </button>
+              {/* Deux actions, jamais les deux à la fois, et c'est l'état qui
+                  décide laquelle a un sens. Arrêter une commande finie n'existe
+                  pas ; écarter une commande qui tourne serait la perdre de vue
+                  sans l'arrêter, ce qui est le contraire du service rendu. */}
+              {r.state === "running" ? (
+                <button
+                  {...cn("runAct")}
+                  title={t("conversation.stopRun")}
+                  onClick={() =>
+                    void invoke("service_stop", {
+                      projectId,
+                      serviceId: r.id,
+                    }).catch(() => {})
+                  }
+                >
+                  <Square size={10} strokeWidth={2.25} />
+                </button>
+              ) : (
+                <button
+                  {...cn("runAct")}
+                  title={t("conversation.dismissRun")}
+                  onClick={() => api.seenRun(r.id)}
+                >
+                  <X size={12} strokeWidth={2} />
+                </button>
+              )}
+            </div>
           ))}
         </div>
       )}

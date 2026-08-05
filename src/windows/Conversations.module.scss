@@ -464,40 +464,78 @@
 // Chaque ligne est un bouton, parce qu'il y a quelque chose à en faire : sa
 // sortie. Sans le clic, on saurait qu'un build a raté sans pouvoir savoir
 // pourquoi, ce qui est la moitié inutile de l'information.
+// Un trait en haut, pas un cadre.
+//
+// Le cadre en faisait un objet posé sur la conversation, une carte de plus dans
+// un écran qui en a déjà. Ce n'est pas ça : c'est le bas du fil, juste avant le
+// champ. Un filet suffit à dire « ce qui suit n'est plus la discussion », et il
+// ne demande rien de plus.
 .runs {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin: 0 10px 6px;
-  padding: 4px 0 4px 9px;
-  border-left: 2px solid var(--border);
+  margin: 0 10px 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
 }
 
 .run {
   display: flex;
-  align-items: baseline;
-  gap: 7px;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  padding: 2px 6px 2px 0;
-  border: 0;
-  background: none;
-  font: inherit;
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  border-radius: 4px;
-
-  &:hover {
-    background: var(--surface-2);
-  }
 
   // Finie : elle a dit ce qu'elle avait à dire, elle attend seulement d'être
   // lue. Elle s'efface au profit de ce qui tourne encore.
   &.done {
     color: var(--text-faint);
+  }
+}
+
+// Le nom et l'état : toute la largeur, parce que c'est la cible principale et
+// qu'une cible de clic étroite se rate.
+.runOpen {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+  }
+}
+
+// Arrêter, ou écarter. Discret au repos : ce sont des gestes qu'on fait une
+// fois, pas des boutons qu'on regarde.
+.runAct {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text);
   }
 }
 
