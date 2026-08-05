@@ -19,8 +19,10 @@
 //! soit lancé. Ensuite chaque `Command::new` hérite d'un `PATH` qui vaut
 //! quelque chose, sans avoir à le savoir.
 
+// Tout ce fichier, imports compris, n'a de corps que hors Windows : là-bas
+// `repair` est vide et il n'y a rien à nommer.
+#[cfg(not(windows))]
 use std::ffi::OsString;
-
 #[cfg(not(windows))]
 use std::path::PathBuf;
 #[cfg(not(windows))]
@@ -102,13 +104,6 @@ pub fn login_path() -> Option<&'static OsString> {
     .as_ref()
 }
 
-#[cfg(windows)]
-pub fn login_path() -> Option<&'static OsString> {
-    // Une application Windows hérite du `PATH` système : il n'y a rien à
-    // réparer, et rien à demander à personne.
-    None
-}
-
 /// Les emplacements fixes, pour le rc qui a échoué.
 ///
 /// Filet de sécurité, pas source principale : on n'y ajoute pas un gestionnaire
@@ -168,5 +163,12 @@ pub fn repair() {
     }
 }
 
+/// Rien à faire : une application Windows hérite du `PATH` système.
+///
+/// Il n'y a donc ni shell à interroger, ni `login_path` — la fonction n'existe
+/// pas de ce côté-ci, plutôt que d'exister en rendant toujours `None`. Un talon
+/// que personne n'appelle est du code mort, et le compilateur le disait.
+/// L'appelant unique, dans `acp.rs`, est déjà coupé par `#[cfg]` et n'attendait
+/// aucune symétrie.
 #[cfg(windows)]
 pub fn repair() {}

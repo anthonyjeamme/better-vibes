@@ -488,22 +488,28 @@ fn dispatch(app: &AppHandle, token: &str, method: &str, params: Value) -> Result
                 .as_ref()
                 .map(|c| tasks_enabled(app, &c.project_id))
                 .unwrap_or(false);
-            // **A fork does not fork.** Not a matter of taste: nothing is
-            // watching a fork, so a chain of them would run three levels deep
-            // with no one able to say what is going on. The rule is enforced at
-            // call time too — the file outlives this list — but it belongs here
-            // first, so the temptation never appears.
+            // **La liste est la même pour un fork que pour son parent**, et ce
+            // n'est pas une négligence.
+            //
+            // Un fork n'a pas le droit d'en ouvrir un autre — rien ne surveille
+            // un fork, une chaîne de trois tournerait sans que personne puisse
+            // dire ce qui se passe — et on retirait donc l'outil de sa liste.
+            // C'était l'endroit le plus propre pour le dire, et le plus cher
+            // possible pour le faire.
+            //
+            // Le cache d'entrée est indexé **par préfixe de requête**, pas par
+            // session : un fork touche les entrées de son parent parce qu'il
+            // envoie les mêmes jetons dans le même ordre. Or la liste d'outils
+            // ouvre ce préfixe. Un outil en moins, et tout ce qui suit est
+            // invalidé — l'héritage entier repasse en entrée fraîche, à chaque
+            // fork. C'est-à-dire précisément l'économie pour laquelle un fork
+            // existe plutôt qu'un fil neuf.
+            //
+            // La règle survit intacte : elle est appliquée à l'appel, où elle
+            // ne coûte qu'un tour, et dans le cas rare où l'agent essaie.
             let with_forks = caller
                 .as_ref()
-                .map(|c| {
-                    forks_enabled(app, &c.project_id)
-                        && crate::conversations::parent_of(
-                            &app.state::<SharedStore>(),
-                            &c.project_id,
-                            &c.conversation,
-                        )
-                        .is_empty()
-                })
+                .map(|c| forks_enabled(app, &c.project_id))
                 .unwrap_or(false);
             Ok(json!({ "tools": tools(with_tasks, with_forks) }))
         }
@@ -887,9 +893,11 @@ Dernières lignes :
                     "les conversations parallèles ne sont pas activées sur ce projet".into(),
                 );
             }
-            // The list said no, and the file says no again. A session opened
-            // before the setting changed keeps its announced tools for its whole
-            // life: only the call can be the last word.
+            // **Le seul endroit qui dise non.** La liste annoncée ne le fait
+            // plus — l'y faire coûtait le cache de tout l'héritage, voir
+            // `tools/list` — donc c'est ici, et seulement ici, qu'un fork
+            // apprend qu'il n'en ouvre pas un autre. Un tour perdu dans le cas
+            // rare, contre un préfixe recalculé à chaque fois.
             if !crate::conversations::parent_of(&store, project_id, &caller.conversation)
                 .is_empty()
             {
