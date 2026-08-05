@@ -30,6 +30,14 @@ Fait depuis : /compact corrigé et publié (0.4.1) ; le fork marche pour de vrai
 depuis 0.4.10 — il était livré cassé depuis 0.4.2 et n'avait jamais été exercé
 de bout en bout.
 
+Tranché le 5 au soir, sur la tâche 20260805200018 — c'est un VERROU, pas un
+signalement. Deux tâches qui touchent le même fichier s'attendent, elles ne se
+préviennent pas. La brique existe déjà : les verrous des services sont des noms
+libres, et deux choses qui en partagent un ne tournent jamais ensemble. Les
+chemins de fichiers deviennent des noms de verrou, et c'est le même mécanisme.
+Ça devient obligatoire dès qu'on fait un fil par tâche : sans ça, trois fils qui
+écrivent en même temps et le typecheck du troisième ment.
+
 Ce qui reste ouvert de la session du 5 :
 - L'état d'une tâche lancée vit dans la fenêtre (`running`, un `useState`), pas
   dans le fichier. Recharger lève le gris ET perd le ramassage du résultat : la
