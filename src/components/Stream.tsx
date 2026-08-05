@@ -694,10 +694,17 @@ function EntryView({
       <div {...cn("error", { actionable: !!again })}>
         <TriangleAlert size={14} strokeWidth={1.75} />
         <div {...cn("errorBody")}>
-          {e.resend && (
-            <span {...cn("errorSaid")}>{translate("stream.turnEmpty")}</span>
+          {/* Deux phrases pour deux faits opposés, et surtout pas la même :
+              « ton message n'a pas eu de réponse » est faux quand il est
+              arrivé, et le bouton qui va avec ferait un doublon. */}
+          {(e.resend || e.delivered) && (
+            <span {...cn("errorSaid")}>
+              {translate(e.delivered ? "stream.turnDelivered" : "stream.turnEmpty")}
+            </span>
           )}
-          <span {...cn("errorRaw", { lone: !e.resend })}>{e.text}</span>
+          <span {...cn("errorRaw", { lone: !e.resend && !e.delivered })}>
+            {e.text}
+          </span>
         </div>
         {again && (
           <button

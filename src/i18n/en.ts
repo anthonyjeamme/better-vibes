@@ -491,6 +491,8 @@ const en = {
 
   stream: {
     turnEmpty: "That turn produced nothing — your message got no answer.",
+    turnDelivered:
+      "Your message did arrive, but no turn picked it up. Relaunching — don’t retype it.",
     resend: "Resend",
     tools: "Tools",
     copy: "Copy the message",

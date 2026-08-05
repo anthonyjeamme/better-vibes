@@ -176,6 +176,21 @@ export type Entry =
        * nous, vrai quelle qu'en soit la cause.
        */
       resend?: string;
+      /**
+       * Le tour n'a rien produit, **mais le message est bien arrivé**.
+       *
+       * Ce cas-là se devine dans le texte, et pour une fois c'est justifié : il
+       * se reconnaît à `result_type=user`, qui dit littéralement que la
+       * conversation se termine sur un message de l'humain. L'agent l'a reçu —
+       * vérifié en le lui demandant, il en récitait le contenu — il n'a
+       * simplement pas ouvert de tour pour y répondre.
+       *
+       * La distinction n'est pas cosmétique : proposer « renvoyer » ici fait
+       * **dire deux fois** la même chose, et annoncer « ton message n'a pas eu
+       * de réponse » est faux. Ce qui manque n'est pas le message, c'est le
+       * tour — alors on le relance.
+       */
+      delivered?: boolean;
     };
 
 export interface Diff {
@@ -444,6 +459,23 @@ const rebuilding = new Set<string>();
  * démarrage et ne perd rien.
  */
 const rebuilds = new Map<string, Promise<void>>();
+/**
+ * Un tour qui se termine sur le message de l'humain sans y répondre.
+ *
+ * Le diagnostic de l'adaptateur le nomme : `result_type=user` — la dernière
+ * chose dans la conversation est ce qu'on vient d'écrire. Le message est donc
+ * arrivé ; c'est le tour qui manque.
+ */
+const DELIVERED_UNANSWERED = /result_type=user/;
+/**
+ * Les fils qu'on a déjà relancés une fois sans qu'un tour aboutisse depuis.
+ *
+ * La relance est automatique, donc elle doit être **bornée** : si elle retombe
+ * sur le même mur, on s'arrête et on laisse la main. Un fil qui se relance en
+ * boucle brûlerait des tours en silence, ce qui est pire que le défaut qu'on
+ * répare. Vidé dès qu'un tour se termine normalement.
+ */
+const relaunched = new Set<string>();
 /** Resolved once every listener is registered. See `wire`. */
 let ready: Promise<unknown> | null = null;
 
@@ -1020,6 +1052,8 @@ function wire(): Promise<unknown> {
       // What this turn actually cost, added to what the conversation had. The
       // agent hands us the turn's tally and forgets it; the running total is
       // ours to keep.
+      /** Le tour n'a rien produit mais le message, lui, est bien parvenu. */
+      let delivered = false;
       const u = t.result?.usage as Record<string, number> | undefined;
       const usage: Usage = u
         ? {
@@ -1072,13 +1106,22 @@ function wire(): Promise<unknown> {
       } else if (!t.ok) {
         // Rien n'a été écrit pendant ce tour : on peut proposer de le refaire
         // sans risquer de faire deux fois ce qui a déjà été fait.
+        const raw = errorText(t.error);
         const empty = !(t.text ?? "").trim();
-        const asked = empty ? lastAsk(before.entries) : "";
+        // **Sauf quand le message est arrivé.** Alors renvoyer le dirait deux
+        // fois, et c'est le tour qu'il faut refaire, pas le message.
+        delivered = empty && DELIVERED_UNANSWERED.test(raw);
+        const asked = empty && !delivered ? lastAsk(before.entries) : "";
         push(key, {
           kind: "error",
-          text: errorText(t.error),
+          text: raw,
           ...(asked ? { resend: asked } : {}),
+          ...(delivered ? { delivered: true } : {}),
         });
+      } else {
+        // Un tour qui aboutit remet le compteur à zéro : la relance suivante,
+        // s'il y en a une, aura de nouveau droit à son essai.
+        relaunched.delete(key);
       }
 
       // Un fork qui se tait, c'est un fork qui a fini.
@@ -1109,6 +1152,26 @@ function wire(): Promise<unknown> {
         // `rebuild` vide la file lui-même, une fois le fil neuf debout.
         if (pid && restale.delete(key)) void rebuild(key, pid);
         else void streamOf(key).flush();
+      }
+
+      // **On relance le tour manquant, plutôt que d'attendre un « t'es là ? ».**
+      //
+      // Le message est dans la mémoire de l'agent, il n'y a rien à renvoyer :
+      // ce qui manque est un tour pour le reprendre. On en ouvre un sans rien
+      // ajouter — pas d'écho, donc aucune phrase sous l'avatar de personne — et
+      // le préambule de situation suffit à le mettre en route.
+      //
+      // Une seule fois, et jamais par-dessus une file : ce qui attend fera le
+      // même travail et portera en plus ce que l'humain a écrit entre-temps.
+      if (
+        delivered &&
+        inFlight === 0 &&
+        !relaunched.has(key) &&
+        stateOf(key).queued.length === 0 &&
+        !restale.has(key)
+      ) {
+        relaunched.add(key);
+        void streamOf(key).prompt("", { echo: false });
       }
 
       // A turn is what spends the plan, so it is the moment the figure in the

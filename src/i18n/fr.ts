@@ -491,6 +491,8 @@ const fr: Partial_<Catalogue> = {
 
   stream: {
     turnEmpty: "Ce tour n’a rien produit — ton message n’a pas eu de réponse.",
+    turnDelivered:
+      "Ton message est bien arrivé, mais aucun tour ne l’a repris. Je relance — ne le réécris pas.",
     resend: "Renvoyer",
     tools: "Outils",
     copy: "Copier le message",
