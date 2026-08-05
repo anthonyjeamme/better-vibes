@@ -696,8 +696,19 @@ Dernières lignes :
             }))
         }
 
+        // Une exécution s'arrête ici aussi, et par le même geste.
+        //
+        // `find` interroge `services.json`, où une exécution n'est écrite nulle
+        // part — elle serait donc « inconnue » alors qu'elle tourne. On la
+        // reconnaît à son préfixe et on s'adresse directement au superviseur,
+        // qui est le seul à savoir ce qui vit.
         "service_stop" => {
-            let service = find(&id_arg()?)?;
+            let id = id_arg()?;
+            if crate::runs::is_run(&id) {
+                services::stop_of(app, &sup, &project_id, &id)?;
+                return Ok(text_result(format!("« {id} » arrêté.")));
+            }
+            let service = find(&id)?;
             services::stop_of(app, &sup, &project_id, &service.id)?;
             Ok(text_result(format!("« {} » arrêté.", service.name)))
         }
@@ -722,9 +733,17 @@ Dernières lignes :
             }
         }
 
+        // **Y compris pour une exécution**, et c'était la promesse de
+        // `run_start` : « rend un identifiant à passer à `service_logs` ». Elle
+        // était fausse — le contrôle d'existence lit `services.json`, où une
+        // exécution n'est pas, et rendait « service inconnu » sur la sortie
+        // qu'on venait de produire. Le superviseur, lui, la garde comme les
+        // autres : c'est le contrôle qui était trop étroit, pas le stockage.
         "service_logs" => {
             let id = id_arg()?;
-            find(&id)?;
+            if !crate::runs::is_run(&id) {
+                find(&id)?;
+            }
             let n = args.get("lines").and_then(Value::as_u64).unwrap_or(80) as usize;
             let all = services::service_logs(sup.clone(), project_id.to_string(), id);
             let tail = all[all.len().saturating_sub(n)..].join("\n");
@@ -760,6 +779,7 @@ Dernières lignes :
                 name,
                 command,
                 dir,
+                Some(caller.conversation.clone()),
             ))?;
             Ok(text_result(format!(
                 "lancé : {} (identifiant {} — `service_logs` avec cet identifiant pour lire la suite)",

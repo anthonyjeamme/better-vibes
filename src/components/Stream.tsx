@@ -11,6 +11,7 @@ import Ref from "./Ref";
 import type { Diff, Entry } from "../store/acpStream";
 import { Markdown } from "./Markdown";
 import ServiceWidget from "./ServiceWidget";
+import { bottom } from "../store/bottom";
 import { openConversation } from "../store/openConversation";
 import styles from "./Stream.module.scss";
 import { translate, useLocale, useT } from "../i18n";
@@ -590,6 +591,47 @@ function EntryView({
           <Markdown projectId={projectId}>{e.summary}</Markdown>
         </div>
       </details>
+    );
+  }
+
+  /**
+   * Une commande longue, à l'endroit du fil où elle a été lancée.
+   *
+   * Même forme que le fork juste en dessous, et pour la même raison : personne
+   * n'a parlé, quelque chose tourne, et le retour est à un clic. La différence
+   * est ce que le clic ouvre — un onglet de conversation là-bas, la sortie ici.
+   *
+   * **Elle reste après coup.** C'est ce qui la distingue du bandeau au-dessus
+   * du champ de saisie : celui-ci se vide quand on a lu, celle-ci non. Six
+   * messages plus tard, la question n'est plus « qu'est-ce qui tourne » mais
+   * « qu'est-ce que j'avais lancé à ce moment-là », et c'est le transcrit qui
+   * répond.
+   */
+  if (e.kind === "run") {
+    return (
+      <button
+        {...cn("fork", { fork: e.state })}
+        onClick={() => bottom.show(e.id, e.name)}
+        title={translate("stream.runGo")}
+      >
+        {e.state === "running" ? (
+          <span {...cn("pulse")} />
+        ) : (
+          <Terminal size={12} strokeWidth={1.75} />
+        )}
+        <span {...cn("forkTitle")}>{e.name}</span>
+        <span {...cn("forkState")}>
+          {e.state === "running"
+            ? translate("stream.runRunning")
+            : e.state === "done"
+              ? translate("stream.runDone")
+              : // Le code, quand il y en a un : « échec » seul n'apprend rien,
+                // et c'est le nombre qu'on recopie dans une recherche.
+                `${translate("stream.runFailedState")}${
+                  e.code === undefined ? "" : ` · ${e.code}`
+                }`}
+        </span>
+      </button>
     );
   }
 

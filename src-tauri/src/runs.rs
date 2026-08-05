@@ -29,7 +29,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::projects::SharedStore;
-use crate::services::{start_of, Kind, Service, Start, Supervisor};
+use crate::services::{start_of, wait_ready, Kind, Ready, Service, Start, Supervisor};
 
 /// Le préfixe qui distingue une exécution d'un service déclaré.
 ///
@@ -39,6 +39,17 @@ use crate::services::{start_of, Kind, Service, Start, Supervisor};
 /// ni l'inverse.
 const MARK: &str = "run-";
 
+/// Cet identifiant désigne-t-il une exécution plutôt qu'un service déclaré ?
+///
+/// La question se pose partout où un outil vérifie qu'un identifiant existe
+/// avant d'agir : une exécution n'est écrite dans aucun `services.json`, donc
+/// elle échoue à ce contrôle alors qu'elle est parfaitement vivante dans le
+/// superviseur. Le préfixe est la seule chose qui les distingue — autant qu'il
+/// se lise ici et pas dans trois `starts_with` recopiés.
+pub fn is_run(id: &str) -> bool {
+    id.starts_with(MARK)
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Launched {
@@ -47,11 +58,65 @@ pub struct Launched {
     pub name: String,
 }
 
+/// Combien de temps on accepte de guetter une exécution.
+///
+/// Une journée : au-delà, ce n'est plus une commande, c'est un service, et il
+/// faut le déclarer. Le dépassement n'annonce **rien** — la commande tourne
+/// encore, et dire « terminée » serait le seul mensonge qu'on ne peut pas se
+/// permettre ici.
+const WATCH_MAX: std::time::Duration = std::time::Duration::from_secs(86_400);
+
+/// Attend la fin, et l'annonce **avec son verdict**.
+///
+/// Un fil séparé, parce qu'attendre est tout ce que ça fait. `service://ended`
+/// existe déjà mais se déclenche à la fermeture du tuyau, sans code de sortie —
+/// or entre un build réussi et un build raté, le code est la seule chose qui
+/// compte, et c'est ce qu'on veut lire d'un coup d'œil sans ouvrir le journal.
+///
+/// `wait_ready` sait déjà le faire : une exécution est un `Kind::Build`, donc
+/// elle se juge sur sa fin. On ne réécrit pas cette attente, on s'en sert.
+fn watch(app: &AppHandle, project_id: &str, conversation: &str, service: Service) {
+    let app = app.clone();
+    let project_id = project_id.to_string();
+    let conversation = conversation.to_string();
+    std::thread::spawn(move || {
+        let sup = app.state::<Supervisor>();
+        let verdict = wait_ready(&sup, &project_id, &service, WATCH_MAX);
+        let code = match verdict {
+            Ready::Done(code) => Some(code),
+            // Arrêtée à la main : elle est bien finie, mais aucun code ne la
+            // décrit honnêtement. `null` veut dire « on ne sait pas », et c'est
+            // exactement l'état.
+            Ready::Failed(code) => code,
+            // Toujours vivante après une journée : on se retire sans rien dire.
+            Ready::Timeout => return,
+            Ready::Ready | Ready::Unverifiable => None,
+        };
+        let _ = app.emit(
+            "runs://ended",
+            serde_json::json!({
+                "projectId": project_id,
+                "conversation": conversation,
+                "id": service.id,
+                "name": service.name,
+                "code": code,
+            }),
+        );
+    });
+}
+
 /// Lance une commande et rend de quoi la suivre.
 ///
 /// L'identifiant est horodaté plutôt que tiré au sort : deux exécutions du même
 /// build doivent coexister, et un identifiant lisible se retrouve dans un
 /// journal sans table de correspondance.
+///
+/// `conversation` est **le fil qui l'a demandée**. Sans lui, une exécution
+/// n'appartient à personne : elle passe dans la barre du bas et nulle part
+/// ailleurs, alors que ce qu'on veut relire six messages plus tard, c'est « à
+/// ce moment-là, j'ai lancé ça ». Une conversation est le seul endroit qui
+/// garde l'ordre des choses. Facultatif : l'interface peut lancer sans qu'aucun
+/// fil ne l'ait demandé.
 #[tauri::command]
 pub async fn run_start(
     app: AppHandle,
@@ -59,6 +124,7 @@ pub async fn run_start(
     name: String,
     command: String,
     dir: Option<String>,
+    conversation: Option<String>,
 ) -> Result<Launched, String> {
     let command = command.trim().to_string();
     if command.is_empty() {
@@ -93,11 +159,14 @@ pub async fn run_start(
     };
 
     let handle = app.clone();
+    let conversation = conversation.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let store = handle.state::<SharedStore>();
         let sup = handle.state::<Supervisor>();
+        let watched = service.clone();
         match start_of(&handle, &store, &sup, &project_id, service) {
             Ok(Start::Started) => {
+                watch(&handle, &project_id, &conversation, watched);
                 /* **On prévient l'écran, on ne le laisse pas deviner.**
                  *
                  * C'est l'agent qui lance, pas l'humain : sans cet événement,
@@ -112,6 +181,7 @@ pub async fn run_start(
                     "runs://started",
                     serde_json::json!({
                         "projectId": project_id,
+                        "conversation": conversation,
                         "id": id,
                         "name": name,
                     }),

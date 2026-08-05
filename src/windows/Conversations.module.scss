@@ -452,6 +452,96 @@
   color: var(--text-faint);
 }
 
+// Les commandes longues de ce fil : ce qui tourne, et ce qui a fini sans qu'on
+// l'ait lu.
+//
+// Même place et même argument que les sous-agents au-dessus — ce qui est en
+// attente va là où on regarde pendant qu'on attend. Une différence, et elle
+// tient à la nature de la chose : un sous-agent meurt avec son tour, une
+// commande lui survit. La liste n'est donc pas bornée au tour, elle est bornée
+// à ce qui reste à faire ou à lire.
+//
+// Chaque ligne est un bouton, parce qu'il y a quelque chose à en faire : sa
+// sortie. Sans le clic, on saurait qu'un build a raté sans pouvoir savoir
+// pourquoi, ce qui est la moitié inutile de l'information.
+.runs {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 10px 6px;
+  padding: 4px 0 4px 9px;
+  border-left: 2px solid var(--border);
+}
+
+.run {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  padding: 2px 6px 2px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+
+  &:hover {
+    background: var(--surface-2);
+  }
+
+  // Finie : elle a dit ce qu'elle avait à dire, elle attend seulement d'être
+  // lue. Elle s'efface au profit de ce qui tourne encore.
+  &.done {
+    color: var(--text-faint);
+  }
+}
+
+.runDot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+
+  &.running {
+    background: var(--warn);
+    border-color: var(--warn);
+  }
+  &.done {
+    background: var(--ok);
+    border-color: var(--ok);
+  }
+  &.failed {
+    background: var(--danger);
+    border-color: var(--danger);
+  }
+}
+
+.runName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runState {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+// L'échec est le seul des trois qui appelle un geste : on le dit en couleur,
+// et le clic mène droit à la sortie qui l'explique.
+.run.failed .runState {
+  color: var(--danger);
+}
+
 // La file d'attente, juste au-dessus du champ : c'est là qu'on regarde en
 // écrivant, et c'est de là que le message partira.
 .queued {

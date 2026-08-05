@@ -38,10 +38,13 @@ import { useT } from "../i18n";
 import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { useQuiet } from "../store/prefs";
+import { bottom } from "../store/bottom";
 import { subscribe } from "../lib/subscribe";
 import {
+  endRun,
   linkFork,
   spawnFork,
+  startRun,
   streamOf,
   useAcpStream,
   type Entry,
@@ -780,6 +783,28 @@ function Thread({
     [s.entries, s.turnStart]
   );
 
+  /**
+   * Les commandes qui réclament encore quelque chose.
+   *
+   * **Pas le tour, tout le fil** — c'est la différence avec les sous-agents
+   * juste au-dessus. Un sous-agent appartient au tour qui l'a lancé et meurt
+   * avec lui ; une commande longue lui survit très bien, et c'est même sa
+   * définition. La borner au tour l'aurait fait disparaître de l'écran au
+   * moment précis où elle commence à être intéressante.
+   *
+   * Deux façons d'en sortir, et elles se valent : elle tourne encore, ou on
+   * n'est pas allé la lire. La lire est ce qui la range — d'où `seen`. Sans
+   * cette porte, le bandeau accumulerait toutes les commandes de la journée, et
+   * une liste qui ne se vide jamais cesse d'être lue.
+   */
+  const runs = useMemo(
+    () =>
+      s.entries.filter((e): e is Extract<Entry, { kind: "run" }> =>
+        e.kind === "run" && (e.state === "running" || !e.seen)
+      ),
+    [s.entries]
+  );
+
   if (pending) {
     return (
       <div {...cn("thread", { hidden: !visible })} ref={root}>
@@ -1008,6 +1033,41 @@ function Thread({
               <span {...cn("subName")}>{e.title}</span>
               <span {...cn("subKind")}>{e.agent}</span>
             </div>
+          ))}
+        </div>
+      )}
+
+      {/* Ce qui tourne, et ce qui a fini sans qu'on l'ait lu.
+
+          Juste au-dessus du champ : c'est là qu'on regarde en écrivant la
+          suite, donc là où « le build a fini » doit arriver. La barre du bas
+          dit la même chose mais ailleurs et pour tout le projet — ici, ce sont
+          les commandes de ce fil-ci.
+
+          Un clic ouvre la sortie **et** range la ligne : aller lire est la
+          seule façon honnête de dire qu'on a vu. */}
+      {runs.length > 0 && (
+        <div {...cn("runs")}>
+          {runs.map((r) => (
+            <button
+              key={r.id}
+              {...cn("run", { [r.state]: true })}
+              title={t("conversation.openLogs")}
+              onClick={() => {
+                bottom.show(r.id, r.name);
+                api.seenRun(r.id);
+              }}
+            >
+              <span {...cn("runDot", { [r.state]: true })} />
+              <span {...cn("runName")}>{r.name}</span>
+              <span {...cn("runState")}>
+                {r.state === "running"
+                  ? t("conversation.runRunning")
+                  : r.state === "done"
+                    ? t("conversation.runDone")
+                    : t("conversation.runFailed")}
+              </span>
+            </button>
           ))}
         </div>
       )}
@@ -1574,6 +1634,53 @@ export default function Conversations({ projectId }: { projectId: string }) {
           void streamOf(f.id)
             .prompt(f.prompt, { echoText: f.brief })
             .catch(() => {});
+        })
+      ),
+    [projectId]
+  );
+
+  /**
+   * Les commandes longues que l'agent lance, **dans le fil qui les a demandées**.
+   *
+   * Deux surfaces les montrent et elles ne disent pas la même chose : la barre
+   * du bas montre *ce qui tourne maintenant*, le transcrit garde *à quel moment
+   * on l'a lancé*. C'est la seconde qui manquait, et c'est celle qu'on relit.
+   *
+   * On écoute ici plutôt que dans la colonne : une commande peut se terminer
+   * alors que son onglet n'est pas à l'écran, et un écouteur monté avec l'onglet
+   * n'entendrait rien. Le magasin, lui, garde le fil même démonté.
+   */
+  useEffect(
+    () =>
+      subscribe(
+        listen<{
+          projectId: string;
+          conversation: string;
+          id: string;
+          name: string;
+        }>("runs://started", (e) => {
+          const r = e.payload;
+          // Sans conversation, c'est un lancement venu de l'interface : la
+          // barre du bas le montre déjà, et il n'appartient à aucun fil.
+          if (r.projectId !== projectId || !r.conversation) return;
+          startRun(r.conversation, r.id, r.name);
+        })
+      ),
+    [projectId]
+  );
+
+  useEffect(
+    () =>
+      subscribe(
+        listen<{
+          projectId: string;
+          conversation: string;
+          id: string;
+          code: number | null;
+        }>("runs://ended", (e) => {
+          const r = e.payload;
+          if (r.projectId !== projectId || !r.conversation) return;
+          endRun(r.conversation, r.id, r.code);
         })
       ),
     [projectId]

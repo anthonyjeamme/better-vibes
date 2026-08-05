@@ -111,6 +111,34 @@ export type Entry =
     }
   | {
       /**
+       * Une commande longue, lancée depuis ce fil.
+       *
+       * Elle a sa place dans le transcrit pour une raison qu'aucune barre
+       * d'outils ne remplace : **elle a un moment**. Six messages plus tard, ce
+       * qu'on cherche n'est pas « quelles commandes ont tourné aujourd'hui »
+       * mais « à cet endroit-là de la discussion, j'ai lancé quoi » — et seule
+       * la conversation garde l'ordre des choses.
+       *
+       * `code` est le code de sortie. `null` quand elle a été arrêtée à la
+       * main : elle est finie, mais aucun nombre ne la décrit honnêtement.
+       */
+      kind: "run";
+      id: string;
+      name: string;
+      state: "running" | "done" | "failed";
+      code?: number;
+      /**
+       * On est allé voir sa sortie.
+       *
+       * C'est ce qui la retire du bandeau au-dessus du champ de saisie : une
+       * commande finie y attend qu'on la lise, et la lire est ce qui la range.
+       * Sans ce drapeau le bandeau grandirait à chaque commande de la journée,
+       * et une liste qui ne se vide jamais cesse d'être lue.
+       */
+      seen?: boolean;
+    }
+  | {
+      /**
        * A conversation opened **beside** this one, and still running.
        *
        * The row is the whole point of a fork. Work sent somewhere you can't see
@@ -558,6 +586,52 @@ export function spawnFork(parent: string, fork: string, title: string) {
 /** Le lien retrouvé au chargement, sans rien changer à ce qui est affiché. */
 export function linkFork(parent: string, fork: string) {
   forkOf.set(fork, parent);
+}
+
+/**
+ * Une commande longue vient d'être lancée depuis ce fil.
+ *
+ * L'événement porte déjà la conversation — c'est Rust qui l'a retenue au moment
+ * de l'appel d'outil — donc on n'a rien à deviner ici.
+ */
+export function startRun(key: string, id: string, name: string) {
+  push(key, { kind: "run", id, name, state: "running" });
+}
+
+/**
+ * Elle est finie, et son code dit laquelle des deux fins.
+ *
+ * `0` est un succès, tout le reste un échec, `null` un arrêt à la main : c'est
+ * la même règle que pour une tâche déclarée, et il n'y a pas de raison qu'une
+ * commande ad hoc soit jugée autrement.
+ */
+export function endRun(key: string, id: string, code: number | null) {
+  patchRun(key, id, {
+    state: code === 0 ? "done" : "failed",
+    ...(code === null ? {} : { code }),
+  });
+}
+
+/** On est allé lire sa sortie : elle quitte le bandeau. */
+export function markRunSeen(key: string, id: string) {
+  patchRun(key, id, { seen: true });
+}
+
+function patchRun(
+  key: string,
+  id: string,
+  c: { state?: "running" | "done" | "failed"; code?: number; seen?: boolean }
+) {
+  const entries = stateOf(key).entries;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.kind === "run" && e.id === id) {
+      const next = entries.slice();
+      next[i] = { ...e, ...c };
+      set(key, { entries: next });
+      return;
+    }
+  }
 }
 
 /** Met à jour la ligne que `parent` garde sur `fork`. */
@@ -1013,15 +1087,22 @@ export function streamOf(key: string) {
             projectId,
             conversation: key,
           });
-          // Une ligne de fork encore « en cours » dans un fil qu'on relit vient
-          // forcément d'avant la fermeture : rien ne tourne au démarrage. On ne
-          // la maquille pas en « terminé » — on ne sait pas où elle en était —
-          // on dit ce qu'on sait, et le clic mène là où elle s'est arrêtée.
-          const seed = saved.map((e) =>
-            e.kind === "fork" && e.state === "running"
-              ? { ...e, state: "failed" as const, reason: STOPPED_ON_CLOSE }
-              : e
-          );
+          // Un fork ou une commande encore « en cours » dans un fil qu'on relit
+          // vient forcément d'avant la fermeture : rien ne tourne au démarrage,
+          // et les processus sont morts avec l'application. On ne les maquille
+          // pas en « terminé » — on ne sait pas où ils en étaient — on dit ce
+          // qu'on sait, et le clic mène là où ça s'est arrêté.
+          const seed = saved.map((e) => {
+            if (e.kind === "fork" && e.state === "running") {
+              return { ...e, state: "failed" as const, reason: STOPPED_ON_CLOSE };
+            }
+            // `seen` avec : une commande d'hier n'a pas à réclamer le bandeau
+            // au-dessus du champ de saisie ce matin.
+            if (e.kind === "run" && e.state === "running") {
+              return { ...e, state: "failed" as const, seen: true };
+            }
+            return e;
+          });
           if (seed.length > 0) {
             // The whole transcript, capped by `MAX_ENTRIES` like any other.
             //
@@ -1057,6 +1138,11 @@ export function streamOf(key: string) {
         set(key, { status: "dead", error: errorText(e) });
         throw e;
       }
+    },
+
+    /** On est allé lire la sortie de cette commande : elle quitte le bandeau. */
+    seenRun(id: string) {
+      markRunSeen(key, id);
     },
 
     /**

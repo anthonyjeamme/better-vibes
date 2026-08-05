@@ -912,8 +912,38 @@ fn last_redraw(line: &str) -> &str {
     line.rsplit('\r').next().unwrap_or(line)
 }
 
+/// Une ligne, **quel que soit ce que le programme a écrit dedans**.
+///
+/// `BufRead::lines()` exige de l'UTF-8 et rend une erreur sinon. Avec
+/// `map_while(Result::ok)`, cette erreur ne se lisait pas comme « cette
+/// ligne-là est illisible » mais comme « le flux est fini » : la lecture
+/// s'arrêtait net.
+///
+/// Sur un Windows français c'est la règle et non l'exception — les outils
+/// natifs écrivent dans la page de codes OEM, donc `ping` rend un `ê` en
+/// `0xEA`, invalide en UTF-8. Le journal s'arrêtait **au premier accent**, et
+/// le thread mourait aussitôt après en émettant `service://ended` : l'atelier
+/// annonçait « terminé » sur une commande qui continuait de tourner, sortie
+/// vide à l'appui. C'est exactement ce qu'on cherchait à ne plus jamais faire.
+///
+/// On lit donc des octets jusqu'au saut de ligne, et on décode en remplaçant ce
+/// qui ne passe pas. Un caractère de travers est infiniment préférable à une
+/// commande qu'on croit finie.
+fn read_line_lossy(reader: &mut impl BufRead) -> Option<String> {
+    let mut buf = Vec::new();
+    match reader.read_until(b'\n', &mut buf) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => {
+            while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                buf.pop();
+            }
+            Some(String::from_utf8_lossy(&buf).into_owned())
+        }
+    }
+}
+
 fn pipe_into(
-    reader: impl BufRead + Send + 'static,
+    mut reader: impl BufRead + Send + 'static,
     logs: Arc<Mutex<Vec<String>>>,
     file: Option<Arc<Mutex<std::fs::File>>>,
     detected: Arc<Mutex<Option<u16>>>,
@@ -921,7 +951,7 @@ fn pipe_into(
     k: String,
 ) {
     std::thread::spawn(move || {
-        for raw in reader.lines().map_while(Result::ok) {
+        while let Some(raw) = read_line_lossy(&mut reader) {
             // **Deux lecteurs, deux besoins, et le code les séparait déjà.**
             //
             // L'écran garde les couleurs : `service_logs` sert depuis la
