@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Better Vibes — le poste de travail à l'âge des agents</title>
+    <meta
+      name="description"
+      content="Un poste de travail pour piloter Claude Code : des tâches plutôt que des conversations, l'intention validée avant le diff."
+    />
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="logo.svg" alt="" width="44" height="44" />
+        <h1>Better Vibes</h1>
+      </header>
+
+      <p class="lead">
+        Un poste de travail pour piloter Claude Code. Il ne l'embarque pas :
+        <strong>il pilote celui qui est déjà installé sur ta machine</strong>.
+      </p>
+
+      <!-- La thèse, mot pour mot depuis `docs/CHARTE.md`. C'est le document de
+           référence du projet : le site n'a rien de mieux à dire que lui, et
+           reformuler ne ferait que créer une seconde version à tenir à jour. -->
+      <blockquote>
+        L'attention humaine est la seule ressource rare. Elle se dépense en
+        amont, sur l'intention, et sur ce qui ne s'automatise pas. Jamais à
+        transporter de l'information, jamais à router.
+      </blockquote>
+
+      <ul class="points">
+        <li>
+          <b>On valide l'intention, pas le diff.</b> Lire cinq lignes d'intention
+          avant coûte cent fois moins que quatre cents lignes de diff après.
+        </li>
+        <li>
+          <b>On demande des tâches, pas des conversations.</b> Le contexte
+          remonte au projet, les exécutants redeviennent interchangeables.
+        </li>
+        <li>
+          <b>Le travail vit dans des fichiers du dépôt.</b> Tâches, notes,
+          services : du texte versionné, lisible sans nous.
+        </li>
+      </ul>
+
+      <!-- TODO : une vraie capture d'écran, exportée depuis l'application.
+           Volontairement pas de placeholder générique : une fausse image vaut
+           moins que pas d'image. -->
+
+      <div class="get">
+        <!-- L'adresse stable, celle qui marche même si le manifeste ne répond
+             pas. Le script ci-dessous la remplace par celle de la version
+             exacte quand il l'a lue — mais on part d'un lien qui fonctionne. -->
+        <a
+          id="download"
+          class="button"
+          href="https://dl.bettervibes.app/better-vibes/releases/latest/better-vibes_x64-setup.exe"
+        >
+          Télécharger pour Windows
+        </a>
+        <p id="version" class="version"></p>
+      </div>
+
+      <p class="note">
+        Windows aujourd'hui. macOS se construit depuis les sources — il n'y a
+        pas encore d'installateur signé, et annoncer le contraire ne le ferait
+        pas exister.
+      </p>
+
+      <p class="note">
+        Projet d'exploration : on cherche la forme que devrait prendre un poste
+        de développement à l'âge des agents. Ce n'est pas un produit fini, et
+        c'est écrit dans sa charte.
+      </p>
+    </main>
+
+    <script>
+      /* La version et le lien exact viennent du manifeste de mise à jour —
+         **le même fichier que lit l'application installée**.
+
+         Rien n'est écrit à la main ici : un numéro de version recopié dans une
+         page est un numéro de version qui ment au troisième déploiement. Si la
+         lecture échoue, le lien stable du HTML reste en place et le bouton
+         marche quand même. */
+      const BASE = "https://dl.bettervibes.app/better-vibes/releases";
+      fetch(BASE + "/latest.json", { cache: "no-cache" })
+        .then((r) => (r.ok ? r.json() : Promise.reject()))
+        .then((m) => {
+          const win = m.platforms && m.platforms["windows-x86_64"];
+          if (win && win.url) document.getElementById("download").href = win.url;
+          if (m.version)
+            document.getElementById("version").textContent = "version " + m.version;
+        })
+        .catch(() => {});
+    </script>
+  </body>
+</html>

@@ -1,0 +1,152 @@
+/* Les couleurs de l'application, recopiées — et il faut le dire.
+ *
+ * C'est la seule duplication du dossier, et elle est assumée : `theme.scss` est
+ * du Sass compilé par Vite, et l'importer ici obligerait à donner une chaîne de
+ * construction à une page qui n'en a pas besoin. Cinq valeurs, qui ne bougent
+ * jamais, contre un build à maintenir : le calcul est vite fait.
+ *
+ * Si le thème change, c'est ici qu'il faut revenir. */
+:root {
+  --bg: #0e0e0e; /* --n-950 */
+  --deep: #090909; /* --n-1000 */
+  --text: #e8e8e8; /* --n-100 */
+  --muted: #8c8c8c; /* --n-400 */
+  --faint: #6b6b6b; /* --n-500 */
+  --line: #212121; /* --n-800 */
+  --pink: #f158b1; /* le logo */
+  --purple: #62409c;
+  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  /* Le dégradé va vers le plus sombre, comme le panneau de l'installateur :
+     les deux surfaces d'accueil du projet se répondent. */
+  background: linear-gradient(var(--bg), var(--deep) 60%);
+  min-height: 100vh;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+main {
+  /* Une colonne de lecture, pas une page pleine largeur : au-delà de soixante
+     caractères l'œil perd sa ligne en revenant à gauche. */
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 80px 24px 120px;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 36px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.lead {
+  margin: 0 0 34px;
+  font-size: 19px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.lead strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* La thèse. Une barre aux deux couleurs du logo plutôt qu'un cadre : elle
+   marque le passage sans l'enfermer. */
+blockquote {
+  margin: 0 0 34px;
+  padding: 2px 0 2px 20px;
+  border-left: 2px solid var(--pink);
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.points {
+  margin: 0 0 46px;
+  padding: 0;
+  list-style: none;
+}
+
+.points li {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.points li:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.points b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.get {
+  margin: 0 0 26px;
+}
+
+.button {
+  display: inline-block;
+  padding: 13px 24px;
+  border-radius: 9px;
+  /* Les deux teintes du logo, dans le sens de son chevron. C'est le seul
+     endroit coloré de la page : ce qui est unique attire, ce qui est partout
+     n'attire plus. */
+  background: linear-gradient(100deg, var(--pink), var(--purple));
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: opacity 150ms;
+}
+
+.button:hover {
+  opacity: 0.88;
+}
+
+/* Vide tant que le manifeste n'a pas répondu, et c'est voulu : mieux vaut
+   n'annoncer aucune version qu'en annoncer une fausse. La hauteur est réservée
+   pour que le bloc ne saute pas quand elle arrive. */
+.version {
+  min-height: 1.6em;
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--faint);
+}
+
+.note {
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: var(--faint);
+}
+
+@media (max-width: 600px) {
+  main {
+    padding: 48px 20px 80px;
+  }
+
+  .lead {
+    font-size: 17px;
+  }
+}
