@@ -25,6 +25,9 @@
 //! l'affiche sans une ligne de plus, et l'arrêt passe par `service_stop`. Une
 //! exécution est un onglet comme les autres.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -152,6 +155,18 @@ pub fn runs_list(app: AppHandle, project_id: String) -> Vec<Row> {
 /// permettre ici.
 const WATCH_MAX: std::time::Duration = std::time::Duration::from_secs(86_400);
 
+/// Le plus longtemps qu'un appelant peut nous demander de **le faire attendre**.
+///
+/// Rien à voir avec la durée d'une commande, qui n'a pas de limite ici : c'est
+/// la durée pendant laquelle on tient son appel d'outil ouvert. Le moteur coupe
+/// à soixante secondes par défaut ; on lui donne quinze minutes à l'ouverture de
+/// la session (`acp::boot`, `MCP_TOOL_TIMEOUT`), et on se garde dix. L'écart
+/// n'est pas de la prudence, c'est la règle : **c'est nous qui devons répondre
+/// en premier**, toujours. Quand c'est le client qui tranche, l'appelant reçoit
+/// une erreur anglaise qui n'est pas la nôtre, sans identifiant et sans rien
+/// pour retrouver ce qu'il a lancé.
+pub const WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// Attend la fin, et l'annonce **avec son verdict**.
 ///
 /// Un fil séparé, parce qu'attendre est tout ce que ça fait. `service://ended`
@@ -175,15 +190,24 @@ fn verdict_of(v: Ready) -> Option<Option<i32>> {
 }
 
 /// `notify` dit s'il faut aussi **prévenir l'agent**, ou seulement l'écran.
-/// Faux quand l'appelant a attendu : il reçoit le verdict par son propre appel,
-/// et le lui glisser une seconde fois dans le tour lui ferait lire deux fois la
-/// même nouvelle.
+///
+/// Faux quand l'appelant a attendu **et obtenu son verdict** : il l'a déjà lu
+/// dans sa propre réponse, et le lui glisser une seconde fois dans le tour lui
+/// ferait lire deux fois la même nouvelle.
+///
+/// D'où un drapeau partagé plutôt qu'un booléen figé : au moment où l'on part
+/// guetter, on ne sait pas encore si l'attente aboutira. Elle peut expirer — et
+/// alors l'appelant est reparti avec un identifiant et rien d'autre. C'était le
+/// pire des deux mondes : il avait demandé à attendre, donc on s'était tu, et
+/// l'attente n'avait rien rendu. Personne ne devait plus jamais lui parler de
+/// cette commande. `run_start` lève le drapeau dans ce cas précis, et le
+/// guetteur le relit à la fin.
 fn watch(
     app: &AppHandle,
     project_id: &str,
     conversation: &str,
     service: Service,
-    notify: bool,
+    notify: Arc<AtomicBool>,
 ) {
     let app = app.clone();
     let project_id = project_id.to_string();
@@ -202,7 +226,8 @@ fn watch(
                 "id": service.id,
                 "name": service.name,
                 "code": code,
-                "notify": notify,
+                // Relu **à la fin**, pas à l'ouverture : c'est tout l'intérêt.
+                "notify": notify.load(Ordering::SeqCst),
             }),
         );
     });
@@ -279,7 +304,9 @@ pub async fn run_start(
     let handle = app.clone();
     let conversation = conversation.unwrap_or_default();
     let wait = wait.unwrap_or(false);
-    let patience = std::time::Duration::from_millis(timeout_ms.unwrap_or(600_000));
+    // Plafonnée : au-delà, ce n'est plus nous qui répondrions mais le moteur,
+    // et sa réponse à lui perd l'identifiant. Voir `WAIT_MAX`.
+    let patience = std::time::Duration::from_millis(timeout_ms.unwrap_or(600_000)).min(WAIT_MAX);
     tauri::async_runtime::spawn_blocking(move || {
         let store = handle.state::<SharedStore>();
         let sup = handle.state::<Supervisor>();
@@ -288,8 +315,17 @@ pub async fn run_start(
             Ok(Start::Started) => {
                 // Le guetteur tourne dans les deux cas — l'écran a besoin de
                 // l'événement pour retourner sa ligne — mais il ne parle à
-                // l'agent que si l'agent n'a pas attendu.
-                watch(&handle, &project_id, &conversation, watched.clone(), !wait);
+                // l'agent que si l'agent n'a pas attendu. Ou si son attente a
+                // expiré : le drapeau est levé plus bas, et le guetteur le relit
+                // à la fin.
+                let hanging = Arc::new(AtomicBool::new(!wait));
+                watch(
+                    &handle,
+                    &project_id,
+                    &conversation,
+                    watched.clone(),
+                    hanging.clone(),
+                );
                 /* **On prévient l'écran, on ne le laisse pas deviner.**
                  *
                  * C'est l'agent qui lance, pas l'humain : sans cet événement,
@@ -317,7 +353,14 @@ pub async fn run_start(
                 // commande vit toujours, et son identifiant reste bon.
                 match verdict_of(wait_ready(&sup, &project_id, &watched, patience)) {
                     Some(code) => Ok(Launched { id, name, finished: true, code }),
-                    None => Ok(Launched { id, name, finished: false, code: None }),
+                    None => {
+                        // L'attente n'a rien rendu. Sans ça, l'appelant repartait
+                        // avec un identifiant et le silence : il avait demandé à
+                        // attendre, donc on s'était tu, et l'attente n'avait rien
+                        // donné. Le guetteur, lui, vit encore.
+                        hanging.store(true, Ordering::SeqCst);
+                        Ok(Launched { id, name, finished: false, code: None })
+                    }
                 }
             }
             Ok(other) => Err(format!("lancement refusé : {other:?}")),

@@ -928,6 +928,19 @@ fn boot(
     let mut cmd = Command::new(&node);
     cmd.arg(&script)
         .env("CLAUDE_CODE_EXECUTABLE", &engine)
+        // **Le moteur coupe un appel d'outil à soixante secondes.** Mesuré, pas
+        // supposé : un `run_start` en attente sur une commande de dix minutes
+        // rendait « The operation timed out » au bout de soixante-trois
+        // secondes, montre en main, pendant que la commande continuait
+        // tranquillement. C'est le défaut MCP, et il ne vient ni de nous ni de
+        // l'adaptateur — celui-ci n'a aucune notion de délai.
+        //
+        // Or attendre est précisément ce qu'on offre pour les commandes
+        // longues : construire puis publier. Notre propre plafond est à dix
+        // minutes (`runs::WAIT_MAX`), donc le moteur doit laisser passer plus
+        // que ça, sans quoi c'est lui qui tranche et l'agent perd tout — le
+        // verdict, l'identifiant, et jusqu'à la promesse d'être prévenu.
+        .env("MCP_TOOL_TIMEOUT", "900000")
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

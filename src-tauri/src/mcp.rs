@@ -315,7 +315,7 @@ fn all_tools() -> Value {
                     "command": { "type": "string", "description": "la commande, telle qu'on la taperait" },
                     "dir": { "type": "string", "description": "dossier de lancement, relatif à la racine ; vide = la racine" },
                     "wait": { "type": "boolean", "description": "attendre le verdict au lieu de rendre la main. Mets-le à vrai dès que tu dois enchaîner sur le résultat : un tour qui se termine ne peut plus rien apprendre, et personne ne te réveillera. Faux par défaut — tu es alors prévenu de la fin si ton tour dure encore, et la situation te le rappellera au tour suivant sinon." },
-                    "timeoutMs": { "type": "number", "description": "délai maximum d'attente, 600000 par défaut. Le dépasser n'est pas une erreur : la commande continue et son identifiant reste bon." }
+                    "timeoutMs": { "type": "number", "description": "délai maximum d'attente, 600000 par défaut et par plafond. Le dépasser n'est pas une erreur : la commande continue, son identifiant reste bon, et sa fin te sera annoncée puisque tu ne l'as pas obtenue." }
                 },
                 "required": ["command"], "additionalProperties": false
             }
@@ -800,7 +800,7 @@ Dernières lignes :
                     started.name,
                     started.id,
                     if wait {
-                        "Le délai est passé et elle tourne toujours — `service_logs` avec cet identifiant pour suivre, `service_stop` pour l'arrêter."
+                        "Le délai est passé et elle tourne toujours — `service_logs` avec cet identifiant pour suivre, `service_stop` pour l'arrêter. Sa fin te sera annoncée quand même, puisque tu ne l'as pas obtenue ici."
                     } else {
                         "Ne l'attends pas : sa fin te sera glissée dans ce tour si tu y es encore, et rappelée dans la situation sinon. `service_logs` avec cet identifiant pour lire la sortie."
                     }
