@@ -50,6 +50,18 @@ pub struct Conversation {
     /// one doesn't.
     #[serde(default)]
     pub kind: String,
+    /// Le fichier du dépôt qu'un onglet `doc` montre, relatif à la racine.
+    ///
+    /// Vide pour tous les autres. Le chemin **est** l'identité du document : il
+    /// n'y a pas de registre, pas d'identifiant à nous, rien à tenir à jour —
+    /// le dépôt tient déjà la liste de ce qui existe. Rouvrir le projet rouvre
+    /// donc le fichier tel qu'il est sur le disque à cet instant, et non tel
+    /// qu'on l'avait vu.
+    ///
+    /// En `/` toujours, y compris écrit depuis Windows : la liste des onglets
+    /// part avec le projet.
+    #[serde(default)]
+    pub doc: String,
     /// The conversation this one was **split off from**, when it was.
     ///
     /// A fork is a conversation like the others — it holds nothing exclusively,
@@ -63,9 +75,7 @@ pub struct Conversation {
 }
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
-    let root = store
-        .lock()
-        .unwrap()
+    let root = held(&store)
         .get(project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))?;
@@ -122,6 +132,7 @@ pub fn conversation_create(
         // Undetermined until the human has chosen: a fresh tab is waiting, and
         // it's the choice that gives it its nature.
         kind: String::new(),
+        doc: String::new(),
         parent: String::new(),
     };
     match after.and_then(|a| list.iter().position(|c| c.id == a)) {
@@ -252,6 +263,7 @@ pub fn conversation_ready(
     project_id: String,
     id: String,
     kind: Option<String>,
+    doc: Option<String>,
 ) -> Result<Vec<Conversation>, String> {
     let mut list = load(&store, &project_id);
     if let Some(c) = list.iter_mut().find(|c| c.id == id) {
@@ -260,6 +272,12 @@ pub fn conversation_ready(
         // choice is what decides whether an agent starts.
         if let Some(k) = kind {
             c.kind = k;
+        }
+        // Le fichier arrive avec la nature et par le même chemin : un onglet
+        // `doc` sans document serait un cadre vide qu'aucun écran ne saurait
+        // remplir, et les deux se décident au même instant.
+        if let Some(d) = doc {
+            c.doc = d;
         }
     }
     save(&store, &project_id, &list)?;
@@ -359,6 +377,7 @@ pub fn spawn_fork(
         pending: false,
         color: String::new(),
         kind: String::new(),
+        doc: String::new(),
         parent: parent.to_string(),
     };
     list.insert(at + 1, fresh.clone());

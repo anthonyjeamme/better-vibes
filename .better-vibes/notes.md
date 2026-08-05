@@ -10,7 +10,7 @@
 
 - alt + click en haut a gauche ouvre ![](attachments/1785924093258-image.png)  c quoi ? --> alt ouvre le menu de chez nous ?
 
-- copier les images tag !!
+- ctrl + x dans notes !
 
 - Capture général ? quand on a des idées d'un projet a l'autre ? ou pas ?
 - Communication inter projets

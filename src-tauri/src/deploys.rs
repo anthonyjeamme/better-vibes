@@ -130,9 +130,7 @@ pub struct Fetched {
 // ------------------------------------------------------------------- cibles
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
-    let root = store
-        .lock()
-        .unwrap()
+    let root = held(&store)
         .get(project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))?;
@@ -224,9 +222,7 @@ fn with_token<T>(
         };
         match call(&token) {
             Ok(v) => {
-                worked()
-                    .lock()
-                    .unwrap()
+                held(&worked())
                     .insert(target.id.clone(), key.id.clone());
                 return Ok(v);
             }

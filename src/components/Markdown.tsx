@@ -3,6 +3,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { invoke } from "@tauri-apps/api/core";
 import getClassName from "../lib/classname";
+import { looksLikePath } from "../lib/docpath";
+import { openDoc } from "../store/openDoc";
 import CopyButton from "./CopyButton";
 import TaskChip, { TASK_ID } from "./TaskChip";
 import { translate } from "../i18n";
@@ -84,13 +86,30 @@ function MarkdownBase({
              Anything that doesn't match falls through to ordinary code, which
              is the point: we'd rather show a number than name the wrong
              task. */
+          /* Et un chemin de fichier, pour la même raison exactement.
+           *
+           * Un agent écrit « la spec est dans `docs/spec.md` » — et ce chemin
+           * n'était qu'un mot. Le fichier avait été écrit sous nos yeux, ses
+           * diffs défilaient au-dessus, et il fallait sortir de l'outil pour
+           * lire ce que l'outil venait de produire.
+           *
+           * Les guillemets obliques sont le signal, comme pour l'identifiant :
+           * c'est là que les agents mettent les chemins, et ça évite d'aller
+           * fouiller la prose au risque de rendre cliquable un `et/ou`. La
+           * reconnaissance est dans `lib/docpath`, étroite exprès. */
           code: ({ children, ...rest }) => {
             const text = String(children);
-            return projectId && TASK_ID.test(text) ? (
-              <TaskChip projectId={projectId} id={text} />
-            ) : (
-              <code {...rest}>{children}</code>
-            );
+            if (projectId && TASK_ID.test(text)) {
+              return <TaskChip projectId={projectId} id={text} />;
+            }
+            if (looksLikePath(text)) {
+              return (
+                <code {...rest} {...cn("path")} onClick={() => openDoc(text)}>
+                  {children}
+                </code>
+              );
+            }
+            return <code {...rest}>{children}</code>;
           },
           a: ({ href, children }) => (
             <a

@@ -6,6 +6,7 @@
 //!
 //! We read, we never write: domains are decided by hand.
 
+use crate::held::held;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -51,9 +52,7 @@ pub struct Domain {
 
 fn dir(store: &SharedStore, project_id: &str) -> Option<PathBuf> {
     Some(
-        store
-            .lock()
-            .unwrap()
+        held(&store)
             .get(project_id)?
             .path
             .join(".better-vibes"),

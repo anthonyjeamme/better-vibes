@@ -19,6 +19,7 @@
 //! system vault and never hands them back to the interface. Here they are the
 //! project's keys, and they have to be real files on disk.
 
+use crate::held::held;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -54,9 +55,7 @@ pub struct EnvFile {
 }
 
 fn root_of(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    store
-        .lock()
-        .unwrap()
+    held(&store)
         .get(project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))

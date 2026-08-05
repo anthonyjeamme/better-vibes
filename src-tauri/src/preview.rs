@@ -187,9 +187,7 @@ fn relayout(app: &AppHandle, label: &str) {
         set_rect(&chrome, 0.0, 0.0, w, h);
     }
 
-    let i = insets()
-        .lock()
-        .unwrap()
+    let i = held(&insets())
         .get(label)
         .copied()
         .unwrap_or(Insets {
@@ -828,9 +826,7 @@ pub async fn preview_shot(
     width: f64,
     height: f64,
 ) -> Result<String, String> {
-    let root = store
-        .lock()
-        .unwrap()
+    let root = held(&store)
         .get(&project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))?;
@@ -843,9 +839,7 @@ pub async fn preview_shot(
         .inner_position()
         .map_err(|e| format!("unreadable window position: {e}"))?;
 
-    let i = insets()
-        .lock()
-        .unwrap()
+    let i = held(&insets())
         .get(&label)
         .copied()
         .unwrap_or(Insets {

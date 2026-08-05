@@ -149,6 +149,22 @@
     padding: 1px 5px;
   }
 
+  /* Un chemin qu'on peut ouvrir.
+   *
+   * **Rien au repos, tout au survol.** Un fil en est plein — chaque chemin cité
+   * deviendrait un lien souligné, et une page qui souligne trente mots ne dit
+   * plus lesquels comptent. Le curseur et le fond suffisent : on découvre que
+   * c'est cliquable en passant dessus, ce qui est le moment où la question se
+   * pose. */
+  code.path {
+    cursor: pointer;
+
+    &:hover {
+      background: var(--accent-soft);
+      color: var(--text-strong);
+    }
+  }
+
   /* A code block sinks, a chip lifts — and both were on `--surface-1`, which
    * is the pane itself. This one was left as an outline with nothing inside.
    *

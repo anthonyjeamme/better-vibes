@@ -68,9 +68,7 @@ pub struct Repo {
 }
 
 fn root(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    store
-        .lock()
-        .unwrap()
+    held(&store)
         .get(project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))
@@ -168,9 +166,7 @@ fn repos_cache() -> &'static Mutex<HashMap<String, Vec<Repo>>> {
 /// The last known state, immediately. Empty if we've never looked.
 #[tauri::command]
 pub fn git_repos_cached(project_id: String) -> Vec<Repo> {
-    repos_cache()
-        .lock()
-        .unwrap()
+    held(&repos_cache())
         .get(&project_id)
         .cloned()
         .unwrap_or_default()
@@ -240,9 +236,7 @@ pub async fn git_repos(
         .await
         .map_err(|e| format!("reading the repositories was interrupted: {e}"))?;
 
-    repos_cache()
-        .lock()
-        .unwrap()
+    held(&repos_cache())
         .insert(project_id, repos.clone());
     Ok(repos)
 }
@@ -819,9 +813,7 @@ pub async fn git_fetch(
     .await
     .map_err(|e| format!("fetching was interrupted: {e}"))?;
 
-    repos_cache()
-        .lock()
-        .unwrap()
+    held(&repos_cache())
         .insert(project_id, repos.clone());
     Ok(repos)
 }

@@ -10,6 +10,7 @@
 //! identity. So you can't add the same page twice, which is exactly what you
 //! want from a bookmark.
 
+use crate::held::held;
 use serde::{Deserialize, Serialize};
 
 use crate::projects::SharedStore;
@@ -27,9 +28,7 @@ pub struct Bookmark {
 }
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
-    let root = store
-        .lock()
-        .unwrap()
+    let root = held(&store)
         .get(project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))?;

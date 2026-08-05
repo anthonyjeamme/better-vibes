@@ -9,6 +9,7 @@
 //! hand, greppable, versioned, and readable by any agent without a protocol.
 //! protocole.
 
+use crate::held::held;
 use std::io::Write;
 
 use serde::{Deserialize, Serialize};
@@ -54,9 +55,7 @@ pub fn captures_list(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Vec<Capture>, String> {
-    let root = store
-        .lock()
-        .unwrap()
+    let root = held(&store)
         .get(&project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))?;
@@ -151,9 +150,7 @@ pub async fn capture_shot(
     if !path.starts_with("captures/") || path.contains("..") {
         return Err("path refused".into());
     }
-    let root = store
-        .lock()
-        .unwrap()
+    let root = held(&store)
         .get(&project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))?;
@@ -182,9 +179,7 @@ pub fn capture_delete(
     project_id: String,
     stamp: String,
 ) -> Result<(), String> {
-    let root = store
-        .lock()
-        .unwrap()
+    let root = held(&store)
         .get(&project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))?;
@@ -273,9 +268,7 @@ pub fn capture_create(
         return Err("capture vide".into());
     }
 
-    let root = store
-        .lock()
-        .unwrap()
+    let root = held(&store)
         .get(&project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))?;

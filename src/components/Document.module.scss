@@ -1,0 +1,79 @@
+.Document {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Où le fichier se trouve, et de quoi l'emporter.
+ *
+ * Une bande fine plutôt qu'un titre : l'onglet nomme déjà le fichier, il ne
+ * reste ici que le chemin — la seule chose que l'onglet ne peut pas dire. */
+.head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Coupé par la gauche : la fin d'un chemin est ce qui identifie, le début est
+ * du contexte qu'on devine. `direction: rtl` retourne le sens de troncature
+ * sans retourner le texte, à condition de l'ancrer à gauche. */
+.where {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.copy {
+  flex: 0 0 auto;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px 14px 20px;
+  // C'est du texte qu'on vient lire : le `user-select: none` général protège
+  // les surfaces qu'on manipule, pas celles qu'on cite.
+  user-select: text;
+  cursor: auto;
+}
+
+.waiting,
+.failed {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.failed {
+  color: var(--danger);
+  font-family: var(--mono);
+  white-space: pre-wrap;
+}
+
+/* Ce qui n'est pas du markdown : ligne à ligne, sans césure.
+ *
+ * Replier un fichier de code sur la largeur du volet décale toutes ses
+ * indentations d'une ligne sur deux, et on ne peut plus suivre un bloc à
+ * l'œil. Il défile latéralement, comme dans un éditeur. */
+.plain {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  white-space: pre;
+}

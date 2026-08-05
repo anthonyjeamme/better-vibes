@@ -59,9 +59,7 @@ impl WindowMap {
     }
 
     fn set(&self, label: &str, project_id: &str) {
-        self.0
-            .lock()
-            .unwrap()
+        held(&self.0)
             .insert(label.to_string(), project_id.to_string());
     }
 

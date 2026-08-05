@@ -7,6 +7,7 @@
 //! Consequence: a file already on disk is **never copied**. Only what exists
 //! nowhere — the clipboard — lands in `.better-vibes/attachments/`.
 
+use crate::held::held;
 use tauri::AppHandle;
 
 use crate::projects::SharedStore;
@@ -25,9 +26,7 @@ pub fn attachment_write(
     if bytes.is_empty() {
         return Err("empty attachment".into());
     }
-    let root = store
-        .lock()
-        .unwrap()
+    let root = held(&store)
         .get(&project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))?;

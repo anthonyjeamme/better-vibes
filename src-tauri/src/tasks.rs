@@ -267,9 +267,7 @@ pub const NATURES: [&str; 3] = ["bug", "feature", "chore"];
 // -------------------------------------------------------------------- file
 
 fn dir(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    let root = store
-        .lock()
-        .unwrap()
+    let root = held(&store)
         .get(project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))?;

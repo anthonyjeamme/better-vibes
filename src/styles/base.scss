@@ -88,3 +88,17 @@ summary {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* Le carré où les deux barres se rejoignent, et la poignée de redimensionnement.
+ *
+ * Deux morceaux qu'on oublie parce qu'ils n'apparaissent que quand **les deux**
+ * défilements existent en même temps — un déroulé de logs assez long et assez
+ * large, donc jamais pendant qu'on met en forme. Non déclarés, ils prennent le
+ * défaut du moteur : un carré blanc, en bas à droite, sur un thème sombre.
+ *
+ * Transparents comme la piste, et pour la même raison : ce qui se voit à travers
+ * est le fond de ce qui défile, quel qu'il soit. */
+::-webkit-scrollbar-corner,
+::-webkit-resizer {
+  background: transparent;
+}

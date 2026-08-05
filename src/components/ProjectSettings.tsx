@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Check,
@@ -116,12 +116,41 @@ export default function ProjectSettings({
       setError(String(e))
     );
 
-  const check = () =>
+  /**
+   * Y a-t-il une clé ? **On ne pose la question qu'au moment où elle compte.**
+   *
+   * Elle partait à l'ouverture du panneau. Sur macOS, ça fait surgir une
+   * demande du trousseau — « better-vibes veut utiliser vos informations
+   * confidentielles » — et le mot de passe de session avec. La raison est
+   * bête : pour savoir *s'il existe* une clé, on lit sa **valeur**, et c'est
+   * cette lecture-là que le système protège. Ouvrir des réglages ne devrait
+   * jamais réclamer le trousseau de quelqu'un (§7 : rien ne se déclenche tout
+   * seul).
+   *
+   * On la pose donc quand le curseur entre dans le champ. C'est le geste de
+   * celui qui va poser ou remplacer une clé, et c'est exactement là que savoir
+   * s'il y en a déjà une change quelque chose — la réponse arrive avant la
+   * première frappe. Une fois posée, on ne la repose pas.
+   *
+   * Ce que ça ne règle pas : sur macOS l'autorisation est liée à la signature
+   * de l'application, donc « Toujours autoriser » se défait à chaque version
+   * tant qu'on ne signe pas avec une identité stable. Ça, c'est la publication,
+   * pas ce fichier.
+   */
+  const asked = useRef(false);
+  const check = () => {
+    asked.current = true;
     void invoke<boolean>("secret_present", { projectId, name: "deepinfra" })
       .then(setPresent)
       .catch(() => setPresent(false));
+  };
 
-  useEffect(check, [projectId]);
+  // Un autre projet, un autre coffre : ce qu'on savait ne vaut plus, et la
+  // question redevient à poser.
+  useEffect(() => {
+    asked.current = false;
+    setPresent(null);
+  }, [projectId]);
 
   const save = async () => {
     setSaving(true);
@@ -182,6 +211,10 @@ export default function ProjectSettings({
               autoComplete="off"
               placeholder={t(present ? "projectSettings.replaceKey" : "projectSettings.apiKey")}
               value={value}
+              // Le seul endroit qui interroge le coffre : voir `check`.
+              onFocus={() => {
+                if (!asked.current) check();
+              }}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && value.trim()) void save();

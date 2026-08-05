@@ -340,9 +340,7 @@ fn key(project_id: &str, service_id: &str) -> String {
 }
 
 fn project_root(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    store
-        .lock()
-        .unwrap()
+    held(&store)
         .get(project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))
@@ -560,10 +558,7 @@ pub fn status_of(
             let id = service.id;
             let k = key(project_id, &id);
 
-            let detected = sup
-                .detected
-                .lock()
-                .unwrap()
+            let detected = held(&sup.detected)
                 .get(&k)
                 .and_then(|cell| *held(&cell));
             // **The observed port wins over the declared port**, and the
@@ -887,9 +882,7 @@ pub fn service_logs(
     service_id: String,
 ) -> Vec<String> {
     let k = key(&project_id, &service_id);
-    sup.logs
-        .lock()
-        .unwrap()
+    held(&sup.logs)
         .get(&k)
         .map(|l| held(&l).clone())
         .unwrap_or_default()

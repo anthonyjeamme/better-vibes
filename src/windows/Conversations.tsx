@@ -20,7 +20,7 @@ import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Columns2, Copy, CornerUpLeft, Hash, List, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
+import { Columns2, Copy, CornerUpLeft, FileText, Hash, List, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import ContextRing from "../components/ContextRing";
 import {
   useContextMenu,
@@ -51,6 +51,8 @@ import {
   type Entry,
 } from "../store/acpStream";
 import { useOpenConversation } from "../store/openConversation";
+import { useOpenDoc } from "../store/openDoc";
+import Document from "../components/Document";
 import styles from "./Conversations.module.scss";
 
 const cn = getClassName(styles);
@@ -63,8 +65,11 @@ interface Conversation {
   /** A fresh tab: it's waiting for someone to choose which session to open. */
   pending: boolean;
   color: string;
-  /** Empty = an agent thread. `notes` = the project's scratch pad. */
+  /** Empty = an agent thread. `notes` = the project's scratch pad. `doc` = a
+   *  file of the repository, opened for reading. */
   kind: string;
+  /** Le fichier montré, pour un onglet `doc`. Relatif à la racine, en `/`. */
+  doc: string;
   /** La conversation dont celle-ci a été détachée. Vide pour presque toutes. */
   parent: string;
 }
@@ -217,6 +222,9 @@ const paneOf = (c: Conversation) => c.pane || c.id;
  */
 function leadOf(c: Conversation, onColor: (color: string) => void) {
   if (c.kind === "notes") return <NotebookPen size={11} strokeWidth={1.75} />;
+  // Même raison pour un document : une pastille de couleur sur un fichier du
+  // dépôt ne colorerait rien et ne se choisirait nulle part.
+  if (c.kind === "doc") return <FileText size={11} strokeWidth={1.75} />;
   return <ColorDot conv={c} onColor={onColor} />;
 }
 
@@ -333,9 +341,10 @@ function Thread({
   // Until a choice is made, we start nothing: launching an agent would create a
   // fresh session, and resuming would no longer make sense. A notes tab
   // **never** starts one — it's a file, not an interlocutor, and an agent
-  // started there would spend a whole context on nobody.
+  // started there would spend a whole context on nobody. Un document non plus,
+  // et pour exactement la même raison.
   useEffect(() => {
-    if (pending || conv.kind === "notes") return;
+    if (pending || conv.kind === "notes" || conv.kind === "doc") return;
     void api.start(projectId).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, conv.id, pending]);
@@ -860,6 +869,16 @@ function Thread({
     return (
       <div {...cn("thread", "notesTab", { hidden: !visible })} ref={root}>
         <Notes projectId={projectId} bare />
+      </div>
+    );
+  }
+
+  // Un document non plus : c'est un fichier du dépôt, en lecture. Même cadre,
+  // même glisser d'un volet à l'autre, même réouverture — et rien de plus.
+  if (conv.kind === "doc") {
+    return (
+      <div {...cn("thread", { hidden: !visible })} ref={root}>
+        <Document projectId={projectId} path={conv.doc} />
       </div>
     );
   }
@@ -1576,6 +1595,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
         color: "",
         // Undetermined: it's the choice in the picker that fixes it.
         kind: "",
+        doc: "",
         parent: "",
       };
       // The tab appears at the moment of the click. We're the ones drawing its
@@ -1787,6 +1807,77 @@ export default function Conversations({ projectId }: { projectId: string }) {
         if (found) setActive((a) => ({ ...a, [paneOf(found)]: id }));
       },
       [list]
+    )
+  );
+
+  /**
+   * « Ouvre ce fichier », dit depuis un chemin cliqué dans un fil.
+   *
+   * **Déjà ouvert : on y va, on ne le rouvre pas.** Le chemin est l'identité du
+   * document, donc le même fichier cliqué depuis trois conversations doit
+   * mener au même onglet — sinon la rangée se remplit de doublons qu'on referme
+   * un par un. C'est aussi ce qui rend la comparaison possible : le chemin rendu
+   * par Rust est normalisé, donc `./docs/x.md` et le chemin absolu retombent sur
+   * le même onglet.
+   *
+   * Sinon il s'ouvre **à côté de celui qu'on lisait**, dans son cadre. On vient
+   * de cliquer dans une conversation : la spec doit apparaître là où on regarde,
+   * pas dans un cadre à l'autre bout de l'écran.
+   */
+  useOpenDoc(
+    useCallback(
+      (path: string) => {
+        void invoke<{ path: string; name: string }>("document_read", {
+          projectId,
+          path,
+        })
+          .then((doc) => {
+            const already = list.find(
+              (c) => c.kind === "doc" && c.doc === doc.path
+            );
+            if (already) {
+              setActive((a) => ({ ...a, [paneOf(already)]: already.id }));
+              return;
+            }
+            const here = list.find((c) => c.id === active[paneOf(c)]);
+            const id = freshId();
+            const fresh: Conversation = {
+              id,
+              title: doc.name,
+              pane: here ? paneOf(here) : id,
+              pending: false,
+              color: "",
+              kind: "doc",
+              doc: doc.path,
+              parent: "",
+            };
+            setList((l) => [...l, fresh]);
+            setActive((a) => ({ ...a, [fresh.pane]: id }));
+            void invoke("conversation_create", {
+              projectId,
+              id,
+              title: fresh.title,
+              after: here?.id ?? null,
+              pane: fresh.pane,
+              pending: false,
+            })
+              .then(() =>
+                invoke("conversation_ready", {
+                  projectId,
+                  id,
+                  kind: "doc",
+                  doc: doc.path,
+                })
+              )
+              .catch(() => {});
+          })
+          // Le fichier n'existe pas, il est binaire, il est hors du projet : on
+          // n'ouvre pas un cadre pour l'annoncer. Un chemin qu'un agent a cité
+          // de travers ne mérite pas un onglet — et §7, rien ne s'ouvre tout
+          // seul, surtout pas pour dire non.
+          .catch(() => {});
+      },
+      [projectId, list, active]
     )
   );
 

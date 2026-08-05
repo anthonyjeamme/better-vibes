@@ -7,6 +7,7 @@
 //! Deliberately a bag of keys rather than a typed structure: adding one
 //! setting must not cost a format migration.
 
+use crate::held::held;
 use std::collections::BTreeMap;
 
 use crate::projects::SharedStore;
@@ -17,9 +18,7 @@ const FILE: &str = "settings.json";
 type Map = BTreeMap<String, String>;
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
-    let root = store
-        .lock()
-        .unwrap()
+    let root = held(&store)
         .get(project_id)
         .map(|p| p.path)
         .ok_or_else(|| format!("unknown project: {project_id}"))?;

@@ -6,6 +6,7 @@ mod bookmarks;
 mod captures;
 mod conversations;
 mod deploys;
+mod documents;
 mod domains;
 mod envfiles;
 mod fsx;
@@ -177,6 +178,7 @@ pub fn run() {
             services::service_logs,
             runs::run_start,
             runs::runs_list,
+            documents::document_read,
             domains::domains_read,
             envfiles::env_files,
             envfiles::env_read,

@@ -8,6 +8,7 @@
 //! This is the direct promotion of the scratch notes file: capturing must
 //! cost nothing (invariant 4), so no form, no fields, just text you throw in.
 
+use crate::held::held;
 use std::path::{Path, PathBuf};
 
 use crate::projects::SharedStore;
@@ -25,9 +26,7 @@ const FILE: &str = "notes.md";
 const HERE: &str = "attachments/";
 
 fn root_of(store: &SharedStore, id: &str) -> Result<PathBuf, String> {
-    store
-        .lock()
-        .unwrap()
+    held(&store)
         .get(id)
         .map(|p| p.path)
         .ok_or_else(|| format!("projet inconnu : {id}"))
