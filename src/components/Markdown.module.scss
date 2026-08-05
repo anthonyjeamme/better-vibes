@@ -267,3 +267,38 @@
     border-bottom: 0;
   }
 }
+
+/* L'enveloppe d'un bloc de code : elle n'existe que pour tenir le bouton.
+ *
+ * Il ne peut pas vivre dans le `pre` lui-même : celui-ci défile
+ * horizontalement, et le bouton s'en irait avec le texte dès la première ligne
+ * longue. Dehors, il reste où on l'a vu. */
+.codeWrap {
+  position: relative;
+  margin: 0 0 12px;
+
+  > pre {
+    margin: 0;
+  }
+}
+
+/* En haut à droite, et seulement au survol du bloc.
+ *
+ * En haut parce qu'un bloc de code se lit du début et peut faire cent lignes :
+ * en bas, il faudrait défiler pour l'atteindre. C'est l'inverse d'un message,
+ * qu'on copie après l'avoir lu — et c'est pour ça que le placement appartient à
+ * l'hôte et non au bouton. */
+.codeCopy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  opacity: 0;
+  transition: opacity var(--t);
+  // Le fond du bloc, pas celui du panneau : il se pose dans le creux.
+  background: var(--surface-0);
+
+  .codeWrap:hover &,
+  &:focus-visible {
+    opacity: 1;
+  }
+}

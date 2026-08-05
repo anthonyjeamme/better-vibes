@@ -33,7 +33,7 @@ export type Part = string | { path: string; label?: string };
  * `20260803120001.md` on disk, and that is exactly the identifier nobody can
  * read. What was written stays written.
  */
-const POINTS_AT = /(!?)[[]([^[]]*)[]][(]([^)]+)[)]/g;
+const POINTS_AT = /(!?)\[([^\]]*)\]\(([^)]+)\)/g;
 
 export function parseDoc(md: string): Part[] {
   const out: Part[] = [];

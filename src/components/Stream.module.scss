@@ -44,6 +44,11 @@
   font-size: 11px;
   line-height: 1.5;
   white-space: pre-wrap;
+
+  // Le bouton se cale sur la première ligne : c'est là que l'œil arrive.
+  &.actionable {
+    align-items: center;
+  }
   // Une trace d'erreur est faite de chemins et de piles d'appels : c'est le
   // texte le plus susceptible de n'avoir aucune espace où se couper.
   overflow-wrap: anywhere;
@@ -770,4 +775,61 @@
   bottom: 4px;
   right: 4px;
   background: var(--surface-2);
+}
+
+/* Le corps d'une erreur : la phrase, puis le diagnostic.
+ *
+ * En colonne parce qu'il y a deux niveaux de lecture — ce qui s'est passé, et
+ * ce que la machine en a dit. Le second n'est pas caché, il est en dessous et
+ * plus petit : filtrer n'est pas cacher, et c'est cette ligne-là qu'on
+ * recopiera dans un rapport de bug. */
+.errorBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* Ce qui s'est réellement passé, dans la langue de l'interface et non dans
+   celle de la machine. Sans chasse fixe : c'est une phrase, pas une trace. */
+.errorSaid {
+  font-family: var(--font);
+  font-size: 12px;
+  color: var(--text);
+}
+
+/* Le message tel qu'il est venu. Effacé d'un cran quand une phrase le
+   précède — il devient la précision, plus l'annonce. Seul, il reprend sa
+   pleine force : il n'y a rien d'autre à lire. */
+.errorRaw {
+  font-size: 10.5px;
+  color: color-mix(in srgb, var(--danger) 70%, var(--text-faint));
+  overflow-wrap: anywhere;
+
+  &.lone {
+    font-size: 11px;
+    color: inherit;
+  }
+}
+
+/* Renvoyer. Discret : c'est une réparation, pas une invitation — et il ne doit
+   pas donner l'impression que le tour a été perdu par ta faute. */
+.resend {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: 6px;
+  background: none;
+  color: var(--danger);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+
+  &:hover {
+    background: color-mix(in srgb, var(--danger) 16%, transparent);
+  }
 }

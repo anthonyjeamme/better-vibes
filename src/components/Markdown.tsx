@@ -1,12 +1,31 @@
-import { memo } from "react";
+import { isValidElement, memo, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { invoke } from "@tauri-apps/api/core";
 import getClassName from "../lib/classname";
+import CopyButton from "./CopyButton";
 import TaskChip, { TASK_ID } from "./TaskChip";
+import { translate } from "../i18n";
 import styles from "./Markdown.module.scss";
 
 const cn = getClassName(styles);
+
+/**
+ * Le texte d'un morceau d'arbre React.
+ *
+ * Récursif, parce qu'un bloc de code est un `<code>` dans un `<pre>`, et qu'il
+ * contiendra un jour des `<span>` de coloration. Chercher la chaîne à une
+ * profondeur fixe, c'est écrire une règle qui a raison une seule fois.
+ */
+function textOf(node: ReactNode): string {
+  if (typeof node === "string") return node;
+  if (typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  if (isValidElement(node)) {
+    return textOf((node.props as { children?: ReactNode }).children);
+  }
+  return "";
+}
 
 /**
  * Markdown rendering of messages.
@@ -31,6 +50,28 @@ function MarkdownBase({
           // honest answer is to let it scroll on its own rather than squeeze
           // five columns into three hundred pixels. That takes a box around
           // it — which is also what carries the frame, see the stylesheet.
+          /* Un bloc de code, avec de quoi l'emporter.
+           *
+           * **Le texte est lu dans les nœuds, pas dans le DOM.** Un bloc coloré
+           * ou enrichi n'est plus une chaîne à ce stade — c'est un arbre de
+           * `<span>` — et `textContent` sur l'élément rendu marcherait
+           * aujourd'hui pour casser le jour où l'on ajoute la coloration. On
+           * descend donc dans les enfants React, ce qui est vrai dans les deux
+           * cas.
+           *
+           * L'enveloppe existe pour porter le bouton : `pre` défile
+           * horizontalement, et un bouton posé dedans partirait avec le texte
+           * dès qu'on fait glisser une ligne longue. */
+          pre: ({ children }) => (
+            <div {...cn("codeWrap")}>
+              <pre>{children}</pre>
+              <CopyButton
+                text={textOf(children)}
+                className={cn("codeCopy").className}
+                title={translate("common.copyCode")}
+              />
+            </div>
+          ),
           table: ({ children }) => (
             <div {...cn("tableWrap")}>
               <table>{children}</table>

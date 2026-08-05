@@ -9,6 +9,9 @@ import type { Catalogue, Partial_ } from "./index";
  */
 const fr: Partial_<Catalogue> = {
   common: {
+    copyCode: "Copier le code",
+    copy: "Copier",
+    copied: "Copié",
     dismiss: "Ignorer",
     cancel: "Annuler",
     save: "Enregistrer",
@@ -476,6 +479,8 @@ const fr: Partial_<Catalogue> = {
   },
 
   stream: {
+    turnEmpty: "Ce tour n’a rien produit — ton message n’a pas eu de réponse.",
+    resend: "Renvoyer",
     tools: "Outils",
     copy: "Copier le message",
     copied: "Copié",

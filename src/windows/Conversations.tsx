@@ -206,6 +206,27 @@ function leadOf(c: Conversation, onColor: (color: string) => void) {
   return <ColorDot conv={c} onColor={onColor} />;
 }
 
+/**
+ * Un nom de fichier tiré de ce qu'on a collé.
+ *
+ * La première ligne qui dit quelque chose, réduite à ce qui tient dans un nom.
+ * `attachment_write` remplace déjà tout le reste par des tirets et pose un
+ * horodatage devant ; on lui donne de la matière, il fait le ménage.
+ *
+ * Le repli sur « collage » n'est pas de la politesse : un pavé qui commence par
+ * trente lignes vides existe, et un nom réduit à `.txt` n'en est pas un.
+ */
+function slug(body: string): string {
+  const head = body.split("\n").find((l) => l.trim())?.trim() ?? "";
+  // Les accents partent **ici**, pas là-bas : `attachment_write` remplace tout
+  // ce qui n'est pas ASCII par un tiret, et « Problème » y devient
+  // `Probl-me`. Décomposer puis retirer les diacritiques donne « Probleme »,
+  // qui se lit. Le nettoyage appartient à qui connaît la langue du texte.
+  const plain = head.normalize("NFD").replace(/\p{M}+/gu, "");
+  const clean = plain.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
+  return clean.slice(0, 48) || "collage";
+}
+
 /** Named once: the ring sends it and `route` is asked about it. */
 const COMPACT = "/compact";
 
@@ -494,9 +515,22 @@ function Thread({
    * part of the message, with no business drowning the field. Unlike a file it
    * does **not** go to the row — it becomes a block at the caret, because where
    * you pasted it is part of what you meant.
+   *
+   * **Nommé d'après ce qu'il contient, et pas `paste.txt`.**
+   *
+   * Dans le champ, le bloc montre sa première ligne et son nombre de lignes :
+   * on sait ce qu'on a collé. Une fois envoyé, il ne reste que le chemin — le
+   * fil affiche donc une pastille, et toutes les pastilles s'appelaient
+   * pareil. Trois collages dans un tour, trois `paste.txt` : impossible de
+   * relire lequel était le log et lequel la configuration.
+   *
+   * C'est exactement le reproche qu'on a fait aux identifiants de tâche et aux
+   * outils sans argument. Le nom est la seule chose qui voyage — alors qu'il
+   * dise quelque chose. Il vaut aussi sur le disque, où le dossier des pièces
+   * jointes se relit à l'œil.
    */
   const onBlob = useCallback(
-    (body: string) => write("paste.txt", new TextEncoder().encode(body)),
+    (body: string) => write(`${slug(body)}.txt`, new TextEncoder().encode(body)),
     [write]
   );
 
@@ -831,6 +865,12 @@ function Thread({
           <Stream
             entries={s.entries}
             projectId={projectId}
+            /* Le fil affiche, la conversation agit. `prompt` met en file si un
+               tour tourne encore — renvoyer ne double jamais un tour. */
+            onResend={(text) => {
+              catchUp();
+              void api.prompt(text).catch(() => {});
+            }}
             quiet={quiet}
             live={s.inFlight > 0}
             since={s.busySince}

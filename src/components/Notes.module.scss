@@ -50,6 +50,25 @@
   &:focus-within {
     border-color: var(--n-600);
   }
+
+  /* **La surface d'écriture prend toute la hauteur.**
+   *
+   * Elle ne faisait que celle de son texte : cliquer sous la dernière ligne
+   * tombait sur le conteneur, pas sur l'éditeur, et il ne se passait rien. Dans
+   * une page blanche c'est le geste le plus naturel qui soit — on vise le vide
+   * pour continuer à écrire.
+   *
+   * `flex: 1 0 auto` et pas `flex: 1` : elle **grandit** pour remplir le cadre
+   * quand la note est courte, et ne **rétrécit jamais** sous son contenu quand
+   * la note est longue — c'est le conteneur qui défile alors, comme avant.
+   *
+   * Visée par l'attribut plutôt que par la classe, comme dans la conversation :
+   * la classe est hachée dans `Composer.module.scss`, et cette règle-ci
+   * appartient au cadre qui l'accueille, pas à l'éditeur. */
+  > [contenteditable] {
+    flex: 1 0 auto;
+    min-width: 0;
+  }
 }
 
 

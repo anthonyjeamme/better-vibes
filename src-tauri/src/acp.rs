@@ -1122,7 +1122,22 @@ pub async fn acp_prompt(
     // prompt: it must be fresh, and at that position it isn't cached anyway.
     // It's what lets you speak in shorthand — “the task”, “the service”, “that
     // thing” — without re-explaining.
-    let text = format!("{head}\n---\n\n{text}");
+    //
+    // **Sauf quand il n'y a pas de situation, et ce n'est pas qu'une économie.**
+    // Le `format!` était inconditionnel : avec `bare`, `head` est vide mais le
+    // séparateur restait, et le message partait en `\n---\n\n/compact`. Une
+    // commande qui n'est plus en tête n'est plus une commande — elle arrive au
+    // modèle comme du texte, qui écrit un résumé et ne compacte rien. La
+    // conversation continuait à un million de jetons, et l'interface annonçait
+    // « terminé ».
+    //
+    // C'est précisément pour ça que `bare` existe : ce qui part alors doit
+    // partir **tel quel**, au premier caractère près.
+    let text = if bare {
+        text
+    } else {
+        format!("{head}\n---\n\n{text}")
+    };
 
     write_msg(
         &agent.stdin,

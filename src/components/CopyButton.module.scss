@@ -1,0 +1,31 @@
+/* Le bouton copier, partout le même.
+ *
+ * Il ne porte **que** son allure : ni position, ni apparition. Ces deux-là
+ * dépendent de ce qui l'accueille — un message le fait surgir au survol en bas
+ * à droite, un bloc de code en haut — et les décider ici obligerait chaque hôte
+ * à défaire ce qu'on aurait imposé.
+ *
+ * Opaque, parce qu'il se pose toujours sur du contenu. */
+.CopyButton {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text-faint);
+  line-height: 0;
+
+  &:hover {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+
+  /* Fait. Le vert des états terminés, comme partout ailleurs. */
+  &.done {
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  }
+}

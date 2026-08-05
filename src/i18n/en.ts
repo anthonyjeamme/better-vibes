@@ -10,6 +10,9 @@
  */
 const en = {
   common: {
+    copyCode: "Copy the code",
+    copy: "Copy",
+    copied: "Copied",
     dismiss: "Dismiss",
     cancel: "Cancel",
     save: "Save",
@@ -476,6 +479,8 @@ const en = {
   },
 
   stream: {
+    turnEmpty: "That turn produced nothing — your message got no answer.",
+    resend: "Resend",
     tools: "Tools",
     copy: "Copy the message",
     copied: "Copied",

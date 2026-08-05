@@ -1,20 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import {
-  Brain,
-  Check,
-  ChevronRight,
-  Copy,
-  FileDiff,
-  Hammer,
-  Layers,
-  Terminal,
-  TriangleAlert,
-} from "lucide-react";
+import { Brain, ChevronRight, Copy, FileDiff, Hammer, Layers, RotateCw, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { baseName } from "../lib/path";
 import { parseRefs } from "../lib/refs";
 import Avatar from "./Avatar";
+import CopyButton from "./CopyButton";
 import { useContextMenu } from "./ContextMenu";
 import Ref from "./Ref";
 import type { Diff, Entry } from "../store/acpStream";
@@ -206,6 +197,7 @@ export default function Stream({
   quiet = false,
   live = false,
   since = 0,
+  onResend,
 }: {
   entries: Entry[];
   projectId: string;
@@ -222,6 +214,8 @@ export default function Stream({
    * running — a historical transcript passes neither this nor `live`.
    */
   since?: number;
+  /** Absent : un tour raté se lit, il ne se rejoue pas. */
+  onResend?: (text: string) => void;
 }) {
   const groups = group(entries);
 
@@ -244,7 +238,7 @@ export default function Stream({
           <section key={i} {...cn("turn")} data-ask={turn.ask || undefined}>
             {turn.groups.map((g, j) =>
               g.kind === "entry" ? (
-                <EntryView key={j} e={g.e} projectId={projectId} />
+                <EntryView key={j} e={g.e} projectId={projectId} onResend={onResend} />
               ) : null
             )}
           </section>
@@ -268,7 +262,7 @@ export default function Stream({
             g.kind === "tools" ? (
               <ToolGroup key={j} items={g.items} />
             ) : (
-              <EntryView key={j} e={g.e} projectId={projectId} />
+              <EntryView key={j} e={g.e} projectId={projectId} onResend={onResend} />
             )
           )}
         </section>
@@ -467,8 +461,7 @@ const COMPACT_STATE = {
  * **Two ways in, one act.** A button at the bottom right, which is where the
  * eye lands when it finishes reading — and right-click, which is what anyone
  * tries first on a block of text they want. The same reasoning as `Select`:
- * two gestures, one answer. Neither is a shortcut for people who already know;
- * the button teaches, the menu is where the hand goes.
+ * two gestures, one answer.
  *
  * **The raw text, not what you see.** The transcript renders markdown — a table
  * becomes rules, a fenced block loses its fence — and what another agent reads
@@ -479,9 +472,9 @@ const COMPACT_STATE = {
  * invisible target isn't a gesture. It stays on keyboard focus too — an
  * affordance that only exists for the mouse doesn't exist for everyone.
  *
- * And it says when it's done. A copy leaves no trace on screen; with no
- * acknowledgement you press again, which is how you end up wondering whether it
- * ever worked.
+ * Ce qu'il fait — copier, dire que c'est fait, revenir — vit dans
+ * `CopyButton` : un bloc de code demande exactement la même chose, et deux
+ * copies de ce geste, c'est une de trop.
  */
 function Message({
   className,
@@ -493,47 +486,42 @@ function Message({
   children: ReactNode;
 }) {
   const t = useT();
-  const [done, setDone] = useState(false);
 
-  useEffect(() => {
-    if (!done) return;
-    const id = setTimeout(() => setDone(false), 1400);
-    return () => clearTimeout(id);
-  }, [done]);
-
-  const copy = () => {
-    void navigator.clipboard.writeText(text).then(() => setDone(true));
-  };
-
+  // Le menu ne garde que sa part : proposer le geste là où la main va le
+  // chercher. Ce qu'il déclenche est au même endroit que le bouton.
   const { open, portal } = useContextMenu([
     {
-      label: t("stream.copy"),
+      label: t("common.copy"),
       icon: <Copy size={13} strokeWidth={1.75} />,
-      onSelect: copy,
+      onSelect: () => void navigator.clipboard.writeText(text),
     },
   ]);
 
   return (
     <div className={className} onContextMenu={open}>
       {children}
-      <button
-        {...cn("copy", { done })}
-        title={t(done ? "stream.copied" : "stream.copy")}
-        aria-label={t("stream.copy")}
-        onClick={copy}
-      >
-        {done ? (
-          <Check size={12} strokeWidth={2.5} />
-        ) : (
-          <Copy size={12} strokeWidth={1.75} />
-        )}
-      </button>
+      <CopyButton text={text} className={cn("copy").className} />
       {portal}
     </div>
   );
 }
 
-function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
+function EntryView({
+  e,
+  projectId,
+  onResend,
+}: {
+  e: Entry;
+  projectId: string;
+  /**
+   * Renvoyer un message dont le tour n'a rien donné.
+   *
+   * Passé par l'appelant : le fil **affiche**, la conversation **agit**. Il
+   * connaît sa clé de flux, le transcrit ne la connaît pas — et un transcrit
+   * relu ailleurs (une tâche, une fiche) n'a personne à qui renvoyer.
+   */
+  onResend?: (text: string) => void;
+}) {
   if (e.kind === "tool") {
     return (
       <>
@@ -597,11 +585,44 @@ function EntryView({ e, projectId }: { e: Entry; projectId: string }) {
     );
   }
 
+  /**
+   * Un tour qui a échoué — et ce qu'on peut en faire.
+   *
+   * **La phrase d'abord, le diagnostic ensuite.** Ce que l'agent renvoie est
+   * écrit pour qui l'a programmé : `result_type=user last_content_type=n/a`
+   * n'apprend rien à personne devant l'écran. Le fait utile est ailleurs, et
+   * c'est nous qui l'avons — le tour n'a rien produit, le message n'a pas eu de
+   * réponse.
+   *
+   * Le message brut reste dessous, en plus petit : filtrer n'est pas cacher, et
+   * c'est lui qu'on recopiera dans un rapport de bug.
+   *
+   * **Et surtout, on peut renvoyer.** Le tour a échoué, ton message est dans le
+   * fil, et le seul recours était de le retaper. Le bouton n'apparaît que
+   * lorsque rien n'a été produit : après une demi-réponse, renvoyer referait le
+   * travail déjà fait.
+   */
   if (e.kind === "error") {
+    const again = e.resend && onResend;
     return (
-      <div {...cn("error")}>
+      <div {...cn("error", { actionable: !!again })}>
         <TriangleAlert size={14} strokeWidth={1.75} />
-        <span>{e.text}</span>
+        <div {...cn("errorBody")}>
+          {e.resend && (
+            <span {...cn("errorSaid")}>{translate("stream.turnEmpty")}</span>
+          )}
+          <span {...cn("errorRaw", { lone: !e.resend })}>{e.text}</span>
+        </div>
+        {again && (
+          <button
+            {...cn("resend")}
+            onClick={() => onResend(e.resend as string)}
+            title={e.resend}
+          >
+            <RotateCw size={11} strokeWidth={2} />
+            {translate("stream.resend")}
+          </button>
+        )}
       </div>
     );
   }

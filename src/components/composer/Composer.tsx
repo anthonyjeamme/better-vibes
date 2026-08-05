@@ -33,6 +33,26 @@ import styles from "./Composer.module.scss";
 
 const cn = getClassName(styles);
 
+/**
+ * Un brouillon qu'on peut vraiment rouvrir, ou rien.
+ *
+ * La ceinture, après les bretelles de `onLeave`. Un état mis de côté par une
+ * version précédente, par un autre chemin, ou par un bogue que nous n'avons pas
+ * encore vu, ne doit pas pouvoir faire tomber l'écran : `setEditorState` lève
+ * sur une racine sans enfant, et cette exception-là traverse tout React.
+ *
+ * On préfère perdre un brouillon que la fenêtre.
+ */
+function usable(initial: string | null): string | null {
+  if (!initial) return null;
+  try {
+    const root = (JSON.parse(initial) as { root?: { children?: unknown[] } }).root;
+    return root?.children?.length ? initial : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Le retour à la ligne, nommé pour ne pas l'écrire en littéral partout. */
 const NL = "\n";
 
@@ -213,6 +233,20 @@ function Wiring({
   cb.current = { onText, onSend, onKey, onFiles, onBlob, onLink, blobAt };
 
   /**
+   * Le prochain collage passe **tel quel**, sans être classé en fichier.
+   *
+   * Un `paste` ne dit pas quelles touches l'ont provoqué : l'événement du
+   * presse-papiers ne porte aucun modificateur. On note donc au clavier, une
+   * frappe avant, que celui qui vient doit être laissé tranquille.
+   *
+   * Remis à zéro à **chaque** touche, puis réarmé si c'est la bonne : sans ça
+   * un Ctrl+Maj+V qui n'aboutit à rien — la fenêtre perd le focus, on change
+   * d'avis — laisserait le drapeau levé, et le Ctrl+V d'après collerait à plat
+   * sans qu'on l'ait demandé. Un état qui survit à son geste est un piège.
+   */
+  const plainNext = useRef(false);
+
+  /**
    * Ctrl+clic ouvre une adresse écrite dans le texte.
    *
    * **Avec le modificateur, jamais sans.** Dans un éditeur, un clic pose le
@@ -353,7 +387,24 @@ function Wiring({
   leave.current = onLeave;
   useEffect(() => {
     return () => {
-      leave.current(JSON.stringify(editor.getEditorState().toJSON()));
+      /**
+       * **Un document vide ne se met pas de côté.**
+       *
+       * Lexical refuse de restaurer un état dont la racine n'a aucun enfant —
+       * `setEditorState` lève « the editor state is empty ». Or c'est
+       * exactement ce qu'on lui rendait : un champ auquel on n'avait pas touché
+       * était sérialisé tel quel, puis repassé en `editorState` au remontage,
+       * et l'écran entier tombait sur sa pile d'erreurs.
+       *
+       * Il fallait déplacer un onglet entre deux cadres pour le déclencher —
+       * ça change l'onglet actif des deux côtés, donc ça remonte un champ qui
+       * avait été rangé vide. Rien à voir avec le glisser : celui-ci ne faisait
+       * que révéler une bombe posée au rangement précédent.
+       *
+       * On rend une chaîne vide, que le montage lit comme « rien à restaurer ».
+       */
+      const state = editor.getEditorState();
+      leave.current(state.isEmpty() ? "" : JSON.stringify(state.toJSON()));
     };
   }, [editor]);
 
@@ -362,6 +413,12 @@ function Wiring({
       editor.registerCommand(
         KEY_DOWN_COMMAND,
         (e: KeyboardEvent) => {
+          // Ctrl+Maj+V : le collage qui suit ne sera pas classé. On n'empêche
+          // rien — c'est le navigateur qui colle, on se contente de savoir
+          // comment on le lui a demandé.
+          plainNext.current =
+            (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "v";
+
           // **Never while composing.** On a French keyboard, `^` then `e` goes
           // through a composition, and Enter validates the accent. Sending
           // there would post the message in the middle of a word.
@@ -421,10 +478,23 @@ function Wiring({
 
           const body = data.getData("text/plain");
           if (!body) return false;
+
+          // Consommé, quoi qu'il arrive : il vaut pour ce collage-ci et pour
+          // aucun autre.
+          const plain = plainNext.current;
+          plainNext.current = false;
+
           // Below the threshold nothing changes: a paste that read well in the
           // field must keep landing in the field.
+          //
+          // Et **Ctrl+Maj+V passe outre**. Le classement en fichier est une
+          // supposition — mille lignes noient une demande — mais c'est une
+          // supposition, et elle a tort une fois sur dix : un long extrait
+          // qu'on veut vraiment dans la phrase, un fichier de configuration à
+          // commenter ligne à ligne. Le raccourci qui veut dire « colle sans y
+          // toucher » partout ailleurs veut dire la même chose ici.
           const { lines, chars } = cb.current.blobAt;
-          if (body.split("\n").length <= lines && body.length <= chars) {
+          if (plain || (body.split(NL).length <= lines && body.length <= chars)) {
             return false;
           }
           void cb.current.onBlob(body).then((path) => {
@@ -496,7 +566,10 @@ export default function Composer({
         namespace: "composer",
         nodes: [RefNode, BlobNode],
         editable: !disabled,
-        editorState: initial,
+        // `null` plutôt qu'une chaîne vide, et **jamais** un document sans
+        // contenu : voir `usable`. Un brouillon qu'on ne peut pas rouvrir vaut
+        // moins qu'un champ vierge, et il ne doit surtout pas coûter l'écran.
+        editorState: usable(initial),
         // Rien ne se met en forme ici, et les paragraphes sont réglés par une
         // règle sur la racine (`.input p`) plutôt que par ce thème : elle ne
         // peut pas les manquer, et il n'y a qu'un endroit à corriger.

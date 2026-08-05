@@ -109,7 +109,24 @@ export type Entry =
        */
       summary?: string;
     }
-  | { kind: "error"; text: string };
+  | {
+      kind: "error";
+      text: string;
+      /**
+       * Ce que le tour devait traiter, quand il n'a **rien** produit.
+       *
+       * Un tour peut échouer après avoir écrit la moitié d'une réponse : le
+       * renvoyer referait le travail déjà fait. Celui-ci n'a rien écrit du
+       * tout — le message est parti, il n'est rien revenu — et le seul recours
+       * était de le retaper.
+       *
+       * On ne devine pas ce cas dans le texte de l'erreur : les diagnostics de
+       * Claude Code changent avec ses versions. On le **constate** — le tour
+       * s'est terminé en échec et n'a rien dit — ce qui est un fait de chez
+       * nous, vrai quelle qu'en soit la cause.
+       */
+      resend?: string;
+    };
 
 export interface Diff {
   path: string;
@@ -495,8 +512,34 @@ function markCompaction(
   set(key, { entries: [...entries, { kind: "compact", ...c }] });
 }
 
+/**
+ * La dernière chose que tu as demandée, dans ce qui est déjà à l'écran.
+ *
+ * Un recadrage (`steering`) n'ouvre pas un tour : le renvoyer enverrait la
+ * correction sans ce qu'elle corrigeait. Même règle que le découpage en tours
+ * dans `Stream`, pour la même raison.
+ */
+function lastAsk(entries: Entry[]): string {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.kind === "user" && !e.steering) return e.text;
+  }
+  return "";
+}
+
 /** The one command whose turn we render ourselves. */
 export const COMPACT = "/compact";
+
+/**
+ * Le tour a fini sans qu'aucun compactage n'ait eu lieu.
+ *
+ * Écrit ici plutôt que traduit : c'est une **anomalie**, pas un état prévu du
+ * produit. Elle veut dire que la commande n'est pas arrivée là où on croyait —
+ * et la seule fois où elle s'est produite, c'est parce que le message partait
+ * précédé d'un séparateur, ce qui suffisait à ce que la commande ne soit plus
+ * en tête (`acp.rs`, `acp_prompt`).
+ */
+const NOTHING_COMPACTED = "rien n'a été compacté — la commande n'a pas été reconnue";
 
 /** The running row takes the text the agent hands back, chunk by chunk. */
 function appendSummary(key: string, text: string) {
@@ -731,16 +774,37 @@ function wire(): Promise<unknown> {
         // The turn is over: what comes next is no longer the command's result.
         commandTurn: null,
       });
-      // A compaction we asked for has no “completed” banner either: the turn
-      // ending **is** the end of it. Read from `before`, since the `set` just
-      // above has already cleared `commandTurn`.
+      // Une compaction qu'on a demandée n'a pas non plus de bandeau « terminé » :
+      // la fin du tour **est** sa fin. On lit `before`, le `set` ci-dessus ayant
+      // déjà effacé `commandTurn`.
+      //
+      // **Mais un tour qui finit ne prouve rien.** Un tour finit toujours. On
+      // annonçait donc « terminé » à chaque fois, y compris quand rien n'avait
+      // été compacté — et pendant une heure le chiffre du contexte semblait faux
+      // alors que c'était la bannière qui mentait. Le détecteur, lui, sait : il
+      // a ouvert une ligne « en cours » s'il a vu passer un vrai compactage.
+      // Sans cette ligne, il ne s'est rien passé, et on le dit.
       if (before.commandTurn === COMPACT) {
-        markCompaction(
-          key,
-          t.ok ? { state: "done" } : { state: "failed", reason: errorText(t.error) }
+        const seen = before.entries.some(
+          (e) => e.kind === "compact" && e.state === "running"
         );
+        if (!t.ok) {
+          markCompaction(key, { state: "failed", reason: errorText(t.error) });
+        } else if (seen) {
+          markCompaction(key, { state: "done" });
+        } else {
+          push(key, { kind: "compact", state: "failed", reason: NOTHING_COMPACTED });
+        }
       } else if (!t.ok) {
-        push(key, { kind: "error", text: errorText(t.error) });
+        // Rien n'a été écrit pendant ce tour : on peut proposer de le refaire
+        // sans risquer de faire deux fois ce qui a déjà été fait.
+        const empty = !(t.text ?? "").trim();
+        const asked = empty ? lastAsk(before.entries) : "";
+        push(key, {
+          kind: "error",
+          text: errorText(t.error),
+          ...(asked ? { resend: asked } : {}),
+        });
       }
 
       // The queue goes now, and only now. After an interruption too: that's
