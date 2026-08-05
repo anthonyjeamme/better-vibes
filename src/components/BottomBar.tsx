@@ -450,6 +450,9 @@ export default function BottomBar({ projectId }: { projectId: string }) {
             <LogPane
               projectId={projectId}
               serviceId={pane.active}
+              name={
+                pane.tabs.find((x) => x.id === pane.active)?.name ?? pane.active
+              }
               empty={t("services.noOutput")}
               onLines={(l) =>
                 setShownLines((prev) => ({ ...prev, [i]: l }))
@@ -500,11 +503,14 @@ export default function BottomBar({ projectId }: { projectId: string }) {
 function LogPane({
   projectId,
   serviceId,
+  name,
   empty,
   onLines,
 }: {
   projectId: string;
   serviceId: string;
+  /** Ce qu'on lit sur l'onglet : c'est ce nom-là qui part avec la copie. */
+  name: string;
   empty: string;
   onLines: (lines: string[]) => void;
 }) {
@@ -543,10 +549,53 @@ function LogPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lines]);
 
+  /**
+   * Une copie qui dit **d'où elle vient**.
+   *
+   * Douze lignes de journal collées dans une conversation ne disent ni de quel
+   * service ni de quel moment elles sortent, et la première question qu'on
+   * reçoit en retour est toujours celle-là. Le nom part avec, plus la position
+   * dans ce qui est affiché.
+   *
+   * **Seulement à partir de deux lignes.** Attraper un port, un identifiant ou
+   * un nom de fichier d'un double-clic est le geste le plus courant ici, et il
+   * doit rendre exactement ce qu'on a pris — un en-tête collé sur un mot en
+   * ferait une citation là où on voulait une valeur.
+   *
+   * **Les numéros comptent depuis le haut de ce qui est gardé**, et le disent :
+   * la mémoire est un anneau de quatre cents lignes, donc « ligne 12 » n'est
+   * pas la douzième du fichier et prétendre le contraire enverrait chercher au
+   * mauvais endroit. Le fichier complet est nommé juste après, pour qui veut la
+   * vérité entière.
+   *
+   * La couleur est retirée : ce qu'on colle est lu par quelqu'un d'autre, ou
+   * par un agent, et des échappements ANSI n'apprennent rien à ni l'un ni
+   * l'autre.
+   */
+  const onCopy = (e: React.ClipboardEvent) => {
+    const picked = window.getSelection()?.toString() ?? "";
+    const rows = picked.split("\n");
+    if (rows.length < 2) return;
+
+    const plain = lines.map(stripAnsi);
+    const first = plain.findIndex((l) => l.includes(rows[0].trim()));
+    const where =
+      first >= 0
+        ? `lignes ${first + 1}–${first + rows.length} du tampon`
+        : `${rows.length} lignes`;
+
+    e.clipboardData.setData(
+      "text/plain",
+      `--- ${name} · ${where} · .better-vibes/logs/${serviceId}.log\n${stripAnsi(picked)}`
+    );
+    e.preventDefault();
+  };
+
   return (
     <pre
       {...cn("body")}
       ref={body}
+      onCopy={onCopy}
       onScroll={() => {
         const el = body.current;
         if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;

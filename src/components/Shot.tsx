@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { X } from "lucide-react";
+import { Copy, X } from "lucide-react";
 import { createPortal } from "react-dom";
 import getClassName from "../lib/classname";
+import { useContextMenu } from "./ContextMenu";
 import { baseName, niceName } from "../lib/path";
 import { translate } from "../i18n";
 import styles from "./Shot.module.scss";
@@ -199,6 +200,44 @@ export default function Shot({
     setOpen(true);
   };
 
+  /**
+   * Emporter l'image — **et sa référence, dans le même geste**.
+   *
+   * Le presse-papier porte plusieurs formes d'une même chose, et celui qui colle
+   * prend celle qu'il comprend. C'est exactement ce qu'il faut ici, parce que
+   * les deux usages ne veulent pas la même :
+   *
+   *   - **dehors** — un ticket, une conversation ailleurs — il faut les pixels,
+   *     un chemin ne voulant rien dire hors du dépôt ;
+   *   - **dedans** — un autre message, une note — il faut le chemin. Recoller
+   *     les pixels écrirait un second fichier dans `attachments/` : un doublon,
+   *     et dégradé par-dessus le marché, puisque `file_thumb` ré-encode à deux
+   *     mille pixels. Le champ préfère donc le chemin (voir `Composer`), et le
+   *     même fichier est réemployé.
+   *
+   * `file_thumb` rend toujours du `data:image/png` — il ré-encode quel que soit
+   * le format d'origine — et c'est le seul type d'image que Chromium accepte
+   * dans un `ClipboardItem`. On a exactement ce qu'il faut sous la main.
+   */
+  const copy = async () => {
+    const url = await load(path, 2000);
+    const pixels = await (await fetch(url)).blob();
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        [pixels.type]: pixels,
+        "text/plain": new Blob([path], { type: "text/plain" }),
+      }),
+    ]);
+  };
+
+  const menu = useContextMenu([
+    {
+      label: translate("shot.copy"),
+      icon: <Copy size={13} strokeWidth={1.75} />,
+      onSelect: () => void copy().catch(() => {}),
+    },
+  ]);
+
   useEffect(() => {
     let dead = false;
     void load(path, 300)
@@ -230,10 +269,14 @@ export default function Shot({
 
   return (
     <>
+      {/* Le menu est posé sur les deux formes, et c'est ce qui fait qu'il
+          marche partout : la pastille en ligne et la vignette pleine sont les
+          deux seules façons d'afficher une image, dans une note comme dans un
+          fil ou dans le champ. Une seule pose, trois écrans. */}
       {inline ? (
         // A span holding two buttons rather than one button: looking at it and
         // removing it are two gestures, and a button can't live inside another.
-        <span {...cn("pill", { removable: !!onRemove })}>
+        <span {...cn("pill", { removable: !!onRemove })} onContextMenu={menu.open}>
           <button
             {...cn("pillBody")}
             onClick={enlarge}
@@ -253,12 +296,14 @@ export default function Shot({
         <button
           {...cn("Shot")}
           onClick={enlarge}
+          onContextMenu={menu.open}
           onPointerEnter={rest}
           onPointerLeave={leave}
         >
           <img src={src} alt={baseName(path)} />
         </button>
       )}
+      {menu.portal}
 
       {at && !open && <Peek path={path} from={at} />}
 

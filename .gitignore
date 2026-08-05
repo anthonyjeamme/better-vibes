@@ -17,6 +17,11 @@ Thumbs.db
 src-tauri/vendor/
 dist-release/
 
+# Les images de l'installeur : dessinées depuis le logo et le thème à chaque
+# construction (`pnpm art`). Les versionner, ce serait deux binaires que
+# personne ne saurait refaire le jour où la marque bouge.
+src-tauri/installer/
+
 # Résidus des scripts jetables utilisés pour les migrations de texte.
 __pycache__/
 *.pyc

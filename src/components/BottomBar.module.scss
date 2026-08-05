@@ -274,6 +274,18 @@
      voisines — visible sur du monospace aligné en colonnes, invisible sur de la
      prose, ce qui explique qu'on ne l'ait vu qu'ici. */
   line-height: 17px;
+  /* **Aucune ligature.** Le compilateur écrit `-->`, trois caractères, et la
+     police en dessinait un seul — `⟶`. Joli dans du code qu'on écrit, faux
+     ici : une sortie de programme se relit, se compte en colonnes et se
+     recopie dans un rapport. Montrer autre chose que ce qui a été écrit est la
+     seule chose qu'un journal n'a pas le droit de faire.
+
+     Les deux propriétés, parce qu'elles ne couvrent pas le même terrain :
+     `liga` désigne les ligatures standard, `calt` les substitutions
+     contextuelles — et c'est `calt` que les polices de programmation emploient
+     pour `->`, `!=`, `=>`. Ne couper que la première n'aurait rien changé. */
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
   white-space: pre;
   user-select: text;
 }

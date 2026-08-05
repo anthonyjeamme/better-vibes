@@ -206,6 +206,7 @@ function Wiring({
   onFiles,
   onBlob,
   onLeave,
+  onDraft,
   onLink,
   blobAt,
 }: {
@@ -221,6 +222,14 @@ function Wiring({
   onBlob: (body: string) => Promise<string>;
   /** The state, on the way out: the draft has to survive the tab going away. */
   onLeave: (state: string) => void;
+  /**
+   * Le même état, **pendant qu'on écrit**, une seconde après la dernière touche.
+   *
+   * Absent là où un brouillon perdu ne coûte rien. Présent, il est ce qui fait
+   * survivre un message à la fermeture de l'application — `onLeave` ne se
+   * déclenche qu'au démontage, et fermer une fenêtre n'en est pas un.
+   */
+  onDraft?: (state: string) => void;
   /**
    * Une adresse, ouverte depuis le texte. Absent : rien n'est cliquable.
    *
@@ -394,6 +403,49 @@ function Wiring({
   );
 
   /**
+   * Le brouillon, **mis de côté pendant qu'on écrit**.
+   *
+   * `onLeave` juste en dessous ne se déclenche qu'au démontage, et c'était
+   * assez tant qu'on ne craignait que le changement d'onglet. Ça ne l'est plus :
+   * fermer l'application sur le champ qu'on regardait ne démonte rien du tout,
+   * et mangeait ce qu'on venait d'écrire.
+   *
+   * **Le document entier, pas son texte.** Un message qui nomme une image porte
+   * un nœud, pas un chemin ; rendu en texte brut il revenait sous son écriture
+   * et la vignette avait disparu. C'est le même état sérialisé que `onLeave`,
+   * simplement plus souvent — il n'y a pas de structure à inventer, celle-ci
+   * transporte déjà les refs et les pavés.
+   *
+   * **Temporisé**, et c'est là toute la raison pour laquelle `onLeave` ne le
+   * faisait pas : sérialiser à chaque touche referait le travail sur un mur de
+   * texte collé à chaque lettre tapée à côté. Une seconde d'inactivité suffit —
+   * on perd au pire la dernière seconde de frappe, contre tout le message
+   * jusqu'ici.
+   */
+  const draft = useRef(onDraft);
+  draft.current = onDraft;
+  useEffect(() => {
+    if (!draft.current) return;
+    let timer = 0;
+    const stop = editor.registerUpdateListener(
+      ({ editorState }: { editorState: EditorState }) => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          // Même règle qu'à la sortie : un document vide ne se met pas de côté,
+          // Lexical refusant de restaurer une racine sans enfant.
+          draft.current?.(
+            editorState.isEmpty() ? "" : JSON.stringify(editorState.toJSON())
+          );
+        }, 1000);
+      }
+    );
+    return () => {
+      window.clearTimeout(timer);
+      stop();
+    };
+  }, [editor]);
+
+  /**
    * **The draft is serialised only on the way out.**
    *
    * A hidden thread has no editor — that's what keeps ten open tabs from
@@ -516,6 +568,36 @@ function Wiring({
           if (!data) return false;
 
           const files = Array.from(data.files);
+
+          /**
+           * **Une image de chez nous se recolle par sa référence.**
+           *
+           * Le presse-papier porte les deux formes quand la copie vient d'une
+           * vignette de l'atelier (voir `Shot`) : les pixels pour l'extérieur,
+           * le chemin pour ici. Prendre les pixels écrirait un second fichier
+           * dans `attachments/` — un doublon, et réduit à deux mille pixels
+           * par le ré-encodage. Le même fichier doit servir.
+           *
+           * Ce qui distingue notre copie de toutes les autres, c'est **la
+           * conjonction** : une image *et* un chemin nu à côté. Un chemin collé
+           * seul reste du texte, comme avant. Une image copiée d'un navigateur
+           * porte bien un `text/plain`, mais c'est une adresse — d'où le refus
+           * de ce qui contient un `://`.
+           */
+          const beside = data.getData("text/plain").trim();
+          const isRef =
+            files.length > 0 &&
+            !!beside &&
+            !/\s/.test(beside) &&
+            !beside.includes("://") &&
+            /\.[A-Za-z0-9]{1,5}$/.test(beside);
+          if (isRef) {
+            editor.update(() => {
+              $insertNodes([$createRefNode(beside), $createTextNode(" ")]);
+            });
+            return true;
+          }
+
           if (files.length > 0) {
             // **At the caret, not in the row.** You had just written “look at
             // this image:” — the place you pasted it *is* what you meant. The
@@ -598,6 +680,7 @@ export default function Composer({
   onFiles,
   onBlob,
   onLeave,
+  onDraft,
   onLink,
   blobAt,
 }: {
@@ -613,6 +696,7 @@ export default function Composer({
   onFiles: (files: File[]) => Promise<string[]>;
   onBlob: (body: string) => Promise<string>;
   onLeave: (state: string) => void;
+  onDraft?: (state: string) => void;
   onLink?: (url: string) => void;
   blobAt: { lines: number; chars: number };
 }) {
@@ -662,6 +746,7 @@ export default function Composer({
         onFiles={onFiles}
         onBlob={onBlob}
         onLeave={onLeave}
+        onDraft={onDraft}
         onLink={onLink}
         blobAt={blobAt}
       />

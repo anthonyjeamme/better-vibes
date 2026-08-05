@@ -218,6 +218,10 @@ const en = {
     start: "Get started",
   },
 
+  shot: {
+    copy: "Copy",
+  },
+
   bottom: {
     close: "Hide the bar — Ctrl+ù",
     split: "Split in two",

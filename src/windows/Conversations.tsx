@@ -296,39 +296,32 @@ function Thread({
   /**
    * Ce qu'on était en train d'écrire, **au-delà de la session**.
    *
-   * `onLeave` sauve déjà le brouillon quand l'onglet disparaît, et c'est le bon
-   * moment pour lui : il sérialise tout le document, refs et pavés compris, ce
-   * qu'on ne veut pas refaire à chaque touche frappée à côté d'un mur de texte
-   * collé. Mais il ne se déclenche qu'au démontage — donc jamais si on ferme
-   * l'application sur l'onglet qu'on regardait. Un message écrit puis perdu au
-   * redémarrage, c'est du travail que l'outil a mangé.
+   * `onLeave` sauve le brouillon quand l'onglet disparaît, mais il ne se
+   * déclenche qu'au démontage : fermer l'application sur l'onglet qu'on
+   * regardait mangeait ce qu'on venait d'écrire. `onDraft` fait la même chose
+   * une seconde après la dernière touche, et c'est lui qui écrit ici.
    *
-   * On garde donc **le texte**, à chaque frappe, en plus de l'état sérialisé.
-   * Deux filets pour deux moments : l'état exact quand on change d'onglet, le
-   * texte brut quand la fenêtre s'en va. Le second perd la mise en forme des
-   * refs — elles reviennent sous leur écriture, qui reste juste — et c'est le
-   * prix d'un filet qui ne coûte rien à poser.
+   * **Le document sérialisé, pas son texte.** Une première version gardait le
+   * texte brut, faute de pouvoir toucher l'éditeur : une image nommée dans le
+   * message revenait alors sous son chemin, sans sa vignette. L'état sérialisé
+   * transporte déjà les refs et les pavés — il n'y avait aucune structure à
+   * inventer, seulement à s'en servir plus souvent.
    */
   const draftKey = `draft:${projectId}:${conv.id}`;
   const keepDraft = useCallback(
-    (text: string) => {
-      if (text.trim()) localStorage.setItem(draftKey, text);
+    (state: string) => {
+      if (state) localStorage.setItem(draftKey, state);
       else localStorage.removeItem(draftKey);
     },
     [draftKey]
   );
 
   /**
-   * Rendu **une fois par montage du champ**, et seulement s'il n'y a rien de
-   * mieux. Un état sérialisé mis de côté est plus fidèle : on ne l'écrase pas.
+   * Ce qu'on rouvre : ce qui a été mis de côté en partant, sinon ce qui a été
+   * gardé en écrivant. Le premier est plus récent quand il existe, puisqu'il
+   * date de la seconde où l'onglet a disparu.
    */
-  const restored = useRef(false);
-  useEffect(() => {
-    if (!visible || restored.current || parked) return;
-    restored.current = true;
-    const saved = localStorage.getItem(draftKey);
-    if (saved) composer.current?.setText(saved);
-  }, [visible, parked, draftKey]);
+  const initial = parked ?? localStorage.getItem(draftKey);
 
   const root = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -1207,15 +1200,15 @@ function Thread({
           {visible && (
             <Composer
               handle={composer}
-              initial={parked}
+              initial={initial}
               placeholder={t("conversation.write")}
               blobAt={BLOB_AT}
               onText={(text) => {
                 setDraft(text);
-                keepDraft(text);
                 setDismissed(false);
                 setPick(0);
               }}
+              onDraft={keepDraft}
               onSend={send}
               onKey={(e) => {
                 // While the list is open, it captures navigation: Enter

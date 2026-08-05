@@ -218,6 +218,10 @@ const fr: Partial_<Catalogue> = {
     start: "C'est parti",
   },
 
+  shot: {
+    copy: "Copier",
+  },
+
   bottom: {
     close: "Masquer la barre — Ctrl+ù",
     split: "Partager en deux",

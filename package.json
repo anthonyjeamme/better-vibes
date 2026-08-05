@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/check-hooks.mjs && tsc && vite build",
+    "build": "node scripts/check-hooks.mjs && node scripts/check-tracks.mjs && tsc && vite build",
+    "art": "node scripts/make-installer-art.mjs",
     "vendor": "node scripts/vendor-agent.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
