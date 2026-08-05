@@ -816,7 +816,7 @@ function DiffView({ diff }: { diff: Diff }) {
    * order is the right one — you come back to a conversation to see where you
    * were, not to read a diff.
    */
-  const key = `${diff.path} ${diff.oldText} ${diff.newText}`;
+  const key = `${diff.path}\u0000${diff.oldText}\u0000${diff.newText}`;
   const [rows, setRows] = useState<Row[] | null>(() => diffs.get(key) ?? null);
 
   useEffect(() => {

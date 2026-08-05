@@ -42,6 +42,7 @@ import { bottom } from "../store/bottom";
 import { subscribe } from "../lib/subscribe";
 import {
   endRun,
+  briefFork,
   linkFork,
   spawnFork,
   startRun,
@@ -1694,9 +1695,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
             .catch(() => {});
 
           spawnFork(f.parent, f.id, f.title);
-          void streamOf(f.id)
-            .prompt(f.prompt, { echoText: f.brief })
-            .catch(() => {});
+          void briefFork(f.parent, f.id, projectId, f.prompt, f.brief);
         })
       ),
     [projectId]

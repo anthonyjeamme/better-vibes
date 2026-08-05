@@ -603,6 +603,40 @@ export function linkFork(parent: string, fork: string) {
 }
 
 /**
+ * Le fork est ouvert : on le démarre, puis on lui remet son brief.
+ *
+ * **`start` avant `prompt`, et c'était tout le défaut.** `prompt` cherche le
+ * projet de la conversation dans une table que seul `start` remplit ; sur une
+ * colonne qui vient de naître elle est vide, donc il levait « conversation
+ * without a project » avant d'avoir rien tenté. L'appel venait de l'écouteur de
+ * `forks://spawned`, qui avalait l'erreur : l'onglet s'ouvrait, restait vide à
+ * jamais, et son repère dans le fil parent annonçait « travaille » sans que
+ * rien ne travaille. C'est ce qu'on voit quand on livre une fonctionnalité sans
+ * l'avoir jamais exercée de bout en bout.
+ *
+ * `prompt` sait pourtant démarrer une session — mais seulement une fois qu'il a
+ * trouvé le projet, c'est-à-dire jamais dans ce cas-là. On le lui donne.
+ */
+export async function briefFork(
+  parent: string,
+  fork: string,
+  projectId: string,
+  prompt: string,
+  brief: string
+) {
+  try {
+    const s = streamOf(fork);
+    await s.start(projectId);
+    await s.prompt(prompt, { echoText: brief });
+  } catch (e) {
+    // Un fork qui n'a pas reçu son brief ne travaille pas. Le dire vaut mieux
+    // que de laisser tourner un repère qui ment — l'humain n'a aucun autre
+    // moyen d'apprendre que le fil qu'il a vu naître est mort-né.
+    markFork(parent, fork, { state: "failed", reason: errorText(e) });
+  }
+}
+
+/**
  * Une commande longue vient d'être lancée depuis ce fil.
  *
  * L'événement porte déjà la conversation — c'est Rust qui l'a retenue au moment
