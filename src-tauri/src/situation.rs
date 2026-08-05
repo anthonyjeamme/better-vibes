@@ -209,12 +209,30 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         // The project doesn't open its tasks: we don't mention them. Announcing
         // them without giving the tools would be the worst of both — the agent
         // would know they exist and have no way to touch them.
-        if !open.is_empty() && crate::mcp::tasks_enabled(app, project_id) {
+        if crate::mcp::tasks_enabled(app, project_id) {
             gap(&mut state);
+            // **Deux systèmes de tâches se disputent le mot, et un seul compte
+            // ici.** Le moteur rappelle de lui-même, à intervalles réguliers,
+            // qu'il faudrait se servir de `TaskCreate` / `TaskUpdate` — les
+            // siennes, qui ne touchent pas ce projet. Un agent qui obéit à ce
+            // rappel écrit ses tâches dans un endroit que personne n'ouvrira :
+            // ni cet écran, ni le dépôt, ni l'humain. C'est le seul défaut
+            // rapporté du terrain qui produise une perte silencieuse, alors on
+            // tranche à l'endroit où ça se lit.
+            //
+            // Dit même sans tâche ouverte : c'est précisément quand la liste
+            // est vide qu'on en crée une, donc qu'on peut se tromper d'outil.
             state.push_str(
-                "Tâches ouvertes — n'écris jamais un fichier de tâche à la main,\n\
-                 les outils task_* tiennent le format et le vocabulaire d'états :\n",
+                "Les tâches de ce projet passent par les outils `task_*` — jamais par un\n\
+                 fichier écrit à la main, ils tiennent le format et le vocabulaire d'états.\n\
+                 Ton moteur propose aussi les siennes (TaskCreate, TaskUpdate…) : ce ne sont\n\
+                 pas celles-ci, rien de ce qu'on y écrit n'apparaît dans ce projet. Quand on\n\
+                 te rappelle de t'en servir, c'est `task_create` qu'il faut entendre.\n",
             );
+        }
+
+        if !open.is_empty() && crate::mcp::tasks_enabled(app, project_id) {
+            state.push_str("Tâches ouvertes :\n");
             for t in open.iter().take(MAX_TASKS) {
                 state.push_str(&format!(
                     "  {:<10} {}  {}\n",
@@ -269,7 +287,27 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
                     // is called with: without it, the agent has to list again
                     // to find it.
                     let what = if task { "tâche" } else { "service" };
-                    format!("{} [{}] {what} {state}", s.name, s.id)
+                    // **La commande d'une tâche, parce que sans elle la règle
+                    // est intenable.** Un service se reconnaît par sous-chaîne :
+                    // `pnpm dev --host` tombe sur `pnpm dev` et part au
+                    // superviseur. Une tâche se reconnaît **exactement** — et
+                    // c'est le bon choix, rediriger `cargo build --release`
+                    // vers `cargo build` lancerait autre chose que ce qu'on
+                    // demande. Mais alors, un agent qui ne connaît que le nom
+                    // `front-api-test` tape `npx jest`, rien ne l'arrête, et la
+                    // tâche déclarée reste « jamais lancée » toute la session.
+                    // On lui donne donc de quoi obéir : la commande, pour les
+                    // tâches seulement, là où elle décide de tout.
+                    if task && !s.command.trim().is_empty() {
+                        format!(
+                            "{} [{}] {what} {state} — {}",
+                            s.name,
+                            s.id,
+                            clip(s.command.trim(), 60)
+                        )
+                    } else {
+                        format!("{} [{}] {what} {state}", s.name, s.id)
+                    }
                 })
                 .collect();
             gap(&mut state);
