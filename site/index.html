@@ -3,89 +3,81 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Better Vibes — le poste de travail à l'âge des agents</title>
+    <title>Better Vibes — plusieurs agents, un seul atelier</title>
     <meta
       name="description"
-      content="Un poste de travail pour piloter Claude Code : des tâches plutôt que des conversations, l'intention validée avant le diff."
+      content="Better Vibes pilote le Claude Code de ta machine. Plusieurs agents, un seul atelier."
     />
     <link rel="icon" href="logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
+    <div class="glow" aria-hidden="true"></div>
+
+    <header class="bar">
+      <a class="brand" href="/">
+        <img src="logo.svg" alt="" width="24" height="24" />
+        <span>Better Vibes</span>
+      </a>
+    </header>
+
     <main>
-      <header>
-        <img src="logo.svg" alt="" width="44" height="44" />
-        <h1>Better Vibes</h1>
-      </header>
+      <section class="hero">
+        <h1>Plusieurs agents.<br />Un seul atelier.</h1>
+        <p class="sub">
+          Better Vibes pilote le Claude&nbsp;Code déjà installé sur ta machine.
+        </p>
 
-      <p class="lead">
-        Un poste de travail pour piloter Claude Code. Il ne l'embarque pas :
-        <strong>il pilote celui qui est déjà installé sur ta machine</strong>.
-      </p>
+        <div class="cta">
+          <!-- L'adresse stable : elle marche même si le manifeste ne répond
+               pas. Le script en bas la remplace par celle de la version exacte
+               dès qu'il l'a lue. -->
+          <a
+            id="download"
+            class="button"
+            href="https://dl.bettervibes.app/better-vibes/releases/latest/better-vibes_x64-setup.exe"
+          >
+            Télécharger pour Windows
+          </a>
+          <span id="version" class="version"></span>
+        </div>
+      </section>
 
-      <!-- La thèse, mot pour mot depuis `docs/CHARTE.md`. C'est le document de
-           référence du projet : le site n'a rien de mieux à dire que lui, et
-           reformuler ne ferait que créer une seconde version à tenir à jour. -->
-      <blockquote>
-        L'attention humaine est la seule ressource rare. Elle se dépense en
-        amont, sur l'intention, et sur ce qui ne s'automatise pas. Jamais à
-        transporter de l'information, jamais à router.
-      </blockquote>
+      <!-- La capture porte la page. Pour un logiciel de bureau, c'est elle qui
+           dit ce que trois paragraphes n'arrivent pas à dire. Le cadre reste
+           dessiné si le fichier manque, et l'image se retire d'elle-même
+           plutôt que de laisser une icône cassée. -->
+      <section class="shot">
+        <div class="frame">
+          <div class="chrome"><span></span><span></span><span></span></div>
+          <img
+            src="shot.png"
+            alt="L'atelier de Better Vibes."
+            onerror="this.remove()"
+          />
+        </div>
+      </section>
 
-      <ul class="points">
-        <li>
-          <b>On valide l'intention, pas le diff.</b> Lire cinq lignes d'intention
-          avant coûte cent fois moins que quatre cents lignes de diff après.
-        </li>
-        <li>
-          <b>On demande des tâches, pas des conversations.</b> Le contexte
-          remonte au projet, les exécutants redeviennent interchangeables.
-        </li>
-        <li>
-          <b>Le travail vit dans des fichiers du dépôt.</b> Tâches, notes,
-          services : du texte versionné, lisible sans nous.
-        </li>
+      <!-- Trois affirmations, pas trois explications. Le visiteur qui veut
+           savoir pourquoi téléchargera. -->
+      <ul class="claims">
+        <li>Des tâches, pas des chats.</li>
+        <li>L'intention validée avant le code.</li>
+        <li>Tout reste dans ton dépôt.</li>
       </ul>
-
-      <!-- TODO : une vraie capture d'écran, exportée depuis l'application.
-           Volontairement pas de placeholder générique : une fausse image vaut
-           moins que pas d'image. -->
-
-      <div class="get">
-        <!-- L'adresse stable, celle qui marche même si le manifeste ne répond
-             pas. Le script ci-dessous la remplace par celle de la version
-             exacte quand il l'a lue — mais on part d'un lien qui fonctionne. -->
-        <a
-          id="download"
-          class="button"
-          href="https://dl.bettervibes.app/better-vibes/releases/latest/better-vibes_x64-setup.exe"
-        >
-          Télécharger pour Windows
-        </a>
-        <p id="version" class="version"></p>
-      </div>
-
-      <p class="note">
-        Windows aujourd'hui. macOS se construit depuis les sources — il n'y a
-        pas encore d'installateur signé, et annoncer le contraire ne le ferait
-        pas exister.
-      </p>
-
-      <p class="note">
-        Projet d'exploration : on cherche la forme que devrait prendre un poste
-        de développement à l'âge des agents. Ce n'est pas un produit fini, et
-        c'est écrit dans sa charte.
-      </p>
     </main>
+
+    <footer>
+      Windows · macOS depuis les sources
+    </footer>
 
     <script>
       /* La version et le lien exact viennent du manifeste de mise à jour —
          **le même fichier que lit l'application installée**.
 
-         Rien n'est écrit à la main ici : un numéro de version recopié dans une
-         page est un numéro de version qui ment au troisième déploiement. Si la
-         lecture échoue, le lien stable du HTML reste en place et le bouton
-         marche quand même. */
+         Rien n'est écrit à la main : un numéro recopié dans une page est un
+         numéro qui ment au troisième déploiement. Si la lecture échoue, le lien
+         stable du HTML reste en place et le bouton marche quand même. */
       const BASE = "https://dl.bettervibes.app/better-vibes/releases";
       fetch(BASE + "/latest.json", { cache: "no-cache" })
         .then((r) => (r.ok ? r.json() : Promise.reject()))
@@ -93,7 +85,7 @@
           const win = m.platforms && m.platforms["windows-x86_64"];
           if (win && win.url) document.getElementById("download").href = win.url;
           if (m.version)
-            document.getElementById("version").textContent = "version " + m.version;
+            document.getElementById("version").textContent = "v" + m.version;
         })
         .catch(() => {});
     </script>
