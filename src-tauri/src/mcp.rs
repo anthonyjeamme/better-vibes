@@ -294,7 +294,7 @@ fn all_tools() -> Value {
         },
         {
             "name": "service_start",
-            "description": "Lance une chose déclarée, par son identifiant — un SERVICE (tourne jusqu'à ce qu'on l'arrête) ou une TÂCHE (build, test, installation : elle finit, et son code de sortie est le résultat). C'est aussi ainsi qu'on demande un build. Ne jamais lancer ça par un shell : cette commande est la seule qui sache ce qui tourne déjà et quelles ressources sont prises. Elle peut répondre qu'une autre chose retient un verrou — alors RIEN n'a été lancé, et il faut attendre ou arrêter ce qui bloque. Avec `wait: true`, rend la main sur un VERDICT plutôt que tout de suite ; c'est le défaut pour une tâche, dont le résultat est tout l'intérêt.",
+            "description": "Lance une chose déclarée, par son identifiant — un SERVICE (tourne jusqu'à ce qu'on l'arrête) ou une COMMANDE déclarée (build, test, installation : elle finit, et son code de sortie est le résultat). C'est aussi ainsi qu'on demande un build. À ne pas confondre avec les tâches du projet, qui sont des unités de travail et passent par les outils task_* : ici on lance, là on suit un travail. Ne jamais lancer ça par un shell : cette commande est la seule qui sache ce qui tourne déjà et quelles ressources sont prises. Elle peut répondre qu'une autre chose retient un verrou — alors RIEN n'a été lancé, et il faut attendre ou arrêter ce qui bloque. Avec `wait: true`, rend la main sur un VERDICT plutôt que tout de suite ; c'est le défaut pour une tâche, dont le résultat est tout l'intérêt.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -331,10 +331,14 @@ fn all_tools() -> Value {
         },
         {
             "name": "service_restart",
-            "description": "Arrête puis relance un service.",
+            "description": "Arrête puis relance un service, et ATTEND qu'il réponde. Le verdict te dit s'il est prêt et à quelle adresse — inutile de sonder ensuite : juste après un redémarrage, service_logs ne rend que le préambule du démarrage. Mets `wait: false` seulement si tu ne comptes pas t'en servir dans ce tour.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "id": { "type": "string" } },
+                "properties": {
+                    "id": { "type": "string" },
+                    "wait": { "type": "boolean", "description": "attendre qu'il soit prêt ; vrai par défaut" },
+                    "timeoutMs": { "type": "number", "description": "délai maximum d'attente, 60000 par défaut" }
+                },
                 "required": ["id"], "additionalProperties": false
             }
         },
@@ -458,12 +462,13 @@ fn all_tools() -> Value {
         },
         {
             "name": "service_logs",
-            "description": "Dernières lignes de sortie d'un service. Les logs complets sont aussi sur disque, dans .better-vibes/logs/<id>.log, et se lisent avec les outils de fichiers.",
+            "description": "Dernières lignes de sortie d'un service ou d'une commande. Avec `match`, on filtre d'abord et on coupe ensuite : c'est ce qu'il faut quand un démarrage bavard a repoussé l'erreur hors des dernières lignes. Les logs complets sont aussi sur disque, dans .better-vibes/logs/<id>.log, et se lisent avec les outils de fichiers.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "lines": { "type": "number", "description": "nombre de lignes finales, 80 par défaut" }
+                    "lines": { "type": "number", "description": "nombre de lignes finales, 80 par défaut" },
+                    "match": { "type": "string", "description": "ne garder que les lignes contenant ce texte, casse indifférente. Le filtre s'applique AVANT la coupe." }
                 },
                 "required": ["id"], "additionalProperties": false
             }
@@ -557,6 +562,61 @@ Ce que ça change :
 Le brief :
 
 ";
+
+/// Ce qu'on répond quand on a attendu qu'une chose déclarée soit prête.
+///
+/// Extrait de `service_start` pour que `service_restart` dise exactement la
+/// même chose : rapporté du terrain, après un redémarrage `service_logs` ne
+/// rendait que le préambule du démarrage, et il fallait aller écrire un fichier
+/// en attendant puis revenir sonder. Le fait « prêt sur tel port » existait —
+/// il est dans le préambule de situation — mais seulement aux frontières de
+/// tour, ce qui ne sert à rien quand on veut enchaîner tout de suite.
+///
+/// **La sortie ne vient qu'avec l'échec.** Un succès n'a rien à raconter, et
+/// vingt lignes collées sous « c'est prêt » noieraient le verdict.
+fn ready_text(
+    sup: &tauri::State<'_, Supervisor>,
+    project_id: &str,
+    service: &services::Service,
+    verdict: services::Ready,
+) -> String {
+    let tail = || {
+        let all = services::service_logs(sup.clone(), project_id.to_string(), service.id.clone());
+        all[all.len().saturating_sub(20)..].join("\n")
+    };
+    let status = services::status_of(sup, project_id, vec![service.clone()]);
+    let url = services::url_of(service, status[0].detected_port);
+
+    match verdict {
+        // A task that finishes isn't a failure: its exit code IS its result.
+        services::Ready::Done(0) => format!("« {} » a réussi (code 0).", service.name),
+        services::Ready::Done(code) => format!(
+            "« {} » a échoué (code {code}).\n\nDernières lignes :\n{}",
+            service.name,
+            tail()
+        ),
+        services::Ready::Ready => format!(
+            "« {} » est prêt.{}",
+            service.name,
+            url.map(|u| format!(" Adresse : {u}")).unwrap_or_default()
+        ),
+        services::Ready::Failed(code) => format!(
+            "« {} » s'est arrêté avant d'être prêt (code {}).\n\nDernières lignes :\n{}",
+            service.name,
+            code.map(|c| c.to_string()).unwrap_or_else(|| "inconnu".into()),
+            tail()
+        ),
+        services::Ready::Timeout => format!(
+            "« {} » tourne toujours mais son port n'a pas répondu dans le délai.\n\nDernières lignes :\n{}",
+            service.name,
+            tail()
+        ),
+        services::Ready::Unverifiable => format!(
+            "« {} » est lancé. Aucun port déclaré ni détecté : impossible de vérifier qu'il est prêt — je ne le prétends pas.",
+            service.name
+        ),
+    }
+}
 
 fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Result<Value, String> {
     let project_id = caller.project_id.as_str();
@@ -652,57 +712,9 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 args.get("timeoutMs").and_then(Value::as_u64).unwrap_or(60_000),
             );
             let verdict = services::wait_ready(&sup, &project_id, &service, timeout);
-
-            // The last lines of output, but **only when it went wrong**: that's
-            // where they're useful, and attaching them to a success would drown
-            // the verdict.
-            let tail = || {
-                let all = services::service_logs(sup.clone(), project_id.to_string(), service.id.clone());
-                all[all.len().saturating_sub(20)..].join("
-")
-            };
-            let status = services::status_of(&sup, &project_id, vec![service.clone()]);
-            let url = services::url_of(&service, status[0].detected_port);
-
-            Ok(text_result(match verdict {
-                // A task that finishes isn't a failure: its exit code IS
-                // its result.
-                services::Ready::Done(0) => {
-                    format!("« {} » a réussi (code 0).", service.name)
-                }
-                services::Ready::Done(code) => format!(
-                    "« {} » a échoué (code {code}).\n\nDernières lignes :\n{}",
-                    service.name,
-                    tail()
-                ),
-                services::Ready::Ready => format!(
-                    "« {} » est prêt.{}",
-                    service.name,
-                    url.map(|u| format!(" Adresse : {u}")).unwrap_or_default()
-                ),
-                services::Ready::Failed(code) => format!(
-                    "« {} » s'est arrêté avant d'être prêt (code {}).
-
-Dernières lignes :
-{}",
-                    service.name,
-                    code.map(|c| c.to_string()).unwrap_or_else(|| "inconnu".into()),
-                    tail()
-                ),
-                services::Ready::Timeout => format!(
-                    "« {} » tourne toujours mais son port n'a pas répondu dans le délai.
-
-                     Dernières lignes :
-{}",
-                    service.name,
-                    tail()
-                ),
-                services::Ready::Unverifiable => format!(
-                    "« {} » est lancé. Aucun port déclaré ni détecté : impossible de vérifier                      qu'il est prêt — je ne le prétends pas.",
-                    service.name
-                ),
-            }))
+            Ok(text_result(ready_text(&sup, project_id, &service, verdict)))
         }
+
 
         // Une exécution s'arrête ici aussi, et par le même geste.
         //
@@ -726,7 +738,27 @@ Dernières lignes :
             services::stop_of(app, &sup, &project_id, &service.id)?;
             match services::start_of(app, &store, &sup, &project_id, service.clone())? {
                 services::Start::Started => {
-                    Ok(text_result(format!("« {} » relancé.", service.name)))
+                    // **Relancer, c'est presque toujours pour enchaîner.** Sans
+                    // ça il fallait sonder : `service_logs` juste après un
+                    // redémarrage ne rend que le préambule du démarrage, et le
+                    // fait « prêt sur tel port » n'arrivait qu'au préambule du
+                    // tour suivant. On attendait donc en écrivant autre chose,
+                    // puis on revenait voir. Le défaut par défaut est ici
+                    // l'inverse de `service_start` : on ne redémarre pas une
+                    // chose pour la laisser derrière soi.
+                    let wait = args.get("wait").and_then(Value::as_bool).unwrap_or(true);
+                    if !wait {
+                        return Ok(text_result(format!("« {} » relancé.", service.name)));
+                    }
+                    let timeout = std::time::Duration::from_millis(
+                        args.get("timeoutMs").and_then(Value::as_u64).unwrap_or(60_000),
+                    );
+                    let verdict = services::wait_ready(&sup, project_id, &service, timeout);
+                    Ok(text_result(format!(
+                        "« {} » relancé. {}",
+                        service.name,
+                        ready_text(&sup, project_id, &service, verdict)
+                    )))
                 }
                 // The stop did happen: say so, or the agent believes nothing
                 // moved when the service is gone.
@@ -754,11 +786,47 @@ Dernières lignes :
             }
             let n = args.get("lines").and_then(Value::as_u64).unwrap_or(80) as usize;
             let all = services::service_logs(sup.clone(), project_id.to_string(), id);
-            let tail = all[all.len().saturating_sub(n)..].join("\n");
+
+            // **Les N dernières lignes ne suffisent pas quand le démarrage
+            // bavarde.** Rapporté du terrain : le boot de Nest crache trois
+            // cents lignes de routes, et l'erreur qui compte passe à la trappe
+            // au-dessus. Le journal entier est sur disque et se lit avec les
+            // outils de fichiers — mais faire ce détour pour trouver « error »
+            // dans un fichier qu'on vient de produire est un détour de trop.
+            //
+            // Sans motif, rien ne change. Avec, on filtre **puis** on coupe :
+            // les vingt dernières lignes contenant le motif, pas le motif dans
+            // les vingt dernières lignes — l'inverse ne trouverait jamais ce
+            // qu'on cherche, qui est justement plus haut.
+            let needle = args
+                .get("match")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_lowercase);
+
+            let kept: Vec<&String> = match &needle {
+                Some(m) => all.iter().filter(|l| l.to_lowercase().contains(m)).collect(),
+                None => all.iter().collect(),
+            };
+            let tail: Vec<&str> = kept[kept.len().saturating_sub(n)..]
+                .iter()
+                .map(|s| s.as_str())
+                .collect();
+
             Ok(text_result(if tail.is_empty() {
-                "aucune sortie".into()
+                match &needle {
+                    // Deux silences différents, et les confondre enverrait
+                    // chercher au mauvais endroit : rien du tout, ou rien qui
+                    // corresponde.
+                    Some(m) => format!(
+                        "aucune ligne ne contient « {m} » — {} lignes en tout dans ce journal.",
+                        all.len()
+                    ),
+                    None => "aucune sortie".to_string(),
+                }
             } else {
-                tail
+                tail.join("\n")
             }))
         }
 

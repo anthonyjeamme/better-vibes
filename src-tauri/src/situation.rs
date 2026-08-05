@@ -286,7 +286,17 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
                     // The identifier is here because it's what `service_start`
                     // is called with: without it, the agent has to list again
                     // to find it.
-                    let what = if task { "tâche" } else { "service" };
+                    // **« Tâche » disait deux choses dans le même préambule**, et
+                    // ça s'est payé : au-dessus, une tâche est une unité de
+                    // travail, un fichier avec un état, que `task_create` ouvre
+                    // et que `task_set_state` fait avancer. Ici, c'était un
+                    // build ou un test déclaré, qu'on lance par
+                    // `service_start`. Un agent à qui l'on demande « lance les
+                    // tâches » cherche donc une primitive qui n'existe pas —
+                    // rapporté tel quel : « soit ça existe, soit le vocabulaire
+                    // ne devrait pas l'appeler ainsi ». Il ne manquait pas
+                    // d'outil, il manquait un mot libre.
+                    let what = if task { "commande" } else { "service" };
                     // **La commande d'une tâche, parce que sans elle la règle
                     // est intenable.** Un service se reconnaît par sous-chaîne :
                     // `pnpm dev --host` tombe sur `pnpm dev` et part au
@@ -311,7 +321,10 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
                 })
                 .collect();
             gap(&mut state);
-            state.push_str(&format!("Services : {}\n", line.join(" · ")));
+            state.push_str(&format!(
+                "Services et commandes déclarés : {}\n",
+                line.join(" · ")
+            ));
             // The rule, stated where it will be read. The tool's description
             // isn't enough: it only comes into view once the tool is being
             // considered, whereas the “pnpm dev in a shell” reflex fires well
@@ -321,9 +334,11 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
             // — which does start them. An agent contradicts itself trying to
             // obey, or picks the half it prefers.
             state.push_str(
-                "Ne lance jamais un service depuis le shell : passe par service_start.\n\
-                 C'est le seul endroit qui sache ce qui tourne déjà — une commande shell\n\
-                 qui lance un service déclaré est refusée.\n",
+                "Ne lance jamais rien de déclaré depuis le shell : passe par service_start,\n\
+                 avec l'identifiant entre crochets — services ET commandes, la commande\n\
+                 écrite ci-dessus est exactement celle qu'il lancera. C'est le seul endroit\n\
+                 qui sache ce qui tourne déjà, et une commande shell qui reprend une\n\
+                 déclaration est refusée.\n",
             );
         }
     }
