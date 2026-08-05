@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { acp, errorText, MAIN, type Ask, type PermissionRequest } from "../acp";
 import { translate } from "../i18n";
 import { subscribe } from "../lib/subscribe";
@@ -419,6 +420,19 @@ const projects = new Map<string, string>();
  * twice; with it, only turns **another** window launched mark this one busy.
  */
 const localStarts = new Map<string, number>();
+/**
+ * Conversations dont l'agent n'a plus la bonne liste d'outils, et qui
+ * travaillaient quand on l'a appris. On les reconstruit à la fin de leur tour :
+ * couper au milieu ferait perdre le travail en cours pour un réglage.
+ */
+const restale = new Set<string>();
+/**
+ * Conversations qu'on coupe **exprès**. Leur mort n'est pas un accident, et
+ * `onClosed` ne doit pas l'afficher comme tel — sans ça la colonne passe par
+ * « morte » pendant qu'on la relance, et si l'événement arrive en retard elle y
+ * reste.
+ */
+const rebuilding = new Set<string>();
 /** Resolved once every listener is registered. See `wire`. */
 let ready: Promise<unknown> | null = null;
 
@@ -715,6 +729,56 @@ function push(key: string, e: Entry) {
 }
 
 /**
+ * Rouvre la session d'une conversation, sans rien lui faire oublier.
+ *
+ * Le processus n'est qu'un cache : on le tue, `session/load` le fait renaître
+ * avec toute sa mémoire. Ce qu'il retrouve en revanche, c'est une liste
+ * d'outils fraîche — c'est tout l'objet de la manœuvre.
+ *
+ * Ça se paie : le tour suivant repart sur un cache d'entrée froid, puisque le
+ * moteur est neuf. Pour un cran de réglage poussé à la main, c'est le bon prix.
+ */
+async function rebuild(key: string, projectId: string) {
+  rebuilding.add(key);
+  try {
+    await acp.stop(projectId, key);
+    // `start` refuse de rien faire tant qu'on se dit prêt : on est mort, on le
+    // dit.
+    set(key, { status: "idle", inFlight: 0, busySince: 0 });
+    await streamOf(key).start(projectId);
+  } catch {
+    // Un agent qui ne revient pas se voit : la colonne le dit toute seule.
+  } finally {
+    rebuilding.delete(key);
+  }
+}
+
+/**
+ * Les outils du projet ont changé — on redonne à ses agents la liste qu'ils
+ * devraient avoir.
+ *
+ * Chaque fenêtre ne connaît que les conversations qu'elle a démarrées, donc
+ * chacune s'occupe des siennes. Deux fenêtres sur **la même** conversation la
+ * reconstruiraient à deux ; `boot` sait déjà départager deux démarrages
+ * concurrents, et le cas demande d'avoir poussé le cran pendant que la même
+ * conversation est ouverte deux fois.
+ */
+export function retool(projectId: string) {
+  for (const [key, id] of projects) {
+    if (id !== projectId) continue;
+    const st = stateOf(key);
+    // Rien qui tourne : le prochain démarrage prendra la bonne liste de
+    // lui-même.
+    if (st.status === "idle" || st.status === "dead") continue;
+    if (st.inFlight > 0) {
+      restale.add(key);
+      continue;
+    }
+    void rebuild(key, projectId);
+  }
+}
+
+/**
  * Wiring the listeners — and **saying when they're actually up**.
  *
  * Tauri registers a listener through an IPC round trip: `listen()` hands back a
@@ -973,7 +1037,18 @@ function wire(): Promise<unknown> {
       // The queue goes now, and only now. After an interruption too: that's
       // precisely what you expect from a stop — that it moves on, not that it
       // loses what you wrote.
-      if (inFlight === 0) void streamOf(key).flush();
+      //
+      // **Sauf s'il faut d'abord le reconstruire** : ce qui est en file part
+      // alors dans le nouveau processus, pas dans celui qu'on est en train de
+      // tuer.
+      if (inFlight === 0) {
+        const pid = projects.get(key);
+        if (pid && restale.delete(key)) {
+          void rebuild(key, pid).then(() => streamOf(key).flush());
+        } else {
+          void streamOf(key).flush();
+        }
+      }
 
       // A turn is what spends the plan, so it is the moment the figure in the
       // side panel stops being true. Announced unconditionally: `planSpent`
@@ -1021,6 +1096,10 @@ function wire(): Promise<unknown> {
 
   on(
     acp.onClosed((key) => {
+      // Une mort qu'on a demandée n'est pas une panne : `rebuild` tient l'état
+      // de bout en bout, et laisser passer ça ici afficherait « morte » au
+      // milieu d'une relance.
+      if (rebuilding.has(key)) return;
       const before = stateOf(key);
       localStarts.delete(key);
       // The process died: no turn-end will ever come. `status: "dead"` alone
@@ -1046,6 +1125,8 @@ function wire(): Promise<unknown> {
       }
     })
   );
+
+  on(listen<string>("settings://tools", (e) => retool(e.payload)));
 
   // `all`, not `race`: one listener up out of five is still four deaf ones.
   ready = Promise.all(pending);

@@ -45,6 +45,7 @@ pub fn settings_read(store: tauri::State<'_, SharedStore>, project_id: String) -
 
 #[tauri::command]
 pub fn settings_write(
+    app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     key: String,
@@ -52,6 +53,21 @@ pub fn settings_write(
 ) -> Result<(), String> {
     let mut map = read(&store, &project_id);
     let value = value.trim().to_string();
+
+    // **Ce réglage-là ne se contente pas d'être écrit.**
+    //
+    // `tasks` décide de la liste d'outils qu'on annonce à l'agent — et cette
+    // liste lui est donnée une fois, à l'ouverture de sa session. Écrire le
+    // fichier ne la lui reprend pas : il continue sa vie avec l'ancienne, et
+    // le cran qu'on vient de pousser ne veut rien dire avant le prochain
+    // lancement de l'application. Sans rien pour le dire, ça se lit comme
+    // « la case ne marche pas ».
+    //
+    // On ne coupe pas d'ici : une conversation en plein tour perdrait son
+    // travail. On annonce, et l'interface reconstruit ses agents au moment où
+    // ils ne font rien.
+    let retool = key == "tasks" && map.get(&key).map(String::as_str).unwrap_or("") != value;
+
     if value.is_empty() {
         map.remove(&key);
     } else {
@@ -63,5 +79,13 @@ pub fn settings_write(
         std::fs::create_dir_all(parent).map_err(|e| format!("cannot create: {e}"))?;
     }
     let body = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
-    crate::fsx::write_atomic(&p, body).map_err(|e| format!("cannot write: {e}"))
+    crate::fsx::write_atomic(&p, body).map_err(|e| format!("cannot write: {e}"))?;
+
+    // Après l'écriture seulement : un réglage qu'on n'a pas su poser n'a rien
+    // changé, et il n'y a rien à rejouer.
+    if retool {
+        use tauri::Emitter;
+        let _ = app.emit("settings://tools", &project_id);
+    }
+    Ok(())
 }
