@@ -433,6 +433,17 @@ const restale = new Set<string>();
  * reste.
  */
 const rebuilding = new Set<string>();
+/**
+ * La reconstruction en cours, pour pouvoir **l'attendre**.
+ *
+ * Un message envoyé pendant qu'on change le processus part dans celui qui
+ * meurt, et le tour ne produit rien — vu pour de vrai en poussant le cran des
+ * outils puis en écrivant dans la foulée. On ne le met pas en file : une
+ * commande mise en file cesse d'être une commande, et son texte arrive au
+ * modèle comme de la prose. On attend le fil neuf, ce qui prend le temps d'un
+ * démarrage et ne perd rien.
+ */
+const rebuilds = new Map<string, Promise<void>>();
 /** Resolved once every listener is registered. See `wire`. */
 let ready: Promise<unknown> | null = null;
 
@@ -772,19 +783,37 @@ function push(key: string, e: Entry) {
  * Ça se paie : le tour suivant repart sur un cache d'entrée froid, puisque le
  * moteur est neuf. Pour un cran de réglage poussé à la main, c'est le bon prix.
  */
-async function rebuild(key: string, projectId: string) {
-  rebuilding.add(key);
-  try {
-    await acp.stop(projectId, key);
-    // `start` refuse de rien faire tant qu'on se dit prêt : on est mort, on le
-    // dit.
-    set(key, { status: "idle", inFlight: 0, busySince: 0 });
-    await streamOf(key).start(projectId);
-  } catch {
-    // Un agent qui ne revient pas se voit : la colonne le dit toute seule.
-  } finally {
-    rebuilding.delete(key);
+function rebuild(key: string, projectId: string): Promise<void> {
+  const running = rebuilds.get(key);
+  if (running) return running;
+  // Un tour est parti entre le moment où on a décidé et celui-ci : on ne le
+  // coupe pas. Il sera reconstruit à sa fin, comme les autres.
+  if (stateOf(key).inFlight > 0) {
+    restale.add(key);
+    return Promise.resolve();
   }
+
+  const done = (async () => {
+    rebuilding.add(key);
+    try {
+      await acp.stop(projectId, key);
+      // `start` refuse de rien faire tant qu'on se dit prêt : on est mort, on
+      // le dit.
+      set(key, { status: "idle", inFlight: 0, busySince: 0 });
+      await streamOf(key).start(projectId);
+    } catch {
+      // Un agent qui ne revient pas se voit : la colonne le dit toute seule.
+    } finally {
+      rebuilding.delete(key);
+      rebuilds.delete(key);
+    }
+    // Ce qui attendait part maintenant, dans le processus neuf — jamais dans
+    // celui qu'on vient de tuer.
+    await streamOf(key).flush();
+  })();
+
+  rebuilds.set(key, done);
+  return done;
 }
 
 /**
@@ -1077,11 +1106,9 @@ function wire(): Promise<unknown> {
       // tuer.
       if (inFlight === 0) {
         const pid = projects.get(key);
-        if (pid && restale.delete(key)) {
-          void rebuild(key, pid).then(() => streamOf(key).flush());
-        } else {
-          void streamOf(key).flush();
-        }
+        // `rebuild` vide la file lui-même, une fois le fil neuf debout.
+        if (pid && restale.delete(key)) void rebuild(key, pid);
+        else void streamOf(key).flush();
       }
 
       // A turn is what spends the plan, so it is the moment the figure in the
@@ -1130,11 +1157,17 @@ function wire(): Promise<unknown> {
 
   on(
     acp.onClosed((key) => {
+      const before = stateOf(key);
       // Une mort qu'on a demandée n'est pas une panne : `rebuild` tient l'état
       // de bout en bout, et laisser passer ça ici afficherait « morte » au
       // milieu d'une relance.
-      if (rebuilding.has(key)) return;
-      const before = stateOf(key);
+      //
+      // **Sauf si elle a emporté un tour.** On ne coupe jamais exprès un fil
+      // qui travaille, mais si ça arrivait quand même, se taire laisserait
+      // `inFlight` en l'air : tout ce qui suit ferait la queue derrière un tour
+      // qui ne finira pas. Une mort silencieuse ne vaut que pour un fil au
+      // repos.
+      if (rebuilding.has(key) && before.inFlight === 0) return;
       localStarts.delete(key);
       // The process died: no turn-end will ever come. `status: "dead"` alone
       // left `inFlight` up — every next message queued behind a turn that
@@ -1313,6 +1346,14 @@ export function streamOf(key: string) {
       await wire();
       const projectId = projects.get(key);
       if (!projectId) throw new Error("conversation without a project");
+
+      // **On ne parle pas à un processus qu'on est en train de remplacer.**
+      // Le message partirait dans celui qui meurt et le tour ne produirait
+      // rien — c'est ce qu'on a vu en poussant le cran des outils puis en
+      // écrivant deux secondes après. On attend le fil neuf : ça coûte un
+      // démarrage, ça ne perd pas ce qui a été écrit.
+      const pending = rebuilds.get(key);
+      if (pending) await pending;
 
       // We don't forbid writing while the agent starts: we keep the message and
       // open the session before sending it. Waiting is the machine's job, not
