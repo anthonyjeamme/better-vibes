@@ -13,13 +13,13 @@
     "withGlobalTauri": false,
     "windows": [],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: ipc: http://ipc.localhost https://ultima.statushive.app; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: ipc: http://ipc.localhost https://dl.bettervibes.app; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
     }
   },
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://ultima.statushive.app/better-vibes/releases/latest.json"
+        "https://dl.bettervibes.app/releases/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ3ODlGNzQ0Mjg1REEyMjIKUldRaW9sMG9SUGVKMTFZd2dYUm1wRWdMZmluZkxDbWsxRnVzcStnK3hMdmRYMnRaNWJ0azVMTC8K",
       "windows": { "installMode": "passive" }

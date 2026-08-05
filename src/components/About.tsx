@@ -37,7 +37,7 @@ interface Release {
  * nobody is forced to write it; this one can't lie about what was shipped,
  * since it is a by-product of shipping.
  */
-const HISTORY = "https://ultima.statushive.app/better-vibes/releases/history.json";
+const HISTORY = "https://dl.bettervibes.app/releases/history.json";
 
 function Line({ name, req }: { name: string; req: Requirement }) {
   return (

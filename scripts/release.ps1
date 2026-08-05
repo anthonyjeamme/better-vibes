@@ -27,9 +27,21 @@ param(
 $ErrorActionPreference = "Stop"
 
 # ---- configuration -----------------------------------------------------------
-$Bucket = "ultima-release"
-$BaseUrl = "https://ultima.statushive.app"
-$Prefix = "better-vibes"                       # le dossier à nous dans le seau
+# Le seau R2 servi par dl.bettervibes.app, sur le même compte Cloudflare que
+# `ultima-release` — donc les mêmes identifiants.
+#
+# **Il n'y a plus de préfixe.** Il existait pour une raison précise : on
+# partageait `ultima-release` avec un autre produit et il fallait un dossier à
+# nous. Le seau est maintenant dédié, et il s'appelle `better-vibes` — le
+# préfixe aurait donné `better-vibes/better-vibes/releases/…`, un niveau qui ne
+# sépare plus rien et qu'on écrirait deux fois par distraction.
+#
+# On pouvait le faire sans risque parce que **rien d'extérieur ne dépend encore
+# de ces chemins** : aucune installation ne lit ce domaine, la seule qui le lira
+# est celle qu'on publiera après ce changement. C'est la dernière fenêtre pour
+# le faire gratuitement.
+$Bucket = "better-vibes"
+$BaseUrl = "https://dl.bettervibes.app"
 $KeyPath = Join-Path $HOME ".tauri\better-vibes.key"
 # Deux fichiers : le mot de passe de notre cle de signature, et les
 # identifiants Cloudflare du compte R2 - partages avec ultima, qui utilise
@@ -141,7 +153,7 @@ $Manifest = @{
     platforms = @{
         "windows-x86_64" = @{
             signature = (Get-Content $Sig -Raw).Trim()
-            url       = "$BaseUrl/$Prefix/releases/$Version/${Product}_${Version}_x64-setup.exe"
+            url       = "$BaseUrl/releases/$Version/${Product}_${Version}_x64-setup.exe"
         }
     }
 } | ConvertTo-Json -Depth 5
@@ -161,7 +173,7 @@ Copy-Item $Setup $Out -Force
 # qui fait foi, et publier depuis une autre machine ne doit pas amputer le fil.
 $History = @()
 try {
-    $existing = Invoke-RestMethod "$BaseUrl/$Prefix/releases/history.json" -ErrorAction Stop
+    $existing = Invoke-RestMethod "$BaseUrl/releases/history.json" -ErrorAction Stop
     if ($existing) { $History = @($existing) }
 } catch {
     # Premier passage : on amorce avec ce que le manifeste en ligne annonce
@@ -170,7 +182,7 @@ try {
     # tout le monde a installée.
     Write-Host "Pas d'historique en ligne — amorçage depuis le manifeste." -ForegroundColor Yellow
     try {
-        $prev = Invoke-RestMethod "$BaseUrl/$Prefix/releases/latest.json" -ErrorAction Stop
+        $prev = Invoke-RestMethod "$BaseUrl/releases/latest.json" -ErrorAction Stop
         if ($prev.version) {
             $History = @(@{ version = $prev.version; date = $prev.pub_date; notes = $prev.notes })
         }
@@ -189,11 +201,15 @@ Write-Host "Prêt dans dist-release/ ($Size)" -ForegroundColor Green
 
 if ($NoUpload) {
     Write-Host "Envoi ignoré. Disposition attendue sur R2 :" -ForegroundColor Yellow
-    Write-Host "  $Prefix/releases/$Version/$(Split-Path $Setup -Leaf)"
-    Write-Host "  $Prefix/releases/latest/${Product}_x64-setup.exe"
-    Write-Host "  $Prefix/releases/history.json"
-    Write-Host "  $Prefix/releases/latest.json"
+    Write-Host "  releases/$Version/$(Split-Path $Setup -Leaf)"
+    Write-Host "  releases/latest/${Product}_x64-setup.exe"
+    Write-Host "  releases/history.json"
+    Write-Host "  releases/latest.json"
     exit 0
+}
+
+if (-not $Bucket) {
+    throw "Seau R2 non renseigne : voir `$Bucket en tete de ce script."
 }
 
 if (-not $env:CLOUDFLARE_API_TOKEN -or -not $env:CLOUDFLARE_ACCOUNT_ID) {
@@ -206,24 +222,24 @@ try {
     # Trois objets, et l'ordre compte : le manifeste **en dernier**. C'est lui
     # qui annonce la version ; publié avant le fichier, il enverrait les
     # installations chercher quelque chose qui n'existe pas encore.
-    npx wrangler r2 object put "$Bucket/$Prefix/releases/$Version/${Product}_${Version}_x64-setup.exe" --file $Setup --remote
+    npx wrangler r2 object put "$Bucket/releases/$Version/${Product}_${Version}_x64-setup.exe" --file $Setup --remote
     if ($LASTEXITCODE -ne 0) { throw "envoi de l'installateur échoué" }
 
     # Une adresse stable, pour envoyer le lien à quelqu'un sans lui donner un
     # numéro de version qui sera périmé demain.
-    npx wrangler r2 object put "$Bucket/$Prefix/releases/latest/${Product}_x64-setup.exe" --file $Setup --remote
+    npx wrangler r2 object put "$Bucket/releases/latest/${Product}_x64-setup.exe" --file $Setup --remote
     if ($LASTEXITCODE -ne 0) { throw "envoi du lien stable échoué" }
 
     # Avant le manifeste : le fil des versions est du contenu, pas une annonce.
     # Publié après, on aurait une version qui s'installe et un « ce qui a
     # changé » qui ne la connaît pas encore.
-    npx wrangler r2 object put "$Bucket/$Prefix/releases/history.json" --file (Join-Path $Out "history.json") --content-type "application/json" --remote
+    npx wrangler r2 object put "$Bucket/releases/history.json" --file (Join-Path $Out "history.json") --content-type "application/json" --remote
     if ($LASTEXITCODE -ne 0) { throw "envoi de l'historique échoué" }
 
-    npx wrangler r2 object put "$Bucket/$Prefix/releases/latest.json" --file (Join-Path $Out "latest.json") --content-type "application/json" --remote
+    npx wrangler r2 object put "$Bucket/releases/latest.json" --file (Join-Path $Out "latest.json") --content-type "application/json" --remote
     if ($LASTEXITCODE -ne 0) { throw "envoi du manifeste échoué" }
 } finally { Pop-Location }
 
 Write-Host ""
 Write-Host "$Product $Version publié." -ForegroundColor Green
-Write-Host "Lien à envoyer : $BaseUrl/$Prefix/releases/latest/${Product}_x64-setup.exe"
+Write-Host "Lien à envoyer : $BaseUrl/releases/latest/${Product}_x64-setup.exe"
