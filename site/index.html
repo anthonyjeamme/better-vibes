@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Better Vibes — plusieurs agents, un seul atelier</title>
+    <title>Better Vibes — many agents, one workshop</title>
     <meta
       name="description"
-      content="Better Vibes pilote le Claude Code de ta machine. Plusieurs agents, un seul atelier."
+      content="A desktop workstation for Claude Code. Many agents, one workshop."
     />
     <link rel="icon" href="logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
@@ -23,10 +23,13 @@
 
     <main>
       <section class="hero">
-        <h1>Plusieurs agents.<br />Un seul atelier.</h1>
-        <p class="sub">
-          Better Vibes pilote le Claude&nbsp;Code déjà installé sur ta machine.
-        </p>
+        <h1>Many agents.<br />One workshop.</h1>
+        <!-- Ce que c'est, pas comment ça marche. La version précédente
+             expliquait qu'on pilote l'installation locale de Claude Code : un
+             détail de plomberie, rassurant à écrire et condescendant à lire.
+             Le prérequis est descendu en pied de page, où c'est une
+             spécification et plus une explication. -->
+        <p class="sub">A desktop workstation for Claude&nbsp;Code.</p>
 
         <div class="cta">
           <!-- L'adresse stable : elle marche même si le manifeste ne répond
@@ -37,39 +40,22 @@
             class="button"
             href="https://dl.bettervibes.app/better-vibes/releases/latest/better-vibes_x64-setup.exe"
           >
-            Télécharger pour Windows
+            Download for Windows
           </a>
           <span id="version" class="version"></span>
         </div>
-      </section>
 
-      <!-- La capture porte la page. Pour un logiciel de bureau, c'est elle qui
-           dit ce que trois paragraphes n'arrivent pas à dire. Le cadre reste
-           dessiné si le fichier manque, et l'image se retire d'elle-même
-           plutôt que de laisser une icône cassée. -->
-      <section class="shot">
-        <div class="frame">
-          <div class="chrome"><span></span><span></span><span></span></div>
-          <img
-            src="shot.png"
-            alt="L'atelier de Better Vibes."
-            onerror="this.remove()"
-          />
-        </div>
+        <!-- Trois affirmations, pas trois explications. Qui veut savoir
+             pourquoi téléchargera. -->
+        <ul class="claims">
+          <li>Tasks, not chats.</li>
+          <li>Intent reviewed before the code.</li>
+          <li>Everything stays in your repo.</li>
+        </ul>
       </section>
-
-      <!-- Trois affirmations, pas trois explications. Le visiteur qui veut
-           savoir pourquoi téléchargera. -->
-      <ul class="claims">
-        <li>Des tâches, pas des chats.</li>
-        <li>L'intention validée avant le code.</li>
-        <li>Tout reste dans ton dépôt.</li>
-      </ul>
     </main>
 
-    <footer>
-      Windows · macOS depuis les sources
-    </footer>
+    <footer>Requires Claude Code · Windows · macOS from source</footer>
 
     <script>
       /* La version et le lien exact viennent du manifeste de mise à jour —

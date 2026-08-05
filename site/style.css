@@ -20,8 +20,17 @@
   box-sizing: border-box;
 }
 
+/* **La page occupe l'écran, elle ne s'arrête pas au milieu.**
+ *
+ * Sans capture à montrer, il ne reste qu'un titre et un bouton : posés en haut
+ * d'une page vide, ils ont l'air d'un contenu tronqué. Centrés dans la hauteur,
+ * ils ont l'air d'un choix. La colonne du milieu s'étire, le pied reste en bas,
+ * et rien ne flotte. */
 body {
   margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
   background: var(--bg);
   color: var(--text);
   font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui,
@@ -33,19 +42,19 @@ body {
 
 /* La lueur du logo, derrière le titre.
  *
- * En `blur` plutôt qu'en dégradé radial : un dégradé garde un bord, même
+ * En `blur` plutôt qu'en dégradé radial seul : un dégradé garde un bord, même
  * adouci, et ce bord se voit sur un fond aussi sombre. Cinquante pixels de flou
  * ne laissent aucune limite à trouver. */
 .glow {
   position: absolute;
-  top: -280px;
+  top: -300px;
   left: 50%;
   width: 900px;
-  height: 620px;
+  height: 640px;
   margin-left: -450px;
   background: radial-gradient(
     closest-side,
-    color-mix(in srgb, var(--pink) 26%, transparent),
+    color-mix(in srgb, var(--pink) 24%, transparent),
     transparent
   );
   filter: blur(50px);
@@ -61,7 +70,9 @@ footer {
 }
 
 .bar {
+  flex: 0 0 auto;
   max-width: 1120px;
+  width: 100%;
   margin: 0 auto;
   padding: 26px 28px;
 }
@@ -78,20 +89,19 @@ footer {
 }
 
 main {
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 0 28px;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 40px 28px 80px;
 }
 
-/* ---- le titre --------------------------------------------------------- */
-
 .hero {
-  padding: 92px 0 56px;
+  max-width: 720px;
   text-align: center;
 }
 
 h1 {
-  margin: 0 0 20px;
+  margin: 0 0 22px;
   /* Fluide plutôt que par paliers : entre deux paliers, un titre trop grand
      casse sur trois lignes et la page perd sa forme le temps d'un pouce
      d'écran. */
@@ -102,7 +112,7 @@ h1 {
 }
 
 .sub {
-  max-width: 480px;
+  max-width: 460px;
   margin: 0 auto;
   font-size: 17px;
   color: var(--muted);
@@ -113,7 +123,7 @@ h1 {
   align-items: center;
   justify-content: center;
   gap: 14px;
-  margin-top: 34px;
+  margin-top: 36px;
 }
 
 .button {
@@ -143,60 +153,14 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- la capture ------------------------------------------------------- */
-
-.shot {
-  padding: 20px 0 96px;
-}
-
-/* Le cadre existe même sans image : c'est lui qui tient la page pendant qu'on
-   attend la capture, et il ne s'effondre pas quand elle arrive. */
-.frame {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #0d0d0d;
-  overflow: hidden;
-  /* Une ombre longue et très douce : elle décolle le cadre du fond sans
-     dessiner de contour supplémentaire. */
-  box-shadow: 0 32px 80px rgb(0 0 0 / 55%);
-}
-
-.chrome {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 34px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--line);
-  background: #0a0a0a;
-}
-
-.chrome span {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #262626;
-}
-
-.frame img {
-  display: block;
-  width: 100%;
-  /* Le cadre garde sa forme tant qu'aucune image n'est là. */
-  min-height: 240px;
-  object-fit: cover;
-}
-
-/* ---- les trois affirmations ------------------------------------------- */
-
 .claims {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 12px 40px;
-  margin: 0 0 96px;
+  gap: 10px 36px;
+  margin: 56px 0 0;
   padding: 0;
   list-style: none;
-  text-align: center;
 }
 
 .claims li {
@@ -204,21 +168,20 @@ h1 {
   color: var(--muted);
 }
 
-/* ---- le pied ---------------------------------------------------------- */
-
 footer {
+  flex: 0 0 auto;
   max-width: 1120px;
+  width: 100%;
   margin: 0 auto;
-  padding: 26px 28px 48px;
-  border-top: 1px solid var(--line);
+  padding: 24px 28px 40px;
   font-size: 13px;
   color: var(--faint);
   text-align: center;
 }
 
 @media (max-width: 640px) {
-  .hero {
-    padding: 56px 0 40px;
+  main {
+    padding: 24px 24px 56px;
   }
 
   .cta {
@@ -226,7 +189,8 @@ footer {
     gap: 10px;
   }
 
-  .shot {
-    padding-bottom: 64px;
+  .claims {
+    flex-direction: column;
+    margin-top: 44px;
   }
 }
