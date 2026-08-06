@@ -170,6 +170,12 @@ export function $lineText(): string | null {
 /** Retire la ligne du curseur, et pose le curseur sur celle qui prend sa place. */
 export function $dropLine(): void {
   const root = $getRoot();
+  // Comme les autres, et pour la même raison : le rang d'une ligne n'est le
+  // rang d'un enfant de la racine qu'une fois le document à plat. C'était la
+  // seule opération du fichier à compter sur quelqu'un d'autre pour l'avoir
+  // fait — sur un document en sauts de ligne, appelée seule, elle retirait le
+  // paragraphe entier au lieu d'une ligne.
+  $flatten(root);
   const span = $span(root);
   if (!span) return;
   root.getChildren()[span.from]?.remove();
@@ -192,6 +198,20 @@ export function $dropLine(): void {
  * convention, et sans elle la touche ne fait rien du tout à cet endroit — on ne
  * retire donc aucun comportement, on remplit un vide. Avec une sélection, on ne
  * touche à rien : un couper ordinaire est un couper ordinaire.
+ *
+ * **On est déjà dans une mise à jour, et il faut y écrire directement.**
+ * Lexical exécute les écouteurs de commande à l'intérieur d'une mise à jour
+ * (`triggerCommandListeners`), et `editor.update()` appelé là-dedans ne
+ * s'exécute pas : il s'empile pour la fin de celle en cours
+ * (`updateEditor` : « if (editor._updating) »). Une version précédente écrivait
+ * le texte de la ligne depuis un `editor.update()` puis le relisait à la ligne
+ * suivante — donc toujours vide, donc `false` rendu à chaque fois, et le
+ * raccourci ne coupait rien tout en mettant le document à plat au passage. Les
+ * fonctions en `$` s'appellent d'ici sans emballage : c'est ce que leur préfixe
+ * promet, et c'est ce qui les rend synchrones.
+ *
+ * Le seul `editor.update()` qui reste est celui du retrait, et il est correct :
+ * il part d'une promesse, donc hors de toute mise à jour.
  */
 export function lineKeys(editor: LexicalEditor, e: KeyboardEvent): boolean {
   if (
@@ -203,7 +223,8 @@ export function lineKeys(editor: LexicalEditor, e: KeyboardEvent): boolean {
     // Maj duplique, sans Maj déplace : les deux gestes se lisent l'un dans
     // l'autre, et c'est ce qui les rend faciles à retenir.
     const dir = e.key === "ArrowUp" ? -1 : 1;
-    editor.update(() => (e.shiftKey ? $dupLines(dir) : $moveLines(dir)));
+    if (e.shiftKey) $dupLines(dir);
+    else $moveLines(dir);
     return true;
   }
 
@@ -213,17 +234,15 @@ export function lineKeys(editor: LexicalEditor, e: KeyboardEvent): boolean {
     !e.altKey &&
     e.key.toLowerCase() === "x"
   ) {
-    const out = { collapsed: false, text: null as string | null };
-    editor.getEditorState().read(() => {
-      const sel = $getSelection();
-      out.collapsed = $isRangeSelection(sel) && sel.isCollapsed();
-    });
-    if (!out.collapsed) return false;
+    // Une sélection, si petite soit-elle, et la touche ne nous appartient pas.
+    // On rend `false` **avant** de toucher au document : le couper ordinaire
+    // est celui du navigateur, et une mise à plat faite pour rien salirait le
+    // brouillon à chaque frappe.
+    const sel = $getSelection();
+    if (!$isRangeSelection(sel) || !sel.isCollapsed()) return false;
 
-    editor.update(() => {
-      out.text = $lineText();
-    });
-    if (out.text === null) return false;
+    const text = $lineText();
+    if (text === null) return false;
 
     /**
      * **Copier d'abord, retirer ensuite.**
@@ -233,7 +252,7 @@ export function lineKeys(editor: LexicalEditor, e: KeyboardEvent): boolean {
      * l'écriture plutôt que de la lancer à côté — si elle échoue, la note est
      * intacte et on n'a rien à rattraper.
      */
-    void navigator.clipboard.writeText(`${out.text}\n`).then(() => {
+    void navigator.clipboard.writeText(`${text}\n`).then(() => {
       editor.update(() => $dropLine());
     });
     return true;

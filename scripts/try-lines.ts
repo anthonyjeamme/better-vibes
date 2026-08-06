@@ -23,6 +23,9 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $isTextNode,
+  COMMAND_PRIORITY_LOW,
+  KEY_DOWN_COMMAND,
   type RootNode,
 } from "lexical";
 import {
@@ -31,6 +34,7 @@ import {
   $flatten,
   $lineText,
   $moveLines,
+  lineKeys,
 } from "../src/components/composer/lines.ts";
 
 const NL = String.fromCharCode(10);
@@ -180,5 +184,219 @@ for (const [name, shape] of shapes) {
     }
   }
 }
+/*
+ * === Le raccourci, tel que le champ l'appelle ===
+ *
+ * Tout ce qui précède éprouve les primitives, et elles étaient justes. Ce qui
+ * ne l'était pas, c'est **l'assemblage** : `lineKeys` s'exécute à l'intérieur
+ * d'un écouteur de commande, donc à l'intérieur d'une mise à jour Lexical, où
+ * `editor.update()` ne s'exécute pas — il s'empile pour plus tard
+ * (`LexicalUpdates.ts`, `updateEditor` : « if (editor._updating) »). Une
+ * fonction qui écrivait dans une variable depuis cette mise à jour, puis la
+ * relisait juste après, la relisait toujours vide.
+ *
+ * On passe donc par `dispatchCommand`, et pas par un appel direct : c'est le
+ * chemin du vrai champ, et c'est le seul qui reproduit la mise à jour
+ * englobante. Un test qui aurait appelé `lineKeys` à nu serait passé au vert
+ * sur le code cassé.
+ */
+console.log(`${NL}=== le raccourci, par le chemin du champ ===`);
+
+/** Le presse-papiers, qui n'existe pas dans Node. On note ce qu'on y écrit. */
+function stubClipboard(): { written: string[] } {
+  const written: string[] = [];
+  Object.defineProperty(globalThis, "navigator", {
+    value: {
+      clipboard: {
+        writeText: (t: string) => {
+          written.push(t);
+          return Promise.resolve();
+        },
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+  return { written };
+}
+
+/** Une frappe, réduite à ce que `lineKeys` lui demande. */
+const keyOf = (key: string, mods: Partial<KeyboardEvent> = {}) =>
+  ({
+    key,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    preventDefault: () => {},
+    ...mods,
+  }) as KeyboardEvent;
+
+/**
+ * Monte un document, y pose le curseur ou une sélection, et envoie la touche
+ * **par la commande** — comme le fait le champ.
+ */
+async function press(
+  build: Build,
+  at: number,
+  key: KeyboardEvent,
+  select: "caret" | "range"
+): Promise<{ lines: string[]; written: string[]; taken: boolean }> {
+  const clip = stubClipboard();
+  const editor = createEditor({ onError: (e: Error) => { throw e; } });
+
+  editor.update(
+    () => {
+      const root = $getRoot();
+      root.clear();
+      build(root);
+      $flatten(root);
+      const line = root.getChildren()[at];
+      if (!line || !("selectStart" in line)) return;
+      if (select === "caret") {
+        (line as unknown as { selectStart: () => void }).selectStart();
+        return;
+      }
+      // Une vraie sélection non vide : deux caractères de la ligne visée.
+      const kid = (line as unknown as { getFirstChild: () => unknown }).getFirstChild();
+      if ($isTextNode(kid as never)) {
+        (kid as unknown as { select: (a: number, b: number) => void }).select(0, 2);
+      }
+    },
+    { discrete: true }
+  );
+
+  let taken = false;
+  const off = editor.registerCommand(
+    KEY_DOWN_COMMAND,
+    (e: KeyboardEvent) => {
+      if (!lineKeys(editor, e)) return false;
+      e.preventDefault();
+      taken = true;
+      return true;
+    },
+    COMMAND_PRIORITY_LOW
+  );
+  editor.dispatchCommand(KEY_DOWN_COMMAND, key);
+  off();
+
+  // Le retrait attend l'écriture dans le presse-papiers : on laisse passer les
+  // microtâches avant de regarder le document.
+  await Promise.resolve();
+  await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 0));
+
+  let lines: string[] = [];
+  editor.getEditorState().read(() => {
+    lines = readLines($getRoot());
+  });
+  return { lines, written: clip.written, taken };
+}
+
+const CTRL_X = keyOf("x", { ctrlKey: true });
+
+type KeyCase = {
+  name: string;
+  at: number;
+  key: KeyboardEvent;
+  select: "caret" | "range";
+  lines: string[];
+  written: string[];
+  taken: boolean;
+};
+
+const keyCases: KeyCase[] = [
+  {
+    name: "Ctrl+X sans sélection coupe la ligne",
+    at: 1,
+    key: CTRL_X,
+    select: "caret",
+    lines: ["un", "trois", "quatre"],
+    written: [`deux${NL}`],
+    taken: true,
+  },
+  {
+    name: "Ctrl+X sur la dernière ligne",
+    at: 3,
+    key: CTRL_X,
+    select: "caret",
+    lines: ["un", "deux", "trois"],
+    written: [`quatre${NL}`],
+    taken: true,
+  },
+  {
+    // Le couper ordinaire appartient au navigateur : on ne le prend pas, on
+    // n'écrit rien, et le document ne bouge pas de notre fait.
+    name: "Ctrl+X avec une sélection ne prend rien",
+    at: 1,
+    key: CTRL_X,
+    select: "range",
+    lines: START,
+    written: [],
+    taken: false,
+  },
+  {
+    name: "Ctrl+Maj+X n'est pas à nous",
+    at: 1,
+    key: keyOf("x", { ctrlKey: true, shiftKey: true }),
+    select: "caret",
+    lines: START,
+    written: [],
+    taken: false,
+  },
+  {
+    name: "Alt+Flèche haut remonte la ligne",
+    at: 2,
+    key: keyOf("ArrowUp", { altKey: true }),
+    select: "caret",
+    lines: ["un", "trois", "deux", "quatre"],
+    written: [],
+    taken: true,
+  },
+];
+
+/**
+ * Couper la **seule** ligne d'une note.
+ *
+ * À part, parce que le document de départ n'est pas le même — et à tester,
+ * parce que c'est le cas qui coûte l'écran : Lexical refuse de restaurer un
+ * état dont la racine n'a aucun enfant, et une note vidée puis rouverte
+ * emporterait la fenêtre. Il doit rester une ligne, vide.
+ */
+const solo = await press(asParagraphs(["seule"]), 0, CTRL_X, "caret");
+{
+  const ok =
+    JSON.stringify(solo.lines) === JSON.stringify([""]) &&
+    JSON.stringify(solo.written) === JSON.stringify([`seule${NL}`]) &&
+    solo.taken;
+  if (!ok) bad++;
+  console.log(
+    `${ok ? "ok  " : "RATÉ"}  seule ligne — Ctrl+X laisse une ligne vide`
+  );
+  if (!ok) {
+    console.log(`      lignes obtenues : ${JSON.stringify(solo.lines)}`);
+    console.log(`      presse-papiers  : ${JSON.stringify(solo.written)}`);
+    console.log(`      touche prise    : ${solo.taken}`);
+  }
+}
+
+for (const [shapeName, shape] of shapes) {
+  for (const c of keyCases) {
+    const got = await press(shape(START), c.at, c.key, c.select);
+    const ok =
+      JSON.stringify(got.lines) === JSON.stringify(c.lines) &&
+      JSON.stringify(got.written) === JSON.stringify(c.written) &&
+      got.taken === c.taken;
+    if (!ok) bad++;
+    console.log(`${ok ? "ok  " : "RATÉ"}  ${shapeName} — ${c.name}`);
+    if (!ok) {
+      console.log(`      lignes attendues : ${JSON.stringify(c.lines)}`);
+      console.log(`      lignes obtenues  : ${JSON.stringify(got.lines)}`);
+      console.log(`      presse-papiers   : ${JSON.stringify(got.written)} (${JSON.stringify(c.written)} attendu)`);
+      console.log(`      touche prise     : ${got.taken} (${c.taken} attendu)`);
+    }
+  }
+}
+
 console.log(bad === 0 ? `${NL}Tous les cas passent.` : `${NL}${bad} en échec.`);
 process.exit(bad === 0 ? 0 : 1);

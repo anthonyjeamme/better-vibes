@@ -10,8 +10,6 @@
 
 - alt + click en haut a gauche ouvre ![](attachments/1785924093258-image.png)  c quoi ? --> alt ouvre le menu de chez nous ?
 
-- ctrl + x dans notes !
-
 - Capture général ? quand on a des idées d'un projet a l'autre ? ou pas ?
 - Communication inter projets
 
@@ -42,5 +40,11 @@ Ce qui reste ouvert de la session du 5 :
 """
 
 
+Les taches sont stack ---> chiant
 
+je propose un systeme de verrou : si une tache édite un fichier --> il le verrouille
+si après un autre essaie d'écrire -> ca le bloque et le fait attendre que l'autre tache ait terminé.
+--> faire automatiquement un enchainement de taches (celles qui sont prête a etre lancées)
+--> le choix des models pour les taches ???
 
+aussi --> faire des tests mais optimiser pour unit tester (voir e2e) au mieux. on pourrait avoir kkpart une liste des tests a faire sur toutes les taches accomplies.

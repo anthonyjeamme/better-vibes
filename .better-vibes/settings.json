@@ -1,3 +1,5 @@
 {
-  "tasks": "fork"
+  "compactIdle": "50",
+  "tasks": "fork",
+  "voiceLanguage": "fr"
 }
