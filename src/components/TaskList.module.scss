@@ -49,6 +49,40 @@
   }
 }
 
+// L'état, en une forme. La couleur répond à « est-ce que ça me réclame quelque
+// chose », la forme à « quoi » — même vocabulaire que la carte, à la taille
+// d'une ligne.
+//
+// Le gris par défaut est celui de `en_attente` : rien ne s'y passe, et rien ne
+// doit tirer l'œil vers elle.
+.state {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  color: var(--text-faint);
+
+  // Ça travaille, tout seul, pendant qu'on regarde. Lisible sans être
+  // réclamant : ce n'est pas notre tour.
+  &.state-en_cours {
+    color: var(--text-muted);
+  }
+
+  // Les trois « ton tour », de la même couleur exprès : ce qui les distingue
+  // est ce qu'ils attendent, pas leur urgence.
+  &.state-cadrage,
+  &.state-a_valider,
+  &.state-bloquee {
+    color: var(--warn);
+  }
+
+  &.state-echouee {
+    color: var(--danger);
+  }
+  &.state-terminee {
+    color: var(--ok);
+  }
+}
+
 .title {
   flex: 1;
   min-width: 0;

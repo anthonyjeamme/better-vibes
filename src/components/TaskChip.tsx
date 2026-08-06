@@ -4,24 +4,13 @@ import getClassName from "../lib/classname";
 import { subscribe } from "../lib/subscribe";
 import { tasks as taskApi, type Task } from "../tasks";
 import { openTask } from "../store/openTask";
-import StatusDot, { type Status } from "./StatusDot";
+import StateIcon from "./TaskStateIcon";
 import styles from "./TaskChip.module.scss";
 
 const cn = getClassName(styles);
 
 /** What a task identifier looks like: `tasks.rs` builds it from the date. */
 export const TASK_ID = /^\d{14}$/;
-
-/** The same dot as everywhere else, so a state is read the same way twice. */
-const DOT: Record<Task["state"], Status> = {
-  bloquee: "err",
-  echouee: "err",
-  en_cours: "wait",
-  cadrage: "wait",
-  en_attente: "off",
-  a_valider: "wait",
-  terminee: "on",
-};
 
 /**
  * One read per project, shared by every chip on screen.
@@ -105,7 +94,15 @@ export default function TaskChip({
       onClick={() => openTask(id)}
       title={id}
     >
-      <StatusDot status={DOT[task.state]} size={6} />
+      {/* La même forme que dans le panneau, et c'est la raison d'être de
+          `TaskStateIcon` : la puce d'une conversation et la ligne de la liste
+          désignent la même tâche, côte à côte à l'écran. La pastille les
+          rangeait toutes deux sous le même ambre — « en cours », « à cadrer »
+          et « à valider » indiscernables — et la corriger d'un seul côté aurait
+          fait dire deux choses différentes au même état. */}
+      <span {...cn("state", { state: task.state })}>
+        <StateIcon state={task.state} size={11} />
+      </span>
       <span {...cn("title")}>{task.title}</span>
     </button>
   );

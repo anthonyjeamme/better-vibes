@@ -97,11 +97,24 @@ export default function Threads({ projectId }: { projectId: string }) {
       .catch(() => {});
   }, [projectId, now]);
 
+  /**
+   * Relu avec l'horloge, lui aussi — et pas seulement au montage.
+   *
+   * Les fils naissent dans une autre fenêtre : celle des conversations n'a aucun
+   * moyen de prévenir celle-ci, il n'existe pas d'événement pour ça. Chargée une
+   * fois, la liste restait donc celle de l'ouverture, et un fil créé après coup
+   * n'apparaissait jamais. Les titres non plus ne bougeaient pas, alors qu'ils
+   * sont écrits *après* la création, quand le moteur a de quoi nommer le fil.
+   *
+   * Un sondage plutôt qu'un canal : c'est un petit fichier, et surtout ça ne
+   * peut pas désynchroniser. Un événement oublié sur un chemin de suppression
+   * remettrait la colonne à mentir, sans que rien ne le signale.
+   */
   useEffect(() => {
     void invoke<Conv[]>("conversations_list", { projectId })
       .then((l) => setList(l.filter((c) => !c.kind && !c.pending)))
       .catch(() => setList([]));
-  }, [projectId]);
+  }, [projectId, now]);
 
   /**
    * Relu à chaque minute, en même temps que l'horloge.

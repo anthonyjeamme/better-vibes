@@ -1,0 +1,17 @@
+// Ce qui tourne, et rien d'autre dans ce fichier : la couleur des états
+// appartient à la surface qui les pose — la carte les colore déjà par son
+// bandeau, le panneau par sa ligne.
+//
+// Une seconde plutôt que les 0,9 s de `Deploys` : là-bas le rond signale une
+// commande qu'on regarde partir, ici il vit dans une liste qu'on garde ouverte
+// toute la journée. Assez lent pour se lire comme « ça travaille », assez pour
+// ne pas tirer l'œil hors de ce qu'on lit à côté.
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

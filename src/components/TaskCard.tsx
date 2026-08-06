@@ -1,13 +1,6 @@
-import {
-  CircleCheck,
-  CircleDot,
-  Flag,
-  Clock,
-  MessageCircleQuestion,
-  Play,
-  TriangleAlert,
-} from "lucide-react";
+import { Flag, Play } from "lucide-react";
 import ContextMenu from "./ContextMenu";
+import StateIcon from "./TaskStateIcon";
 import { NatureIcon, taskMenu } from "./taskMenu";
 import getClassName from "../lib/classname";
 import type { Task, TaskState } from "../tasks";
@@ -47,25 +40,6 @@ function tint(id: string) {
   // Written as a custom property, the browser recomputes it on its own the
   // moment the theme attribute changes.
   return { "--h": h } as React.CSSProperties;
-}
-
-function StateIcon({ state }: { state: TaskState }) {
-  const size = 13;
-  const w = 1.75;
-  switch (state) {
-    case "en_cours":
-      return <CircleDot size={size} strokeWidth={w} />;
-    case "a_valider":
-      return <TriangleAlert size={size} strokeWidth={w} />;
-    case "terminee":
-      return <CircleCheck size={size} strokeWidth={w} />;
-    case "echouee":
-      return <TriangleAlert size={size} strokeWidth={w} />;
-    case "bloquee":
-      return <MessageCircleQuestion size={size} strokeWidth={w} />;
-    default:
-      return <Clock size={size} strokeWidth={w} />;
-  }
 }
 
 export default function TaskCard({

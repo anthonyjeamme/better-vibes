@@ -2,26 +2,35 @@ import { ListTodo } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import ContextMenu from "./ContextMenu";
-import StatusDot, { type Status } from "./StatusDot";
+import StateIcon from "./TaskStateIcon";
 import { taskMenu } from "./taskMenu";
 import type { Task } from "../tasks";
 import styles from "./TaskList.module.scss";
 
 const cn = getClassName(styles);
 
-/** What a state means at a glance, and how urgently it presses. */
-const STATES: Record<Task["state"], [rank: number, dot: Status, key: string]> =
-  {
-    // “To discuss” first: it's the only state where someone is waiting for an
-    // answer from you to be able to carry on.
-    bloquee: [0, "err", "tasks.toDiscuss"],
-    cadrage: [1, "wait", "tasks.toFrame"],
-    a_valider: [2, "wait", "tasks.toCheck"],
-    en_cours: [3, "wait", "tasks.running"],
-    en_attente: [4, "off", "tasks.waiting"],
-    echouee: [5, "err", "tasks.failed"],
-    terminee: [6, "on", "tasks.done"],
-  };
+/**
+ * Ce qu'un état vaut ici : son rang dans la liste, et le mot qu'on lit au
+ * survol.
+ *
+ * **La pastille en est sortie.** Elle rangeait `cadrage`, `a_valider` et
+ * `en_cours` sous le même `wait` — un point ambre qui pulse — donc trois états
+ * indiscernables, dont deux qui réclament l'humain pour des raisons
+ * différentes et un qui ne lui demande rien du tout. La forme le dit
+ * maintenant, et `StatusDot` reste ce qu'il est : le vocabulaire de ce qui a un
+ * cycle de vie, les services d'abord.
+ */
+const STATES: Record<Task["state"], [rank: number, key: string]> = {
+  // “To discuss” first: it's the only state where someone is waiting for an
+  // answer from you to be able to carry on.
+  bloquee: [0, "tasks.toDiscuss"],
+  cadrage: [1, "tasks.toFrame"],
+  a_valider: [2, "tasks.toCheck"],
+  en_cours: [3, "tasks.running"],
+  en_attente: [4, "tasks.waiting"],
+  echouee: [5, "tasks.failed"],
+  terminee: [6, "tasks.done"],
+};
 
 const isClosed = (t: Task) => t.state === "terminee" || t.state === "echouee";
 
@@ -110,7 +119,7 @@ export default function TaskList({
   };
 
   const line = (task: Task, closed = false) => {
-    const [, dot, key] = STATES[task.state];
+    const [, key] = STATES[task.state];
     const n = progress(task);
     return (
       /* Le même menu que sur une carte, construit au même endroit : un clic
@@ -135,7 +144,11 @@ export default function TaskList({
           title={`${t(key)}${n ? ` · ${n}` : ""}`}
           onClick={() => onOpen(task.id)}
         >
-          <StatusDot status={dot} />
+          {/* La couleur dit si ça te réclame quelque chose, la forme dit quoi
+              — voir `TaskStateIcon`. Le titre reste la seule chose à lire. */}
+          <span {...cn("state", { state: task.state })}>
+            <StateIcon state={task.state} size={12} />
+          </span>
           <span {...cn("title")}>{task.title}</span>
           {n && <span {...cn("progress")}>{n}</span>}
         </button>

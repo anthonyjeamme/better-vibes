@@ -27,6 +27,31 @@
   }
 }
 
+// L'état, en une forme. Le même vocabulaire que la liste et la carte — voir
+// `TaskStateIcon` — et les mêmes couleurs : gris pour ce qui ne réclame rien,
+// ambre pour les trois états qui attendent l'humain.
+.state {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  color: var(--text-faint);
+
+  &.state-en_cours {
+    color: var(--text-muted);
+  }
+  &.state-cadrage,
+  &.state-a_valider,
+  &.state-bloquee {
+    color: var(--warn);
+  }
+  &.state-echouee {
+    color: var(--danger);
+  }
+  &.state-terminee {
+    color: var(--ok);
+  }
+}
+
 // A long title gives way rather than pushing the line around. The full one is
 // a hover away, and the record is a click away.
 .title {

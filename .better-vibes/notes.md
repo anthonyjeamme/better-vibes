@@ -49,3 +49,6 @@ si après un autre essaie d'écrire -> ca le bloque et le fait attendre que l'au
 --> le choix des models pour les taches ???
 
 aussi --> faire des tests mais optimiser pour unit tester (voir e2e) au mieux. on pourrait avoir kkpart une liste des tests a faire sur toutes les taches accomplies.
+
+
+Quand on fait une tache --> si ya des questions avant de poursuivre ? préanalyse ? non ? et un widget dans la conversation ?

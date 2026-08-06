@@ -46,6 +46,13 @@
   &.state-en_cours {
     color: var(--text-muted);
   }
+  // Le cadrage attend l'humain, et il l'attend **avant** qu'une ligne soit
+  // écrite : c'est le jaune de « ton tour », comme pour un rendu à vérifier ou
+  // une question posée. Il était gris, donc indistinct d'une tâche en attente
+  // qui, elle, ne réclame rien.
+  &.state-cadrage {
+    color: var(--warn);
+  }
   &.state-a_valider {
     color: var(--warn);
   }
