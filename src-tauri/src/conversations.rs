@@ -72,6 +72,19 @@ pub struct Conversation {
     /// Empty for anything opened by hand, which is nearly everything.
     #[serde(default)]
     pub parent: String,
+    /// **Ne compacte jamais ce fil-là**, quoi que disent les réglages.
+    ///
+    /// Le compactage automatique répare une dépense qu'on ne voyait pas, mais
+    /// il a un prix : un résumé oublie. Sur une conversation de conception —
+    /// celle où l'on pèse une décision pendant une heure, où l'on revient sur
+    /// ce qu'on a dit trois questions plus tôt — l'oubli coûte plus cher que
+    /// les jetons.
+    ///
+    /// L'interrupteur est ici, dans le dépôt, et non dans le stockage local :
+    /// il décrit la conversation, pas la machine qui la regarde. Un fil qu'on
+    /// protège doit le rester en rouvrant le projet ailleurs.
+    #[serde(default)]
+    pub keep: bool,
 }
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
@@ -134,6 +147,7 @@ pub fn conversation_create(
         kind: String::new(),
         doc: String::new(),
         parent: String::new(),
+        keep: false,
     };
     match after.and_then(|a| list.iter().position(|c| c.id == a)) {
         Some(n) => list.insert(n + 1, fresh),
@@ -299,6 +313,22 @@ pub fn conversation_color(
     Ok(list)
 }
 
+/// Protéger un fil du compactage automatique, ou lever la protection.
+#[tauri::command]
+pub fn conversation_keep(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    id: String,
+    keep: bool,
+) -> Result<Vec<Conversation>, String> {
+    let mut list = load(&store, &project_id);
+    if let Some(c) = list.iter_mut().find(|c| c.id == id) {
+        c.keep = keep;
+    }
+    save(&store, &project_id, &list)?;
+    Ok(list)
+}
+
 #[tauri::command]
 pub fn conversation_rename(
     store: tauri::State<'_, SharedStore>,
@@ -379,6 +409,7 @@ pub fn spawn_fork(
         kind: String::new(),
         doc: String::new(),
         parent: parent.to_string(),
+        keep: false,
     };
     list.insert(at + 1, fresh.clone());
     save(store, project_id, &list)?;

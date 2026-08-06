@@ -532,6 +532,19 @@ export function usageOf(key: string): Usage {
   return stateOf(key).usage;
 }
 
+/**
+ * L'état d'un fil **sans s'y abonner**, pour qui décide plutôt qu'affiche.
+ *
+ * Le balayage du compactage automatique lit des dizaines de fils une fois par
+ * minute et n'a rien à redessiner : un abonnement par fil le réveillerait à
+ * chaque jeton reçu ailleurs. `usageOf` juste au-dessus fait pareil pour les
+ * seuls décomptes ; celui-ci rend le tout parce que la décision a besoin du
+ * statut, de la file d'attente et des vols en cours.
+ */
+export function peek(key: string): StreamState {
+  return stateOf(key);
+}
+
 function stateOf(key: string): StreamState {
   let s = states.get(key);
   if (!s) {

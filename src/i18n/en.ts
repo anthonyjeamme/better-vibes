@@ -240,6 +240,8 @@ const en = {
     inTokens: "in",
     unknown: "Context: not known until the first exchange — the agent only reports it while it works.",
     compact: "Compact the conversation",
+    keepOn: "Never compact this thread automatically",
+    keepOff: "Allow automatic compaction again",
   },
 
   threads: {
@@ -352,6 +354,15 @@ const en = {
     conversationsOnly: "Conversations only",
     agentTasks: "Agent can use tasks",
     agentForks: "… and open parallel conversations",
+    compact: "Automatic compaction",
+    compactHint:
+      "The prompt cache holds an hour, and every call restarts it. Past that, the next message rewrites the whole thread at twenty times the warm price. Compacting a thread that has fallen silent — while it is still warm — costs a tenth of that, and restarts the hour. Only threads with a live engine and nothing under way; a compaction never interrupts a turn.",
+    compactOff: "Never",
+    compactOn: "After {n} minutes of silence",
+    compactNotesHint:
+      "What the summary must keep. Left empty, the engine decides on its own — which is a reasonable default, not a good one: it doesn't know what matters here.",
+    compactNotesPlaceholder:
+      "Keep the task under way and its state, the decisions and why, what was really verified rather than assumed, the file paths touched, what is still open. Drop the contents of files already read, the dead ends, the tool output.",
     arbiter: "Technical arbiter",
     arbiterHint:
       "Who decides architecture, dependencies, data model. Named, the agent stops at those questions instead of deciding. Empty, everything is decided here.",

@@ -139,6 +139,7 @@ pub fn run() {
             conversations::conversation_create,
             conversations::conversation_rename,
             conversations::conversation_color,
+            conversations::conversation_keep,
             conversations::conversation_move,
             conversations::conversation_regroup,
             conversations::conversation_ready,

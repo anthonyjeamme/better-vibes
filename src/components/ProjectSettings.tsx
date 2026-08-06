@@ -5,11 +5,13 @@ import {
   Globe,
   KeyRound,
   Languages,
+  Layers,
   Rocket,
   TriangleAlert,
 } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
+import { IDLE_DEFAULT } from "../store/compact";
 import Modal from "./Modal";
 import styles from "./ProjectSettings.module.scss";
 
@@ -55,6 +57,10 @@ export default function ProjectSettings({
   const [report, setReport] = useState("");
   /** Are tasks open to the agent? Off by default. */
   const [tasks, setTasks] = useState("");
+  /** Minutes de silence avant qu'un fil se compacte. Vide = jamais. */
+  const [idle, setIdle] = useState("");
+  /** Ce que le résumé doit garder. Vide = on laisse le moteur décider. */
+  const [notes, setNotes] = useState("");
   const [browser, setBrowser] = useState("internal");
 
   /**
@@ -106,6 +112,8 @@ export default function ProjectSettings({
         setArbiter(s.arbiter ?? "");
         setReport(s.reportStyle ?? "");
         setTasks(s.tasks ?? "");
+        setIdle(s.compactIdle ?? "");
+        setNotes(s.compactNotes ?? "");
         setBrowser(s.browser === "external" ? "external" : "internal");
       })
       .catch(() => {});
@@ -369,6 +377,50 @@ export default function ProjectSettings({
               </button>
             ))}
           </div>
+        </section>
+
+        {/* Éteint par défaut : compacter oublie, et on ne décide pas d'oublier
+            à la place de quelqu'un. Le réglage est ici plutôt que dans les
+            préférences de la machine parce qu'il dépend du projet — un dépôt où
+            les fils vivent une heure n'a pas le même besoin qu'un autre. */}
+        <section>
+          <h3 {...cn("section")}>
+            <Layers size={12} strokeWidth={1.75} />
+            {t("projectSettings.compact")}
+          </h3>
+          <p {...cn("hint")}>{t("projectSettings.compactHint")}</p>
+          <div {...cn("choices")}>
+            {[
+              { id: "", label: t("projectSettings.compactOff") },
+              { id: String(IDLE_DEFAULT), label: t("projectSettings.compactOn", { n: IDLE_DEFAULT }) },
+            ].map((o) => (
+              <button
+                key={o.id || "off"}
+                {...cn("choice", { on: (idle || "") === o.id })}
+                onClick={() => {
+                  setIdle(o.id);
+                  setSetting("compactIdle", o.id);
+                }}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          {!!idle && (
+            <>
+              <p {...cn("hint")}>{t("projectSettings.compactNotesHint")}</p>
+              <div {...cn("field")}>
+                <textarea
+                  rows={3}
+                  spellCheck={false}
+                  placeholder={t("projectSettings.compactNotesPlaceholder")}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  onBlur={() => setSetting("compactNotes", notes.trim())}
+                />
+              </div>
+            </>
+          )}
         </section>
 
         {/* A two-person project often has a single technical arbiter. Declaring

@@ -240,6 +240,8 @@ const fr: Partial_<Catalogue> = {
     inTokens: "en entrée",
     unknown: "Contexte : inconnu avant le premier échange — l'agent ne le rapporte qu'en travaillant.",
     compact: "Compacter la conversation",
+    keepOn: "Ne jamais compacter ce fil automatiquement",
+    keepOff: "Autoriser à nouveau le compactage automatique",
   },
 
   threads: {
@@ -352,6 +354,15 @@ const fr: Partial_<Catalogue> = {
     conversationsOnly: "Conversations seulement",
     agentTasks: "L'agent peut utiliser les tâches",
     agentForks: "… et ouvrir des conversations parallèles",
+    compact: "Compactage automatique",
+    compactHint:
+      "Le cache tient une heure, et chaque appel relance le compteur. Passé ce délai, le prochain message réécrit tout le fil à vingt fois le prix chaud. Compacter un fil qui s'est tu — tant qu'il est encore chaud — coûte un dixième de ça, et relance l'heure au passage. Seulement les fils dont le moteur est vivant et qui n'ont rien en cours ; un compactage n'interrompt jamais un tour.",
+    compactOff: "Jamais",
+    compactOn: "Après {n} minutes de silence",
+    compactNotesHint:
+      "Ce que le résumé doit garder. Laissé vide, le moteur décide seul — ce qui est un défaut raisonnable, pas un bon défaut : il ne sait pas ce qui compte ici.",
+    compactNotesPlaceholder:
+      "Garde la tâche en cours et son état, les décisions et leur pourquoi, ce qui a été vérifié pour de vrai plutôt que supposé, les chemins de fichiers touchés, ce qui reste ouvert. Jette le contenu des fichiers déjà lus, les impasses, les sorties d'outils.",
     arbiter: "Arbitre technique",
     arbiterHint:
       "Qui décide de l'architecture, des dépendances, du modèle de données. Nommé, l'agent s'arrête à ces questions au lieu de trancher. Vide, tout se décide ici.",

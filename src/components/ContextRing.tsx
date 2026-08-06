@@ -1,4 +1,4 @@
-import { Layers } from "lucide-react";
+import { Layers, Lock, LockOpen } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
@@ -125,23 +125,46 @@ const C = 2 * Math.PI * R;
 export default function ContextRing({
   usage,
   onCompact,
+  keep,
+  onKeep,
 }: {
   usage: Usage;
   /** Absent when the agent hasn't announced `/compact`, or when it's busy. */
   onCompact?: () => void;
+  /** Ce fil est-il protégé du compactage automatique ? */
+  keep?: boolean;
+  /** Absent quand la protection ne se règle pas d'ici. */
+  onKeep?: () => void;
 }) {
   const t = useT();
   const { used = 0, size = 0 } = usage;
 
-  const items: ContextMenuItem[] = onCompact
-    ? [
-        {
-          label: t("context.compact"),
-          icon: <Layers size={12} strokeWidth={1.75} />,
-          onSelect: onCompact,
-        },
-      ]
-    : [];
+  const items: ContextMenuItem[] = [];
+  if (onCompact) {
+    items.push({
+      label: t("context.compact"),
+      icon: <Layers size={12} strokeWidth={1.75} />,
+      onSelect: onCompact,
+    });
+  }
+  /**
+   * Le geste manuel d'abord, la règle permanente ensuite.
+   *
+   * L'un agit maintenant, l'autre décide pour toutes les fois d'après — et
+   * c'est le premier qu'on vient chercher. Le second est là pour le jour où
+   * l'on s'aperçoit qu'un fil n'aurait jamais dû être résumé.
+   */
+  if (onKeep) {
+    items.push({
+      label: t(keep ? "context.keepOff" : "context.keepOn"),
+      icon: keep ? (
+        <LockOpen size={12} strokeWidth={1.75} />
+      ) : (
+        <Lock size={12} strokeWidth={1.75} />
+      ),
+      onSelect: onKeep,
+    });
+  }
 
   /**
    * What the conversation has cost so far, read before the one act offered.

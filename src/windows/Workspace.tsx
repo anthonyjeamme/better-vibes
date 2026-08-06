@@ -27,6 +27,7 @@ import NotesDock from "../components/NotesDock";
 import Quota from "../components/Quota";
 import Services from "../components/Services";
 import Threads from "../components/Threads";
+import { useAutoCompact } from "../store/compact";
 import SplitPane from "../components/SplitPane";
 import TaskCard from "../components/TaskCard";
 import BottomBar from "../components/BottomBar";
@@ -82,6 +83,9 @@ export default function Workspace({
   const [committing, setCommitting] = useState<Task | null>(null);
   const [gitKey, setGitKey] = useState(0);
   const s = useAcpStream();
+  // Au-dessus des branches d'affichage : un fil se refroidit qu'on regarde
+  // l'atelier, une conversation ou rien du tout.
+  useAutoCompact(projectId);
   const consumed = useRef(0);
   const [prompting, setPrompting] = useState(false);
   const [draft, setDraft] = useState("");

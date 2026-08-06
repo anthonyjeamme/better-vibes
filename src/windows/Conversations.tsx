@@ -72,6 +72,8 @@ interface Conversation {
   doc: string;
   /** La conversation dont celle-ci a été détachée. Vide pour presque toutes. */
   parent: string;
+  /** Protégée du compactage automatique. Voir `conversations.rs`. */
+  keep: boolean;
 }
 
 /**
@@ -1327,6 +1329,18 @@ function Thread({
                 ? () => void api.prompt(COMPACT, { command: COMPACT })
                 : undefined
             }
+            /* La protection vit sur l'anneau parce que c'est la surface qui
+               parle déjà de compacter. Une conversation de conception ne doit
+               pas se faire résumer pendant qu'on réfléchit, et le seul moment
+               où l'on y pense est celui où l'on regarde ce qu'elle pèse. */
+            keep={conv.keep}
+            onKeep={() =>
+              void invoke("conversation_keep", {
+                projectId,
+                id: conv.id,
+                keep: !conv.keep,
+              }).catch(() => {})
+            }
           />
         </div>
       </div>
@@ -1597,6 +1611,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
         kind: "",
         doc: "",
         parent: "",
+        keep: false,
       };
       // The tab appears at the moment of the click. We're the ones drawing its
       // identifier, so nothing hinges on the call returning: the file will only
@@ -1850,6 +1865,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
               kind: "doc",
               doc: doc.path,
               parent: "",
+              keep: false,
             };
             setList((l) => [...l, fresh]);
             setActive((a) => ({ ...a, [fresh.pane]: id }));
