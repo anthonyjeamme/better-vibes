@@ -9,6 +9,30 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* **La racine est clouée à la fenêtre, pas posée dans le document.**
+ *
+ * Mesuré sur l'application installée, en plein écran : le contenu commençait à
+ * 13 px du haut et 12 px de la gauche, et se faisait rogner d'autant en bas.
+ * Pas une marge — une translation. Le webview, lui, remplissait exactement la
+ * fenêtre (`0,0 → 2560,1439`), et la fenêtre remplissait l'écran : le décalage
+ * naissait donc dans la page.
+ *
+ * En `fixed`, `#root` se cale sur la fenêtre d'affichage et ne peut plus être
+ * poussé par ce qui le précède — un frère resté dans le flux, une marge qui
+ * s'échappe, un mode de compatibilité. On ne corrige pas une cause identifiée,
+ * on rend la classe entière impossible : cette racine occupe la fenêtre, un
+ * point c'est tout, et plus rien du document n'a voix au chapitre.
+ *
+ * Sans effet secondaire ici : l'application ne défile jamais au niveau du
+ * document — `body` est en `overflow: hidden` — et `.Shell` remplissait déjà
+ * 100 % de la hauteur. */
+#root {
+  position: fixed;
+  inset: 0;
 }
 
 body {
