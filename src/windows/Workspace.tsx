@@ -14,7 +14,7 @@ import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { subscribe } from "../lib/subscribe";
 import { MAIN } from "../acp";
-import { streamOf, useAcpStream } from "../store/acpStream";
+import { streamOf, useAcpTurn } from "../store/acpStream";
 import CommitConfirm, { type Repo } from "../components/CommitConfirm";
 import Deploys from "../components/Deploys";
 import Git from "../components/Git";
@@ -117,7 +117,10 @@ export default function Workspace({
    */
   const busyOn = running ?? framing;
   const thread = busyOn ? taskThread(busyOn) : MAIN;
-  const s = useAcpStream(thread);
+  // Le tour, et rien de ce qui s'y dit : l'atelier attend une fin de tour, il
+  // n'affiche pas le transcrit. S'abonner à celui-ci redessinerait tout le
+  // tableau des tâches à chaque jeton produit par celle qui tourne.
+  const s = useAcpTurn(thread);
   // Au-dessus des branches d'affichage : un fil se refroidit qu'on regarde
   // l'atelier, une conversation ou rien du tout.
   useAutoCompact(projectId);

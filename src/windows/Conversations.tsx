@@ -426,6 +426,22 @@ function Thread({
   };
 
   /**
+   * Renvoyer un message dont le tour n'a rien donné.
+   *
+   * Stable par nécessité, pas par élégance : `Stream` ne redessine une entrée
+   * que si ses props ont bougé (voir `EntryView`), et une lambda écrite dans le
+   * JSX en serait une neuve à chaque jeton reçu — donc tout le transcrit
+   * redessiné, ce que la mémoïsation existe précisément pour éviter. `streamOf`
+   * est relu ici plutôt que capturé : il fabrique un objet à chaque appel.
+   */
+  const resend = useCallback((text: string) => {
+    stick.current = true;
+    void streamOf(conv.id)
+      .prompt(text)
+      .catch(() => {});
+  }, [conv.id]);
+
+  /**
    * Quel tour tu lis, et donc ce que tu as demandé pour l'obtenir.
    *
    * **Lu dans la mise en page, pas dans l'état.** Chaque tour est une vraie
@@ -992,12 +1008,10 @@ function Thread({
           <Stream
             entries={s.entries}
             projectId={projectId}
+            from={s.dropped}
             /* Le fil affiche, la conversation agit. `prompt` met en file si un
                tour tourne encore — renvoyer ne double jamais un tour. */
-            onResend={(text) => {
-              catchUp();
-              void api.prompt(text).catch(() => {});
-            }}
+            onResend={resend}
             quiet={quiet}
             live={s.inFlight > 0}
             since={s.busySince}

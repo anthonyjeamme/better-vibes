@@ -12,7 +12,7 @@ import {
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { useFold } from "../lib/fold";
-import { useAcpStream } from "../store/acpStream";
+import { useAcpTurn } from "../store/acpStream";
 import GitHistory from "./GitHistory";
 import PullConfirm from "./PullConfirm";
 import PushConfirm from "./PushConfirm";
@@ -37,7 +37,9 @@ export default function Git({
   refreshKey?: number;
 }) {
   const t = useT();
-  const { turnSeq } = useAcpStream();
+  // Un numéro de tour, et c'est tout ce que ce panneau attend du fil : relire
+  // `git status` à chaque jeton reçu serait un appel système par mot écrit.
+  const { turnSeq } = useAcpTurn();
   const [repos, setRepos] = useState<Repo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<Repo | null>(null);

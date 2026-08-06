@@ -393,6 +393,10 @@ export default function TaskDetail({
                 <Stream
                   entries={live}
                   projectId={projectId}
+                  /* La tranche commence au tour en cours, et le fil a déjà pu
+                     perdre des entrées par le haut : les deux décalages
+                     s'additionnent pour donner le rang absolu du premier. */
+                  from={s.dropped + s.turnStart}
                   live
                   since={s.busySince}
                 />

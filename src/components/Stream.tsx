@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Brain, ChevronRight, Copy, FileDiff, GitBranch, Hammer, Layers, RotateCw, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
@@ -21,9 +21,19 @@ import { workingWord } from "../i18n/working";
 const cn = getClassName(styles);
 
 type ToolEntry = Extract<Entry, { kind: "tool" }>;
+/**
+ * Un bloc à l'écran, et **le rang qui le désigne**.
+ *
+ * `at` est la position absolue de sa première entrée — celle que `dropped`
+ * conserve quand le fil se fait couper la tête (`store/acpStream`). C'est la
+ * seule chose ici qui ne bouge pas : l'indice dans le tableau affiché, lui,
+ * recule d'un cran à chaque entrée retirée, et une clé bâtie dessus fait
+ * remonter tout le transcrit à chaque jeton reçu — plis refermés, Markdown
+ * reparsé, tour après tour.
+ */
 type Group =
-  | { kind: "entry"; e: Entry }
-  | { kind: "tools"; items: ToolEntry[] };
+  | { kind: "entry"; at: number; e: Entry }
+  | { kind: "tools"; at: number; items: ToolEntry[] };
 
 /**
  * One turn: what you asked, and everything that followed until you spoke again.
@@ -45,6 +55,8 @@ type Group =
 interface Turn {
   /** The request that opened it. Empty for a transcript that starts mid-air. */
   ask: string;
+  /** Le rang absolu de ce qui l'ouvre — sa clé, pour la même raison. */
+  at: number;
   groups: Group[];
 }
 
@@ -68,29 +80,36 @@ function turns(groups: Group[]): Turn[] {
   for (const g of groups) {
     const opens = g.kind === "entry" ? opensTurn(g.e) : null;
     if (opens !== null || out.length === 0) {
-      out.push({ ask: opens ?? "", groups: [] });
+      out.push({ ask: opens ?? "", at: g.at, groups: [] });
     }
     out[out.length - 1].groups.push(g);
   }
   return out;
 }
 
-/** Folds consecutive tool calls into a single block. */
-function group(entries: Entry[]): Group[] {
+/**
+ * Folds consecutive tool calls into a single block.
+ *
+ * `from` est le rang absolu de la première entrée reçue : ce qu'on affiche est
+ * toujours la fin d'un fil plus long, et c'est ce décalage qui rend les rangs
+ * comparables d'un rendu au suivant.
+ */
+function group(entries: Entry[], from: number): Group[] {
   const out: Group[] = [];
-  for (const e of entries) {
+  entries.forEach((e, i) => {
+    const at = from + i;
     const last = out[out.length - 1];
     // A file change isn't tool noise: it's what you have to re-read. It leaves
     // the foldable group and lives for itself.
     if (e.kind === "tool" && e.diffs?.length) {
-      out.push({ kind: "entry", e });
+      out.push({ kind: "entry", at, e });
     } else if (e.kind === "tool") {
       if (last?.kind === "tools") last.items.push(e);
-      else out.push({ kind: "tools", items: [e] });
+      else out.push({ kind: "tools", at, items: [e] });
     } else {
-      out.push({ kind: "entry", e });
+      out.push({ kind: "entry", at, e });
     }
-  }
+  });
   return out;
 }
 
@@ -196,6 +215,7 @@ function Speaker({ steering }: { steering: boolean }) {
 export default function Stream({
   entries,
   projectId,
+  from = 0,
   quiet = false,
   live = false,
   since = 0,
@@ -203,6 +223,15 @@ export default function Stream({
 }: {
   entries: Entry[];
   projectId: string;
+  /**
+   * Le rang absolu de `entries[0]` — `dropped` du flux, plus le début de la
+   * tranche affichée quand on n'en montre qu'une.
+   *
+   * Absent pour un transcrit figé : rien n'en sortira par le haut, les rangs
+   * sont déjà stables. C'est la seule information qui manque à un fil vivant
+   * pour se redessiner sans se remonter (voir `Group`).
+   */
+  from?: number;
   /**
    * Reduced density: the mechanics disappear, what's left is what can be
    * re-read — what was said, and what changed. A **personal** setting
@@ -219,7 +248,7 @@ export default function Stream({
   /** Absent : un tour raté se lit, il ne se rejoue pas. */
   onResend?: (text: string) => void;
 }) {
-  const groups = group(entries);
+  const groups = group(entries, from);
 
   if (quiet) {
     // File changes aren't mechanics: the line “page.module.css +12 −3” is the
@@ -236,11 +265,16 @@ export default function Stream({
       <>
         {/* Same cut-up in both densities: losing your bearings has nothing to
             do with whether the mechanics are shown. */}
-        {turns(kept).map((turn, i) => (
-          <section key={i} {...cn("turn")} data-ask={turn.ask || undefined}>
-            {turn.groups.map((g, j) =>
+        {turns(kept).map((turn) => (
+          <section key={turn.at} {...cn("turn")} data-ask={turn.ask || undefined}>
+            {turn.groups.map((g) =>
               g.kind === "entry" ? (
-                <EntryView key={j} e={g.e} projectId={projectId} onResend={onResend} />
+                <EntryView
+                  key={g.at}
+                  e={g.e}
+                  projectId={projectId}
+                  onResend={onResend}
+                />
               ) : null
             )}
           </section>
@@ -258,13 +292,18 @@ export default function Stream({
           the layout — the section inherits the column's own gap, so the
           spacing is declared in one place — and it gives the transcript
           something it never had: a place to ask “where am I”. */}
-      {turns(groups).map((turn, i) => (
-        <section key={i} {...cn("turn")} data-ask={turn.ask || undefined}>
-          {turn.groups.map((g, j) =>
+      {turns(groups).map((turn) => (
+        <section key={turn.at} {...cn("turn")} data-ask={turn.ask || undefined}>
+          {turn.groups.map((g) =>
             g.kind === "tools" ? (
-              <ToolGroup key={j} items={g.items} />
+              <ToolGroup key={g.at} items={g.items} />
             ) : (
-              <EntryView key={j} e={g.e} projectId={projectId} onResend={onResend} />
+              <EntryView
+                key={g.at}
+                e={g.e}
+                projectId={projectId}
+                onResend={onResend}
+              />
             )
           )}
         </section>
@@ -315,7 +354,7 @@ function ToolLine({ t }: { t: ToolEntry }) {
  * A row with nothing more to say stays a plain row: no chevron, no cursor, no
  * promise of a fold that opens on an empty box.
  */
-function ToolGroup({ items }: { items: ToolEntry[] }) {
+function ToolGroupBase({ items }: { items: ToolEntry[] }) {
   const [open, setOpen] = useState(false);
   const last = items[items.length - 1];
 
@@ -371,6 +410,18 @@ function ToolGroup({ items }: { items: ToolEntry[] }) {
     </div>
   );
 }
+
+/**
+ * Le tableau est refait à chaque rendu, ses éléments non : on compare donc les
+ * appels un à un plutôt que le contenant. Sans ce détour la mémoïsation ne
+ * tiendrait jamais — un groupe d'outils est justement ce qui reste identique
+ * pendant qu'un message se termine plus bas.
+ */
+const ToolGroup = memo(
+  ToolGroupBase,
+  (a, b) =>
+    a.items.length === b.items.length && a.items.every((t, i) => t === b.items[i])
+);
 
 /** A blank that only separated a paragraph from an image isn't prose. */
 function trimEdges(parts: ReactNode[]): ReactNode[] {
@@ -515,7 +566,7 @@ function Message({
   );
 }
 
-function EntryView({
+function EntryViewBase({
   e,
   projectId,
   onResend,
@@ -791,6 +842,21 @@ function EntryView({
 }
 
 /**
+ * Une entrée ne se redessine que si elle a changé.
+ *
+ * Le fil est rendu à chaque jeton, et jusqu'ici tout l'était avec lui : deux
+ * cents messages repassaient par Markdown pour un mot ajouté au dernier. Or les
+ * entrées du store sont **remplacées, pas modifiées** — celle qui reçoit le
+ * jeton est un objet neuf, les autres sont les mêmes qu'avant — donc comparer
+ * les références suffit, et c'est exactement ce que fait `memo`.
+ *
+ * Une condition, et c'est la seule : `onResend` doit être stable côté appelant.
+ * Une lambda écrite dans le JSX serait une prop neuve à chaque rendu et rendrait
+ * tout ceci sans effet.
+ */
+const EntryView = memo(EntryViewBase);
+
+/**
  * A file change, as it is.
  *
  * Folded to three summary lines by default: on a long turn there are twenty,
@@ -806,7 +872,7 @@ function EntryView({
  */
 const diffs = new Map<string, Row[]>();
 
-function DiffView({ diff }: { diff: Diff }) {
+function DiffViewBase({ diff }: { diff: Diff }) {
   const [open, setOpen] = useState(false);
 
   /**
@@ -875,3 +941,18 @@ function DiffView({ diff }: { diff: Diff }) {
     </div>
   );
 }
+
+/**
+ * Sur son contenu, pas sur l'objet : un `tool_call_update` reconstruit ses
+ * changements à chaque fois, et deux objets différents décrivent le même
+ * fichier. Comparer les trois chaînes évite de relayer un rendu à un bloc qui
+ * n'a rien appris — et c'est aussi ce dont dépend le tableau des lignes en
+ * cache (`diffs`), qui n'a que ces trois-là pour clé.
+ */
+const DiffView = memo(
+  DiffViewBase,
+  (a, b) =>
+    a.diff.path === b.diff.path &&
+    a.diff.oldText === b.diff.oldText &&
+    a.diff.newText === b.diff.newText
+);

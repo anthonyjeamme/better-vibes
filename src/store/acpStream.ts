@@ -311,6 +311,22 @@ export interface StreamState {
   /** Older messages have been removed from the display. */
   trimmed: boolean;
   /**
+   * Combien d'entrées ont quitté le haut du fil depuis le début.
+   *
+   * Un décalage, pas un décompte : `dropped + i` est le rang **absolu** de la
+   * i-ème entrée affichée, et ce rang ne bouge plus jamais. C'est ce qui manque
+   * au fil pour se dessiner sans s'effondrer — une fois le plafond atteint,
+   * chaque jeton reçu retire une entrée en tête et décale tous les indices, si
+   * bien que des clés par indice désignaient à chaque fois autre chose : React
+   * remontait le transcrit entier, les plis ouverts se refermaient et tous les
+   * messages repassaient par Markdown.
+   *
+   * Aucune identité par entrée là-dedans, et c'est voulu : le transcrit est
+   * écrit sur disque, y ajouter un champ demanderait de le migrer pour une
+   * information que la position donne déjà.
+   */
+  dropped: number;
+  /**
    * What the agent says it can do, as it announces it.
    *
    * We don't guess: offering a command it doesn't understand sends it to it in
@@ -427,6 +443,7 @@ const EMPTY: StreamState = {
   turnSeq: 0,
   resumed: false,
   trimmed: false,
+  dropped: 0,
   commands: [],
   config: [],
   canSteer: false,
@@ -586,6 +603,10 @@ function set(key: string, patch: Partial<StreamState>) {
     // `turnStart` is an index into this array: without this shift it would
     // point at the wrong message and the current turn would display crooked.
     next.turnStart = Math.max(0, next.turnStart - cut);
+    // Même raison, pour l'affichage : ce qui sort par le haut doit rester
+    // compté, sinon la première entrée visible reprend le rang de celle qu'elle
+    // remplace et le fil se remonte entier à chaque jeton.
+    next.dropped += cut;
     next.trimmed = true;
   }
 
@@ -1687,7 +1708,7 @@ export function streamOf(key: string) {
      */
     seed(entries: Entry[]) {
       if (entries.length === 0) return;
-      set(key, { entries, turnStart: entries.length });
+      set(key, { entries, turnStart: entries.length, dropped: 0 });
       const projectId = projects.get(key);
       if (projectId) {
         void invoke("transcript_write", {
@@ -1709,6 +1730,7 @@ export function streamOf(key: string) {
       set(key, {
         entries: [],
         turnStart: 0,
+        dropped: 0,
         lastTurnText: "",
         status: "idle",
         // A new session starts on an empty context. Keeping the old number
@@ -1742,5 +1764,65 @@ export function useAcpStream(key: string = MAIN): StreamState {
       return () => listenersOf(key).delete(l);
     },
     () => stateOf(key)
+  );
+}
+
+/**
+ * Où en est le tour — sans rien savoir de ce qui s'y dit.
+ *
+ * `useAcpStream` rend l'état entier, donc réveille son abonné à chaque jeton
+ * reçu : c'est ce qu'on veut pour un transcrit qui l'affiche, et c'est un coût
+ * pur pour qui attend seulement la fin d'un tour. L'atelier redessinait tout son
+ * tableau de tâches à chaque morceau de phrase produit par la tâche en cours.
+ *
+ * Alors on ne garde ici que ce qui bouge une fois par tour. La valeur rendue est
+ * **la même tant que ces champs-là n'ont pas changé** — sans ça
+ * `useSyncExternalStore` verrait un nouvel objet à chaque notification et le tri
+ * n'aurait servi à rien.
+ */
+export interface TurnState {
+  status: Status;
+  inFlight: number;
+  busySince: number;
+  turnSeq: number;
+  lastTurnText: string;
+  permission: PermissionRequest | null;
+}
+
+const turnViews = new Map<string, TurnState>();
+
+function turnViewOf(key: string): TurnState {
+  const s = stateOf(key);
+  const last = turnViews.get(key);
+  if (
+    last &&
+    last.status === s.status &&
+    last.inFlight === s.inFlight &&
+    last.busySince === s.busySince &&
+    last.turnSeq === s.turnSeq &&
+    last.lastTurnText === s.lastTurnText &&
+    last.permission === s.permission
+  ) {
+    return last;
+  }
+  const view: TurnState = {
+    status: s.status,
+    inFlight: s.inFlight,
+    busySince: s.busySince,
+    turnSeq: s.turnSeq,
+    lastTurnText: s.lastTurnText,
+    permission: s.permission,
+  };
+  turnViews.set(key, view);
+  return view;
+}
+
+export function useAcpTurn(key: string = MAIN): TurnState {
+  return useSyncExternalStore(
+    (l) => {
+      listenersOf(key).add(l);
+      return () => listenersOf(key).delete(l);
+    },
+    () => turnViewOf(key)
   );
 }
