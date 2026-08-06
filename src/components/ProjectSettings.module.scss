@@ -11,14 +11,21 @@
   display: flex;
   flex: 1;
   min-height: 0;
-  gap: 26px;
+  gap: 20px;
 }
 
 .nav {
-  flex: 0 0 132px;
+  flex: 0 0 152px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  // Un trait, pas seulement du vide. Deux colonnes séparées par un écart ne
+  // disent pas où finit la liste des groupes et où commence ce qu'on règle :
+  // on lit deux morceaux de la même page. Le trait court sur toute la hauteur
+  // de la zone — c'est l'étirement du parent qui l'y mène, pas une hauteur
+  // posée à la main.
+  padding-right: 20px;
+  border-right: 1px solid var(--border);
 }
 
 .tab {
@@ -66,6 +73,31 @@
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--text-faint);
+}
+
+// Les enfants d'une section qui en tient plusieurs. Un réglage seul ne veut
+// rien dire ici : « Taille du fil » ne se comprend que sous « Compactage
+// automatique ». Le cadre porte cette filiation — le titre au-dessus, ce qu'il
+// gouverne dedans — là où ailleurs sur cet écran un titre n'a qu'un champ.
+// Écrit pour resservir : c'est aujourd'hui la seule section à plusieurs
+// réglages, ce ne sera pas la dernière.
+.group {
+  display: flex;
+  flex-direction: column;
+  // Le palier entre deux réglages. Sans lui, la rangée de boutons de l'un
+  // touchait le libellé du suivant et on lisait un bloc au lieu de trois.
+  gap: 16px;
+  padding: 13px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+}
+
+// Un réglage : son nom, et ce qui le règle. Le conteneur existe pour que le
+// palier de `.group` sépare des réglages et non un libellé de ses propres
+// boutons — un écart qui joue partout ne dit plus rien.
+.setting {
+  display: flex;
+  flex-direction: column;
 }
 
 // Le nom d'un réglage à l'intérieur d'une section qui en tient plusieurs. Sans
@@ -189,7 +221,11 @@
   display: flex;
   gap: 8px;
 
-  input {
+  // Le textarea autant que l'input : il était le seul champ de l'écran à sortir
+  // nu — sans bordure, sans rayon, en police par défaut — parce que le sélecteur
+  // ne le nommait pas.
+  input,
+  textarea {
     flex: 1;
     min-width: 0;
     padding: 6px 9px;
@@ -204,6 +240,13 @@
       outline: none;
       border-color: var(--n-600);
     }
+  }
+
+  // On peut lui donner de la hauteur, pas de la largeur : elle est celle de la
+  // colonne, et un champ tiré de côté passerait par-dessus le reste.
+  textarea {
+    resize: vertical;
+    line-height: 1.5;
   }
 }
 

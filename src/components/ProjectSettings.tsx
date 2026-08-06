@@ -312,76 +312,86 @@ export default function ProjectSettings({
             <Layers size={12} strokeWidth={1.75} />
             {t("projectSettings.compact")}
           </h3>
-          {/* La taille d'abord : c'est elle qui pèse, l'inactivité vient
-              après. Le coût d'un fil monte comme le carré de sa longueur, et
-              la compaction du moteur n'arrive qu'au plafond du million —
-              quand elle se déclenche, le trajet est déjà payé. */}
-          <p {...cn("label")}>
-            {t("projectSettings.compactSize")}
-            <Help>{t("projectSettings.compactSizeHint")}</Help>
-          </p>
-          <div {...cn("choices")}>
-            {[
-              { id: "", label: t("projectSettings.compactOff") },
-              ...SIZES.map((n) => ({
-                id: String(n),
-                label: t("projectSettings.compactAt", {
-                  n: n.toLocaleString(locale()),
-                }),
-              })),
-            ].map((o) => (
-              <button
-                key={o.id || "off"}
-                {...cn("choice", { on: (size || "") === o.id })}
-                onClick={() => {
-                  setSize(o.id);
-                  setSetting("compactSize", o.id);
-                }}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-
-          <p {...cn("label")}>
-            {t("projectSettings.compactIdle")}
-            <Help>{t("projectSettings.compactHint")}</Help>
-          </p>
-          <div {...cn("choices")}>
-            {[
-              { id: "", label: t("projectSettings.compactOff") },
-              { id: String(IDLE_DEFAULT), label: t("projectSettings.compactOn", { n: IDLE_DEFAULT }) },
-            ].map((o) => (
-              <button
-                key={o.id || "off"}
-                {...cn("choice", { on: (idle || "") === o.id })}
-                onClick={() => {
-                  setIdle(o.id);
-                  setSetting("compactIdle", o.id);
-                }}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-          {(!!idle || !!size) && (
-            <>
+          {/* Trois réglages sous un seul titre — la seule section de l'écran
+              dans ce cas. Le cadre dit la filiation : aucun des trois ne se
+              comprend sans le titre au-dessus. */}
+          <div {...cn("group")}>
+            {/* La taille d'abord : c'est elle qui pèse, l'inactivité vient
+                après. Le coût d'un fil monte comme le carré de sa longueur, et
+                la compaction du moteur n'arrive qu'au plafond du million —
+                quand elle se déclenche, le trajet est déjà payé. */}
+            <div {...cn("setting")}>
               <p {...cn("label")}>
-                {t("projectSettings.compactNotes")}
-                <Help>{t("projectSettings.compactNotesHint")}</Help>
+                {t("projectSettings.compactSize")}
+                <Help>{t("projectSettings.compactSizeHint")}</Help>
               </p>
-              <div {...cn("field")}>
-                <textarea
-                  rows={3}
-                  spellCheck={false}
-                  placeholder={t("projectSettings.compactNotesPlaceholder")}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  onBlur={() => setSetting("compactNotes", notes.trim())}
-                />
+              <div {...cn("choices")}>
+                {[
+                  { id: "", label: t("projectSettings.compactOff") },
+                  ...SIZES.map((n) => ({
+                    id: String(n),
+                    label: t("projectSettings.compactAt", {
+                      n: n.toLocaleString(locale()),
+                    }),
+                  })),
+                ].map((o) => (
+                  <button
+                    key={o.id || "off"}
+                    {...cn("choice", { on: (size || "") === o.id })}
+                    onClick={() => {
+                      setSize(o.id);
+                      setSetting("compactSize", o.id);
+                    }}
+                  >
+                    {o.label}
+                  </button>
+                ))}
               </div>
-            </>
-          )}
+            </div>
+
+            <div {...cn("setting")}>
+              <p {...cn("label")}>
+                {t("projectSettings.compactIdle")}
+                <Help>{t("projectSettings.compactHint")}</Help>
+              </p>
+              <div {...cn("choices")}>
+                {[
+                  { id: "", label: t("projectSettings.compactOff") },
+                  { id: String(IDLE_DEFAULT), label: t("projectSettings.compactOn", { n: IDLE_DEFAULT }) },
+                ].map((o) => (
+                  <button
+                    key={o.id || "off"}
+                    {...cn("choice", { on: (idle || "") === o.id })}
+                    onClick={() => {
+                      setIdle(o.id);
+                      setSetting("compactIdle", o.id);
+                    }}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {(!!idle || !!size) && (
+              <div {...cn("setting")}>
+                <p {...cn("label")}>
+                  {t("projectSettings.compactNotes")}
+                  <Help>{t("projectSettings.compactNotesHint")}</Help>
+                </p>
+                <div {...cn("field")}>
+                  <textarea
+                    rows={3}
+                    spellCheck={false}
+                    placeholder={t("projectSettings.compactNotesPlaceholder")}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    onBlur={() => setSetting("compactNotes", notes.trim())}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
         </section>
 
         {/* A two-person project often has a single technical arbiter. Declaring
