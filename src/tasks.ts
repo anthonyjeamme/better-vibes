@@ -49,7 +49,13 @@ export interface Task {
    * des tâches — une retouche n'a pas de but, elle a une demande.
    */
   goal: string;
-  /** Les arbitrages pris en discutant, avec leur raison. Local au but. */
+  /**
+   * Les arbitrages pris en discutant, avec leur raison.
+   *
+   * **N'importe quelle tâche peut en porter**, pas seulement un but : une
+   * retouche tranche parfois pour de bon. Vide reste le cas courant, et c'est
+   * ce qui fait la valeur du champ — on y cherche les arbitrages qui comptent.
+   */
   decisions: string;
   /**
    * **Ce qui reste et n'a pas encore de tâche.**
@@ -63,6 +69,14 @@ export interface Task {
   commit: string;
   /** Parent task. Empty at the top level: a subtask isn't a card. */
   parent: string;
+  /**
+   * **La tâche dont celle-ci est née.** Un lien latéral, sans hiérarchie.
+   *
+   * `parent` découpe ce qui était prévu ; celui-ci relie ce qui ne l'était pas
+   * — on travaillait sur une chose, elle en a fait apparaître une autre. Une
+   * seule origine : un ensemble deviendrait un « voir aussi ».
+   */
+  born: string;
   /** The capture this subtask resolves, if there is one. */
   capture: string;
   /** Relative path to the shot of the spot, copied from the capture. */

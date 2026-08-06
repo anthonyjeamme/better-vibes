@@ -372,6 +372,8 @@ const en = {
     reframe: "Correct",
     fixHint: "A sentence to put it right — Enter",
     subtasks: "Subtasks",
+    born: "Born of",
+    births: "Led to",
     goal: "The goal",
     decisions: "What we settled",
     frontier: "Left, with no task yet",

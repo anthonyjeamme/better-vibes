@@ -372,6 +372,8 @@ const fr: Partial_<Catalogue> = {
     reframe: "Corriger",
     fixHint: "Une phrase pour redresser — Entrée",
     subtasks: "Sous-tâches",
+    born: "Née de",
+    births: "A fait naître",
     goal: "Le but",
     decisions: "Ce qu'on a décidé",
     frontier: "Ce qui reste, sans tâche",

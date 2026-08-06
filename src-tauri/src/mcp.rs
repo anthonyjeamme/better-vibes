@@ -479,7 +479,7 @@ fn all_tools() -> Value {
         },
         {
             "name": "tasks_list",
-            "description": "Liste les tâches du projet : id, titre, état, parent. C'est la source de vérité — n'écris JAMAIS un fichier de tâche à la main, le format et le vocabulaire d'états sont tenus par ces outils.",
+            "description": "Liste les tâches du projet : id, titre, état, parent, origine (`born`). C'est la source de vérité — n'écris JAMAIS un fichier de tâche à la main, le format et le vocabulaire d'états sont tenus par ces outils.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -507,6 +507,10 @@ fn all_tools() -> Value {
                     "title": { "type": "string", "description": "résumé court, une ligne" },
                     "request": { "type": "string", "description": "la demande complète, telle quelle" },
                     "parent": { "type": "string", "description": "id de la tâche parente, pour une sous-tâche" },
+                    "born": {
+                        "type": "string",
+                        "description": "l'identifiant de la tâche dont celle-ci EST NÉE. Un lien latéral, sans hiérarchie : on travaillait sur celle-là, et elle a fait apparaître celle-ci. À ne pas confondre avec `parent`, qui découpe un but en morceaux PRÉVUS — ici rien n'était prévu, et les deux tâches restent de plein droit. Un seul identifiant : naître a une origine. Si tu donnes déjà `parent` et que c'est la même tâche, laisse ce champ vide — la filiation le dit. Un identifiant inconnu n'est pas retenu, et on te le dira plutôt que de te laisser croire au lien."
+                    },
                     "domain": {
                         "type": "array",
                         "items": { "type": "string" },
@@ -523,7 +527,7 @@ fn all_tools() -> Value {
                     },
                     "decisions": {
                         "type": "string",
-                        "description": "RÉSERVÉ AUX BUTS. Ce qui a été tranché en discutant, et pourquoi. Omets le champ si rien n'a été tranché.\n\nLA FORME, et elle n'est pas négociable — une décision se lit en deux temps : **une phrase en gras** qui énonce le choix, puis une ou deux phrases qui donnent la raison. Rien d'autre. On doit pouvoir ne lire que le gras et avoir tous les arbitrages. Trois phrases par décision au plus : une justification qui déborde n'est pas plus convaincante, elle est seulement moins relue.\n\nCE QUI N'Y VA PAS. Un fait qui reste vrai EN DEHORS de ce but. Le test : « est-ce que ça vaudrait encore pour une autre feature du même domaine ? » Si oui, ce n'est pas une décision de ce but — c'est un fait de domaine ou de projet. Le réexpliquer ici le condamne à être réexpliqué la fois suivante, et c'est ce qui fait gonfler les décisions sans qu'on voie pourquoi. Dis-le plutôt en une ligne dans la conversation : l'humain décidera de le promouvoir.\n\nUne décision longue est presque toujours un fait rangé au mauvais niveau, pas une décision compliquée."
+                        "description": "Ce qui a été TRANCHÉ en discutant, et pourquoi. « On vendore le tokenizer plutôt que publier un paquet partagé, parce qu'il n'importe rien et qu'il n'y a pas de workspace pnpm » : un choix qui engage la suite, avec sa raison.\n\nN'IMPORTE QUELLE TÂCHE peut en porter — un but comme une retouche, une sous-tâche comme sa mère. Une tâche ordinaire tranche parfois pour de bon, et l'arbitrage vaut alors autant que celui d'un but.\n\nMAIS OMETS LE CHAMP si rien n'a été tranché, et c'est le cas de la plupart des tâches. Ce champ ne vaut que parce qu'il est rare : ce qu'on y cherche, c'est l'endroit où sont les arbitrages qui comptent. Une tâche qui décide à chaque fois n'a plus de décisions, elle a un journal — et un journal, personne ne le relit. Faire un choix technique en travaillant n'est pas trancher : trancher, c'est fermer une option qu'on aurait pu prendre.\n\nLA FORME, et elle n'est pas négociable — une décision se lit en deux temps : **une phrase en gras** qui énonce le choix, puis une ou deux phrases qui donnent la raison. Rien d'autre. On doit pouvoir ne lire que le gras et avoir tous les arbitrages. Trois phrases par décision au plus : une justification qui déborde n'est pas plus convaincante, elle est seulement moins relue.\n\nCE QUI N'Y VA PAS. Un fait qui reste vrai EN DEHORS de ce but. Le test : « est-ce que ça vaudrait encore pour une autre feature du même domaine ? » Si oui, ce n'est pas une décision de ce but — c'est un fait de domaine ou de projet. Le réexpliquer ici le condamne à être réexpliqué la fois suivante, et c'est ce qui fait gonfler les décisions sans qu'on voie pourquoi. Dis-le plutôt en une ligne dans la conversation : l'humain décidera de le promouvoir.\n\nUne décision longue est presque toujours un fait rangé au mauvais niveau, pas une décision compliquée."
                     },
                     "frontier": {
                         "type": "array",
@@ -1153,7 +1157,12 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 .map(|t| {
                     json!({
                         "id": t.id, "title": t.title, "state": t.state.as_str(),
-                        "parent": t.parent, "updated": t.updated
+                        "parent": t.parent,
+                        // Le lien latéral se lit ici plutôt qu'en ouvrant
+                        // chaque tâche : sans lui, retrouver d'où vient une
+                        // chose coûtait un appel par tâche.
+                        "born": t.born,
+                        "updated": t.updated
                     })
                 })
                 .collect();
@@ -1174,6 +1183,12 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 .get("title")
                 .and_then(Value::as_str)
                 .ok_or("paramètre `title` manquant")?;
+            let asked_born = args
+                .get("born")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
             let task = crate::tasks::create_of(
                 app,
                 &store,
@@ -1181,6 +1196,7 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 title,
                 args.get("request").and_then(Value::as_str).map(str::to_string),
                 args.get("parent").and_then(Value::as_str).map(str::to_string),
+                args.get("born").and_then(Value::as_str).map(str::to_string),
                 args.get("domain")
                     .and_then(Value::as_array)
                     .map(|a| {
@@ -1203,10 +1219,16 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                     })
                     .unwrap_or_default(),
             )?;
-            Ok(text_result(format!(
-                "Tâche créée : {} — « {} », en_attente.",
-                task.id, task.title
-            )))
+            let mut said = format!("Tâche créée : {} — « {} », en_attente.", task.id, task.title);
+            // **Un lien refusé se dit.** Le taire laisserait croire à une
+            // origine posée, et c'est exactement la perte silencieuse qu'on
+            // cherchait à supprimer en ouvrant ce champ.
+            if !asked_born.is_empty() && task.born.is_empty() {
+                said.push_str(&format!(
+                    " En revanche l'origine « {asked_born} » n'a PAS été retenue : identifiant inconnu, ou c'est déjà le parent. Le lien n'existe pas — vérifie l'identifiant avec tasks_list si tu y tiens."
+                ));
+            }
+            Ok(text_result(said))
         }
 
         "task_set_state" => {

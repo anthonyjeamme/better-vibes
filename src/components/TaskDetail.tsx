@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   CircleDashed,
+  CornerUpLeft,
   Flag,
   Gavel,
   Glasses,
@@ -114,6 +115,8 @@ function Remark({ at, text, onDrop }: { at: string; text: string; onDrop: () => 
 export default function TaskDetail({
   task,
   kids,
+  origin,
+  births,
   projectId,
   busy,
   onClose,
@@ -127,6 +130,16 @@ export default function TaskDetail({
   task: Task;
   /** Ses sous-tâches. Vide pour une tâche ordinaire, et c'est le cas courant. */
   kids: Task[];
+  /**
+   * La tâche dont celle-ci est née, si elle existe encore.
+   *
+   * Résolue par l'appelant comme les enfants : le détail ne connaît qu'une
+   * tâche, et un identifiant qui ne mène à rien — origine supprimée depuis —
+   * n'affiche simplement pas de renvoi.
+   */
+  origin: Task | null;
+  /** Celles qui sont nées de celle-ci. Le lien lu dans l'autre sens. */
+  births: Task[];
   projectId: string;
   busy: boolean;
   onClose: () => void;
@@ -237,6 +250,26 @@ export default function TaskDetail({
       <div {...cn("TaskDetail")}>
         <div {...cn("split")}>
           <div {...cn("main")}>
+            {/* **D'où vient cette tâche.** En tête, avant la demande, parce
+                que c'est le contexte dans lequel elle se lit — et discret,
+                parce que c'est un renvoi et pas une section.
+
+                Dans la colonne de gauche et pas dans l'aside : l'aside
+                n'apparaît que pour un but, et une origine latérale arrive
+                justement sur des tâches ordinaires. Elle y serait invisible
+                là où elle sert.
+
+                Cliquable, et c'est tout l'écart avec l'existant : citer
+                l'identifiant dans la prose, on savait déjà faire — personne
+                ne le suivait. */}
+            {origin && (
+              <button {...cn("origin")} onClick={() => onOpen(origin.id)}>
+                <CornerUpLeft size={12} strokeWidth={1.75} />
+                <span {...cn("originLabel")}>{t("taskDetail.born")}</span>
+                <span {...cn("kidName")}>{origin.title}</span>
+              </button>
+            )}
+
             {task.request !== task.title && (
               <section>
                 <h3 {...cn("section")}>{t("taskDetail.request")}</h3>
@@ -256,6 +289,29 @@ export default function TaskDetail({
                       <button {...cn("kid")} onClick={() => onOpen(k.id)}>
                         <span {...cn("kidDot", { [k.state]: true })} />
                         <span {...cn("kidName")}>{k.title}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {/* Le lien lu dans l'autre sens. **Même forme que les sous-tâches
+                mais pas la même liste**, et les confondre serait le pire
+                contresens : une sous-tâche est un morceau de ce travail, une
+                tâche née d'ici est un travail à part entière qu'on a trouvé
+                en chemin. Elle ne compte pas dans la progression, elle ne se
+                ferme pas avec celle-ci, et supprimer celle-ci ne l'emporte
+                pas. */}
+            {births.length > 0 && (
+              <section>
+                <h3 {...cn("section")}>{t("taskDetail.births")}</h3>
+                <ul {...cn("kids")}>
+                  {births.map((b) => (
+                    <li key={b.id}>
+                      <button {...cn("kid")} onClick={() => onOpen(b.id)}>
+                        <span {...cn("kidDot", { [b.state]: true })} />
+                        <span {...cn("kidName")}>{b.title}</span>
                       </button>
                     </li>
                   ))}
@@ -474,6 +530,12 @@ export default function TaskDetail({
                   Tu peux en retirer — machine propose, humain élague — mais tu
                   n'y écris pas. Des puces et pas des cases : un élément en sort
                   en **devenant une tâche**, pas en se rayant. */}
+              {/* **Seulement sur un but**, et la condition est neuve : depuis
+                  que les décisions ne leur sont plus réservées, une retouche
+                  peut ouvrir cette colonne pour un seul arbitrage. Elle y
+                  trouvait un « Ce qui reste, sans tâche » vide — un compte de
+                  progression proposé à une chose qui n'en a pas. */}
+              {(!!task.goal || task.frontier.length > 0) && (
               <Panel
                 label={t("taskDetail.frontier")}
                 icon={<CircleDashed size={13} strokeWidth={1.75} />}
@@ -494,6 +556,7 @@ export default function TaskDetail({
                 </ul>
 
               </Panel>
+              )}
 
               {/* Tes remarques. **Des captures**, pas un champ de plus sur la
                   tâche : la charte a déjà l'objet — « capturer ne coûte rien »,

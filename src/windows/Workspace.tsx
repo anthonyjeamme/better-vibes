@@ -559,6 +559,11 @@ export default function Workspace({
           // la filiation se lit dans la liste complète — c'est déjà comme ça
           // que le tableau calcule sa progression.
           kids={list.filter((k) => k.parent === open.id)}
+          // Le lien latéral, résolu des deux côtés au même endroit que la
+          // filiation. `find` peut ne rien rendre : l'origine a pu être
+          // supprimée depuis, et un renvoi vers rien ne s'affiche pas.
+          origin={list.find((t) => t.id === open.born) ?? null}
+          births={list.filter((t) => t.born === open.id)}
           onOpen={setOpenId}
           // Valider le cadrage, c'est lancer : l'exécution part avec le brief
           // qu'on vient de lire, pas avec la demande d'origine.

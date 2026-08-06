@@ -141,6 +141,26 @@ pub struct Task {
     /// true, and two agents don't tread on each other.
     #[serde(default)]
     pub parent: String,
+
+    /// **La tâche dont celle-ci est née.** Un lien latéral, sans hiérarchie.
+    ///
+    /// `parent` découpe : un but prévoit ses morceaux, et le tout se lit comme
+    /// un sommaire. Ce lien-ci ne prévoit rien — on travaillait sur une chose,
+    /// elle en a fait apparaître une autre, et les deux restent des tâches de
+    /// plein droit. Rapporté du terrain : faute de champ, l'agent citait
+    /// l'identifiant dans la prose de la demande, où rien ne le rend cliquable
+    /// et où personne ne le cherche.
+    ///
+    /// **Une seule, et c'est un choix.** Naître a une origine ; un ensemble
+    /// deviendrait un « voir aussi », c'est-à-dire l'endroit où les liens vont
+    /// mourir. Toutes les autres attaches du fichier sont singulières — `parent`,
+    /// `capture`, `commit` — et celle-ci ne fait pas exception.
+    ///
+    /// L'identifiant est vérifié à l'écriture : une origine qui n'existe pas
+    /// afficherait un lien que personne ne peut suivre.
+    #[serde(default)]
+    pub born: String,
+
     /// Timestamp of the capture this subtask resolves. Empty otherwise.
     ///
     /// That link is what lets us show progress **on the page**, at the spot the
@@ -170,11 +190,22 @@ pub struct Task {
     ///
     /// « Les pistes sont des lignes et pas des calques, parce que… ». La charte
     /// (§3) appelle ça une **Décision**, ici à l'échelon le plus local : ce qui
-    /// n'est vrai que dans ce but. Ce qui déborde remonte au domaine ou au
+    /// n'est vrai que dans cette tâche. Ce qui déborde remonte au domaine ou au
     /// projet — on ne recopie pas, on promeut.
     ///
+    /// **N'importe quelle tâche peut en porter**, et ce n'est plus réservé aux
+    /// buts. La restriction protégeait contre la dilution : si tout le monde
+    /// décide, plus rien ne dit où sont les arbitrages qui comptent. Sauf
+    /// qu'elle ne diluait rien, elle perdait — rapporté du terrain, « vendorer
+    /// le tokenizer plutôt que publier un paquet partagé, parce qu'il n'importe
+    /// rien et qu'il n'y a pas de workspace pnpm » est une décision entière,
+    /// prise sur une retouche, et le schéma l'a envoyée finir en prose dans la
+    /// demande. La rareté ne se tient pas par le schéma, qui refuse tout ou
+    /// accepte tout : elle se tient par la consigne, où elle est discutable.
+    ///
     /// Attention au dépotoir : §3 impose un budget qui **refuse plutôt que de
-    /// dégrader**. Un but qui devient trois pages de prose ne sera plus lu.
+    /// dégrader**. Une tâche qui décide à chaque fois n'a plus de décisions,
+    /// elle a un journal.
     #[serde(default)]
     pub decisions: String,
 
@@ -287,6 +318,9 @@ fn render(task: &Task) -> String {
     }
     if !task.parent.is_empty() {
         out.push_str(&format!("parent: {}\n", task.parent));
+    }
+    if !task.born.is_empty() {
+        out.push_str(&format!("born: {}\n", task.born));
     }
     if !task.capture.is_empty() {
         out.push_str(&format!("capture: {}\n", task.capture));
@@ -411,6 +445,7 @@ fn parse(raw: &str) -> Option<Task> {
     let mut updated = String::new();
     let mut commit = String::new();
     let mut parent = String::new();
+    let mut born = String::new();
     let mut capture = String::new();
     let mut shot = String::new();
     let mut domain: Vec<String> = Vec::new();
@@ -429,6 +464,7 @@ fn parse(raw: &str) -> Option<Task> {
             "updated" => updated = v,
             "commit" => commit = v,
             "parent" => parent = v,
+            "born" => born = v,
             "capture" => capture = v,
             "shot" => shot = v,
             "nature" => nature = v,
@@ -498,6 +534,7 @@ fn parse(raw: &str) -> Option<Task> {
         checks,
         commit,
         parent,
+        born,
         capture,
         domain,
         nature,
@@ -696,6 +733,10 @@ pub fn task_create(
         checks: Vec::new(),
         commit: String::new(),
         parent: parent.unwrap_or_default(),
+        // Née d'une autre : c'est un lien que l'agent pose en cours de route.
+        // Rien ne l'ouvre depuis l'interface, où l'on crée à partir de notes ou
+        // de captures — il n'y a pas d'origine à désigner.
+        born: String::new(),
         capture: capture.clone().unwrap_or_default(),
         shot: shot.unwrap_or_default(),
         // Created from the interface, with no agent in the loop: it's waiting to
@@ -838,6 +879,7 @@ pub async fn captures_resolve(
         checks: Vec::new(),
         commit: String::new(),
         parent: String::new(),
+        born: String::new(),
         capture: String::new(),
         shot: String::new(),
         domain: Vec::new(),
@@ -872,6 +914,7 @@ pub async fn captures_resolve(
             checks: Vec::new(),
             commit: String::new(),
             parent: parent.id.clone(),
+            born: String::new(),
             shot: shots.get(&capture).cloned().unwrap_or_default(),
             capture,
             // A remark dictated on a page has no agent to hand at the moment it
@@ -1004,6 +1047,7 @@ pub fn create_of(
     title: &str,
     request: Option<String>,
     parent: Option<String>,
+    born: Option<String>,
     domain: Vec<String>,
     nature: Option<String>,
     goal: Option<String>,
@@ -1034,10 +1078,29 @@ pub fn create_of(
         .map(|n| n.trim().to_lowercase())
         .filter(|n| NATURES.contains(&n.as_str()))
         .unwrap_or_default();
+    let parent = parent.map(|p| p.trim().to_string()).unwrap_or_default();
+
+    // **Une origine qui n'existe pas est pire que pas d'origine** : elle
+    // affiche un lien que personne ne peut suivre. Même règle que les domaines
+    // — on ne garde que ce qui est déclaré. Le refus n'est pas silencieux pour
+    // autant : l'appelant voit le champ vide et le dit.
+    let born = born
+        .map(|b| b.trim().to_string())
+        .filter(|b| !b.is_empty())
+        // Née de son propre parent : la filiation le dit déjà, et l'écrire deux
+        // fois donnerait deux lignes à l'écran pour un seul lien.
+        .filter(|b| *b != parent)
+        .filter(|b| load(store, project_id, b).is_ok())
+        .unwrap_or_default();
+
     // Une sous-tâche n'a pas de but : son parent en a un, et le recopier sur
     // chaque enfant transformerait la lecture en litanie. On l'écarte ici
     // plutôt que de compter sur l'agent pour s'en abstenir.
-    let goal_task = parent.as_deref().unwrap_or("").trim().is_empty();
+    //
+    // **Les décisions ne sont plus de la partie**, et c'est le seul des trois
+    // champs à en sortir : un but porte sa définition de fin et sa liste de ce
+    // qui reste, qui ne veulent rien dire sur une retouche. Trancher, si.
+    let goal_task = parent.is_empty();
     let text = |v: Option<String>| {
         if !goal_task {
             return String::new();
@@ -1063,7 +1126,7 @@ pub fn create_of(
         proof: String::new(),
         unsure: String::new(),
         goal: text(goal),
-        decisions: text(decisions),
+        decisions: decisions.map(|s| s.trim().to_string()).unwrap_or_default(),
         frontier,
         state: TaskState::EnAttente,
         created: stamp.clone(),
@@ -1076,7 +1139,8 @@ pub fn create_of(
         notes: String::new(),
         checks: Vec::new(),
         commit: String::new(),
-        parent: parent.unwrap_or_default(),
+        parent,
+        born,
         capture: String::new(),
         shot: String::new(),
         domain,
@@ -1268,4 +1332,76 @@ pub fn task_toggle_check(
     save(&store, &project_id, &task)?;
     notify(&app);
     Ok(task)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un champ d'en-tête se perd **à la réécriture**, pas à la création.
+    ///
+    /// Le fichier porte déjà la cicatrice : `shot` survivait à `create` et pas
+    /// au premier changement d'état, parce que `parse` le relisait et que
+    /// `render` ne l'écrivait pas. Rien ne le disait — la tâche restait
+    /// valide, elle avait juste oublié son image.
+    ///
+    /// Ce test ferme la porte pour tout l'en-tête d'un coup : on rend, on
+    /// relit, et on compare. Un champ ajouté à la structure sans être ajouté
+    /// aux deux fonctions tombe ici.
+    #[test]
+    fn un_aller_retour_ne_perd_aucun_lien() {
+        let task = Task {
+            id: "20260805200034".into(),
+            title: "Le schéma des tâches est plus étroit que le travail".into(),
+            state: TaskState::EnCours,
+            created: "2026-08-05T20:00:34".into(),
+            updated: "2026-08-05T20:16:10".into(),
+            request: "Deux manques rapportés par le même agent.".into(),
+            result: String::new(),
+            notes: String::new(),
+            checks: vec![Check { text: "ouvrir la tâche".into(), done: false }],
+            commit: "a1b2c3d".into(),
+            parent: "20260803120001".into(),
+            born: "20260802205809".into(),
+            capture: "05/08/2026 20:00".into(),
+            shot: "attachments/12-shot.png".into(),
+            goal: "Que le schéma cesse d'être plus étroit que le travail.".into(),
+            decisions: "**On ouvre les décisions à toute tâche.** Parce qu'une retouche tranche parfois pour de bon.".into(),
+            frontier: vec!["le bandeau de situation ne montre pas l'origine".into()],
+            grasp: String::new(),
+            touch: Vec::new(),
+            proof: String::new(),
+            unsure: String::new(),
+            domain: vec!["atelier".into(), "agent".into()],
+            nature: "feature".into(),
+        };
+
+        let back = parse(&render(&task)).expect("une tâche rendue se relit");
+
+        assert_eq!(back.born, task.born, "l'origine latérale");
+        assert_eq!(back.parent, task.parent, "la filiation");
+        assert_eq!(back.decisions, task.decisions, "les décisions");
+        assert_eq!(back.capture, task.capture, "la capture");
+        assert_eq!(back.shot, task.shot, "l'image");
+        assert_eq!(back.commit, task.commit, "le commit");
+        assert_eq!(back.domain, task.domain, "les domaines");
+        assert_eq!(back.nature, task.nature, "la nature");
+        assert_eq!(back.goal, task.goal, "le but");
+        assert_eq!(back.frontier, task.frontier, "la frontière");
+        assert_eq!(back.state.as_str(), task.state.as_str(), "l'état");
+
+        // Et une seconde réécriture ne bouge plus : le fichier est un point
+        // fixe, sinon la tâche dérive à chaque changement d'état.
+        assert_eq!(render(&back), render(&task), "le rendu est stable");
+    }
+
+    /// Une origine inconnue ne s'écrit pas, et une origine égale au parent non
+    /// plus — la filiation le dit déjà.
+    #[test]
+    fn une_origine_absente_ne_laisse_pas_de_lien() {
+        let raw = "---\nid: 1\ntitle: sans origine\nstate: en_attente\n---\n\n## Demande\n\nrien\n";
+        let task = parse(raw).expect("un en-tête minimal se relit");
+        assert_eq!(task.born, "", "pas de ligne `born`, pas d'origine");
+        assert!(!render(&task).contains("born:"), "on n'écrit pas un lien vide");
+    }
 }

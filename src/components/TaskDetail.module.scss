@@ -129,6 +129,45 @@
   padding: 2px 11px 11px;
 }
 
+/* D'où vient la tâche : une ligne, en tête, discrète.
+ *
+ * Le poids d'un renvoi et pas d'une section — ce qu'on vient lire ici c'est
+ * la demande, pas la généalogie. Mais cliquable en entier : un lien qu'il
+ * faut viser n'est pas un lien. */
+.origin {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0 0 14px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  svg {
+    flex: 0 0 auto;
+  }
+}
+
+.originLabel {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
 /* Les sous-tâches : une ligne chacune, et on ouvre. */
 .kids {
   margin: 0;
