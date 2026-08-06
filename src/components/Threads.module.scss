@@ -74,6 +74,32 @@
   opacity: 0.35;
 }
 
+// Ce qu'il reste au chaud. Collé à la barre, dont il est la lecture chiffrée.
+//
+// Pas de police à chasse fixe, contrairement au poids d'à côté : cette case
+// porte tantôt un nombre, tantôt un mot — « froid » —, et un mot en chasse fixe
+// se lit comme du code au milieu d'une liste.
+//
+// La même largeur que le poids, et pas un pixel de plus : dans cette colonne
+// c'est le titre qui cède, et il cède déjà deux fois. « 60 min » y tient.
+.time {
+  flex: 0 0 auto;
+  min-width: 34px;
+  text-align: right;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+// Les mêmes trois crans que la barre, et exprès : le chiffre ne raconte pas une
+// autre histoire, il dit celle-là précisément. Le dernier quart d'heure est
+// encore une fenêtre, le froid n'en est plus une.
+.time.soon {
+  color: var(--warn);
+}
+.time.cold {
+  color: var(--danger);
+}
+
 .left {
   flex: 0 0 auto;
   min-width: 34px;

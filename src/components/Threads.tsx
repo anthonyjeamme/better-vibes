@@ -232,6 +232,35 @@ function Row({
   /** Assez gros pour être coupé au prochain passage, quoi que dise l'horloge. */
   const over = rule.size > 0 && used >= rule.size;
 
+  /**
+   * Le temps qu'il reste au chaud, en toutes lettres — et **rien quand il n'y a
+   * rien à décompter**.
+   *
+   * La barre le dit déjà en surface ; le chiffre dit *combien*, et c'est ce qui
+   * transforme un dégradé en fenêtre d'action : compacter demande un tour, et
+   * un tour demande quelques minutes. « Encore vingt » et « encore trois » ne
+   * se décident pas pareil, et la barre ne distingue pas les deux.
+   *
+   * Quatre cas où l'on n'affiche pas de compte, et ils ne se valent pas :
+   *
+   *   - **au travail** : chaque appel relance l'heure, donc le décompte repart
+   *     de zéro à chaque tour. Un « 60 min » figé n'apprendrait rien, et
+   *     clignoterait ;
+   *   - **froid** : c'est un mot, pas un compte à rebours. « 0 min » se lirait
+   *     comme un décompte qui continue, alors que l'échéance est passée et que
+   *     le prix est déjà celui de l'écriture ;
+   *   - **sans date** (`dark`) : le poids survit à un redémarrage, l'horloge
+   *     non. On ne sait pas, on ne dit rien ;
+   *   - **jamais ouvert** : le poids affiche déjà « — », et un décompte à côté
+   *     contredirait l'infobulle qui dit n'avoir aucun chiffre.
+   */
+  const clock =
+    !used || !at || busy
+      ? ""
+      : cold
+        ? t("threads.cold")
+        : t("threads.minutes", { m: Math.ceil(left / 60000) });
+
   const tip = !used
     ? t("threads.tipNever")
     : dark
@@ -267,6 +296,15 @@ function Row({
           <span {...cn("mark")} style={{ left: `${Math.round(mark * 100)}%` }} />
         )}
       </span>
+      {/* **Au bout de la barre, pas à côté du poids.** C'est la même chose
+          qu'elle, lue en chiffres : le silence écoulé. Rangé près du poids, il
+          se serait lu comme une propriété de celui-ci — or l'un se remplit en
+          une heure et l'autre reste.
+
+          La case est là même quand elle est vide : sans elle, la barre d'un
+          fil au travail glisserait vers la droite et la colonne cesserait de
+          s'aligner d'une ligne à l'autre. */}
+      <span {...cn("time", { soon, cold })}>{clock}</span>
       <span {...cn("left", { over })}>{used ? short(used) : "—"}</span>
     </div>
   );

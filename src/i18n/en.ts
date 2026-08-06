@@ -267,6 +267,10 @@ const en = {
   threads: {
     title: "Threads",
     untitled: "Untitled",
+    // On the line, next to the bar. The tooltip carries the consequence; here
+    // there is only room for the fact.
+    minutes: "{m} min",
+    cold: "cold",
     tipWarm:
       "{n} tokens, warm for another {m} min. Every call restarts the hour — while it stays warm, this thread is read from cache.",
     tipCold:

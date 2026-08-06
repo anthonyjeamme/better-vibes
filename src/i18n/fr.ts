@@ -267,6 +267,10 @@ const fr: Partial_<Catalogue> = {
   threads: {
     title: "Les fils",
     untitled: "Sans titre",
+    // Sur la ligne, à côté de la barre. L'infobulle en dit la conséquence ;
+    // ici il n'y a la place que pour le fait.
+    minutes: "{m} min",
+    cold: "froid",
     tipWarm:
       "{n} tokens, encore chaud pour {m} min. Chaque appel relance l'heure — tant qu'il est chaud, ce fil est lu depuis le cache.",
     tipCold:
