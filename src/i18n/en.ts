@@ -233,6 +233,12 @@ const en = {
     favourite: "Pin to the top",
   },
 
+  cold: {
+    notice:
+      "This thread weighs {n} tokens and has gone cold. The next message rewrites all of it at write price — compacting first costs the same and leaves it light.",
+    compact: "Compact first",
+  },
+
   context: {
     fill: "Context",
     cache: "Read from cache",

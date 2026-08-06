@@ -21,6 +21,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Columns2, Copy, CornerUpLeft, FileText, Hash, List, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
+import ColdNotice from "../components/ColdNotice";
 import ContextRing from "../components/ContextRing";
 import {
   useContextMenu,
@@ -1103,6 +1104,17 @@ function Thread({
 
           Un clic ouvre la sortie **et** range la ligne : aller lire est la
           seule façon honnête de dire qu'on a vu. */}
+      {/* Avant les commandes : c'est une question sur le message qu'on est en
+          train d'écrire, pas sur ce qui tourne. */}
+      <ColdNotice
+        usage={s.usage}
+        onCompact={
+          s.inFlight === 0 && route(COMPACT, LOCAL, s.commands).to === "agent"
+            ? () => void api.prompt(COMPACT, { command: COMPACT })
+            : undefined
+        }
+      />
+
       {runs.length > 0 && (
         <div {...cn("runs")}>
           {runs.map((r) => (

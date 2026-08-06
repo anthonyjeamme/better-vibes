@@ -1,0 +1,37 @@
+// Au-dessus du champ, dans le même registre que les commandes qui tournent :
+// une ligne, pas un encadré. Ce n'est ni une alerte ni une panne — c'est un
+// prix qu'on annonce avant qu'il soit payé.
+.ColdNotice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.45;
+}
+
+// Une seule action, et l'autre est de ne rien faire : écrire son message. Un
+// bouton « garder tout » aurait demandé un geste pour obtenir le défaut.
+.act {
+  flex: 0 0 auto;
+  padding: 3px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+
+  &:hover {
+    border-color: var(--accent);
+    color: var(--text-strong);
+  }
+}

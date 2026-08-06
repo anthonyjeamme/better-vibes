@@ -233,6 +233,12 @@ const fr: Partial_<Catalogue> = {
     favourite: "Épingler en haut",
   },
 
+  cold: {
+    notice:
+      "Ce fil pèse {n} tokens et il a refroidi. Le prochain message le réécrit en entier au prix d'écriture — le compacter d'abord coûte pareil et le laisse léger.",
+    compact: "Compacter d'abord",
+  },
+
   context: {
     fill: "Contexte",
     cache: "Lu en cache",
