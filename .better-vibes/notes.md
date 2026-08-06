@@ -39,6 +39,7 @@ Ce qui reste ouvert de la session du 5 :
   suspect : l'injection par `_session/steering`.
 """
 
+--> montrer dans les tabs, que le cache va expirer ?
 
 Les taches sont stack ---> chiant
 

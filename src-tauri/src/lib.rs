@@ -28,6 +28,7 @@ mod settings;
 mod shellpath;
 mod shots;
 mod situation;
+mod subjects;
 mod tasks;
 mod usage;
 mod vigil;
@@ -145,6 +146,11 @@ pub fn run() {
             conversations::conversation_ready,
             conversations::conversation_delete,
             conversations::conversation_suggest_title,
+            conversations::conversation_subject,
+            subjects::subjects_list,
+            subjects::subject_create,
+            subjects::subject_write,
+            subjects::subject_remove,
             settings::settings_read,
             settings::settings_write,
             avatar::avatar_read,

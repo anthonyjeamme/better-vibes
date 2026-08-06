@@ -48,7 +48,9 @@ export default function Technique({
     void invoke<Domain[]>("domains_read", { projectId })
       .then(setDomains)
       .catch(() => setDomains([]));
-    void invoke<string>("situation", { projectId })
+    // Hors de tout onglet : le bloc du projet, sans le cap d'un fil — il n'y en
+    // a pas ici, et en montrer un serait montrer celui de quelqu'un d'autre.
+    void invoke<string>("situation", { projectId, conversation: null })
       .then(setSituation)
       .catch(() => {});
   }, [projectId]);

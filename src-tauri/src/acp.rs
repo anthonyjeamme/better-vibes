@@ -1324,7 +1324,10 @@ pub async fn acp_prompt(
     } else {
         let app = app.clone();
         let pid = project_id.clone();
-        tauri::async_runtime::spawn_blocking(move || crate::situation::build(&app, &pid))
+        // Le fil, pas seulement le projet : c'est lui qui porte le cap, et le
+        // cap est la seule part de ce bloc qui n'appartienne pas au dépôt.
+        let conv = conversation.clone();
+        tauri::async_runtime::spawn_blocking(move || crate::situation::build(&app, &pid, &conv))
             .await
             .map_err(|e| format!("situation interrompue : {e}"))?
     };

@@ -251,6 +251,19 @@ const fr: Partial_<Catalogue> = {
     keepOff: "Autoriser à nouveau le compactage automatique",
   },
 
+  subjects: {
+    title: "Les sujets",
+    add: "Nouveau sujet",
+    edit: "Éditer",
+    namePlaceholder: "Éditeur de HUD…",
+    empty:
+      "Rien pour l'instant. Un sujet est ce sur quoi un fil revient — plus long qu'une tâche, plus court que le projet.",
+    noScope:
+      "Aucun cadrage écrit : le nom seul fera office de cap, ce qui marche moins bien.",
+    scopePlaceholder:
+      "Ce que ce sujet couvre, et ce qu'il ne couvre pas. Ce texte part en tête de chaque tour du fil qui le suit — écris-le pour qu'il serve, pas pour qu'il se lise.",
+  },
+
   threads: {
     title: "Les fils",
     untitled: "Sans titre",
@@ -581,6 +594,8 @@ const fr: Partial_<Catalogue> = {
   },
 
   taskCard: {
+    run: "Lancer",
+    open: "Ouvrir",
     copyId: "Copier l'identifiant",
     busy: "Une tâche tourne déjà",
     markAs: "Marquer {nature}",

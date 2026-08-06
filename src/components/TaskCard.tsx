@@ -1,18 +1,14 @@
 import {
-  Bug,
   CircleCheck,
   CircleDot,
   Flag,
   Clock,
-  Copy,
   MessageCircleQuestion,
   Play,
-  Sparkles,
-  Trash2,
   TriangleAlert,
-  Wrench,
 } from "lucide-react";
-import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
+import ContextMenu from "./ContextMenu";
+import { NatureIcon, taskMenu } from "./taskMenu";
 import getClassName from "../lib/classname";
 import type { Task, TaskState } from "../tasks";
 import styles from "./TaskCard.module.scss";
@@ -51,31 +47,6 @@ function tint(id: string) {
   // Written as a custom property, the browser recomputes it on its own the
   // moment the theme attribute changes.
   return { "--h": h } as React.CSSProperties;
-}
-
-/** The closed vocabulary, in one place. Must stay aligned with `NATURES` on the
- *  Rust side — that one filters, this one only offers. */
-const NATURES = ["bug", "feature", "chore"] as const;
-
-/**
- * The nature, as an icon alone.
- *
- * Deliberately mute: the card already carries a state, areas and a title, and a
- * fourth thing to **read** would make it unreadable. The icon is recognised
- * without a word, and hovering gives the name for whoever hesitates.
- */
-function NatureIcon({ nature }: { nature: string }) {
-  const p = { size: 12, strokeWidth: 1.75 };
-  switch (nature) {
-    case "bug":
-      return <Bug {...p} />;
-    case "feature":
-      return <Sparkles {...p} />;
-    case "chore":
-      return <Wrench {...p} />;
-    default:
-      return null;
-  }
 }
 
 function StateIcon({ state }: { state: TaskState }) {
@@ -135,46 +106,9 @@ export default function TaskCard({
   const t = useT();
   const remaining = task.checks.filter((c) => !c.done).length;
 
-  /**
-   * The card's menu: what you do **without opening the record**.
-   *
-   * The nature first, because it's the most frequent gesture — the agent
-   * guesses it at creation and you correct it with a click. Ticking the nature
-   * already set removes it: that's the only way back to “unclassified” without
-   * inventing a “none” entry.
-   *
-   * The domain isn't there: N areas don't fit in a flat menu, its place is the
-   * record.
-   */
-  const menu: ContextMenuItem[] = [
-    ...NATURES.map((n) => ({
-      // The nature itself stays in the code's vocabulary — `bug` is `bug` in
-      // both languages, and it's the word the file carries.
-      label: t(task.nature === n ? "taskCard.notNature" : "taskCard.markAs", {
-        nature: n,
-      }),
-      icon: <NatureIcon nature={n} />,
-      onSelect: () => onNature(task.nature === n ? "" : n),
-    })),
-    "separator" as const,
-    {
-      label: t("taskCard.copyId"),
-      icon: <Copy size={12} strokeWidth={1.75} />,
-      // This identifier is how you point an agent at a task.
-      onSelect: () => void navigator.clipboard.writeText(task.id).catch(() => {}),
-    },
-    ...(onDelete
-      ? ([
-          "separator",
-          {
-            label: t("common.delete"),
-            icon: <Trash2 size={12} strokeWidth={1.75} />,
-            danger: true,
-            onSelect: onDelete,
-          },
-        ] as ContextMenuItem[])
-      : []),
-  ];
+  // Le menu vit dans `taskMenu`, partagé avec les lignes du panneau : voir
+  // là-bas pour ce qu'il contient et pourquoi.
+  const menu = taskMenu({ task, busy, onOpen, onRun, onNature, onDelete });
 
   return (
     <ContextMenu options={menu}>
@@ -204,7 +138,7 @@ export default function TaskCard({
         {task.state === "en_attente" && (
           <button
             {...cn(":icon")}
-            title={t(busy ? "taskCard.busy" : "services.run")}
+            title={t(busy ? "taskCard.busy" : "taskCard.run")}
             disabled={busy}
             onClick={(e) => {
               e.stopPropagation();

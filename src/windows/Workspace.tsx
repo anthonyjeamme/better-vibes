@@ -27,6 +27,7 @@ import NotesDock from "../components/NotesDock";
 import Quota from "../components/Quota";
 import Services from "../components/Services";
 import Threads from "../components/Threads";
+import Subjects from "../components/Subjects";
 import { useAutoCompact } from "../store/compact";
 import SplitPane from "../components/SplitPane";
 import TaskCard from "../components/TaskCard";
@@ -401,6 +402,25 @@ export default function Workspace({
     return `${done} sur ${kids.length}`;
   };
 
+  /**
+   * Corriger la nature. **L'écran d'abord** : corriger une étiquette ne peut
+   * pas être refusé, et attendre le disque ferait clignoter le menu.
+   */
+  const setNature = (task: Task, nature: string) => {
+    setList((l) => l.map((x) => (x.id === task.id ? { ...x, nature } : x)));
+    void api.setNature(projectId, task.id, nature).catch(() => {});
+  };
+
+  /** Retirer une tâche, et ses sous-tâches avec elle — comme le fait Rust. */
+  const removeTask = (task: Task) => {
+    const gone = new Set([
+      task.id,
+      ...list.filter((k) => k.parent === task.id).map((k) => k.id),
+    ]);
+    setList((l) => l.filter((x) => !gone.has(x.id)));
+    void api.remove(projectId, task.id).catch(() => void reload());
+  };
+
   const open = list.find((t) => t.id === openId) ?? null;
 
   return (
@@ -417,12 +437,27 @@ export default function Workspace({
             {/* Between the environment and the plan: in conversation mode,
                 knowing what is open saves going back to the workshop to ask. It
                 isn't in the workshop, where tasks are already the centre. */}
-            <TaskList tasks={list} onOpen={setOpenId} />
+            {/* Les mêmes gestes que sur une carte : en mode conversation, ce
+                panneau est la seule vue des tâches, et y renvoyer à l'atelier
+                pour lancer ce qu'on vient de décider en écrivant serait le
+                détour que ce panneau existe pour éviter. */}
+            <TaskList
+              tasks={list}
+              busy={running !== null}
+              onOpen={setOpenId}
+              onRun={(t) => void run(t)}
+              onNature={setNature}
+              onDelete={removeTask}
+            />
             {/* Au-dessus du forfait, et c'est la même question à deux échelles :
                 l'un dit ce qui reste pour la semaine, l'autre ce que va coûter
                 le prochain message selon le fil où on l'écrit. Sa place est ici
                 plus qu'à l'atelier — c'est en écrivant qu'on choisit un fil. */}
             <Threads projectId={projectId} />
+            {/* Sous les fils, et pas au-dessus : les fils sont ce qui existe,
+                les sujets ce qu'on aimerait qu'ils suivent. On regarde d'abord
+                ce qui est ouvert. */}
+            <Subjects projectId={projectId} />
             <Quota />
           </div>
         </SplitPane>
@@ -488,25 +523,10 @@ export default function Workspace({
                     progress={progress(t.id)}
                     onOpen={() => setOpenId(t.id)}
                     onRun={() => void run(t)}
-                    onNature={(n) => {
-                      // The screen first: correcting a label can't be refused.
-                      setList((l) =>
-                        l.map((x) => (x.id === t.id ? { ...x, nature: n } : x))
-                      );
-                      void api.setNature(projectId, t.id, n).catch(() => {});
-                    }}
+                    onNature={(n) => setNature(t, n)}
                     onDelete={
                       // Not from under an agent writing into it.
-                      t.state === "en_cours"
-                        ? undefined
-                        : () => {
-                            const gone = new Set([
-                              t.id,
-                              ...list.filter((k) => k.parent === t.id).map((k) => k.id),
-                            ]);
-                            setList((l) => l.filter((x) => !gone.has(x.id)));
-                            void api.remove(projectId, t.id).catch(() => void reload());
-                          }
+                      t.state === "en_cours" ? undefined : () => removeTask(t)
                     }
                   />
                 ))}

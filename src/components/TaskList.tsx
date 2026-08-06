@@ -1,7 +1,9 @@
 import { ListTodo } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
+import ContextMenu from "./ContextMenu";
 import StatusDot, { type Status } from "./StatusDot";
+import { taskMenu } from "./taskMenu";
 import type { Task } from "../tasks";
 import styles from "./TaskList.module.scss";
 
@@ -41,9 +43,26 @@ const day = (stamp: string) => stamp.slice(0, 10);
 export default function TaskList({
   tasks,
   onOpen,
+  onRun,
+  onNature,
+  onDelete,
+  busy,
 }: {
   tasks: Task[];
   onOpen: (id: string) => void;
+  /**
+   * Les mêmes gestes que sur une carte, et **pour la même raison**.
+   *
+   * Ce panneau est la seule vue des tâches en mode conversation : sans eux, il
+   * faudrait revenir à l'atelier pour lancer ce qu'on vient de décider en
+   * écrivant. Ils vivent dans `Workspace`, qui tient la liste et sait ce qui
+   * tourne — voir `taskMenu` pour ce que le menu en fait.
+   */
+  onRun: (task: Task) => void;
+  onNature: (task: Task, nature: string) => void;
+  onDelete: (task: Task) => void;
+  /** Une tâche tourne déjà : on n'en propose pas une seconde. */
+  busy: boolean;
 }) {
   const t = useT();
   const today = day(new Date().toISOString());
@@ -94,16 +113,33 @@ export default function TaskList({
     const [, dot, key] = STATES[task.state];
     const n = progress(task);
     return (
-      <button
+      /* Le même menu que sur une carte, construit au même endroit : un clic
+         droit ne doit pas donner autre chose selon la surface. L'enveloppe est
+         en `display: contents`, elle ne s'intercale donc pas dans la colonne. */
+      <ContextMenu
         key={task.id}
-        {...cn("task", { closed })}
-        title={`${t(key)}${n ? ` · ${n}` : ""}`}
-        onClick={() => onOpen(task.id)}
+        options={taskMenu({
+          task,
+          busy,
+          onOpen: () => onOpen(task.id),
+          onRun: () => onRun(task),
+          onNature: (nature) => onNature(task, nature),
+          // Jamais sous un agent en train d'y écrire — la même règle que sur
+          // une carte, et c'est l'absence de l'entrée qui la dit.
+          onDelete:
+            task.state === "en_cours" ? undefined : () => onDelete(task),
+        })}
       >
-        <StatusDot status={dot} />
-        <span {...cn("title")}>{task.title}</span>
-        {n && <span {...cn("progress")}>{n}</span>}
-      </button>
+        <button
+          {...cn("task", { closed })}
+          title={`${t(key)}${n ? ` · ${n}` : ""}`}
+          onClick={() => onOpen(task.id)}
+        >
+          <StatusDot status={dot} />
+          <span {...cn("title")}>{task.title}</span>
+          {n && <span {...cn("progress")}>{n}</span>}
+        </button>
+      </ContextMenu>
     );
   };
 

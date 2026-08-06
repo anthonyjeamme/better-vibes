@@ -1,4 +1,4 @@
-import { Layers, Lock, LockOpen } from "lucide-react";
+import { Check, Compass, Layers, Lock, LockOpen } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
@@ -127,6 +127,9 @@ export default function ContextRing({
   onCompact,
   keep,
   onKeep,
+  subjects,
+  subject,
+  onSubject,
 }: {
   usage: Usage;
   /** Absent when the agent hasn't announced `/compact`, or when it's busy. */
@@ -135,6 +138,11 @@ export default function ContextRing({
   keep?: boolean;
   /** Absent quand la protection ne se règle pas d'ici. */
   onKeep?: () => void;
+  /** Les sujets déclarés du projet. Vide tant qu'on n'en a créé aucun. */
+  subjects?: { id: string; name: string }[];
+  /** Le sujet que ce fil suit, ou vide. */
+  subject?: string;
+  onSubject?: (id: string) => void;
 }) {
   const t = useT();
   const { used = 0, size = 0 } = usage;
@@ -164,6 +172,33 @@ export default function ContextRing({
       ),
       onSelect: onKeep,
     });
+  }
+
+  /**
+   * Le cap, en dernier et derrière un trait.
+   *
+   * Il n'a rien à voir avec les deux au-dessus — ceux-là décident de ce qu'on
+   * oublie, celui-ci de ce dont on parle — mais c'est ici qu'il se pose : c'est
+   * le seul menu qui appartienne à un fil et à lui seul. Un fil se rattache
+   * après coup bien plus souvent qu'il ne naît d'un sujet, et sans cette
+   * entrée il n'y aurait qu'une seule manière d'obtenir un cap.
+   */
+  if (onSubject && subjects && subjects.length > 0) {
+    items.push("separator");
+    for (const s of subjects) {
+      const on = subject === s.id;
+      items.push({
+        label: s.name,
+        icon: on ? (
+          <Check size={12} strokeWidth={2} />
+        ) : (
+          <Compass size={12} strokeWidth={1.75} />
+        ),
+        // Recliquer sur le cap courant le retire : le geste qui pose est celui
+        // qui enlève, et il n'y a pas d'entrée « aucun » à faire vivre.
+        onSelect: () => onSubject(on ? "" : s.id),
+      });
+    }
   }
 
   /**

@@ -85,6 +85,20 @@ pub struct Conversation {
     /// protège doit le rester en rouvrant le projet ailleurs.
     #[serde(default)]
     pub keep: bool,
+    /// **Le cap de ce fil** : l'identifiant d'un sujet, ou vide.
+    ///
+    /// Rattaché, le fil reçoit le cadrage du sujet en tête de chaque tour, et
+    /// l'agent ramène la discussion dessus au lieu de suivre la dérive. C'est
+    /// une instruction, pas une barrière — la barrière n'existe pas, et
+    /// prétendre le contraire serait mentir sur ce qu'un modèle sait tenir.
+    ///
+    /// Ça vit dans le dépôt parce que ça décrit la conversation, comme `keep` :
+    /// rouvrir le projet ailleurs doit rendre le même cap.
+    ///
+    /// Un identifiant qui ne désigne plus rien est ignoré : supprimer un sujet
+    /// ne touche pas aux fils, ils perdent seulement leur cap.
+    #[serde(default)]
+    pub subject: String,
 }
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
@@ -148,6 +162,7 @@ pub fn conversation_create(
         doc: String::new(),
         parent: String::new(),
         keep: false,
+        subject: String::new(),
     };
     match after.and_then(|a| list.iter().position(|c| c.id == a)) {
         Some(n) => list.insert(n + 1, fresh),
@@ -329,6 +344,26 @@ pub fn conversation_keep(
     Ok(list)
 }
 
+/// Rattache un fil à un sujet, ou le détache — `subject` vide.
+///
+/// On ne vérifie pas que le sujet existe : le fichier des sujets peut être
+/// édité à la main, et refuser ici obligerait à tenir les deux fichiers
+/// synchronisés. Un identifiant mort ne fait rien, ce qui est la bonne réponse.
+#[tauri::command]
+pub fn conversation_subject(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    id: String,
+    subject: String,
+) -> Result<Vec<Conversation>, String> {
+    let mut list = load(&store, &project_id);
+    if let Some(c) = list.iter_mut().find(|c| c.id == id) {
+        c.subject = subject.trim().to_string();
+    }
+    save(&store, &project_id, &list)?;
+    Ok(list)
+}
+
 #[tauri::command]
 pub fn conversation_rename(
     store: tauri::State<'_, SharedStore>,
@@ -398,6 +433,11 @@ pub fn spawn_fork(
         list[at].pane.clone()
     };
 
+    // **Le cap se transmet.** Un fil ouvert à côté d'un fil cadré travaille sur
+    // la même chose : le détacher obligerait à le recadrer à la main, et c'est
+    // le moment précis où personne ne le fait.
+    let subject = list[at].subject.clone();
+
     let fresh = Conversation {
         id: fresh_id(),
         title: title.trim().to_string(),
@@ -410,6 +450,7 @@ pub fn spawn_fork(
         doc: String::new(),
         parent: parent.to_string(),
         keep: false,
+        subject,
     };
     list.insert(at + 1, fresh.clone());
     save(store, project_id, &list)?;

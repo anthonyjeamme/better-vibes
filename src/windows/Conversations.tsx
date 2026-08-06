@@ -52,6 +52,8 @@ import {
   type Entry,
 } from "../store/acpStream";
 import { useOpenConversation } from "../store/openConversation";
+import { useOpenSubject } from "../store/openSubject";
+import { useSubjects } from "../store/subjects";
 import { useOpenDoc } from "../store/openDoc";
 import Document from "../components/Document";
 import styles from "./Conversations.module.scss";
@@ -75,6 +77,8 @@ interface Conversation {
   parent: string;
   /** Protégée du compactage automatique. Voir `conversations.rs`. */
   keep: boolean;
+  /** Le sujet que ce fil suit, ou vide. Voir `subjects.rs`. */
+  subject: string;
 }
 
 /**
@@ -268,6 +272,7 @@ function Thread({
   visible,
   pending,
   onRename,
+  onSubject,
   onChoose,
 }: {
   projectId: string;
@@ -276,10 +281,13 @@ function Thread({
   /** A fresh tab: it's waiting to know which session to open. */
   pending: boolean;
   onRename: (title: string) => void;
+  /** Poser ou retirer le cap. Vide = détacher. */
+  onSubject: (subject: string) => void;
   onChoose: (resume?: PastSession, kind?: string) => void;
 }) {
   const t = useT();
   const s = useAcpStream(conv.id);
+  const subjects = useSubjects(projectId);
   const api = streamOf(conv.id);
   const quiet = useQuiet();
   const [draft, setDraft] = useState("");
@@ -1353,6 +1361,12 @@ function Thread({
                 keep: !conv.keep,
               }).catch(() => {})
             }
+            /* Le cap se pose ici aussi : un fil se rattache à un sujet bien
+               plus souvent qu'il ne naît d'un, et l'anneau est le seul menu
+               qui n'appartienne qu'à cette conversation. */
+            subjects={subjects}
+            subject={conv.subject}
+            onSubject={onSubject}
           />
         </div>
       </div>
@@ -1611,11 +1625,19 @@ export default function Conversations({ projectId }: { projectId: string }) {
    * decided for you.
    */
   const create = useCallback(
-    (opts: { after?: string; pane?: string; ask?: boolean }) => {
+    (opts: {
+      after?: string;
+      pane?: string;
+      ask?: boolean;
+      /** Un nom donné d'avance, quand l'appelant en a un — un sujet, par exemple. */
+      title?: string;
+      /** Le cap que ce fil suivra. Voir `subjects.rs`. */
+      subject?: string;
+    }) => {
       const id = freshId();
       const fresh: Conversation = {
         id,
-        title: "Untitled",
+        title: opts.title ?? "Untitled",
         pane: opts.pane ?? id,
         pending: opts.ask ?? false,
         color: "",
@@ -1624,6 +1646,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
         doc: "",
         parent: "",
         keep: false,
+        subject: opts.subject ?? "",
       };
       // The tab appears at the moment of the click. We're the ones drawing its
       // identifier, so nothing hinges on the call returning: the file will only
@@ -1641,7 +1664,21 @@ export default function Conversations({ projectId }: { projectId: string }) {
         after: opts.after ?? null,
         pane: opts.pane ?? null,
         pending: opts.ask ?? false,
-      }).catch(() => {});
+      })
+        // Le cap se pose après coup : `conversation_create` ne connaît que ce
+        // qui fait un onglet, et un sujet n'en fait pas partie — c'est une
+        // chose qu'on lui accroche, comme la couleur ou la protection.
+        .then(() =>
+          opts.subject
+            ? invoke("conversation_subject", {
+                projectId,
+                id,
+                subject: opts.subject,
+              })
+            : null
+        )
+        .catch(() => {});
+      return id;
     },
     [projectId]
   );
@@ -1838,6 +1875,33 @@ export default function Conversations({ projectId }: { projectId: string }) {
   );
 
   /**
+   * « Parle-moi de ce sujet », dit depuis la colonne de droite.
+   *
+   * **Un fil par sujet, pas un de plus.** Le geste est celui de quelqu'un qui
+   * veut reprendre là où il en était : ouvrir un deuxième fil sur le même cap
+   * remplirait la rangée de doublons, et surtout couperait en deux la mémoire
+   * de ce sujet — ce qui est précisément ce qu'on essayait d'éviter en le
+   * créant. Le même raisonnement que les onglets de document, pour la même
+   * raison.
+   *
+   * Le fil s'ouvre en attente de choix, comme n'importe quel onglet neuf : rien
+   * ne décide à la place de quelqu'un s'il reprend une session ou s'il repart.
+   */
+  useOpenSubject(
+    useCallback(
+      (id: string, name: string) => {
+        const found = list.find((c) => c.subject === id && !c.kind);
+        if (found) {
+          setActive((a) => ({ ...a, [paneOf(found)]: found.id }));
+          return;
+        }
+        create({ ask: true, title: name, subject: id });
+      },
+      [list, create]
+    )
+  );
+
+  /**
    * « Ouvre ce fichier », dit depuis un chemin cliqué dans un fil.
    *
    * **Déjà ouvert : on y va, on ne le rouvre pas.** Le chemin est l'identité du
@@ -1878,6 +1942,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
               doc: doc.path,
               parent: "",
               keep: false,
+              subject: "",
             };
             setList((l) => [...l, fresh]);
             setActive((a) => ({ ...a, [fresh.pane]: id }));
@@ -2054,6 +2119,14 @@ export default function Conversations({ projectId }: { projectId: string }) {
           );
         };
 
+        /** Poser ou retirer le cap d'un fil. `subject` vide = le détacher. */
+        const recap = (id: string, subject: string) => {
+          setList((l) => l.map((c) => (c.id === id ? { ...c, subject } : c)));
+          void invoke("conversation_subject", { projectId, id, subject }).catch(
+            () => {}
+          );
+        };
+
         const reorder = (id: string, to: number) => {
           setList((l) => moveWithin(l, id, to));
           void invoke("conversation_move", { projectId, id, to }).catch(() => {});
@@ -2151,6 +2224,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
                   visible={t.id === current.id}
                   pending={t.pending}
                   onRename={(title) => void rename(t.id, title)}
+                  onSubject={(subject) => recap(t.id, subject)}
                   onChoose={(resume, kind) => void choose(t.id, resume, kind)}
                 />
               ))}

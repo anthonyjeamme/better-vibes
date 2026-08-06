@@ -251,6 +251,19 @@ const en = {
     keepOff: "Allow automatic compaction again",
   },
 
+  subjects: {
+    title: "Subjects",
+    add: "New subject",
+    edit: "Edit",
+    namePlaceholder: "HUD editor…",
+    empty:
+      "Nothing yet. A subject is what a thread keeps coming back to — longer than a task, shorter than the project.",
+    noScope:
+      "No framing written: the name alone will do the steering, which works less well.",
+    scopePlaceholder:
+      "What this subject covers, and what it doesn't. This text goes out at the head of every turn in the thread that follows it — write it to be used, not to be read.",
+  },
+
   threads: {
     title: "Threads",
     untitled: "Untitled",
@@ -581,6 +594,8 @@ const en = {
   },
 
   taskCard: {
+    run: "Run",
+    open: "Open",
     copyId: "Copy id",
     busy: "A task is already running",
     markAs: "Mark as {nature}",

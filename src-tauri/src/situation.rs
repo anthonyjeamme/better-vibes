@@ -107,7 +107,11 @@ fn clip(text: &str, max: usize) -> String {
 
 /// Assembles the situation block. Short by construction: it goes out in every
 /// turn, not in a report.
-pub fn build(app: &AppHandle, project_id: &str) -> String {
+///
+/// `conversation` : le fil pour lequel on prépare le tour. Le bloc est presque
+/// entièrement commun au projet, mais le cap ne l'est pas — c'est la seule
+/// chose ici qui appartienne à un onglet plutôt qu'au dépôt.
+pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
     let store = app.state::<SharedStore>();
     let mut out = String::new();
 
@@ -467,14 +471,61 @@ pub fn build(app: &AppHandle, project_id: &str) -> String {
         }
     }
 
+    // --- le cap de ce fil
+    //
+    // **En dernier, et c'est délibéré.** Tout ce qui précède décrit le projet ;
+    // ceci dit ce que cette conversation-ci a le droit d'être. Une consigne de
+    // cadrage doit gagner contre le reste du bloc, et ce qu'on lit en dernier
+    // pèse plus lourd que ce qu'on a lu au début.
+    //
+    // Elle recentre, elle n'interdit pas. Un fil qui refuse sèchement fait
+    // perdre ce qu'on venait de dire : on le dit, on range ailleurs, et on
+    // revient. C'est la seule forme qu'un modèle puisse tenir honnêtement —
+    // il n'y a pas de barrière ici, seulement une instruction, et prétendre
+    // le contraire serait promettre ce qu'on ne peut pas livrer.
+    //
+    // Rien n'est verrouillé pendant ce calcul : on lit une liste, on la relâche,
+    // puis on lit l'autre fichier. Tenir le premier verrou en appelant le second
+    // lecteur suffirait à figer le tour.
+    let subject = if conversation.is_empty() {
+        None
+    } else {
+        crate::conversations::conversations_list(store.clone(), project_id.to_string())
+            .into_iter()
+            .find(|c| c.id == conversation)
+            .and_then(|c| crate::subjects::find(&store, project_id, &c.subject))
+    };
+    if let Some(s) = subject {
+        out.push_str(&format!("\n---\n\nLe cap de ce fil : « {} ».\n", s.name));
+        if !s.scope.trim().is_empty() {
+            out.push_str(&format!("{}\n", s.scope.trim()));
+        }
+        out.push_str(
+            "\nTu réponds dans ce sujet. Ce qui n'en relève pas, tu le ranges au lieu de\n\
+             le traiter : dis-le en une phrase, propose d'en parler dans un autre fil ou\n\
+             de le noter, et reviens au sujet. Tu ne refuses pas sèchement — mais tu ne\n\
+             suis pas la dérive non plus, et si la discussion s'éloigne, c'est toi qui\n\
+             ramènes, sans qu'on ait à te le redemander.\n",
+        );
+    }
+
     out
 }
 
 /// **`async` is mandatory.** The situation queries the real state of services,
 /// so it opens one connection per port. On the main thread, that's a freeze.
+///
+/// `conversation` est facultatif : le panneau Technique montre le bloc du
+/// projet, hors de tout onglet. Il n'a alors pas de cap à montrer, et c'est
+/// exact — le cap n'existe que dans un fil.
 #[tauri::command]
-pub async fn situation(app: AppHandle, project_id: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || build(&app, &project_id))
+pub async fn situation(
+    app: AppHandle,
+    project_id: String,
+    conversation: Option<String>,
+) -> Result<String, String> {
+    let conv = conversation.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || build(&app, &project_id, &conv))
         .await
         .map_err(|e| format!("situation interrompue : {e}"))
 }
