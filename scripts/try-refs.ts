@@ -4,6 +4,11 @@ const A = "C:\\workspace\\better-vibes\\.better-vibes\\attachments\\178574950530
 const B = "C:\\workspace\\better-vibes\\.better-vibes\\captures\\shot-2.png";
 const LOG = "C:\\workspace\\better-vibes\\.better-vibes\\attachments\\1785-paste.txt";
 const OUT = "C:\\Users\\tony-\\Desktop\\photo.jpg";
+/** Un dossier à espaces, qui est la norme sous Windows et non l'exception. */
+const SPACED =
+  "C:\\My Projects\\better vibes\\.better-vibes\\attachments\\1785-image.png";
+/** Le même, hors du projet : seul sur sa ligne, ça suffit (voir `keeps`). */
+const SPACED_OUT = "C:\\My Projects\\Screen Shots\\photo.jpg";
 
 const cases: [string, string][] = [
   ["appended, one", `corrige le bouton\n${A}`],
@@ -16,6 +21,11 @@ const cases: [string, string][] = [
   ["a relative image in prose stays text", `le fichier assets/logo.png est vieux`],
   ["nothing at all", `salut, ça va ?`],
   ["only the path", A],
+  ["spaces in the folder, own line", SPACED],
+  ["spaces, outside the project, own line", SPACED_OUT],
+  ["spaces, inline", `regarde ${SPACED} en haut`],
+  ["an image URL stays text", `https://exemple.fr/photo.png`],
+  ["a sentence ending on a path stays text", `voici la capture ${OUT}`],
 ];
 
 for (const [name, text] of cases) {
@@ -56,6 +66,16 @@ const sent: [string, string, number][] = [
   ["twice, the same one", `${A} puis encore ${A}`, 2],
   ["a block on its own line", `voilà le log :\n\n${LOG}\n\net donc ?`, 1],
   ["named, plus one appended", `regarde ${A} stp\n${B}`, 2],
+  ["a folder with spaces, named mid-sentence", `regarde ${SPACED} on voit`, 1],
+  ["a folder with spaces, at the very end", `le souci est là : ${SPACED}`, 1],
+  ["a folder with spaces, comma right after", `regarde ${SPACED}, tu vois ?`, 1],
+  ["a folder with spaces, appended on its line", `corrige ça\n${SPACED}`, 1],
+  ["two, one of them spaced", `${SPACED} et ${A} ensemble`, 2],
+  // Ce qui ne doit PAS bouger : sans ces trois-là, la fusion se paierait en
+  // phrases avalées.
+  ["an image URL alone on its line is not a file", `https://exemple.fr/photo.png`, 0],
+  ["a sentence that ends on a path is a sentence", `voici la capture ${OUT}`, 0],
+  ["a relative folder in prose stays prose", `le dossier .better-vibes/ il y a shot.png`, 0],
 ];
 
 let bad = 0;

@@ -5,23 +5,10 @@ import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import Modal from "./Modal";
 import type { Repo } from "./CommitConfirm";
+import type { Commit, FileChange } from "../lib/git";
 import styles from "./PullConfirm.module.scss";
 
 const cn = getClassName(styles);
-
-interface Commit {
-  hash: string;
-  date: string;
-  author: string;
-  subject: string;
-}
-
-interface FileChange {
-  path: string;
-  added: number;
-  deleted: number;
-  binary: boolean;
-}
 
 interface Incoming {
   commits: Commit[];

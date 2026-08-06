@@ -406,7 +406,8 @@ export default function Services({ projectId }: { projectId: string }) {
       // declare when you don't have to retype nature, folder and locks.
       label: t("services.duplicate"),
       icon: <CopyPlus size={13} strokeWidth={1.75} />,
-      onSelect: () => setEditing({ ...s, id: "", name: `${s.name} (copie)` }),
+      onSelect: () =>
+        setEditing({ ...s, id: "", name: t("services.copyOf", { name: s.name }) }),
     });
     items.push({
       label: t("common.edit"),
@@ -466,14 +467,16 @@ export default function Services({ projectId }: { projectId: string }) {
                   look, one place to click. */}
               <button
                 {...cn("gutter", { on: running })}
+                // Une tâche se **lance** et un service **démarre** : au repos
+                // les deux mots diffèrent, et c'est ce que l'infobulle apprend.
+                // À l'arrêt le geste est le même — les deux branches disaient
+                // déjà « Stop », en anglais au milieu d'un écran français.
                 title={
                   running
-                    ? task
-                      ? "Stop"
-                      : "Stop"
+                    ? t("services.stop")
                     : task
-                      ? "Run"
-                      : "Start"
+                      ? t("services.run")
+                      : t("services.start")
                 }
                 onClick={() => (running ? void stop(s.id) : void start(s))}
               >
@@ -834,7 +837,7 @@ function Proposals({
         </p>
         <div {...cn("proposalsActions")}>
           <button {...cn(":btn", ":sm", ":ghost")} onClick={onCancel}>
-            Close
+            {t("common.close")}
           </button>
         </div>
       </div>

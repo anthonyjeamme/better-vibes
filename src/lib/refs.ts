@@ -34,6 +34,50 @@ const LOOKS = /[\\/]/;
 const EXT = /\.[a-z0-9]{2,5}$/i;
 
 /**
+ * Une adresse web n'est pas un fichier.
+ *
+ * `https://example.com/photo.png` satisfait les deux règles ci-dessus — un
+ * séparateur, une extension d'image — et devenait donc, seul sur sa ligne, une
+ * vignette pointant un fichier local qui n'a jamais existé. La pièce jointe ne
+ * chargeait pas, et rien ne disait pourquoi.
+ *
+ * Deux caractères au moins avant le `://` : un lecteur Windows n'en a qu'un,
+ * et de toute façon `C:\` n'a pas de double barre oblique.
+ */
+const WEB = /^[a-z][a-z0-9+.-]+:\/\//i;
+
+/**
+ * La racine d'un chemin absolu — `C:\`, `\\serveur`, `/`.
+ *
+ * C'est elle qui autorise les espaces, et elle seule.
+ * `C:\Mes projets\…\shot.png` est un chemin entier ; « voici la capture
+ * C:\x\shot.png » est une phrase qui finit par un chemin. Sans cette ancre les
+ * deux seraient indiscernables, et la seconde donnerait une pièce jointe dont
+ * le chemin commence par « voici ».
+ */
+const ROOTED = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/;
+
+/**
+ * Toutes les racines de la ligne, la première comprise.
+ *
+ * **Une seule racine, et la ligne est un chemin ; deux, et c'est une phrase.**
+ * Commencer par `C:\` ne suffisait pas : « C:\a\shot.png puis encore
+ * C:\b\shot.png » commence par une racine et finit par une extension, et se
+ * faisait avaler en un seul chemin qui contenait le mot « puis ». Le compte est
+ * ce qui les sépare, et il est exact là où une heuristique de ponctuation ne
+ * l'aurait pas été.
+ *
+ * Ce qu'il ne rattrape pas : une ligne à racine unique qui finit malgré tout
+ * sur un mot en `.png`. Elle reste possible, elle n'est pas produite par le
+ * champ, et aucune règle courte ne la distingue d'un dossier à espaces.
+ */
+const ROOTS = /(?:^|\s)(?:[A-Za-z]:[\\/]|\\\\|\/)/g;
+
+/** La ligne entière est-elle un chemin, espaces compris ? */
+const solo = (line: string) =>
+  !/\s/.test(line) || (ROOTED.test(line) && [...line.matchAll(ROOTS)].length === 1);
+
+/**
  * A path set down in a sentence catches what surrounds it.
  *
  * `\S+` takes the punctuation with it, on both sides. Trailing was the obvious
@@ -46,7 +90,7 @@ const EXT = /\.[a-z0-9]{2,5}$/i;
 const LEAD = /^[([{«"']+/;
 const TRAIL = /[.,;:!?)\]}»"'…]+$/;
 
-const path = (s: string) => LOOKS.test(s) && EXT.test(s);
+const path = (s: string) => !WEB.test(s) && LOOKS.test(s) && EXT.test(s);
 
 /** The token without what the sentence put around it, and where it starts. */
 function bare(token: string): { core: string; from: number } {
@@ -68,6 +112,49 @@ function bare(token: string): { core: string; from: number } {
 function keeps(candidate: string, alone: boolean): boolean {
   if (!path(candidate)) return false;
   return OURS.test(candidate) || (alone && isImage(candidate));
+}
+
+/** Combien de mots au plus une fusion traverse. */
+const SPAN = 6;
+
+/**
+ * Le chemin qui commence à ce mot-là, **espaces compris**.
+ *
+ * `\S+` coupait `C:\Mes projets\…\shot.png` en deux au premier espace, et
+ * aucune des deux moitiés n'est un chemin. Sous Windows, où les dossiers
+ * d'utilisateur ont des espaces par défaut, la pièce jointe restait donc
+ * quatre-vingts caractères de texte brut — le cas est ordinaire, pas exotique.
+ *
+ * **On ne fusionne que depuis une racine.** Sans cette condition, « le dossier
+ * .better-vibes/ il y a shot.png » se recollerait en un seul chemin.
+ *
+ * On s'arrête au premier recollage qui tient debout, et c'est le bon : `EXT`
+ * est ancrée à la fin, donc un recollage qui s'arrête au milieu d'un dossier ne
+ * tient jamais, et le plus court qui tient est celui qui vient de ramasser le
+ * nom de fichier.
+ *
+ * Reste une ambiguïté qu'aucune règle ne lève : une phrase qui contient
+ * `.better-vibes` **et** se termine par un mot en `.png` sera prise en entier.
+ * On l'accepte — une phrase qu'on n'a jamais vue contre un cas de tous les
+ * jours — et `SPAN` en borne les dégâts.
+ */
+function grab(
+  line: string,
+  tokens: RegExpExecArray[],
+  i: number
+): { core: string; start: number } | null {
+  const first = bare(tokens[i][0]);
+  const start = tokens[i].index + first.from;
+  if (keeps(first.core, false)) return { core: first.core, start };
+  if (!ROOTED.test(first.core)) return null;
+
+  for (let j = i + 1; j < tokens.length && j - i < SPAN; j++) {
+    const core = bare(
+      line.slice(start, tokens[j].index + tokens[j][0].length)
+    ).core;
+    if (keeps(core, false)) return { core, start };
+  }
+  return null;
 }
 
 /**
@@ -96,7 +183,9 @@ export function parseRefs(text: string): Node[] {
     const nl = i < lines.length - 1 ? "\n" : "";
     const alone = line.trim();
 
-    if (alone && !/\s/.test(alone)) {
+    // Les espaces ne sont admis qu'à une ligne qui est un chemin **en entier**
+    // et non une phrase qui en contient un — voir `solo`.
+    if (alone && solo(alone)) {
       const { core } = bare(alone);
       // Alone **and** bare: `(shot.png)` on its own line is a sentence, not an
       // attachment, and the brackets would have nowhere to go.
@@ -108,13 +197,16 @@ export function parseRefs(text: string): Node[] {
     }
 
     let at = 0;
-    for (const m of line.matchAll(/\S+/g)) {
-      const { core, from } = bare(m[0]);
-      if (!keeps(core, false)) continue;
-      const start = m.index + from;
-      say(line.slice(at, start));
-      out.push({ kind: "ref", path: core, block: false });
-      at = start + core.length;
+    const tokens = [...line.matchAll(/\S+/g)];
+    for (let i = 0; i < tokens.length; i++) {
+      // Déjà avalé par une fusion partie d'un mot précédent. Le cas n'existait
+      // pas tant qu'une référence tenait dans un seul mot.
+      if (tokens[i].index < at) continue;
+      const found = grab(line, tokens, i);
+      if (!found) continue;
+      say(line.slice(at, found.start));
+      out.push({ kind: "ref", path: found.core, block: false });
+      at = found.start + found.core.length;
     }
     say(line.slice(at) + nl);
   });

@@ -2,24 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowUp, ChevronRight, RotateCw, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
-import { translate } from "../i18n";
+import { locale, translate, useT } from "../i18n";
 import Modal from "./Modal";
 import type { Repo } from "./CommitConfirm";
+import type { Commit, FileChange } from "../lib/git";
 import styles from "./PushConfirm.module.scss";
 
 const cn = getClassName(styles);
 
-interface Commit {
-  hash: string;
-  date: string;
-  author: string;
-  subject: string;
-}
-interface FileChange {
-  path: string;
-  added: number;
-  deleted: number;
-  binary: boolean;
+/**
+ * Le fichier, plus ce que seul un push sait de lui : **combien de commits l'ont
+ * touché**. C'est la colonne qui s'allume là où le travail est revenu.
+ */
+interface PendingFile extends FileChange {
   commits: number;
 }
 interface Tally {
@@ -30,7 +25,7 @@ interface Tally {
 }
 interface Pending {
   commits: Commit[];
-  files: FileChange[];
+  files: PendingFile[];
   tally: Tally;
   touches: Record<string, string[]>;
 }
@@ -48,7 +43,25 @@ interface Analysis {
 /** What is designated, on one side or the other. Never both at once. */
 type Picked = { kind: "commit" | "file"; id: string } | null;
 
-const n = (v: number) => v.toLocaleString("fr-FR");
+/**
+ * Les milliers, dans la langue qu'on lit.
+ *
+ * C'était figé en `fr-FR` : un écran anglais affichait « 1 234 » — l'espace
+ * insécable française — au milieu de ses propres phrases. Rien ne cassait, ça
+ * se lisait juste comme un autre logiciel.
+ */
+const n = (v: number) => v.toLocaleString(locale() === "fr" ? "fr-FR" : "en-US");
+
+/**
+ * Le singulier, faute de mécanisme de pluriel dans le catalogue.
+ *
+ * Deux clés et la bonne au moment de lire, plutôt qu'une phrase recollée à
+ * partir de morceaux : « 1 commits » se remarque, et une forme unique
+ * l'imposerait dans les deux langues. Le catalogue n'assemble jamais — voir
+ * `i18n/index.ts`.
+ */
+const plural = (key: string, count: number) =>
+  translate(count > 1 ? key : `${key}One`, { count: n(count) });
 
 /** The folder truncates, the file name always stays readable in full. */
 function Path({ path }: { path: string }) {
@@ -86,6 +99,9 @@ export default function PushConfirm({
   onClose: () => void;
   onPushed: () => void;
 }) {
+  // `useT` et pas `translate` seul : c'est l'abonnement qui redessine l'écran
+  // quand la langue change. Son jumeau `PullConfirm` le fait déjà.
+  const t = useT();
   const [pending, setPending] = useState<Pending | null>(null);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -123,6 +139,12 @@ export default function PushConfirm({
 
   useEffect(analyze, [analyze]);
 
+  // La langue courante, prise pendant le rendu. `useT` fait déjà redessiner à
+  // chaque changement ; ce qu'il ne fait pas, c'est invalider un `useMemo` —
+  // `translate` garde la même référence. Sans cette dépendance, le libellé de
+  // repli restait dans l'ancienne langue jusqu'au prochain chargement.
+  const lang = locale();
+
   // With no analysis — not there yet, or broken — the commits stay grouped in a
   // single block. We never lose the list.
   const groups = useMemo<Chantier[]>(() => {
@@ -130,12 +152,12 @@ export default function PushConfirm({
     if (!pending?.commits.length) return [];
     return [
       {
-        label: "Contents",
+        label: translate("push.contents"),
         detail: "",
         hashes: pending.commits.map((c) => c.hash),
       },
     ];
-  }, [analysis, pending]);
+  }, [analysis, pending, lang]);
 
   // A single group has nothing to hide: it opens.
   useEffect(() => {
@@ -227,15 +249,17 @@ export default function PushConfirm({
 
   if (!pending && !error && !slow) return null;
 
-  const t = pending?.tally;
+  // `sum` et non `t` : `t` est le traducteur dans cette portée, comme partout
+  // ailleurs dans l'application.
+  const sum = pending?.tally;
   // Two columns only when there's enough to fill them: “nothing to push” doesn't
   // need nine hundred pixels.
   const big = !!pending && pending.commits.length > 0;
 
   return (
     <Modal
-      title={`Push ${repo.name}`}
-      subtitle={`vers la branche distante de ${repo.branch}`}
+      title={t("push.title", { repo: repo.name })}
+      subtitle={t("push.subtitle", { branch: repo.branch })}
       onClose={onClose}
       wide={big}
       fill={big}
@@ -248,24 +272,20 @@ export default function PushConfirm({
           </div>
         )}
 
-        {!pending && <p {...cn("meta")}>Reading what will go out…</p>}
+        {!pending && <p {...cn("meta")}>{t("push.reading")}</p>}
 
         {pending && pending.commits.length === 0 && (
-          <p {...cn("meta")}>Nothing to push: the branch is up to date.</p>
+          <p {...cn("meta")}>{t("push.nothing")}</p>
         )}
 
-        {pending && t && pending.commits.length > 0 && (
+        {pending && sum && pending.commits.length > 0 && (
           <>
             {/* The size first: it's the one thing we always read. */}
             <div {...cn("tally")}>
-              <span {...cn("tag")}>
-                {n(t.commits)} commit{t.commits > 1 ? "s" : ""}
-              </span>
-              <span {...cn("tag")}>
-                {n(t.files)} fichier{t.files > 1 ? "s" : ""}
-              </span>
-              <span {...cn("tag", "plus")}>+{n(t.insertions)}</span>
-              <span {...cn("tag", "minus")}>−{n(t.deletions)}</span>
+              <span {...cn("tag")}>{plural("push.commitCount", sum.commits)}</span>
+              <span {...cn("tag")}>{plural("push.fileCount", sum.files)}</span>
+              <span {...cn("tag", "plus")}>+{n(sum.insertions)}</span>
+              <span {...cn("tag", "minus")}>−{n(sum.deletions)}</span>
             </div>
 
             {/* Two areas that each scroll on their own: unfolding a piece of
@@ -273,16 +293,16 @@ export default function PushConfirm({
             <div {...cn("columns")}>
               <div {...cn("left")}>
                 {!analysis && waited && (
-                  <p {...cn("pendingLine")}>Grouping…</p>
+                  <p {...cn("pendingLine")}>{t("push.grouping")}</p>
                 )}
 
                 {analysis?.error && (
                   <p {...cn("failed")}>
                     <TriangleAlert size={12} strokeWidth={1.75} />
-                    Analyse indisponible — {analysis.error}
+                    {t("push.analysisFailed", { error: analysis.error })}
                     <button {...cn("retry")} onClick={analyze}>
                       <RotateCw size={11} strokeWidth={2} />
-                      retry
+                      {t("push.retry")}
                     </button>
                   </p>
                 )}
@@ -292,10 +312,10 @@ export default function PushConfirm({
                 )}
 
                 <h3 {...cn("colhead")}>
-                  {translate("push.commits")}
+                  {t("push.commits")}
                   {concernedCommits && (
                     <span {...cn("scope")}>
-                      {translate("push.outOf", { picked: n(concernedCommits.size), total: n(pending.commits.length) })}
+                      {t("push.outOf", { picked: n(concernedCommits.size), total: n(pending.commits.length) })}
                     </span>
                   )}
                 </h3>
@@ -356,10 +376,10 @@ export default function PushConfirm({
               {pending.files.length > 0 && (
                 <div {...cn("right")}>
                   <h3 {...cn("colhead")}>
-                    {translate("push.files")}
+                    {t("push.files")}
                     {touchedFiles && (
                       <span {...cn("scope")}>
-                        {translate("push.outOf", { picked: n(touchedFiles.size), total: n(pending.files.length) })}
+                        {t("push.outOf", { picked: n(touchedFiles.size), total: n(pending.files.length) })}
                       </span>
                     )}
                   </h3>
@@ -375,13 +395,14 @@ export default function PushConfirm({
                               picked?.kind === "file" && picked.id === f.path,
                           })}
                           onClick={() => pick("file", f.path)}
-                          title={`${f.commits} commit${
-                            f.commits > 1 ? "s" : ""
-                          } · ${f.path}`}
+                          title={t(
+                            f.commits > 1 ? "push.touchedBy" : "push.touchedByOne",
+                            { count: n(f.commits), path: f.path }
+                          )}
                         >
                           <Path path={f.path} />
                           {f.binary ? (
-                            <span {...cn("bin")}>binaire</span>
+                            <span {...cn("bin")}>{t("push.binary")}</span>
                           ) : (
                             <>
                               <span {...cn("added")}>
@@ -425,7 +446,7 @@ export default function PushConfirm({
                 is at the end of the gesture, not on the way. */}
             <div {...cn("actions")}>
               <button {...cn(":btn", ":ghost")} onClick={onClose}>
-                {translate("common.cancel")}
+                {t("common.cancel")}
               </button>
               <button
                 {...cn(":btn", ":primary")}
@@ -433,7 +454,7 @@ export default function PushConfirm({
                 onClick={() => void push()}
               >
                 <ArrowUp size={13} strokeWidth={2} />
-                {pushing ? "Envoi…" : "Push"}
+                {pushing ? t("push.pushing") : t("push.push")}
               </button>
             </div>
           </>

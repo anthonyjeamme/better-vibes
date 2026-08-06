@@ -68,6 +68,9 @@ const en = {
     open: "Open localhost:{port}",
     copyCommand: "Copy command",
     duplicate: "Duplicate",
+    // The name the copy carries, so it stands apart from its model in the list
+    // before anyone has renamed it.
+    copyOf: "{name} (copy)",
     environment: "Environment",
     alreadyRunning: "Already running.",
     blocked: "Waiting: “{name}” holds {lock}.",
@@ -573,9 +576,28 @@ const en = {
   },
 
   push: {
+    title: "Push {repo}",
+    subtitle: "to {branch}'s remote branch",
+    reading: "Reading what will go out…",
+    nothing: "Nothing to push: the branch is up to date.",
+    // Two forms, for want of a plural mechanism: `PushConfirm` picks the right
+    // one. The unsuffixed key is the plural — that's the common case.
+    commitCount: "{count} commits",
+    commitCountOne: "{count} commit",
+    fileCount: "{count} files",
+    fileCountOne: "{count} file",
     commits: "Commits",
     files: "Files",
     outOf: "{picked} of {total}",
+    grouping: "Grouping…",
+    analysisFailed: "Analysis unavailable — {error}",
+    retry: "retry",
+    contents: "Contents",
+    binary: "binary",
+    touchedBy: "{count} commits · {path}",
+    touchedByOne: "{count} commit · {path}",
+    push: "Push",
+    pushing: "Pushing…",
   },
 
   conversation: {

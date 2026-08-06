@@ -313,7 +313,7 @@ export default function Shot({
           // title bar and padding, it wants the room. Click anywhere to close —
           // there is nothing else to do here.
           <div {...cn("lightbox")} onClick={() => setOpen(false)}>
-            <button {...cn("shut")} aria-label="Close">
+            <button {...cn("shut")} aria-label={translate("common.close")}>
               <X size={16} strokeWidth={2} />
             </button>
             {(full || src) && <img src={full || src} alt={baseName(path)} />}

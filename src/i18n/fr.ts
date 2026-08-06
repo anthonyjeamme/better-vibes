@@ -67,6 +67,9 @@ const fr: Partial_<Catalogue> = {
     open: "Ouvrir localhost:{port}",
     copyCommand: "Copier la commande",
     duplicate: "Dupliquer",
+    // Le nom que porte le double, pour qu'il se distingue de son modèle dans
+    // la liste avant même qu'on l'ait renommé.
+    copyOf: "{name} (copie)",
     environment: "Variables d'environnement",
     alreadyRunning: "Tourne déjà.",
     blocked: "En attente : « {name} » retient {lock}.",
@@ -573,9 +576,28 @@ const fr: Partial_<Catalogue> = {
   },
 
   push: {
+    title: "Publier {repo}",
+    subtitle: "vers la branche distante de {branch}",
+    reading: "Lecture de ce qui va partir…",
+    nothing: "Rien à publier : la branche est à jour.",
+    // Deux formes, faute de mécanisme de pluriel : `PushConfirm` choisit la
+    // bonne. La clé sans suffixe est le pluriel — c'est le cas courant.
+    commitCount: "{count} commits",
+    commitCountOne: "{count} commit",
+    fileCount: "{count} fichiers",
+    fileCountOne: "{count} fichier",
     commits: "Commits",
     files: "Fichiers",
     outOf: "{picked} sur {total}",
+    grouping: "Regroupement…",
+    analysisFailed: "Analyse indisponible — {error}",
+    retry: "réessayer",
+    contents: "Contenu",
+    binary: "binaire",
+    touchedBy: "{count} commits · {path}",
+    touchedByOne: "{count} commit · {path}",
+    push: "Publier",
+    pushing: "Envoi…",
   },
 
   conversation: {

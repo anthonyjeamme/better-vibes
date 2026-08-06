@@ -244,6 +244,23 @@ export interface Usage {
   output?: number;
   /** How many turns those numbers add up. */
   turns?: number;
+
+  /**
+   * When we last heard from this thread, in epoch milliseconds.
+   *
+   * Written beside the tally rather than kept apart, because it dates *these*
+   * numbers: a weight without the moment it was taken can't be read. And it
+   * answers a second question at the same time — the prompt cache holds an
+   * hour, refreshed by every call, so the age of this stamp **is** the thread's
+   * temperature. Past the hour, the next message rewrites the whole prefix at
+   * write price; a cold thread of 600 000 costs twenty times a warm one.
+   *
+   * It is what we saw, not what happened: a session driven from somewhere else
+   * would move without us. Ours is the only window that talks to it, so the two
+   * coincide today — but a reader that says “cold” must be ready to be wrong
+   * rather than insist.
+   */
+  at?: number;
 }
 
 export interface StreamState {
@@ -1034,6 +1051,7 @@ function wire(): Promise<unknown> {
             cost:
               (u.cost as { amount?: number } | undefined)?.amount ??
               stateOf(key).usage.cost,
+            at: Date.now(),
           };
           set(key, { usage });
           localStorage.setItem(USAGE(key), JSON.stringify(usage));
@@ -1055,6 +1073,11 @@ function wire(): Promise<unknown> {
       /** Le tour n'a rien produit mais le message, lui, est bien parvenu. */
       let delivered = false;
       const u = t.result?.usage as Record<string, number> | undefined;
+      // The stamp goes on even when the turn carried no tally: a turn that ends
+      // is a call that was made, so the cache was refreshed whether or not
+      // anyone told us what it cost. Dating only the turns that report would
+      // leave a thread looking colder than it is, and the whole point of the
+      // stamp is to be trusted when it says “this one has gone cold”.
       const usage: Usage = u
         ? {
             ...before.usage,
@@ -1063,9 +1086,10 @@ function wire(): Promise<unknown> {
             cacheRead: (before.usage.cacheRead ?? 0) + (u.cachedReadTokens ?? 0),
             cacheWrite: (before.usage.cacheWrite ?? 0) + (u.cachedWriteTokens ?? 0),
             turns: (before.usage.turns ?? 0) + 1,
+            at: Date.now(),
           }
-        : before.usage;
-      if (u) localStorage.setItem(USAGE(key), JSON.stringify(usage));
+        : { ...before.usage, at: Date.now() };
+      localStorage.setItem(USAGE(key), JSON.stringify(usage));
 
       set(key, {
         inFlight,
