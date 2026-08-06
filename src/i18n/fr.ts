@@ -126,6 +126,10 @@ const fr: Partial_<Catalogue> = {
     title: "Tâches",
     none: "Rien en cours.",
     noTaskYet: "{n} sans tâche",
+    queueOn: "Enchaîner les {n} en attente",
+    queueOff: "Arrêter l'enchaînement",
+    queueHow:
+      "Chaque tâche part dans son propre fil, et son travail est commité avant la suivante. Un échec arrête la file.",
     toDiscuss: "à discuter",
     toFrame: "à valider",
     toCheck: "à valider",

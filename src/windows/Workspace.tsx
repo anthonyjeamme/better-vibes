@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   Crosshair,
+  FastForward,
   MessageSquare,
   PanelsTopLeft,
   Plus,
@@ -12,11 +13,18 @@ import { ipc } from "../ipc";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { subscribe } from "../lib/subscribe";
-import { stream, useAcpStream } from "../store/acpStream";
-import CommitConfirm from "../components/CommitConfirm";
+import { MAIN } from "../acp";
+import { streamOf, useAcpStream } from "../store/acpStream";
+import CommitConfirm, { type Repo } from "../components/CommitConfirm";
 import Deploys from "../components/Deploys";
 import Git from "../components/Git";
-import { parseTaskResult, taskPrompt, tasks as api, type Task } from "../tasks";
+import {
+  parseTaskResult,
+  taskPrompt,
+  tasks as api,
+  taskThread,
+  type Task,
+} from "../tasks";
 import { framePrompt, parseFraming } from "../lib/framing";
 import type { Project } from "../types";
 import Conversation from "./Conversation";
@@ -83,11 +91,59 @@ export default function Workspace({
   const [framing, setFraming] = useState<string | null>(null);
   const [committing, setCommitting] = useState<Task | null>(null);
   const [gitKey, setGitKey] = useState(0);
-  const s = useAcpStream();
+
+  /**
+   * **La file : enchaîner sans être le déclencheur.**
+   *
+   * Un interrupteur, pas une liste. Ce qui part ensuite se lit déjà dans le
+   * tableau — la file ne fait qu'en prendre la tête, et réordonner reste la
+   * seule commande. Une file qu'on remplit à part serait un second ordre à
+   * tenir d'accord avec le premier.
+   *
+   * Le miroir en `ref` parce que la fin de tour la consulte depuis une clôture
+   * : la mettre en dépendance rejouerait l'effet à chaque bascule.
+   */
+  const [queue, setQueue] = useState(false);
+  const queued = useRef(false);
+  queued.current = queue;
+
+  /**
+   * Le fil qu'on suit, et il change avec la tâche.
+   *
+   * Chaque tâche a le sien depuis qu'elles ne partagent plus `main` (voir
+   * `taskThread`). Ce crochet doit donc s'abonner à celui qui travaille — sinon
+   * on guette la fin d'un tour sur un flux où il ne se passe rien, et la tâche
+   * ne se referme jamais.
+   */
+  const busyOn = running ?? framing;
+  const thread = busyOn ? taskThread(busyOn) : MAIN;
+  const s = useAcpStream(thread);
   // Au-dessus des branches d'affichage : un fil se refroidit qu'on regarde
   // l'atelier, une conversation ou rien du tout.
   useAutoCompact(projectId);
-  const consumed = useRef(0);
+  /**
+   * Les fins de tour déjà rangées, en `<clé du fil>#<numéro de tour>`.
+   *
+   * **Un ensemble, et pas une seule valeur.** Tant que tout passait par `main`,
+   * retenir le dernier tour suffisait. Maintenant les clés alternent, et
+   * `turnSeq` ne repart jamais de zéro — il vit avec la clé, pour toute la
+   * session de l'application. Relancer une tâche déjà exécutée retrouvait donc
+   * son ancien numéro, différent du dernier retenu : l'effet se déclenchait
+   * aussitôt sur le texte du tour précédent et refermait la tâche avec le
+   * compte rendu d'avant, sans que rien n'ait tourné.
+   */
+  const consumed = useRef<Set<string>>(new Set());
+
+  /**
+   * Ce qui était déjà sale **avant** que la tâche ne commence.
+   *
+   * Le commit automatique ne prend que ce qui n'y figure pas. Sans cet
+   * instantané il ramasserait tout l'arbre — le travail en cours d'un autre
+   * agent, une expérience laissée de côté — et c'est exactement le `git add -A`
+   * qu'on s'interdit ici. Au pire on laisse de côté une retouche faite sur un
+   * fichier déjà modifié : c'est déjà ce qui se passe aujourd'hui.
+   */
+  const before = useRef<Set<string>>(new Set());
   const [prompting, setPrompting] = useState(false);
   const [draft, setDraft] = useState("");
 
@@ -149,11 +205,97 @@ export default function Workspace({
     if (lens && !zones.some(([id]) => id === lens)) setLens(null);
   }, [zones, lens]);
 
+  // Rend la liste qu'elle vient de lire : la file doit décider de la suite à
+  // partir de l'état écrit, pas de celui qu'on avait avant le tour.
   const reload = useCallback(async () => {
     const next = await api.list(projectId);
     setList(next);
     onWaiting(next.filter((t) => t.state === "a_valider").length);
+    return next;
   }, [projectId, onWaiting]);
+
+  /** Ce que git voit de sale. Muet en cas d'échec : on ne bloque rien là-dessus. */
+  const dirty = () =>
+    invoke<Repo[]>("git_repos", { projectId }).catch(() => [] as Repo[]);
+
+  /** Un fichier sale, à plat : le dépôt qui le porte, puis son chemin. */
+  const mark = (repos: Repo[]) =>
+    new Set(repos.flatMap((r) => r.changes.map((c) => `${r.path} ${c.path}`)));
+
+  /**
+   * Commiter ce que la tâche vient d'écrire — **et rien d'autre**.
+   *
+   * Les chemins sont nommés un par un, jamais `-A` : ce dépôt a déjà vu le
+   * travail d'un autre agent partir dans un commit qui ne le concernait pas.
+   * Ce qui était sale avant le lancement reste dehors (voir `before`).
+   *
+   * Un commit par dépôt, même message : un projet en tient plusieurs, et
+   * `CommitConfirm` fait déjà exactement ça.
+   */
+  const commitTask = async (task: Task): Promise<string> => {
+    const refs: string[] = [];
+    for (const r of await dirty()) {
+      const paths = r.changes
+        .map((c) => c.path)
+        .filter((p) => !before.current.has(`${r.path} ${p}`));
+      if (paths.length === 0) continue;
+      const hash = await invoke<string>("git_commit", {
+        projectId,
+        repo: r.path,
+        message: `${task.title}\n\nTask: ${task.id}`,
+        paths,
+      });
+      refs.push(r.path ? `${r.name}@${hash}` : hash);
+    }
+    return refs.join(", ");
+  };
+
+  /** La première en attente, dans l'ordre du tableau. Réordonner est la commande. */
+  const nextUp = (all: Task[]) =>
+    all
+      .filter((k) => !k.parent && k.state === "en_attente")
+      .sort((a, b) => b.updated.localeCompare(a.updated))[0];
+
+  /**
+   * Ce qui se passe quand une tâche de la file vient de finir.
+   *
+   * Trois temps, et le premier commande les deux autres : on regarde comment
+   * elle s'est terminée, on range ce qu'elle a écrit, on lance la suivante.
+   */
+  const advance = async (doneId: string, all: Task[]) => {
+    const done = all.find((k) => k.id === doneId);
+
+    /* **Un échec arrête la file, et ça se tient fermement.** Les suivantes
+       tourneraient sur un arbre cassé — le danger n'est pas qu'elles échouent,
+       c'est qu'elles réparent autour, et on retrouve un tas au lieu d'une
+       panne. Réserve honnête : on ne voit ici que les échecs durs. Une tâche
+       qui se déclare finie en ayant cassé le build passe pour un succès. */
+    if (!done || done.state === "echouee" || done.state === "bloquee") {
+      setQueue(false);
+      return;
+    }
+
+    try {
+      const refs = await commitTask(done);
+      if (refs) {
+        await api.setCommit(projectId, doneId, refs);
+        setGitKey((k) => k + 1);
+      }
+    } catch (e) {
+      // Un commit refusé n'annule pas le travail, mais il arrête la file : la
+      // suivante écrirait par-dessus un arbre qu'on n'a pas su ranger.
+      console.error(e);
+      setQueue(false);
+      return;
+    }
+
+    const next = nextUp(all);
+    if (!next) {
+      setQueue(false);
+      return;
+    }
+    await launch.current.run?.(next);
+  };
 
   useEffect(() => {
     void ipc.getProject(projectId).then((p) => {
@@ -214,8 +356,9 @@ export default function Workspace({
    */
   useEffect(() => {
     if (!framing || s.turnSeq === 0 || s.inFlight > 0) return;
-    if (consumed.current === s.turnSeq) return;
-    consumed.current = s.turnSeq;
+    const seq = `${thread}#${s.turnSeq}`;
+    if (consumed.current.has(seq)) return;
+    consumed.current.add(seq);
 
     const id = framing;
     setFraming(null);
@@ -223,14 +366,18 @@ export default function Workspace({
     void (async () => {
       const f = parseFraming(s.lastTurnText);
       if (f) await api.setFraming(projectId, id, f);
+      // Le fil n'est pas coupé ici, contrairement à la fin d'une exécution :
+      // cadrer, c'est lire le code, et l'exécution qui suit part du même fil.
+      // La rouvrir à neuf ferait relire ce qu'on vient de payer.
       await reload();
     })();
-  }, [framing, s.turnSeq, s.inFlight, s.lastTurnText, projectId, reload]);
+  }, [framing, s.turnSeq, s.inFlight, s.lastTurnText, projectId, reload, thread]);
 
   useEffect(() => {
     if (!running || s.turnSeq === 0 || s.inFlight > 0) return;
-    if (consumed.current === s.turnSeq) return;
-    consumed.current = s.turnSeq;
+    const seq = `${thread}#${s.turnSeq}`;
+    if (consumed.current.has(seq)) return;
+    consumed.current.add(seq);
 
     const id = running;
     setRunning(null);
@@ -250,9 +397,21 @@ export default function Workspace({
           []
         );
       }
-      await reload();
+
+      /* **Le fil meurt avec la tâche**, et c'est ce qui empêche la file
+         d'accumuler. Le compte rendu est écrit, le transcript reste sur le
+         disque : il n'y a plus rien à garder en contexte, et la tâche suivante
+         n'a aucune raison de payer la lecture de celle-ci. */
+      await streamOf(taskThread(id)).stop().catch(() => {});
+
+      const all = await reload();
+      if (queued.current) await advance(id, all);
     })();
-  }, [running, s.turnSeq, s.inFlight, s.lastTurnText, projectId, reload]);
+    // `advance` est reconstruit à chaque rendu ; ce qu'il lit d'utile — la file
+    // — passe par une `ref`. Le mettre en dépendance relancerait l'effet sans
+    // que rien n'ait changé.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, s.turnSeq, s.inFlight, s.lastTurnText, projectId, reload, thread]);
 
   /* A chip clicked in a conversation opens the record here.
    *
@@ -320,8 +479,9 @@ export default function Workspace({
     if (running) return;
     setFraming(task.id);
     try {
-      await stream.start(projectId);
-      await stream.prompt(framePrompt(task.request), { echoText: task.request });
+      const th = streamOf(taskThread(task.id));
+      await th.start(projectId);
+      await th.prompt(framePrompt(task.request), { echoText: task.request });
     } catch (e) {
       setFraming(null);
       console.error(e);
@@ -333,22 +493,48 @@ export default function Workspace({
     setRunning(task.id);
     await api.setState(projectId, task.id, "en_cours");
     await reload();
+
+    // Avant la première écriture, jamais après : c'est la seule photo qui
+    // distingue ce que la tâche a fait de ce qui traînait déjà.
+    before.current = mark(await dirty());
+
     // We do NOT switch to the conversation: running a task must not eject you
     // from the board. The card says “running”, which is enough — and watching
     // an agent work is precisely what we want to stop doing.
     try {
-      // Idempotent start: if the session exists, we get it back.
-      await stream.start(projectId);
+      // Idempotent start: if the session exists, we get it back — celle du
+      // cadrage, quand il y en a eu un.
+      const th = streamOf(taskThread(task.id));
+      await th.start(projectId);
       // We send the technical prompt, but we show the human request.
-      await stream.prompt(taskPrompt(task.request, style), {
+      await th.prompt(taskPrompt(task.request, style), {
         echoText: task.request,
       });
     } catch (e) {
       setRunning(null);
       await api.setState(projectId, task.id, "echouee");
       await reload();
+      // Le lancement lui-même a échoué : rien ne sert d'enchaîner.
+      setQueue(false);
       console.error(e);
     }
+  };
+
+  /**
+   * Allumer ou éteindre la file.
+   *
+   * L'éteindre **n'interrompt pas** ce qui tourne : couper un agent au milieu
+   * d'un tour perdrait son travail et son compte rendu. Ça décide de la suite,
+   * ce qui est exactement ce que le mot veut dire.
+   */
+  const toggleQueue = () => {
+    if (queue) return setQueue(false);
+    setQueue(true);
+    // Une tâche tourne : la fin de son tour prendra la main toute seule.
+    if (running || framing) return;
+    const next = nextUp(list);
+    if (next) void run(next);
+    else setQueue(false);
   };
 
   // Ce que l'écouteur ci-dessus appellera. Renseigné ici parce que `run` et
@@ -392,6 +578,14 @@ export default function Workspace({
       (a, b) =>
         ORDER[a.state] - ORDER[b.state] || b.updated.localeCompare(a.updated)
     );
+
+  /* Ce que la file a devant elle. Volontairement **hors lentille** : la
+     lentille cadre ce qu'on regarde, pas ce qui s'exécute — et le même bouton
+     existe dans le panneau des conversations, qui n'en a pas. Un bouton qui
+     ferait deux choses selon la surface serait pire que pas de bouton. */
+  const waiting = list.filter(
+    (t) => !t.parent && t.state === "en_attente"
+  ).length;
 
   const progress = (id: string) => {
     const kids = list.filter((t) => t.parent === id);
@@ -444,6 +638,8 @@ export default function Workspace({
             <TaskList
               tasks={list}
               busy={running !== null}
+              queue={queue}
+              onQueue={toggleQueue}
               onOpen={setOpenId}
               onRun={(t) => void run(t)}
               onNature={setNature}
@@ -462,7 +658,10 @@ export default function Workspace({
           </div>
         </SplitPane>
       ) : view === "conversation" && project ? (
-        <Conversation projectId={projectId} />
+        // Le fil suivi, pas `main` : venir « voir travailler l'agent » n'a de
+        // sens que sur celui qui travaille. Hors tâche, c'est bien `main`, qui
+        // reste le fil des questions posées à l'atelier.
+        <Conversation projectId={projectId} thread={thread} />
       ) : (
         <main {...cn("body")}>
           {/* Left: what comes in. Centre: what is being done.
@@ -501,6 +700,19 @@ export default function Workspace({
                   </button>
                 ))}
               </div>
+            )}
+
+            {(waiting > 0 || queue) && (
+              <button
+                {...cn("queue", { on: queue })}
+                onClick={toggleQueue}
+                title={t("tasks.queueHow")}
+              >
+                <FastForward size={13} strokeWidth={1.75} />
+                {t(queue ? "tasks.queueOff" : "tasks.queueOn", {
+                  n: String(waiting),
+                })}
+              </button>
             )}
 
             {sorted.length === 0 ? (
@@ -606,7 +818,9 @@ export default function Workspace({
           // plus — l'agent n'a pas à tout reprendre pour un mot de travers.
           onReframe={(fix) => {
             setFraming(open.id);
-            void stream.prompt(framePrompt(`${open.request}
+            // Le fil de cette tâche, celui qui porte déjà le cadrage qu'on
+            // corrige — pas `main`, qui n'en sait rien.
+            void streamOf(taskThread(open.id)).prompt(framePrompt(`${open.request}
 
 Correction : ${fix}`), {
               echoText: fix,

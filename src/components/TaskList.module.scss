@@ -7,6 +7,32 @@
   flex-direction: column;
 }
 
+// Le titre porte la file : c'est la seule commande qui ne vise aucune ligne.
+.head {
+  margin-bottom: 6px;
+}
+
+.queue {
+  margin-left: auto;
+  display: inline-flex;
+  padding: 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+
+  &:hover {
+    color: var(--text);
+    background: var(--surface-3);
+  }
+
+  // Elle tourne. La couleur suffit à le dire — c'est le même signe que partout
+  // ailleurs ici pour « ça travaille », et il n'y a rien de neuf à apprendre.
+  &.on {
+    color: var(--warn);
+  }
+}
+
 // C'est elle qui défile, pas le panneau : le titre reste en vue quand on
 // descend dans la liste.
 .lines {

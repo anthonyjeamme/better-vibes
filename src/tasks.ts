@@ -99,6 +99,28 @@ export interface Task {
   nature: string;
 }
 
+/**
+ * **Le fil d'une tâche, et pourquoi ce n'est plus `main`.**
+ *
+ * Toutes les exécutions parlaient au même fil : celui de l'atelier, qui n'est
+ * pas un enregistrement de `conversations.json` — donc absent de « Les Fils »,
+ * et jamais balayé par le compactage automatique, qui ne connaît que cette
+ * liste. Tant qu'on lançait à la main, trois tâches dans la soirée, ça tenait.
+ * Enchaînées, la douzième y relisait les onze précédentes à chaque appel, et le
+ * coût montait comme le carré sans que rien ne l'affiche.
+ *
+ * Une clé par tâche, et la session s'arrête avec la tâche. Chacune paie son
+ * propre contexte et rien d'autre. C'est ce qui rend la file tenable, et c'est
+ * pour ça qu'elle vient avant elle.
+ *
+ * **Pas un enregistrement de conversation pour autant.** Un fil de tâche naît
+ * et meurt dans le même quart d'heure : il ne refroidit jamais, il n'a rien à
+ * faire compacter, et l'inscrire dans « Les Fils » y ferait défiler des lignes
+ * mortes. Ce qui reste d'une tâche, c'est son compte rendu — le transcript est
+ * sur le disque pour qui veut creuser.
+ */
+export const taskThread = (id: string) => `task:${id}`;
+
 const newId = () => stampId();
 
 export const tasks = {

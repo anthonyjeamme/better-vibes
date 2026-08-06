@@ -3,7 +3,8 @@ import { CircleStop, RotateCcw, Send, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { all, CLEAR, route } from "../lib/commands";
-import { stream, useAcpStream } from "../store/acpStream";
+import { MAIN } from "../acp";
+import { streamOf, useAcpStream } from "../store/acpStream";
 import Stream from "../components/Stream";
 import styles from "./Conversation.module.scss";
 
@@ -18,17 +19,32 @@ const cn = getClassName(styles);
  */
 const LOCAL = [CLEAR];
 
-export default function Conversation({ projectId }: { projectId: string }) {
+export default function Conversation({
+  projectId,
+  /**
+   * Le fil montré. `main` par défaut — mais une tâche a le sien depuis qu'elles
+   * ne partagent plus de contexte, et c'est celui-là qu'il faut regarder quand
+   * on vient voir travailler l'agent. Voir `taskThread`.
+   */
+  thread = MAIN,
+}: {
+  projectId: string;
+  thread?: string;
+}) {
   const t = useT();
-  const s = useAcpStream();
+  const s = useAcpStream(thread);
+  const api = streamOf(thread);
   const [input, setInput] = useState("");
   /** The command we refused to send, if there is one. */
   const [refused, setRefused] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    void stream.start(projectId).catch(() => {});
-  }, [projectId]);
+    void api.start(projectId).catch(() => {});
+    // `api` est reconstruit à chaque rendu — c'est une façade sur une clé, pas
+    // un objet à suivre. La clé, elle, décide vraiment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, thread]);
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
@@ -45,7 +61,7 @@ export default function Conversation({ projectId }: { projectId: string }) {
     if (where.to === "local") {
       setInput("");
       setRefused(null);
-      void stream.clear();
+      void api.clear();
       return;
     }
     // We keep the draft: you fix a word, you don't retype the sentence.
@@ -58,7 +74,7 @@ export default function Conversation({ projectId }: { projectId: string }) {
     setRefused(null);
     // During a turn, the message is steering: it slips in and stays marked as
     // such.
-    void stream
+    void api
       .prompt(text, { steering: s.status === "busy", command: where.command })
       .catch(() => {});
   };
@@ -107,14 +123,14 @@ export default function Conversation({ projectId }: { projectId: string }) {
                       ? ":primary"
                       : undefined
                   )}
-                  onClick={() => stream.answerPermission(o.optionId)}
+                  onClick={() => api.answerPermission(o.optionId)}
                 >
                   {o.name}
                 </button>
               ))}
               <button
                 {...cn(":btn", ":sm", ":ghost")}
-                onClick={() => stream.answerPermission(null)}
+                onClick={() => api.answerPermission(null)}
               >
                 {t("common.cancel")}
               </button>
@@ -142,7 +158,7 @@ export default function Conversation({ projectId }: { projectId: string }) {
           </span>
         ) : null}
         {s.status === "busy" && (
-          <button {...cn(":btn", ":sm", ":ghost")} onClick={() => void stream.cancel()}>
+          <button {...cn(":btn", ":sm", ":ghost")} onClick={() => void api.cancel()}>
             <CircleStop size={13} strokeWidth={1.75} />
             {t("conversation.stopTurn")}
           </button>

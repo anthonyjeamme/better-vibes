@@ -127,6 +127,10 @@ const en = {
     title: "Tasks",
     none: "Nothing open.",
     noTaskYet: "{n} with no task",
+    queueOn: "Run the {n} waiting",
+    queueOff: "Stop the queue",
+    queueHow:
+      "Each task runs in its own thread, and its work is committed before the next one starts. A failure stops the queue.",
     toDiscuss: "to discuss",
     toFrame: "to approve",
     toCheck: "to check",

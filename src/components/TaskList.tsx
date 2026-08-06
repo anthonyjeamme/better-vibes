@@ -1,4 +1,4 @@
-import { ListTodo } from "lucide-react";
+import { FastForward, ListTodo } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import ContextMenu from "./ContextMenu";
@@ -56,6 +56,8 @@ export default function TaskList({
   onNature,
   onDelete,
   busy,
+  queue = false,
+  onQueue,
 }: {
   tasks: Task[];
   onOpen: (id: string) => void;
@@ -72,6 +74,10 @@ export default function TaskList({
   onDelete: (task: Task) => void;
   /** Une tâche tourne déjà : on n'en propose pas une seconde. */
   busy: boolean;
+  /** La file enchaîne-t-elle les tâches en attente ? */
+  queue?: boolean;
+  /** Absent quand la file ne se commande pas d'ici. */
+  onQueue?: () => void;
 }) {
   const t = useT();
   const today = day(new Date().toISOString());
@@ -89,6 +95,8 @@ export default function TaskList({
   const done = top
     .filter((t) => isClosed(t) && day(t.updated) === today)
     .sort((a, b) => b.updated.localeCompare(a.updated));
+  /** Ce qu'il resterait à enchaîner. Zéro : la file n'a rien à proposer. */
+  const waiting = top.filter((k) => k.state === "en_attente").length;
 
   /**
    * L'avancement d'un but — et ce qui l'empêche de mentir.
@@ -158,9 +166,25 @@ export default function TaskList({
 
   return (
     <div {...cn(":panel", "TaskList")}>
-      <div {...cn(":panel-title")}>
+      <div {...cn(":panel-title", "head")}>
         <ListTodo size={12} strokeWidth={1.75} />
         {t("tasks.title")}
+        {/* La file se commande depuis le titre : elle ne vise aucune ligne en
+            particulier, elle décide de ce qui se passe après la ligne en cours.
+            Elle n'apparaît que s'il y a de quoi enchaîner — un bouton qui ne
+            ferait rien est pire que pas de bouton. */}
+        {onQueue && (waiting > 0 || queue) && (
+          <button
+            {...cn("queue", { on: queue })}
+            aria-label={t(queue ? "tasks.queueOff" : "tasks.queueOn")}
+            title={t(queue ? "tasks.queueOff" : "tasks.queueOn", {
+              n: String(waiting),
+            })}
+            onClick={onQueue}
+          >
+            <FastForward size={12} strokeWidth={1.75} />
+          </button>
+        )}
       </div>
 
       {open.length === 0 && done.length === 0 && (
