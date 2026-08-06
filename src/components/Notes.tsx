@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ListTodo, MessagesSquare, NotebookPen, Search } from "lucide-react";
+import { NotebookPen, Search } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { clearFind, findIn } from "../lib/findIn";
 import { formatDoc, parseDoc } from "../lib/notedoc";
 import { openUrl } from "../lib/browser";
-import { matching, refables, type Refable } from "../lib/refable";
-import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
 import Composer, { type ComposerHandle } from "./composer/Composer";
+import { useRefMenu } from "./composer/refMenu";
 import styles from "./Notes.module.scss";
 
 const cn = getClassName(styles);
@@ -89,49 +88,13 @@ export default function Notes({
   }, [projectId]);
 
   /**
-   * Ce qu'on peut nommer dans une note, et le mot tapé depuis le `/`.
+   * Ce qu'on peut nommer, sur `/`.
    *
-   * La liste est relue à chaque ouverture : une tâche change d'état, une
-   * conversation est renommée, et une liste gardée en mémoire proposerait les
-   * titres d'hier. Deux lectures de fichier sur une frappe — le disque n'est
-   * devant rien.
+   * Rien ici ne dispute la barre : dans une note, elle ne veut dire que ça —
+   * d'où l'absence de `taken`, que le champ des conversations, lui, doit donner.
    */
-  const [choices, setChoices] = useState<Refable[] | null>(null);
-  const [typed, setTyped] = useState("");
+  const refs = useRefMenu({ projectId, editor });
 
-  /** Quarante au plus : au-delà, on cherche par le clavier, pas par l'œil. */
-  const shown = matching(choices ?? [], typed).slice(0, 40);
-
-  const items: ContextMenuItem[] = shown.map((r) => ({
-    label: r.label,
-    icon:
-      r.kind === "task" ? (
-        <ListTodo size={12} strokeWidth={1.75} />
-      ) : (
-        <MessagesSquare size={12} strokeWidth={1.75} />
-      ),
-    onSelect: () => {
-      // Ce qu'on a tapé s'en va avec le choix : la barre et le mot ont servi à
-      // trouver, ils n'ont rien à faire dans le texte.
-      editor.current?.dropTyped(typed.length + 1);
-      editor.current?.insertRef(r.path, r.label);
-      setChoices(null);
-    },
-  }));
-
-  const pick = useContextMenu(items, { onClose: () => setChoices(null) });
-  const openMenu = useRef(false);
-  openMenu.current = choices !== null;
-
-  /**
-   * `/` propose ce qu'on peut nommer ; ce qui suit affine.
-   *
-   * **Seulement en début de mot**, jamais au milieu : une note est pleine de
-   * `et/ou`, de `24/08` et de chemins, et un menu qui s'ouvre là est un menu
-   * qu'on referme. La barre continue de s'écrire — on ne détourne pas une
-   * touche, on ajoute une proposition à côté d'elle, et si on l'ignore il ne
-   * s'est rien passé.
-   */
   const onKey = (e: KeyboardEvent) => {
     /**
      * Ctrl+F ouvre la recherche.
@@ -146,42 +109,7 @@ export default function Notes({
       setAt(0);
       return true;
     }
-    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const at = editor.current?.caret();
-      if (at && at.before && !/\s/.test(at.before)) return false;
-      setTyped("");
-      void refables(projectId).then((list) => {
-        if (list.length === 0) return;
-        setChoices(list);
-        const now = editor.current?.caret() ?? at;
-        if (now) pick.openAt(now.x, now.y + 4);
-      });
-      return false;
-    }
-
-    if (!openMenu.current) return false;
-
-    // Une espace clôt la recherche : on cherche un titre, pas une phrase, et
-    // continuer à écrire est la façon la plus naturelle de dire « laisse-moi ».
-    // Échap n'est pas ici : le menu le prend en capture, avant nous, et nous
-    // rappelle par `onClose`. Le traiter aux deux endroits, c'est le traiter
-    // deux fois.
-    if (e.key === " ") {
-      setChoices(null);
-      return false;
-    }
-    // Les touches que le menu s'est réservées ne doivent pas venir grossir le
-    // mot cherché : elles ne sont pas de la frappe, elles sont de la navigation.
-    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter") {
-      return false;
-    }
-    if (e.key === "Backspace") {
-      if (!typed) setChoices(null);
-      else setTyped(typed.slice(0, -1));
-      return false;
-    }
-    if (e.key.length === 1) setTyped(typed + e.key);
-    return false;
+    return refs.onKey(e);
   };
 
   /**
@@ -345,7 +273,7 @@ export default function Notes({
         />
       </div>
 
-      {pick.portal}
+      {refs.portal}
       {error && <div {...cn("error")}>{error}</div>}
     </div>
   );

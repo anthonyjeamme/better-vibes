@@ -35,6 +35,7 @@ import TabStrip, { TabGhost } from "../components/TabStrip";
 import getClassName from "../lib/classname";
 import { niceName } from "../lib/path";
 import Composer, { type ComposerHandle } from "../components/composer/Composer";
+import { useRefMenu } from "../components/composer/refMenu";
 import { useT } from "../i18n";
 import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
@@ -821,9 +822,32 @@ function Thread({
     void api.steer(text).catch(() => {});
   };
 
+  /**
+   * `/` nomme une tâche ou un fil — **sauf en tête de message**.
+   *
+   * Là, la barre est déjà prise : un message qui commence par `/` est une
+   * commande, et la liste juste en dessous la propose pendant la frappe. Ce
+   * n'est vrai qu'à cet endroit-là — une commande ne s'écrit qu'en tête —, donc
+   * partout ailleurs la barre est libre et sert à ce qu'elle sert dans une note.
+   *
+   * Le même menu, le même crochet, le même `Composer` que là-bas : la puce sait
+   * déjà s'ouvrir au clic et rendre son chemin à l'envoi, si bien que l'agent
+   * reçoit un fichier qu'il peut lire plutôt qu'un identifiant à quatorze
+   * chiffres.
+   */
+  const refs = useRefMenu({
+    projectId,
+    editor: composer,
+    taken: () => !draft,
+  });
+
   // The same rule as the one that authorises sending: suggesting one thing and
   // refusing another would be worse than suggesting nothing.
-  const suggestions = dismissed ? [] : suggest(draft, LOCAL, s.commands);
+  //
+  // Et jamais les deux listes à la fois : `taken` suffit à ce qu'elles ne
+  // s'ouvrent pas ensemble, celle-ci s'efface pour les cas qu'on n'a pas prévus.
+  const suggestions =
+    dismissed || refs.open ? [] : suggest(draft, LOCAL, s.commands);
 
   // The highlighted row stays visible: with forty commands, navigating blind
   // below the edge of the list serves no purpose.
@@ -1267,6 +1291,11 @@ function Thread({
               onDraft={keepDraft}
               onSend={send}
               onKey={(e) => {
+                // Le menu des références voit la touche d'abord : c'est lui qui
+                // suit ce qu'on tape depuis la barre. La navigation ne se
+                // dispute pas pour autant — la liste des commandes est vide
+                // tant qu'il est ouvert, donc rien en dessous ne s'en saisit.
+                if (refs.onKey(e)) return true;
                 // While the list is open, it captures navigation: Enter
                 // chooses, it doesn't send.
                 if (suggestions.length === 0) return false;
@@ -1314,6 +1343,8 @@ function Thread({
           <Send size={13} strokeWidth={1.75} />
         </button>
       </div>
+
+      {refs.portal}
 
       {/* Below the field, not inside it: these are settings for the coming turn,
           not sending gestures. The knobs are announced by the agent — we only
