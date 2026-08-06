@@ -23,6 +23,7 @@
 }
 
 .bar {
+  position: relative;
   flex: 0 0 72px;
   height: 4px;
   border-radius: 2px;
@@ -30,17 +31,40 @@
   overflow: hidden;
 }
 
+// Elle se remplit avec le silence : vide juste après un tour, pleine au bout
+// d'une heure. Le remplissage suit donc le coût, et pas le crédit — c'est la
+// ligne la plus voyante qui demande quelque chose, pas celle dont il n'y a rien
+// à faire.
 .fill {
   display: block;
   height: 100%;
   background: var(--n-500);
-  transition: width 240ms;
+  transition: width 240ms, background 400ms;
 }
 
-// Un fil au travail ne refroidit pas : chaque appel réarme l'heure. La barre
-// reste pleine, et elle emprunte le jaune de « ça bouge ».
-.fill.busy {
+// Le dernier quart d'heure : il reste le temps d'un tour de compactage, et
+// c'est exactement ce dont il s'agit.
+.fill.soon {
   background: var(--warn);
+}
+
+// L'heure est passée. Le prochain message réécrit tout le fil à vingt fois le
+// prix chaud : c'est le seul état de cette liste qui coûte vraiment, et le seul
+// qui mérite le rouge.
+.fill.cold {
+  background: var(--danger);
+}
+
+// Là où le compactage automatique coupera. Un cran dans la couleur du panneau
+// plutôt qu'un trait posé dessus : il se lit sur le plein comme sur le vide,
+// sans qu'on ait à lui trouver une teinte qui tienne sur les deux.
+.mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--surface-1);
 }
 
 // Le poids est là, la date non : c'est ce qu'on voit au premier lancement après
@@ -59,12 +83,17 @@
   color: var(--text-faint);
 }
 
-// Froid : le prochain message réécrira tout le fil au prix d'écriture. Ce n'est
-// pas une panne — donc pas de rouge — mais c'est le seul état de cette liste
-// qui coûte quelque chose, et il doit se voir sans qu'on le cherche.
-.row.cold .label,
-.row.cold .left {
-  opacity: 0.55;
+// Froid : le prochain message réécrira tout le fil au prix d'écriture. La ligne
+// ne s'efface plus — elle s'effaçait quand la barre disait le crédit restant,
+// et c'était l'erreur : celle qui coûte est celle qu'il faut voir.
+.row.cold .label {
+  color: var(--text);
+}
+
+// Déjà au-dessus du seuil de taille : le prochain balayage le coupera, quelle
+// que soit l'heure. Le poids le dit, puisque c'est le poids qui le décide.
+.left.over {
+  color: var(--warn);
 }
 
 // Jamais ouvert depuis cette installation : on n'a aucun chiffre. La ligne

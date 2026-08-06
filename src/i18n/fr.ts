@@ -23,6 +23,7 @@ const fr: Partial_<Catalogue> = {
     edit: "Éditer",
     saved: "enregistré",
     nothing: "Rien pour l'instant.",
+    help: "Explication",
   },
 
   menu: {
@@ -261,6 +262,10 @@ const fr: Partial_<Catalogue> = {
       "{n} tokens. Le temps qu'il lui reste au chaud n'est pas encore connu — le poids survit à un redémarrage, l'horloge non. Elle revient au premier tour.",
     tipNever:
       "Jamais ouvert depuis cette installation : l'agent ne rapporte son contexte qu'en travaillant, et le lui demander reviendrait à lancer un tour.",
+    tipRule:
+      "Le trait marque le compactage automatique : {m} min de silence, et ce fil se résume tout seul.",
+    tipOver:
+      "Au-dessus du seuil de taille : ce fil sera compacté au prochain passage, sans attendre l'horloge.",
   },
 
   notes: {
@@ -371,6 +376,9 @@ const fr: Partial_<Catalogue> = {
       "Le coût d'un fil monte comme le carré de sa longueur : chaque appel le relit en entier, et le nombre d'appels grandit avec lui. Le moteur compacte tout seul, mais seulement au plafond du million — à ce moment-là le trajet est déjà payé. Couper à 300 000 a ramené la moyenne mesurée de 428 000 à environ 180 000 par appel.",
     compactAt: "Au-delà de {n} tokens",
     compactOn: "Après {n} minutes de silence",
+    compactSize: "Taille du fil",
+    compactIdle: "Silence",
+    compactNotes: "Ce que le résumé doit garder",
     compactNotesHint:
       "Ce que le résumé doit garder. Laissé vide, le moteur décide seul — ce qui est un défaut raisonnable, pas un bon défaut : il ne sait pas ce qui compte ici.",
     compactNotesPlaceholder:
@@ -382,7 +390,6 @@ const fr: Partial_<Catalogue> = {
     reportHint:
       "Comment l'agent rédige ses comptes rendus. Les trois sections ne changent pas, seule la formulation.",
     title: "Réglages du projet",
-    subtitle: "Ce qui ne peut pas vivre dans le dépôt.",
     autoDetect: "détection automatique",
     nobody: "personne — décide ici",
     reportDefault: "par défaut : factuel, en citant les fichiers touchés",

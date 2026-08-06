@@ -4,6 +4,7 @@ import { Thermometer } from "lucide-react";
 import getClassName from "../lib/classname";
 import { locale, useT } from "../i18n";
 import { useAcpStream, usageOf } from "../store/acpStream";
+import { FLOOR_DEFAULT } from "../store/compact";
 import styles from "./Threads.module.scss";
 
 const cn = getClassName(styles);
@@ -16,6 +17,25 @@ const cn = getClassName(styles);
  * isn't ours to change.
  */
 const TTL = 60 * 60 * 1000;
+
+/**
+ * À partir d'où la barre passe au jaune : les quinze dernières minutes.
+ *
+ * Ce n'est pas une alerte, c'est une fenêtre d'action. Compacter demande un
+ * tour, et un tour demande quelques minutes ; prévenir à la cinquante-neuvième
+ * minute ne servirait qu'à constater.
+ */
+const SOON = TTL - 15 * 60 * 1000;
+
+/** Ce que les réglages du projet décident du compactage automatique. */
+interface Rule {
+  /** Minutes de silence avant compactage. `0` = jamais. */
+  idle: number;
+  /** Poids au-delà duquel un fil se compacte tout seul. `0` = jamais. */
+  size: number;
+  /** En dessous de ce poids, le silence ne déclenche rien. */
+  floor: number;
+}
 
 interface Conv {
   id: string;
@@ -59,7 +79,23 @@ export default function Threads({ projectId }: { projectId: string }) {
   const t = useT();
   const [list, setList] = useState<Conv[]>([]);
   const [disk, setDisk] = useState<Map<string, Weight>>(new Map());
+  const [rule, setRule] = useState<Rule>({ idle: 0, size: 0, floor: FLOOR_DEFAULT });
   const now = useNow();
+
+  // Relus avec l'horloge, comme le balayage : un seuil changé doit se voir sur
+  // la barre tout de suite, sinon on le règle, rien ne bouge, et on croit qu'il
+  // ne marche pas.
+  useEffect(() => {
+    void invoke<Record<string, string>>("settings_read", { projectId })
+      .then((s) =>
+        setRule({
+          idle: Number(s.compactIdle ?? 0) || 0,
+          size: Number(s.compactSize ?? 0) || 0,
+          floor: Number(s.compactFloor ?? 0) || FLOOR_DEFAULT,
+        })
+      )
+      .catch(() => {});
+  }, [projectId, now]);
 
   useEffect(() => {
     void invoke<Conv[]>("conversations_list", { projectId })
@@ -95,7 +131,7 @@ export default function Threads({ projectId }: { projectId: string }) {
         {t("threads.title")}
       </div>
       {rows.map((c) => (
-        <Row key={c.id} conv={c} now={now} disk={disk.get(c.id)} />
+        <Row key={c.id} conv={c} now={now} disk={disk.get(c.id)} rule={rule} />
       ))}
     </div>
   );
@@ -112,10 +148,12 @@ function Row({
   conv,
   now,
   disk,
+  rule,
 }: {
   conv: Conv;
   now: number;
   disk?: Weight;
+  rule: Rule;
 }) {
   const t = useT();
   const s = useAcpStream(conv.id);
@@ -137,10 +175,26 @@ function Row({
 
   const busy = s.status === "busy";
   const left = at ? Math.max(0, TTL - (now - at)) : 0;
-  // Un fil au travail est réchauffé à chaque appel : sa barre est pleine, et
-  // elle ne descend pas pendant qu'il écrit.
-  const share = busy ? 1 : at ? left / TTL : 0;
+
+  /**
+   * **La barre monte avec le silence, elle ne descend pas avec le crédit.**
+   *
+   * Elle disait d'abord le temps restant : pleine pour un fil qu'on venait de
+   * quitter, vide pour un fil froid. C'était l'envers de ce qu'un panneau doit
+   * faire — la barre la plus voyante était posée sur la ligne dont il n'y avait
+   * rien à faire, et celle qui allait coûter le prix d'écriture s'effaçait au
+   * moment précis où il fallait la voir.
+   *
+   * Maintenant : vide = on vient d'y parler, plein = l'heure est écoulée. Le
+   * remplissage suit le coût, et l'œil va où il y a quelque chose à faire.
+   *
+   * Un fil au travail est réchauffé à chaque appel : son silence est nul, sa
+   * barre reste vide tant qu'il écrit.
+   */
+  const share = busy ? 0 : at ? (TTL - left) / TTL : 0;
   const cold = !busy && !!at && left === 0;
+  /** Les dernières minutes avant l'échéance, celles où compacter vaut encore. */
+  const soon = !busy && !!at && !cold && now - at >= SOON;
 
   /**
    * **Trois états, pas deux.** Un poids connu sans date, c'est le cas normal au
@@ -150,31 +204,57 @@ function Row({
    */
   const dark = !busy && !at;
 
+  /**
+   * Le repère du compactage automatique, s'il y en a un pour **ce** fil.
+   *
+   * On ne le pose que quand la règle s'appliquera vraiment : le silence ne
+   * déclenche rien sous le plancher de poids (`compact.ts`), et un trait posé
+   * sur un fil de 69 000 promettrait une coupe qui n'arrivera jamais. Un repère
+   * qui ment vaut moins que pas de repère.
+   */
+  const mark =
+    rule.idle > 0 && rule.idle < 60 && used >= rule.floor
+      ? rule.idle / 60
+      : null;
+  /** Assez gros pour être coupé au prochain passage, quoi que dise l'horloge. */
+  const over = rule.size > 0 && used >= rule.size;
+
+  const tip = !used
+    ? t("threads.tipNever")
+    : dark
+      ? t("threads.tipDark", { n: used.toLocaleString(locale()) })
+      : t(cold ? "threads.tipCold" : "threads.tipWarm", {
+          n: used.toLocaleString(locale()),
+          m: at ? Math.ceil(left / 60000) : 0,
+        });
+
   return (
     <div
       {...cn("row", { cold })}
       title={
-        !used
-          ? t("threads.tipNever")
-          : dark
-            ? t("threads.tipDark", { n: used.toLocaleString(locale()) })
-            : t(cold ? "threads.tipCold" : "threads.tipWarm", {
-                n: used.toLocaleString(locale()),
-                m: at ? Math.ceil(left / 60000) : 0,
-              })
+        over
+          ? `${tip}\n\n${t("threads.tipOver")}`
+          : mark !== null && !cold
+            ? `${tip}\n\n${t("threads.tipRule", { m: rule.idle })}`
+            : tip
       }
     >
       <span {...cn("label")}>{conv.title || t("threads.untitled")}</span>
-      {/* La barre porte la température, la valeur porte le poids : l'une passe
+      {/* La barre porte le silence, la valeur porte le poids : l'un se remplit
           en une heure, l'autre reste. Les mettre dans la même colonne aurait
-          obligé à choisir laquelle des deux disparaît. */}
+          obligé à choisir lequel des deux disparaît. */}
       <span {...cn("bar", { dark })}>
         <span
-          {...cn("fill", { busy })}
+          {...cn("fill", { soon, cold })}
           style={{ width: `${Math.round(share * 100)}%` }}
         />
+        {/* Le trait est posé après le remplissage : il se lit aussi bien sur le
+            plein que sur le vide, et on voit la barre arriver dessus. */}
+        {mark !== null && (
+          <span {...cn("mark")} style={{ left: `${Math.round(mark * 100)}%` }} />
+        )}
       </span>
-      <span {...cn("left")}>{used ? short(used) : "—"}</span>
+      <span {...cn("left", { over })}>{used ? short(used) : "—"}</span>
     </div>
   );
 }

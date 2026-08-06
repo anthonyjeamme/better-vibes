@@ -24,6 +24,7 @@ const en = {
     edit: "Edit",
     saved: "saved",
     nothing: "Nothing yet.",
+    help: "Explanation",
   },
 
   menu: {
@@ -261,6 +262,10 @@ const en = {
       "{n} tokens. How long it stays warm isn't known yet — the weight survives a restart, the clock doesn't. It comes back on the first turn.",
     tipNever:
       "Never opened since this install: the agent only reports its context while it works, and asking would mean running a turn.",
+    tipRule:
+      "The notch marks automatic compaction: {m} min of silence and this thread summarises itself.",
+    tipOver:
+      "Past the size threshold: this thread will be compacted on the next sweep, without waiting for the clock.",
   },
 
   notes: {
@@ -371,6 +376,9 @@ const en = {
       "A thread's cost grows with the square of its length: every call re-reads all of it, and the number of calls grows with it too. The engine compacts on its own, but only at the million-token ceiling — by then the journey is paid for. Cutting at 300 000 brought the measured average per call down from 428 000 to about 180 000.",
     compactAt: "Past {n} tokens",
     compactOn: "After {n} minutes of silence",
+    compactSize: "Thread size",
+    compactIdle: "Silence",
+    compactNotes: "What the summary must keep",
     compactNotesHint:
       "What the summary must keep. Left empty, the engine decides on its own — which is a reasonable default, not a good one: it doesn't know what matters here.",
     compactNotesPlaceholder:
@@ -382,7 +390,6 @@ const en = {
     reportHint:
       "How the agent writes task reports. The three sections don't change, only the wording.",
     title: "Project settings",
-    subtitle: "What can't live in the repository.",
     autoDetect: "auto-detect",
     nobody: "nobody — decide here",
     reportDefault: "default: factual, citing the files touched",

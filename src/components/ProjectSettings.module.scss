@@ -3,9 +3,14 @@
 // L'écran empilait tout — huit sections, trois hauteurs de fenêtre, et le
 // réglage qu'on cherchait toujours hors champ. Une liste qui grandit finit
 // par ne plus se lire ; on choisit d'abord de quoi on parle.
+// La hauteur ne dépend plus du groupe montré : la modale est fixée, et c'est
+// la colonne de droite qui défile. Changer d'onglet redimensionnait la surface
+// entière — l'écran sautait à chaque clic dans la colonne de gauche, ce qui est
+// le contraire de ce qu'un menu doit faire.
 .Shell {
   display: flex;
-  align-items: flex-start;
+  flex: 1;
+  min-height: 0;
   gap: 26px;
 }
 
@@ -14,8 +19,6 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  position: sticky;
-  top: 0;
 }
 
 .tab {
@@ -43,17 +46,21 @@
 .ProjectSettings {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   // Plus d'air : trois sections par écran au lieu de huit collées.
   gap: 30px;
+  // La barre de défilement ne mange pas la bordure du dernier champ.
+  padding-right: 6px;
 }
 
 .section {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0 0 4px;
+  margin: 0 0 10px;
   font-size: 10px;
   font-weight: 600;
   text-transform: uppercase;
@@ -61,12 +68,81 @@
   color: var(--text-faint);
 }
 
-.hint {
-  margin: 0 0 10px;
-  font-size: 11.5px;
-  color: var(--text-faint);
-  line-height: 1.5;
+// Le nom d'un réglage à l'intérieur d'une section qui en tient plusieurs. Sans
+// lui, deux rangées de boutons se suivaient sans que rien ne dise laquelle
+// réglait quoi — c'était le paragraphe qui les distinguait, et il est replié.
+.label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--text-muted);
 }
+
+// Le point d'interrogation. Assez discret pour qu'on le traverse sans le voir
+// quand on sait déjà, assez présent pour qu'on le trouve quand on ne sait pas.
+.helpWrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+
+  &:hover,
+  &.on {
+    border-color: var(--n-500);
+    color: var(--text);
+  }
+}
+
+// L'explication, posée par-dessus. Elle ne pousse rien : ce qu'on lisait reste
+// là où on l'a laissé quand la bulle se referme.
+.bubble {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: -9px;
+  z-index: 5;
+  width: 360px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  box-shadow: 0 12px 30px var(--shadow);
+  // Le titre de section est capitalisé et espacé ; l'explication est une phrase.
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: normal;
+
+  code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--surface-0);
+    font-family: var(--mono);
+    font-size: 10.5px;
+  }
+}
+
+// Plus aucun paragraphe permanent sur cet écran : ce qui expliquait est replié
+// derrière `.help`, ce qui nommait est passé dans `.label`.
 
 .stored {
   display: flex;

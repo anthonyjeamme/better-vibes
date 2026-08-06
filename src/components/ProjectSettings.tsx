@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Check,
@@ -39,6 +39,49 @@ function code(sentence: string) {
   return sentence
     .split(/`([^`]+)`/)
     .map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
+}
+
+/**
+ * Un point d'interrogation, et l'explication derrière.
+ *
+ * Chaque réglage traînait son paragraphe, ouvert en permanence. Trois lignes
+ * pour dire pourquoi un seuil vaut 300 000, c'est utile **une fois** — la
+ * deuxième, c'est du bruit entre le nom du réglage et le bouton qu'on vient
+ * cliquer. L'écran ne se lisait plus, il se traversait.
+ *
+ * Le texte ne disparaît pas pour autant : il est à un clic, au même endroit à
+ * chaque fois. C'est le repli, pas la coupe — ce qu'on a écrit vaut toujours,
+ * c'est sa présence permanente qui ne valait pas.
+ */
+function Help({ children }: { children: ReactNode }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+
+  // Un clic ailleurs referme. Une bulle qu'il faut refermer là où on l'a
+  // ouverte oblige à revenir en arrière ; celle-ci s'efface devant le geste
+  // suivant, quel qu'il soit.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+
+  return (
+    <span {...cn("helpWrap")} ref={box}>
+      <button
+        {...cn("help", { on: open })}
+        aria-label={t("common.help")}
+        onClick={() => setOpen(!open)}
+      >
+        ?
+      </button>
+      {open && <span {...cn("bubble")}>{children}</span>}
+    </span>
+  );
 }
 
 /**
@@ -204,12 +247,10 @@ export default function ProjectSettings({
   };
 
   return (
-    <Modal
-      wide
-      title={t("projectSettings.title")}
-      subtitle={t("projectSettings.subtitle")}
-      onClose={onClose}
-    >
+    // Pleine hauteur, fixée : changer de groupe ne redimensionne plus la
+    // surface. Une modale qui se rétrécit sur le contenu du groupe montré fait
+    // sauter tout ce qu'on regardait à chaque clic dans la colonne de gauche.
+    <Modal wide fill title={t("projectSettings.title")} onClose={onClose}>
       <div {...cn("Shell")}>
       {/* Une colonne de noms plutôt qu'un ruban de trois écrans de haut.
           Les groupes ne sont pas des catégories inventées : ils répondent à
@@ -234,8 +275,10 @@ export default function ProjectSettings({
         {/* Off by default: a conversation stays a conversation. We open tasks
             to the agent when we want them, not before. */}
         <section>
-          <h3 {...cn("section")}>{t("tasks.title")}</h3>
-          <p {...cn("hint")}>{t("projectSettings.tasksHint")}</p>
+          <h3 {...cn("section")}>
+            {t("tasks.title")}
+            <Help>{t("projectSettings.tasksHint")}</Help>
+          </h3>
           {/* Trois crans, et l'ordre est celui de l'engagement : parler, puis
               classer, puis lâcher un fil qui tourne sans toi. On compare à la
               valeur, pas à un booléen — le troisième cran ne se laissait pas
@@ -273,7 +316,10 @@ export default function ProjectSettings({
               après. Le coût d'un fil monte comme le carré de sa longueur, et
               la compaction du moteur n'arrive qu'au plafond du million —
               quand elle se déclenche, le trajet est déjà payé. */}
-          <p {...cn("hint")}>{t("projectSettings.compactSizeHint")}</p>
+          <p {...cn("label")}>
+            {t("projectSettings.compactSize")}
+            <Help>{t("projectSettings.compactSizeHint")}</Help>
+          </p>
           <div {...cn("choices")}>
             {[
               { id: "", label: t("projectSettings.compactOff") },
@@ -297,7 +343,10 @@ export default function ProjectSettings({
             ))}
           </div>
 
-          <p {...cn("hint")}>{t("projectSettings.compactHint")}</p>
+          <p {...cn("label")}>
+            {t("projectSettings.compactIdle")}
+            <Help>{t("projectSettings.compactHint")}</Help>
+          </p>
           <div {...cn("choices")}>
             {[
               { id: "", label: t("projectSettings.compactOff") },
@@ -317,7 +366,10 @@ export default function ProjectSettings({
           </div>
           {(!!idle || !!size) && (
             <>
-              <p {...cn("hint")}>{t("projectSettings.compactNotesHint")}</p>
+              <p {...cn("label")}>
+                {t("projectSettings.compactNotes")}
+                <Help>{t("projectSettings.compactNotesHint")}</Help>
+              </p>
               <div {...cn("field")}>
                 <textarea
                   rows={3}
@@ -337,8 +389,10 @@ export default function ProjectSettings({
             agent, not a permission — and it has no effect for the arbiter
             themselves. */}
         <section>
-          <h3 {...cn("section")}>{t("projectSettings.arbiter")}</h3>
-          <p {...cn("hint")}>{t("projectSettings.arbiterHint")}</p>
+          <h3 {...cn("section")}>
+            {t("projectSettings.arbiter")}
+            <Help>{t("projectSettings.arbiterHint")}</Help>
+          </h3>
           <div {...cn("field")}>
             <input
               spellCheck={false}
@@ -357,8 +411,10 @@ export default function ProjectSettings({
             nothing can be built on. The register, on the other hand, has no
             reason to be the same everywhere. */}
         <section>
-          <h3 {...cn("section")}>{t("projectSettings.report")}</h3>
-          <p {...cn("hint")}>{t("projectSettings.reportHint")}</p>
+          <h3 {...cn("section")}>
+            {t("projectSettings.report")}
+            <Help>{t("projectSettings.reportHint")}</Help>
+          </h3>
           <div {...cn("field")}>
             <input
               spellCheck={false}
@@ -380,8 +436,8 @@ export default function ProjectSettings({
           <h3 {...cn("section")}>
             <Globe size={12} strokeWidth={1.75} />
             {t("projectSettings.opening")}
+            <Help>{t("projectSettings.openingHint")}</Help>
           </h3>
-          <p {...cn("hint")}>{t("projectSettings.openingHint")}</p>
           <div {...cn("choices")}>
             {[
               { id: "internal", label: t("projectSettings.internal") },
@@ -405,8 +461,8 @@ export default function ProjectSettings({
           <h3 {...cn("section")}>
             <Languages size={12} strokeWidth={1.75} />
             {t("projectSettings.spoken")}
+            <Help>{code(t("projectSettings.spokenHint"))}</Help>
           </h3>
-          <p {...cn("hint")}>{code(t("projectSettings.spokenHint"))}</p>
           <div {...cn("field")}>
             <input
               spellCheck={false}
@@ -424,8 +480,8 @@ export default function ProjectSettings({
           <h3 {...cn("section")}>
             <KeyRound size={12} strokeWidth={1.75} />
             DeepInfra
+            <Help>{t("projectSettings.deepinfraHint")}</Help>
           </h3>
-          <p {...cn("hint")}>{t("projectSettings.deepinfraHint")}</p>
 
           {present && (
             <div {...cn("stored")}>
@@ -478,8 +534,8 @@ export default function ProjectSettings({
           <h3 {...cn("section")}>
             <Rocket size={12} strokeWidth={1.75} />
             {t("deploys.title")}
+            <Help>{t("projectSettings.deploysHint")}</Help>
           </h3>
-          <p {...cn("hint")}>{t("projectSettings.deploysHint")}</p>
 
           {keys.map((k) => (
             <div key={k.id} {...cn("stored")}>
