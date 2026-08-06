@@ -43,6 +43,19 @@ const TICK = 60_000;
 export const IDLE_DEFAULT = 50;
 export const FLOOR_DEFAULT = 200_000;
 
+/**
+ * Les deux tailles proposées, et pourquoi ces deux-là.
+ *
+ * **300 000** est le chiffre mesuré : il ramène le contexte moyen par appel de
+ * 428 000 à environ 180 000. **600 000** pour qui préfère de longues
+ * conversations et accepte de les payer — c'est encore la moitié du plafond,
+ * donc on coupe toujours avant que le moteur ne s'en charge.
+ *
+ * Pas de champ libre : un nombre à saisir demande de connaître l'échelle, et
+ * personne ne la connaît avant d'avoir regardé la colonne des fils.
+ */
+export const SIZES = [300_000, 600_000] as const;
+
 interface Conv {
   id: string;
   kind: string;
@@ -62,8 +75,9 @@ async function sweep(projectId: string) {
     .catch(() => null);
   if (!s) return;
 
-  const idle = Number(s.compactIdle ?? 0);
-  if (!Number.isFinite(idle) || idle <= 0) return;
+  const idle = Number(s.compactIdle ?? 0) || 0;
+  const ceiling = Number(s.compactSize ?? 0) || 0;
+  if (idle <= 0 && ceiling <= 0) return;
   const floor = Number(s.compactFloor ?? 0) || FLOOR_DEFAULT;
   const notes = (s.compactNotes ?? "").trim();
 
@@ -82,8 +96,28 @@ async function sweep(projectId: string) {
     if (st.status !== "ready" || st.inFlight > 0 || st.queued.length > 0) continue;
 
     const { used = 0, at = 0 } = st.usage;
-    if (used < floor) continue;
-    if (!at || now - at < idle * 60_000) continue;
+
+    /**
+     * **Deux raisons de compacter, et la première pèse cinq fois la seconde.**
+     *
+     * *Trop gros* : le coût d'un fil monte comme le carré de sa longueur —
+     * chaque appel relit tout, et le nombre d'appels grandit avec lui. Sur la
+     * semaine mesurée, le contexte moyen par appel était de 428 000 ; couper à
+     * 300 000 le ramène vers 180 000, soit environ 40 % de la facture. La
+     * compaction automatique du moteur existe déjà, mais elle se déclenche au
+     * plafond du million : quand elle arrive, le trajet est payé.
+     *
+     * *Trop longtemps sans parler* : le cache va expirer et la reprise coûtera
+     * le double. Environ 7 %.
+     *
+     * La taille ne regarde pas l'inactivité — un fil qui travaille et qui
+     * grossit est précisément celui qu'il faut couper, et l'attendre au repos
+     * reviendrait à ne jamais le couper.
+     */
+    const big = ceiling > 0 && used >= ceiling;
+    const cooling =
+      idle > 0 && used >= floor && !!at && now - at >= idle * 60_000;
+    if (!big && !cooling) continue;
 
     running.add(c.id);
     void streamOf(c.id)

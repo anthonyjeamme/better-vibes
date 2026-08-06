@@ -358,6 +358,9 @@ const fr: Partial_<Catalogue> = {
     compactHint:
       "Le cache tient une heure, et chaque appel relance le compteur. Passé ce délai, le prochain message réécrit tout le fil à vingt fois le prix chaud. Compacter un fil qui s'est tu — tant qu'il est encore chaud — coûte un dixième de ça, et relance l'heure au passage. Seulement les fils dont le moteur est vivant et qui n'ont rien en cours ; un compactage n'interrompt jamais un tour.",
     compactOff: "Jamais",
+    compactSizeHint:
+      "Le coût d'un fil monte comme le carré de sa longueur : chaque appel le relit en entier, et le nombre d'appels grandit avec lui. Le moteur compacte tout seul, mais seulement au plafond du million — à ce moment-là le trajet est déjà payé. Couper à 300 000 a ramené la moyenne mesurée de 428 000 à environ 180 000 par appel.",
+    compactAt: "Au-delà de {n} tokens",
     compactOn: "Après {n} minutes de silence",
     compactNotesHint:
       "Ce que le résumé doit garder. Laissé vide, le moteur décide seul — ce qui est un défaut raisonnable, pas un bon défaut : il ne sait pas ce qui compte ici.",

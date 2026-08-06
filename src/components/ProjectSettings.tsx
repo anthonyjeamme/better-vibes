@@ -10,8 +10,8 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import getClassName from "../lib/classname";
-import { useT } from "../i18n";
-import { IDLE_DEFAULT } from "../store/compact";
+import { locale, useT } from "../i18n";
+import { IDLE_DEFAULT, SIZES } from "../store/compact";
 import Modal from "./Modal";
 import styles from "./ProjectSettings.module.scss";
 
@@ -59,6 +59,8 @@ export default function ProjectSettings({
   const [tasks, setTasks] = useState("");
   /** Minutes de silence avant qu'un fil se compacte. Vide = jamais. */
   const [idle, setIdle] = useState("");
+  /** Taille au-delà de laquelle un fil se compacte. Vide = jamais. */
+  const [size, setSize] = useState("");
   /** Ce que le résumé doit garder. Vide = on laisse le moteur décider. */
   const [notes, setNotes] = useState("");
   const [browser, setBrowser] = useState("internal");
@@ -113,6 +115,7 @@ export default function ProjectSettings({
         setReport(s.reportStyle ?? "");
         setTasks(s.tasks ?? "");
         setIdle(s.compactIdle ?? "");
+        setSize(s.compactSize ?? "");
         setNotes(s.compactNotes ?? "");
         setBrowser(s.browser === "external" ? "external" : "internal");
       })
@@ -388,6 +391,34 @@ export default function ProjectSettings({
             <Layers size={12} strokeWidth={1.75} />
             {t("projectSettings.compact")}
           </h3>
+          {/* La taille d'abord : c'est elle qui pèse, l'inactivité vient
+              après. Le coût d'un fil monte comme le carré de sa longueur, et
+              la compaction du moteur n'arrive qu'au plafond du million —
+              quand elle se déclenche, le trajet est déjà payé. */}
+          <p {...cn("hint")}>{t("projectSettings.compactSizeHint")}</p>
+          <div {...cn("choices")}>
+            {[
+              { id: "", label: t("projectSettings.compactOff") },
+              ...SIZES.map((n) => ({
+                id: String(n),
+                label: t("projectSettings.compactAt", {
+                  n: n.toLocaleString(locale()),
+                }),
+              })),
+            ].map((o) => (
+              <button
+                key={o.id || "off"}
+                {...cn("choice", { on: (size || "") === o.id })}
+                onClick={() => {
+                  setSize(o.id);
+                  setSetting("compactSize", o.id);
+                }}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+
           <p {...cn("hint")}>{t("projectSettings.compactHint")}</p>
           <div {...cn("choices")}>
             {[
@@ -406,7 +437,7 @@ export default function ProjectSettings({
               </button>
             ))}
           </div>
-          {!!idle && (
+          {(!!idle || !!size) && (
             <>
               <p {...cn("hint")}>{t("projectSettings.compactNotesHint")}</p>
               <div {...cn("field")}>
