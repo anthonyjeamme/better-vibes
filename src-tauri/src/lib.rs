@@ -251,6 +251,7 @@ pub fn run() {
             acp::acp_reset,
             acp::acp_adopt,
             sessions::sessions_list,
+            sessions::threads_weigh,
             sessions::session_tail,
             sessions::session_delete,
         ])

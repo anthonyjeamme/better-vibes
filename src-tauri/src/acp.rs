@@ -127,6 +127,40 @@ fn write_pointer(app: &AppHandle, key: &str, entry: Value) {
 /// It's what stops us offering a task execution thread as if it were a
 /// conversation: it has no interlocutor, you don't come back to it, and seeing
 /// it in the resume list helps nobody.
+/// La session de chaque conversation : **clé d'onglet → identifiant**.
+///
+/// Le jumeau de `session_kinds`, dans l'autre sens. Celui-là part d'une session
+/// et dit à quoi elle sert ; celui-ci part d'un onglet et dit où aller lire.
+/// C'est ce qu'il faut pour peser un fil sans l'ouvrir : le poids et l'heure du
+/// dernier tour sont dans le transcript, sur le disque, et le seul chaînon
+/// manquant était ce pointeur.
+///
+/// Les forks sont exclus. Leur pointeur porte encore la session du **parent** —
+/// c'est son rôle, l'enfant ne connaît la sienne qu'après s'être ouvert — et
+/// peser le parent en croyant peser l'enfant serait un chiffre faux plutôt
+/// qu'une absence de chiffre.
+pub fn session_ids(app: &AppHandle) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Some(path) = sessions_file(app) else {
+        return out;
+    };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return out;
+    };
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) else {
+        return out;
+    };
+    for (key, v) in map {
+        if v.get("fork").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        if let Some(id) = entry_id(&v) {
+            out.insert(key, id);
+        }
+    }
+    out
+}
+
 pub fn session_kinds(app: &AppHandle) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let Some(path) = sessions_file(app) else {

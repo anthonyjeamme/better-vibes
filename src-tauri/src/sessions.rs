@@ -178,6 +178,123 @@ pub async fn sessions_list(
     .map_err(|e| format!("reading the sessions was interrupted: {e}"))
 }
 
+/// Ce que pèse un fil, et quand il a parlé pour la dernière fois.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Weight {
+    /// La conversation, pas la session : c'est l'onglet qu'on affiche.
+    pub conversation: String,
+    /// Le contexte relu au dernier appel. `0` si on n'a rien trouvé.
+    pub used: u64,
+    /// Le dernier tour, en millisecondes depuis l'époque. `0` si inconnu.
+    pub at: i64,
+}
+
+/// **Peser les fils sans les ouvrir.**
+///
+/// Le `localStorage` gardait ces deux nombres et les perdait à chaque fois que
+/// ça comptait : le développement et la version installée n'ont pas la même
+/// origine, donc pas le même stockage, et une réinstallation repart à blanc.
+/// Or on ne les invente pas — Claude Code les écrit, tour après tour, dans le
+/// transcript. C'est la source, le reste n'était qu'une copie qui s'évapore.
+///
+/// **Le contexte relu, c'est la somme des trois entrées.** Anthropic compte
+/// séparément ce qui est lu depuis le cache, ce qui vient d'y être écrit et ce
+/// qui entre sans cache ; leur total est ce que le modèle a relu à cet appel,
+/// c'est-à-dire le poids du fil. Même règle que `usage.rs`.
+///
+/// On lit par la **fin**, avec la fenêtre de `read_tail` : un fil de travail
+/// atteint la centaine de méga-octets, et on n'en veut que le dernier tour.
+#[tauri::command]
+pub async fn threads_weigh(
+    app: tauri::AppHandle,
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+) -> Result<Vec<Weight>, String> {
+    let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
+        return Ok(Vec::new());
+    };
+    let ids = crate::acp::session_ids(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        ids.into_iter()
+            .filter_map(|(conversation, session)| {
+                let path = find_session(&root, &session)?;
+                let (used, at) = weigh(&path);
+                // Un fichier trouvé mais muet ne vaut pas mieux qu'aucun
+                // fichier : mieux vaut que la colonne n'affiche rien que
+                // d'afficher zéro, qui se lit comme « ce fil est vide ».
+                (used > 0 || at > 0).then_some(Weight {
+                    conversation,
+                    used,
+                    at,
+                })
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("la pesée des fils a été interrompue : {e}"))
+}
+
+/// Le dernier enregistrement qui porte un décompte, dans la fin du fichier.
+///
+/// On remonte plutôt qu'on ne descend : le dernier appel est le seul qui dise
+/// l'état actuel du contexte, et les précédents ne feraient que le contredire.
+/// L'horodatage est celui de ce même enregistrement — le fil a parlé à ce
+/// moment-là, et c'est de là que court l'heure du cache.
+fn weigh(path: &std::path::Path) -> (u64, i64) {
+    let mut best: (u64, i64) = (0, 0);
+    for line in raw_tail(path, TAIL_WINDOW) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let Some(u) = v.pointer("/message/usage") else {
+            continue;
+        };
+        let n = |k: &str| u.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
+        let used = n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens");
+        if used == 0 {
+            continue;
+        }
+        let at = v
+            .get("timestamp")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.timestamp_millis())
+            .unwrap_or(0);
+        best = (used, at);
+    }
+    best
+}
+
+/// Les lignes brutes de la fin du fichier — sans les traduire en entrées.
+///
+/// `read_tail` juste en dessous fait le même seek, puis convertit pour
+/// l'affichage du transcript. Ici on veut les décomptes, que cette conversion
+/// jette. Deux lecteurs pour deux besoins, plutôt qu'un qui rende les deux.
+fn raw_tail(path: &std::path::Path, window: u64) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let from = len.saturating_sub(window);
+    if file.seek(SeekFrom::Start(from)).is_err() {
+        return Vec::new();
+    }
+    let mut raw = Vec::new();
+    if file.read_to_end(&mut raw).is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&raw);
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    // Coupée en son milieu dès qu'on n'a pas commencé au début du fichier.
+    if from > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    lines
+}
+
 fn scan(root: &std::path::Path) -> Vec<PastSession> {
     let Some(projects) = home().map(|h| h.join(".claude").join("projects")) else {
         return Vec::new();
