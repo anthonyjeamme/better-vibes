@@ -1,7 +1,52 @@
-.ProjectSettings {
+// Deux colonnes : les noms à gauche, un seul groupe à droite.
+//
+// L'écran empilait tout — huit sections, trois hauteurs de fenêtre, et le
+// réglage qu'on cherchait toujours hors champ. Une liste qui grandit finit
+// par ne plus se lire ; on choisit d'abord de quoi on parle.
+.Shell {
+  display: flex;
+  align-items: flex-start;
+  gap: 26px;
+}
+
+.nav {
+  flex: 0 0 132px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 2px;
+  position: sticky;
+  top: 0;
+}
+
+.tab {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: left;
+
+  &:hover {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+
+  // Le groupe montré. Un fond plein plutôt qu'un trait : il faut le voir sans
+  // le chercher, c'est la seule chose qui dise où l'on est.
+  &.on {
+    background: var(--surface-3);
+    color: var(--text-strong);
+  }
+}
+
+.ProjectSettings {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  // Plus d'air : trois sections par écran au lieu de huit collées.
+  gap: 30px;
 }
 
 .section {

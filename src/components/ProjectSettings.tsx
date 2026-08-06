@@ -18,6 +18,16 @@ import styles from "./ProjectSettings.module.scss";
 const cn = getClassName(styles);
 
 /**
+ * Les trois groupes, dans l'ordre où on les ouvre.
+ *
+ * Ce ne sont pas des catégories inventées pour ranger : ce sont les trois
+ * choses dont on vient régler quelque chose — comment l'agent travaille, ce
+ * que fait l'aperçu, ce qu'on livre. Le même découpage que les zones du
+ * projet, et pour la même raison.
+ */
+const TABS = ["agent", "preview", "delivery"] as const;
+
+/**
  * `like this` inside a translated sentence becomes a <code> element.
  *
  * The alternative was to cut the sentence into three strings around the markup,
@@ -64,6 +74,8 @@ export default function ProjectSettings({
   /** Ce que le résumé doit garder. Vide = on laisse le moteur décider. */
   const [notes, setNotes] = useState("");
   const [browser, setBrowser] = useState("internal");
+  /** Le groupe montré. L'agent d'abord : c'est ce qu'on vient régler. */
+  const [tab, setTab] = useState<(typeof TABS)[number]>("agent");
 
   /**
    * Deployment keys. They live **on this machine**, not in the project — a
@@ -193,166 +205,32 @@ export default function ProjectSettings({
 
   return (
     <Modal
+      wide
       title={t("projectSettings.title")}
       subtitle={t("projectSettings.subtitle")}
       onClose={onClose}
     >
+      <div {...cn("Shell")}>
+      {/* Une colonne de noms plutôt qu'un ruban de trois écrans de haut.
+          Les groupes ne sont pas des catégories inventées : ils répondent à
+          « de quoi je viens régler quelque chose ? » — l'agent, l'aperçu, ce
+          qu'on livre — et c'est le même découpage que les zones du projet. */}
+      <nav {...cn("nav")}>
+        {TABS.map((x) => (
+          <button
+            key={x}
+            {...cn("tab", { on: tab === x })}
+            onClick={() => setTab(x)}
+          >
+            {t(`projectSettings.tab_${x}`)}
+          </button>
+        ))}
+      </nav>
+
       <div {...cn("ProjectSettings")}>
-        <section>
-          <h3 {...cn("section")}>
-            <KeyRound size={12} strokeWidth={1.75} />
-            DeepInfra
-          </h3>
-          <p {...cn("hint")}>{t("projectSettings.deepinfraHint")}</p>
 
-          {present && (
-            <div {...cn("stored")}>
-              <Check size={13} strokeWidth={2.5} />
-              {t("projectSettings.keyStored")}
-              <button {...cn("clear")} onClick={() => void clear()}>
-                {t("projectSettings.removeKey")}
-              </button>
-            </div>
-          )}
-
-          <div {...cn("field")}>
-            <input
-              type="password"
-              spellCheck={false}
-              autoComplete="off"
-              placeholder={t(present ? "projectSettings.replaceKey" : "projectSettings.apiKey")}
-              value={value}
-              // Le seul endroit qui interroge le coffre : voir `check`.
-              onFocus={() => {
-                if (!asked.current) check();
-              }}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && value.trim()) void save();
-              }}
-            />
-            <button
-              {...cn(":btn", ":sm", ":primary")}
-              disabled={!value.trim() || saving}
-              onClick={() => void save()}
-            >
-              {saving ? "…" : "Save"}
-            </button>
-          </div>
-
-          {error && (
-            <div {...cn("error")}>
-              <TriangleAlert size={13} strokeWidth={1.75} />
-              <span>{error}</span>
-            </div>
-          )}
-        </section>
-
-        <section>
-          <h3 {...cn("section")}>
-            <Rocket size={12} strokeWidth={1.75} />
-            {t("deploys.title")}
-          </h3>
-          <p {...cn("hint")}>{t("projectSettings.deploysHint")}</p>
-
-          {keys.map((k) => (
-            <div key={k.id} {...cn("stored")}>
-              <Check size={13} strokeWidth={2.5} />
-              <span {...cn("keyLabel")}>{k.label}</span>
-              <span {...cn(":pill")}>{k.provider}</span>
-              <button {...cn("clear")} onClick={() => void removeDeployKey(k.id)}>
-                {t("common.remove")}
-              </button>
-            </div>
-          ))}
-
-          {!addingKey ? (
-            <button {...cn(":btn", ":sm")} onClick={() => setAddingKey(true)}>
-              {t("common.add")}
-            </button>
-          ) : (
-            <>
-              {/* The type first — one today, and the step is already the shape
-                  the second one will land in. */}
-              <div {...cn("choices", "keyTypes")}>
-                {[{ id: "vercel", label: "Vercel" }].map((p) => (
-                  <button
-                    key={p.id}
-                    {...cn("choice", { on: keyType === p.id })}
-                    onClick={() => setKeyType(p.id)}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              <div {...cn("field")}>
-                <input
-                  type="password"
-                  spellCheck={false}
-                  autoComplete="off"
-                  placeholder={t("projectSettings.deployKey")}
-                  value={keyValue}
-                  onChange={(e) => setKeyValue(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && keyValue.trim()) void addDeployKey();
-                  }}
-                />
-                <button
-                  {...cn(":btn", ":sm", ":primary")}
-                  disabled={!keyValue.trim() || keyBusy}
-                  onClick={() => void addDeployKey()}
-                >
-                  {keyBusy ? "…" : t("common.done")}
-                </button>
-              </div>
-            </>
-          )}
-        </section>
-
-        <section>
-          <h3 {...cn("section")}>
-            <Globe size={12} strokeWidth={1.75} />
-            {t("projectSettings.opening")}
-          </h3>
-          <p {...cn("hint")}>{t("projectSettings.openingHint")}</p>
-          <div {...cn("choices")}>
-            {[
-              { id: "internal", label: t("projectSettings.internal") },
-              { id: "external", label: t("projectSettings.external") },
-            ].map((o) => (
-              <button
-                key={o.id}
-                {...cn("choice", { on: browser === o.id })}
-                onClick={() => {
-                  setBrowser(o.id);
-                  setSetting("browser", o.id);
-                }}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section>
-          <h3 {...cn("section")}>
-            <Languages size={12} strokeWidth={1.75} />
-            {t("projectSettings.spoken")}
-          </h3>
-          <p {...cn("hint")}>{code(t("projectSettings.spokenHint"))}</p>
-          <div {...cn("field")}>
-            <input
-              spellCheck={false}
-              autoComplete="off"
-              placeholder={t("projectSettings.autoDetect")}
-              maxLength={5}
-              value={lang}
-              onChange={(e) => setLang(e.target.value)}
-              onBlur={() => setSetting("voiceLanguage", lang.trim().toLowerCase())}
-            />
-          </div>
-        </section>
-
+        {tab === "agent" && (
+          <>
         {/* Off by default: a conversation stays a conversation. We open tasks
             to the agent when we want them, not before. */}
         <section>
@@ -493,6 +371,172 @@ export default function ProjectSettings({
             />
           </div>
         </section>
+          </>
+        )}
+
+        {tab === "preview" && (
+          <>
+        <section>
+          <h3 {...cn("section")}>
+            <Globe size={12} strokeWidth={1.75} />
+            {t("projectSettings.opening")}
+          </h3>
+          <p {...cn("hint")}>{t("projectSettings.openingHint")}</p>
+          <div {...cn("choices")}>
+            {[
+              { id: "internal", label: t("projectSettings.internal") },
+              { id: "external", label: t("projectSettings.external") },
+            ].map((o) => (
+              <button
+                key={o.id}
+                {...cn("choice", { on: browser === o.id })}
+                onClick={() => {
+                  setBrowser(o.id);
+                  setSetting("browser", o.id);
+                }}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section>
+          <h3 {...cn("section")}>
+            <Languages size={12} strokeWidth={1.75} />
+            {t("projectSettings.spoken")}
+          </h3>
+          <p {...cn("hint")}>{code(t("projectSettings.spokenHint"))}</p>
+          <div {...cn("field")}>
+            <input
+              spellCheck={false}
+              autoComplete="off"
+              placeholder={t("projectSettings.autoDetect")}
+              maxLength={5}
+              value={lang}
+              onChange={(e) => setLang(e.target.value)}
+              onBlur={() => setSetting("voiceLanguage", lang.trim().toLowerCase())}
+            />
+          </div>
+        </section>
+
+        <section>
+          <h3 {...cn("section")}>
+            <KeyRound size={12} strokeWidth={1.75} />
+            DeepInfra
+          </h3>
+          <p {...cn("hint")}>{t("projectSettings.deepinfraHint")}</p>
+
+          {present && (
+            <div {...cn("stored")}>
+              <Check size={13} strokeWidth={2.5} />
+              {t("projectSettings.keyStored")}
+              <button {...cn("clear")} onClick={() => void clear()}>
+                {t("projectSettings.removeKey")}
+              </button>
+            </div>
+          )}
+
+          <div {...cn("field")}>
+            <input
+              type="password"
+              spellCheck={false}
+              autoComplete="off"
+              placeholder={t(present ? "projectSettings.replaceKey" : "projectSettings.apiKey")}
+              value={value}
+              // Le seul endroit qui interroge le coffre : voir `check`.
+              onFocus={() => {
+                if (!asked.current) check();
+              }}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && value.trim()) void save();
+              }}
+            />
+            <button
+              {...cn(":btn", ":sm", ":primary")}
+              disabled={!value.trim() || saving}
+              onClick={() => void save()}
+            >
+              {saving ? "…" : "Save"}
+            </button>
+          </div>
+
+          {error && (
+            <div {...cn("error")}>
+              <TriangleAlert size={13} strokeWidth={1.75} />
+              <span>{error}</span>
+            </div>
+          )}
+        </section>
+          </>
+        )}
+
+        {tab === "delivery" && (
+          <>
+        <section>
+          <h3 {...cn("section")}>
+            <Rocket size={12} strokeWidth={1.75} />
+            {t("deploys.title")}
+          </h3>
+          <p {...cn("hint")}>{t("projectSettings.deploysHint")}</p>
+
+          {keys.map((k) => (
+            <div key={k.id} {...cn("stored")}>
+              <Check size={13} strokeWidth={2.5} />
+              <span {...cn("keyLabel")}>{k.label}</span>
+              <span {...cn(":pill")}>{k.provider}</span>
+              <button {...cn("clear")} onClick={() => void removeDeployKey(k.id)}>
+                {t("common.remove")}
+              </button>
+            </div>
+          ))}
+
+          {!addingKey ? (
+            <button {...cn(":btn", ":sm")} onClick={() => setAddingKey(true)}>
+              {t("common.add")}
+            </button>
+          ) : (
+            <>
+              {/* The type first — one today, and the step is already the shape
+                  the second one will land in. */}
+              <div {...cn("choices", "keyTypes")}>
+                {[{ id: "vercel", label: "Vercel" }].map((p) => (
+                  <button
+                    key={p.id}
+                    {...cn("choice", { on: keyType === p.id })}
+                    onClick={() => setKeyType(p.id)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div {...cn("field")}>
+                <input
+                  type="password"
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder={t("projectSettings.deployKey")}
+                  value={keyValue}
+                  onChange={(e) => setKeyValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && keyValue.trim()) void addDeployKey();
+                  }}
+                />
+                <button
+                  {...cn(":btn", ":sm", ":primary")}
+                  disabled={!keyValue.trim() || keyBusy}
+                  onClick={() => void addDeployKey()}
+                >
+                  {keyBusy ? "…" : t("common.done")}
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+          </>
+        )}
+      </div>
       </div>
     </Modal>
   );

@@ -364,6 +364,9 @@ const en = {
     compactHint:
       "The prompt cache holds an hour, and every call restarts it. Past that, the next message rewrites the whole thread at twenty times the warm price. Compacting a thread that has fallen silent — while it is still warm — costs a tenth of that, and restarts the hour. Only threads with a live engine and nothing under way; a compaction never interrupts a turn.",
     compactOff: "Never",
+    tab_agent: "Agent",
+    tab_preview: "Preview",
+    tab_delivery: "Delivery",
     compactSizeHint:
       "A thread's cost grows with the square of its length: every call re-reads all of it, and the number of calls grows with it too. The engine compacts on its own, but only at the million-token ceiling — by then the journey is paid for. Cutting at 300 000 brought the measured average per call down from 428 000 to about 180 000.",
     compactAt: "Past {n} tokens",
