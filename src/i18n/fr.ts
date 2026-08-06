@@ -244,7 +244,6 @@ const fr: Partial_<Catalogue> = {
 
   threads: {
     title: "Les fils",
-    trigger: "Ce que pèse chaque fil",
     untitled: "Sans titre",
     tipWarm:
       "{n} tokens, encore chaud pour {m} min. Chaque appel relance l'heure — tant qu'il est chaud, ce fil est lu depuis le cache.",

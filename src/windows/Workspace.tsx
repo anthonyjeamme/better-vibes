@@ -414,6 +414,11 @@ export default function Workspace({
                 knowing what is open saves going back to the workshop to ask. It
                 isn't in the workshop, where tasks are already the centre. */}
             <TaskList tasks={list} onOpen={setOpenId} />
+            {/* Au-dessus du forfait, et c'est la même question à deux échelles :
+                l'un dit ce qui reste pour la semaine, l'autre ce que va coûter
+                le prochain message selon le fil où on l'écrit. Sa place est ici
+                plus qu'à l'atelier — c'est en écrivant qu'on choisit un fil. */}
+            <Threads projectId={projectId} />
             <Quota />
           </div>
         </SplitPane>

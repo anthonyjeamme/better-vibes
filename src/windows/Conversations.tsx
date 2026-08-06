@@ -53,7 +53,6 @@ import {
 import { useOpenConversation } from "../store/openConversation";
 import { useOpenDoc } from "../store/openDoc";
 import Document from "../components/Document";
-import ThreadsDock from "../components/ThreadsDock";
 import styles from "./Conversations.module.scss";
 
 const cn = getClassName(styles);
@@ -2082,10 +2081,6 @@ export default function Conversations({ projectId }: { projectId: string }) {
                 }
                 className={styles.paneTabs}
               >
-                {/* Avant les gestes d'onglet, parce qu'elle ne parle pas d'un
-                    onglet : elle dit ce que pèsent tous les fils, et lequel va
-                    coûter cher au prochain message. */}
-                <ThreadsDock projectId={projectId} />
                 <button
                   {...cn(":icon")}
                   title={t("conversation.newTab")}

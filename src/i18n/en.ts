@@ -244,7 +244,6 @@ const en = {
 
   threads: {
     title: "Threads",
-    trigger: "What each thread weighs",
     untitled: "Untitled",
     tipWarm:
       "{n} tokens, warm for another {m} min. Every call restarts the hour — while it stays warm, this thread is read from cache.",
