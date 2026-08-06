@@ -242,6 +242,20 @@ const en = {
     compact: "Compact the conversation",
   },
 
+  threads: {
+    title: "Threads",
+    trigger: "What each thread weighs",
+    untitled: "Untitled",
+    tipWarm:
+      "{n} tokens, warm for another {m} min. Every call restarts the hour — while it stays warm, this thread is read from cache.",
+    tipCold:
+      "{n} tokens, and it has gone cold. The next message rewrites the whole thread, at twenty times the warm price. Compacting first costs the same and leaves it light.",
+    tipDark:
+      "{n} tokens. How long it stays warm isn't known yet — the weight survives a restart, the clock doesn't. It comes back on the first turn.",
+    tipNever:
+      "Never opened since this install: the agent only reports its context while it works, and asking would mean running a turn.",
+  },
+
   notes: {
     attach: "Attach a file",
     title: "Notes",

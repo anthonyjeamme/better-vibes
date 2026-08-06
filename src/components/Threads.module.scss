@@ -1,0 +1,75 @@
+.Threads {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+// Le titre cède la place à la barre plutôt que de la pousser dehors : dans une
+// colonne de trois cents pixels, c'est la barre qui porte l'information.
+.label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.bar {
+  flex: 0 0 72px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  background: var(--n-500);
+  transition: width 240ms;
+}
+
+// Un fil au travail ne refroidit pas : chaque appel réarme l'heure. La barre
+// reste pleine, et elle emprunte le jaune de « ça bouge ».
+.fill.busy {
+  background: var(--warn);
+}
+
+// Le poids est là, la date non : c'est ce qu'on voit au premier lancement après
+// une mise à jour. Une barre vide dirait « froid », ce qu'on ne sait pas. Elle
+// s'efface donc au lieu d'affirmer, et se remplira au premier tour.
+.bar.dark {
+  opacity: 0.35;
+}
+
+.left {
+  flex: 0 0 auto;
+  min-width: 34px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+// Froid : le prochain message réécrira tout le fil au prix d'écriture. Ce n'est
+// pas une panne — donc pas de rouge — mais c'est le seul état de cette liste
+// qui coûte quelque chose, et il doit se voir sans qu'on le cherche.
+.row.cold .label,
+.row.cold .left {
+  opacity: 0.55;
+}
+
+// Jamais ouvert depuis cette installation : on n'a aucun chiffre. La ligne
+// existe parce que l'onglet existe, elle ne prétend rien de plus.
+.row.blank .left {
+  font-family: inherit;
+  font-size: 9.5px;
+}

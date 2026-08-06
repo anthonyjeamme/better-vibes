@@ -26,6 +26,7 @@ import Modal from "../components/Modal";
 import NotesDock from "../components/NotesDock";
 import Quota from "../components/Quota";
 import Services from "../components/Services";
+import Threads from "../components/Threads";
 import SplitPane from "../components/SplitPane";
 import TaskCard from "../components/TaskCard";
 import BottomBar from "../components/BottomBar";
@@ -510,6 +511,10 @@ export default function Workspace({
             {/* Under git, deliberately: push above, what the push became just
                 below — the eye follows the delivery downwards. */}
             <Deploys projectId={projectId} refreshKey={gitKey} />
+            {/* Au-dessus du forfait, et c'est la même question posée à deux
+                échelles : celui-ci dit ce qui reste pour la semaine, celui-là
+                ce que le prochain message va coûter là où on va l'écrire. */}
+            <Threads projectId={projectId} />
             <Quota />
             {/* The workshop has no tabs: notes are called up from the bottom of
                 the column. In conversations mode they have their own. */}

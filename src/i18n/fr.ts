@@ -242,6 +242,20 @@ const fr: Partial_<Catalogue> = {
     compact: "Compacter la conversation",
   },
 
+  threads: {
+    title: "Les fils",
+    trigger: "Ce que pèse chaque fil",
+    untitled: "Sans titre",
+    tipWarm:
+      "{n} tokens, encore chaud pour {m} min. Chaque appel relance l'heure — tant qu'il est chaud, ce fil est lu depuis le cache.",
+    tipCold:
+      "{n} tokens, et il a refroidi. Le prochain message réécrit tout le fil, à vingt fois le prix chaud. Le compacter d'abord coûte pareil et le laisse léger.",
+    tipDark:
+      "{n} tokens. Le temps qu'il lui reste au chaud n'est pas encore connu — le poids survit à un redémarrage, l'horloge non. Elle revient au premier tour.",
+    tipNever:
+      "Jamais ouvert depuis cette installation : l'agent ne rapporte son contexte qu'en travaillant, et le lui demander reviendrait à lancer un tour.",
+  },
+
   notes: {
     attach: "Joindre un fichier",
     title: "Notes",

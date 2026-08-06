@@ -23,7 +23,29 @@ export type Target = { kind: "logs"; id: string; name: string };
  * a height, it holds a list — so it's a store and not an event.
  */
 const KEY = "bottom:height";
-const LAYOUT = "bottom:layout";
+
+/**
+ * L'arrangement est **par projet**, et il ne l'était pas.
+ *
+ * Une seule clé `bottom:layout` pour toutes les fenêtres, alors que le stockage
+ * local est partagé par origine : le dernier projet fermé imposait sa rangée à
+ * tous les autres au lancement suivant. On rouvrait better-vibes sur un onglet
+ * « Admin », service déclaré ailleurs — un identifiant que ce projet ne connaît
+ * pas, donc « aucune sortie » pour toujours. Le pire des onglets : celui qui
+ * n'a rien à dire et ne dit pas pourquoi.
+ *
+ * Les favoris juste à côté étaient déjà rangés par projet (`bottom:favs:…`) ;
+ * c'est la disposition qu'on avait oubliée.
+ *
+ * La hauteur, elle, reste commune : c'est une place à l'écran, pas un contenu.
+ * Elle vaut pour l'écran, pas pour le dépôt qu'on y regarde.
+ */
+function layoutKeyOf(projectId: string): string {
+  return `bottom:layout:${projectId}`;
+}
+
+/** Le projet adopté. Vide tant que la barre n'a pas été rattachée à un. */
+let layoutKey = "";
 
 /**
  * Un volet : ses onglets, et celui qu'il montre.
@@ -78,10 +100,10 @@ interface State {
  * service ; se voir imposer un tiers d'écran de journal au démarrage n'en est
  * pas un.
  */
-function restore(): Pick<State, "panes" | "focus"> {
+function restore(key: string): Pick<State, "panes" | "focus"> {
   const blank = { panes: [{ tabs: [], active: "" }], focus: 0 };
   try {
-    const saved = JSON.parse(localStorage.getItem(LAYOUT) ?? "null") as {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null") as {
       panes?: Pane[];
       focus?: number;
     } | null;
@@ -105,9 +127,13 @@ function restore(): Pick<State, "panes" | "focus"> {
   }
 }
 
+// Vide au démarrage : on ne sait pas encore quel projet cette fenêtre regarde,
+// et lire une disposition avant de savoir à qui elle appartient est exactement
+// la faute qu'on corrige. C'est `adopt` qui remplit.
 let state: State = {
   open: false,
-  ...restore(),
+  panes: [{ tabs: [], active: "" }],
+  focus: 0,
   // Remembered, like every other size you drag: a layout adjustment is made
   // once, not on every launch (§7).
   height: Number(localStorage.getItem(KEY)) || 240,
@@ -119,9 +145,11 @@ function set(next: Partial<State>) {
   state = { ...state, ...next };
   // Écrit à chaque changement plutôt qu'à la fermeture : une application qu'on
   // tue — et §6 dit qu'on la tue — n'a pas de fermeture propre où sauver.
-  if ("panes" in next || "focus" in next) {
+  // Rien à écrire tant qu'aucun projet n'est adopté : sans destinataire, on
+  // rangerait cet arrangement chez le voisin.
+  if (layoutKey && ("panes" in next || "focus" in next)) {
     localStorage.setItem(
-      LAYOUT,
+      layoutKey,
       JSON.stringify({ panes: state.panes, focus: state.focus })
     );
   }
@@ -157,6 +185,30 @@ function open(id: string, name: string): Pane[] {
 }
 
 export const bottom = {
+  /**
+   * Rattache la barre au projet de cette fenêtre, et va chercher **sa**
+   * disposition.
+   *
+   * Appelé par la barre elle-même plutôt que par la fenêtre : c'est le seul
+   * composant qui existe toujours quand la barre peut servir, et ça évite de
+   * demander à l'atelier de connaître un détail de rangement.
+   *
+   * La barre reste **fermée** en adoptant. Retrouver son arrangement est un
+   * service, se le voir imposer n'en est pas un (§7) — et au changement de
+   * projet, ouvrir sur la rangée de l'autre serait précisément le bug qu'on
+   * répare.
+   */
+  adopt: (projectId: string) => {
+    const key = layoutKeyOf(projectId);
+    if (key === layoutKey) return;
+    layoutKey = key;
+    // L'ancienne clé commune n'est pas migrée : elle contient justement le
+    // mélange des projets. La reverser dans l'un d'eux choisirait au hasard
+    // lequel hérite des onglets des autres.
+    localStorage.removeItem("bottom:layout");
+    set({ open: false, ...restore(key) });
+  },
+
   /**
    * Show a service's output.
    *

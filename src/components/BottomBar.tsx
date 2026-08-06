@@ -139,6 +139,18 @@ export default function BottomBar({ projectId }: { projectId: string }) {
   const [shownLines, setShownLines] = useState<Record<number, string[]>>({});
 
   /**
+   * À quel projet cette barre appartient.
+   *
+   * Avant lui, la disposition vivait sous une clé unique alors que le stockage
+   * local est partagé par origine : le dernier projet fermé imposait ses
+   * onglets à tous les autres. On rouvrait ici sur le service d'un voisin, qui
+   * n'affichait rien puisqu'il n'existe pas ici.
+   */
+  useEffect(() => {
+    bottom.adopt(projectId);
+  }, [projectId]);
+
+  /**
    * Les sorties qu'on garde en tête.
    *
    * **Dans le stockage local, pas dans le dépôt**, et c'est la différence avec

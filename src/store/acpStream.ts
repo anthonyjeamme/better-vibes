@@ -520,6 +520,18 @@ function rememberedUsage(key: string): Usage {
   }
 }
 
+/**
+ * Ce qu'on sait d'un fil **sans s'y abonner**.
+ *
+ * Pour trier une liste, pas pour l'afficher : une ligne qui montre un chiffre
+ * passe par `useAcpStream` et se réveille quand il bouge. Ici on veut seulement
+ * comparer, une fois, au moment du rendu — et un crochet par élément dans un
+ * tri n'existe pas.
+ */
+export function usageOf(key: string): Usage {
+  return stateOf(key).usage;
+}
+
 function stateOf(key: string): StreamState {
   let s = states.get(key);
   if (!s) {
