@@ -187,7 +187,21 @@ function Row({
   const at = Math.max(live.at ?? 0, disk?.at ?? 0) || undefined;
 
   const busy = s.status === "busy";
-  const left = at ? Math.max(0, TTL - (now - at)) : 0;
+
+  /**
+   * **Borné aux deux bouts, et le haut n'est pas décoratif.**
+   *
+   * `now` n'avance qu'à la minute, alors que `at` saute dès qu'un tour se
+   * termine : entre deux battements, l'horodatage du fil est *devant* l'horloge
+   * du panneau. Le silence est alors négatif, et un `Math.max(0, …)` posé sur
+   * le seul plancher laissait `left` dépasser l'heure — d'où le « 61 min »
+   * annoncé sur une échéance qui en compte soixante.
+   *
+   * Rattraper en lisant `Date.now()` ici ne réglerait rien : la valeur servirait
+   * à ce rendu, puis le suivant repartirait de l'état figé. C'est la borne qui
+   * tient, pas la fraîcheur.
+   */
+  const left = at ? Math.min(TTL, Math.max(0, TTL - (now - at))) : 0;
 
   /**
    * **La barre monte avec le silence, elle ne descend pas avec le crédit.**
