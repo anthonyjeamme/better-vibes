@@ -8,7 +8,7 @@ import type { ComposerHandle } from "./Composer";
 const MOST = 40;
 
 /**
- * `/` propose ce qu'on peut nommer, et pose une puce.
+ * `@` propose ce qu'on peut nommer, et pose une puce.
  *
  * Écrit pour les notes, puis sorti de `Notes` tel quel le jour où le champ des
  * conversations a voulu le même geste. Les deux surfaces sont **le même
@@ -23,21 +23,11 @@ const MOST = 40;
 export function useRefMenu({
   projectId,
   editor,
-  taken,
 }: {
   projectId: string;
   /** Le champ où ça s'écrit : c'est là que le mot tapé s'efface et que la puce
    *  se pose. */
   editor: RefObject<ComposerHandle | null>;
-  /**
-   * La barre appartient déjà à quelqu'un d'autre, ici et maintenant.
-   *
-   * Dans une conversation, un message qui commence par `/` est une commande, et
-   * une liste la propose déjà pendant la frappe. Deux menus sur la même touche
-   * ne s'ouvrent jamais ensemble : la surface qui a un autre usage de la barre
-   * est la seule à savoir quand, donc c'est elle qui le dit.
-   */
-  taken?: () => boolean;
 }): {
   /** À enchaîner dans le `onKey` du champ. `true` mange la touche. */
   onKey: (e: KeyboardEvent) => boolean;
@@ -45,14 +35,17 @@ export function useRefMenu({
    * Ouvert, donc prioritaire.
    *
    * Pour que la surface qui porte une autre liste puisse s'effacer — l'affichage
-   * comme le clavier. `taken` suffit à ce que les deux ne s'ouvrent pas ensemble
-   * dans les cas prévus ; ceci le garantit dans ceux qu'on n'a pas prévus.
+   * comme le clavier. Depuis que le déclencheur est `@`, les deux listes ne se
+   * disputent plus la même touche mais peuvent se croiser pour de bon : un
+   * brouillon `/dep` propose des commandes, et un `@` tapé ensuite ouvre les
+   * références par-dessus. C'est ceci, et rien d'autre, qui garantit qu'une
+   * seule est à l'écran.
    */
   open: boolean;
   portal: ReactNode;
 } {
   /**
-   * Ce qu'on peut nommer, et le mot tapé depuis le `/`.
+   * Ce qu'on peut nommer, et le mot tapé depuis le `@`.
    *
    * La liste est relue à chaque ouverture : une tâche change d'état, une
    * conversation est renommée, et une liste gardée en mémoire proposerait les
@@ -73,7 +66,7 @@ export function useRefMenu({
         <MessagesSquare size={12} strokeWidth={1.75} />
       ),
     onSelect: () => {
-      // Ce qu'on a tapé s'en va avec le choix : la barre et le mot ont servi à
+      // Ce qu'on a tapé s'en va avec le choix : le `@` et le mot ont servi à
       // trouver, ils n'ont rien à faire dans le texte.
       editor.current?.dropTyped(typed.length + 1);
       editor.current?.insertRef(r.path, r.label);
@@ -90,17 +83,16 @@ export function useRefMenu({
   openMenu.current = open;
 
   /**
-   * `/` propose ; ce qui suit affine.
+   * `@` propose ; ce qui suit affine.
    *
    * **Seulement en début de mot**, jamais au milieu : un texte est plein de
-   * `et/ou`, de `24/08` et de chemins, et un menu qui s'ouvre là est un menu
-   * qu'on referme. La barre continue de s'écrire — on ne détourne pas une
-   * touche, on ajoute une proposition à côté d'elle, et si on l'ignore il ne
-   * s'est rien passé.
+   * `outils.monparcours@gmail.com`, de `@anthropic-ai/sdk` et de `lexical@0.21`,
+   * et un menu qui s'ouvre là est un menu qu'on referme. L'arobase continue de
+   * s'écrire — on ne détourne pas une touche, on ajoute une proposition à côté
+   * d'elle, et si on l'ignore il ne s'est rien passé.
    */
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      if (taken?.()) return false;
+    if (e.key === "@" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const at = editor.current?.caret();
       if (at && at.before && !/\s/.test(at.before)) return false;
       setTyped("");

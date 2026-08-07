@@ -823,29 +823,26 @@ function Thread({
   };
 
   /**
-   * `/` nomme une tâche ou un fil — **sauf en tête de message**.
+   * `@` nomme une tâche ou un fil — partout, sans condition.
    *
-   * Là, la barre est déjà prise : un message qui commence par `/` est une
-   * commande, et la liste juste en dessous la propose pendant la frappe. Ce
-   * n'est vrai qu'à cet endroit-là — une commande ne s'écrit qu'en tête —, donc
-   * partout ailleurs la barre est libre et sert à ce qu'elle sert dans une note.
+   * La barre restait au menu des commandes, qui la réclame en tête de message :
+   * une même touche qui veut dire deux choses selon l'endroit du curseur est une
+   * touche qu'il faut expliquer. L'arobase ne dispute rien à personne, donc le
+   * geste est le même ici que dans une note.
    *
    * Le même menu, le même crochet, le même `Composer` que là-bas : la puce sait
    * déjà s'ouvrir au clic et rendre son chemin à l'envoi, si bien que l'agent
    * reçoit un fichier qu'il peut lire plutôt qu'un identifiant à quatorze
    * chiffres.
    */
-  const refs = useRefMenu({
-    projectId,
-    editor: composer,
-    taken: () => !draft,
-  });
+  const refs = useRefMenu({ projectId, editor: composer });
 
   // The same rule as the one that authorises sending: suggesting one thing and
   // refusing another would be worse than suggesting nothing.
   //
-  // Et jamais les deux listes à la fois : `taken` suffit à ce qu'elles ne
-  // s'ouvrent pas ensemble, celle-ci s'efface pour les cas qu'on n'a pas prévus.
+  // Et jamais les deux listes à la fois : elles peuvent maintenant se croiser
+  // pour de bon — un brouillon `/dep` propose des commandes, et un `@` tapé
+  // ensuite ouvre les références par-dessus. C'est ici que la nôtre s'efface.
   const suggestions =
     dismissed || refs.open ? [] : suggest(draft, LOCAL, s.commands);
 

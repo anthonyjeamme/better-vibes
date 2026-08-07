@@ -88,10 +88,11 @@ export default function Notes({
   }, [projectId]);
 
   /**
-   * Ce qu'on peut nommer, sur `/`.
+   * Ce qu'on peut nommer, sur `@`.
    *
-   * Rien ici ne dispute la barre : dans une note, elle ne veut dire que ça —
-   * d'où l'absence de `taken`, que le champ des conversations, lui, doit donner.
+   * Le même geste que dans le champ des conversations, et le même appel : depuis
+   * que l'arobase a remplacé la barre, plus personne n'a de raison de disputer
+   * la touche à ce menu.
    */
   const refs = useRefMenu({ projectId, editor });
 
