@@ -42,6 +42,24 @@ function code(sentence: string) {
 }
 
 /**
+ * Un champ de texte qui prend la hauteur de ce qu'on y écrit.
+ *
+ * On remet la hauteur à `auto` avant de lire `scrollHeight` : sans ça, la
+ * mesure est celle du champ déjà étiré, et le champ ne saurait que grandir —
+ * une ligne effacée laisserait son vide derrière elle.
+ *
+ * Posé en `ref` autant qu'en `onChange` : la frappe fait grandir, le montage
+ * donne sa taille à un champ qui arrive déjà rempli. La fonction est définie
+ * ici, hors du composant, pour que React ne la voie pas changer à chaque rendu
+ * et ne rejoue pas la `ref` pour rien.
+ */
+function grow(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = `${el.scrollHeight}px`;
+}
+
+/**
  * Un point d'interrogation, et l'explication derrière.
  *
  * Chaque réglage traînait son paragraphe, ouvert en permanence. Trois lignes
@@ -381,11 +399,14 @@ export default function ProjectSettings({
                 </p>
                 <div {...cn("field")}>
                   <textarea
-                    rows={3}
+                    ref={grow}
                     spellCheck={false}
                     placeholder={t("projectSettings.compactNotesPlaceholder")}
                     value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
+                    onChange={(e) => {
+                      setNotes(e.target.value);
+                      grow(e.target);
+                    }}
                     onBlur={() => setSetting("compactNotes", notes.trim())}
                   />
                 </div>

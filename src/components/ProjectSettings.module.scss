@@ -242,10 +242,18 @@
     }
   }
 
-  // On peut lui donner de la hauteur, pas de la largeur : elle est celle de la
-  // colonne, et un champ tiré de côté passerait par-dessus le reste.
+  // La hauteur est celle du texte : c'est le champ qui suit ce qu'on y écrit,
+  // pas l'humain qui le tire. Donc pas de poignée — elle promettrait une
+  // hauteur que la frappe suivante reprendrait — et pas de barre de défilement,
+  // puisqu'il n'y a jamais rien à faire défiler.
+  //
+  // Le plancher vaut trois lignes : vide, le champ dirait sinon la même chose
+  // qu'un `input`, alors qu'on y attend un paragraphe. 3 × 18px de ligne,
+  // 2 × 6px de marge, 2 × 1px de bordure.
   textarea {
-    resize: vertical;
+    resize: none;
+    overflow-y: hidden;
+    min-height: 68px;
     line-height: 1.5;
   }
 }
