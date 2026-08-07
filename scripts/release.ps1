@@ -17,14 +17,32 @@
 # toi : oublier de le faire produit une version identique à la précédente, que
 # personne ne téléchargera puisque rien ne paraît plus récent.
 
+# `PositionalBinding=$false` : sans lui, le filet ci-dessous ne tiendrait pas.
+# Un mot qui traîne se ferait attraper par `-Bump` avant d'arriver jusqu'à
+# `$Rest`, et mourrait sur son `ValidateSet`.
+[CmdletBinding(PositionalBinding = $false)]
 param(
+    [Parameter(Position = 0)]
     [string]$Notes = "",
     [ValidateSet("", "patch", "minor", "major")]
     [string]$Bump = "",
-    [switch]$NoUpload
+    [switch]$NoUpload,
+    # **Le filet, et il a déjà servi six fois sans que personne le voie.** Le
+    # fil en ligne contient des entrées d'un seul mot, guillemet ouvrant
+    # compris : `"Les`, `"La`, `"Reconstruction`. La citation du lanceur s'est
+    # perdue en chemin, `-Notes` n'a reçu que le premier mot, et la publication
+    # a réussi — un changelog amputé ne fait échouer aucun build, il ne se voit
+    # qu'une fois en ligne, et à ce moment-là la version est installée partout.
+    # On rassemble donc ce qui traîne au lieu de le laisser tomber.
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$Rest
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($Rest) { $Notes = (@($Notes) + $Rest) -join " " }
+# Une citation perdue laisse ses guillemets dans le texte.
+$Notes = $Notes.Trim().Trim('"').Trim()
 
 # ---- configuration -----------------------------------------------------------
 # Le seau R2 servi par dl.bettervibes.app, sur le même compte Cloudflare que
@@ -106,6 +124,18 @@ if ($Bump) {
 $Conf = Get-Content $ConfPath -Raw | ConvertFrom-Json
 $Version = $Conf.version
 $Product = $Conf.productName
+
+# **Les notes, relues avant de construire.** Elles partent dans `history.json`,
+# que l'application affiche telles quelles : c'est du texte destiné à un
+# lecteur, pas un champ technique. L'afficher ici est le seul moment où une
+# amputation ou un accent mangé se rattrape encore — après, il faut republier.
+# Et on refuse le vide plutôt que d'empiler une entrée muette dans le fil : le
+# commentaire d'`About.tsx` affirme depuis toujours que ce script « exige ses
+# notes », ce qui n'était pas vrai.
+if (-not $NoUpload -and -not $Notes) {
+    throw "Notes de version absentes : -Notes `"...`" (elles paraissent dans l'application)"
+}
+Write-Host "Notes : $Notes" -ForegroundColor DarkGray
 
 # ---- secrets -----------------------------------------------------------------
 # L'ordre compte : le fichier d'ultima definit lui aussi un mot de passe de
