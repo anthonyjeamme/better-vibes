@@ -20,12 +20,12 @@ import {
 import getClassName from "../lib/classname";
 import { useContextMenu } from "./ContextMenu";
 import { useT } from "../i18n";
-import { stream, useAcpStream } from "../store/acpStream";
+import { streamOf, useAcpStream } from "../store/acpStream";
 import { Markdown } from "./Markdown";
 import Modal from "./Modal";
 import Said from "./Said";
 import Stream from "./Stream";
-import { tasks as api, type Task } from "../tasks";
+import { tasks as api, taskThread, type Task } from "../tasks";
 
 /** Une remarque posée sur un but. Le reste de la capture ne nous sert pas ici. */
 interface Capture {
@@ -154,7 +154,22 @@ export default function TaskDetail({
   onReframe: (fix: string) => void;
 }) {
   const t = useT();
-  const s = useAcpStream();
+  /**
+   * **Le fil de CETTE tâche, pas le fil principal.**
+   *
+   * Une tâche tourne dans le sien — `streamOf(taskThread(id))`, côté atelier.
+   * Ici on s'abonnait à `MAIN` : la fenêtre regardait donc un fil où il ne se
+   * passait rien, `live` restait vide, et le « Démarrage de l'agent… » de plus
+   * bas tenait l'écran du début à la fin. Pendant ce temps la tâche travaillait
+   * normalement et se terminait — quatre minutes de travail invisible, puis un
+   * transcrit qui apparaît d'un coup une fois close.
+   *
+   * Le même défaut existait côté Rust, corrigé une fois déjà : « sending the
+   * key made the whole stream land in a slot nobody was watching » (`acp.rs`).
+   * C'est la même erreur, du côté qui écoute.
+   */
+  const thread = taskThread(task.id);
+  const s = useAcpStream(thread);
   const [steer, setSteer] = useState("");
   /** La correction qu'on renvoie à un cadrage qui tombe à côté. */
   const [fix, setFix] = useState("");
@@ -229,7 +244,12 @@ export default function TaskDetail({
     setSteer("");
     // `steer`, not `prompt`: the field promised to join the running turn, and
     // it actually queued a second turn behind it. See `acp_steer`.
-    void stream.steer(text).catch(() => {});
+    //
+    // **Et dans le fil de la tâche**, comme l'affichage au-dessus. Ce champ
+    // partait sur `MAIN` : ce qu'on écrivait pour orienter une tâche atterrissait
+    // dans la conversation principale, sous les yeux de personne. Pire que
+    // l'écran muet — là, un message allait quelque part.
+    void streamOf(thread).steer(text).catch(() => {});
   };
 
   return (
