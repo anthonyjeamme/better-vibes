@@ -347,6 +347,36 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
         }
     }
 
+    // --- le shell n'est pas une salle d'attente
+    //
+    // **The other half of the rule above, and the half that was missing.** That
+    // block forbids the shell for what is *declared* — which reads, in hollow,
+    // as “anything else is fair game”. It isn't, and it cost a real release: an
+    // agent ran `release.ps1` in a background shell, minutes of build and an
+    // upload to R2 that nobody could see, follow or stop, *while obeying* the
+    // line above to the letter. `release.ps1` isn't declared, so nothing in
+    // what it read pointed at `run_start`.
+    //
+    // `run_start` does say it, in its own description. That isn't enough, and
+    // for a sharper reason than the one stated above: tool schemas can be
+    // **deferred**, and a deferred tool is a name in a list until something
+    // loads it. The description then arrives after the decision it was meant to
+    // inform — or never. The preamble is the only text guaranteed to be read.
+    //
+    // Unconditional, therefore: outside the `services` block, because a project
+    // that declares nothing is exactly the one where this is easiest to get
+    // wrong.
+    gap(&mut state);
+    state.push_str(
+        "Toute commande qui dure plus de quelques secondes passe par run_start, même —\n\
+         et surtout — quand rien ne la déclare : build, publication, installation,\n\
+         migration. Lancée depuis le shell elle n'existe pour personne : l'appel rend\n\
+         la main avant la fin, l'humain lit « terminé » alors que rien ne l'est, et il\n\
+         n'a ni la sortie ni le bouton pour l'arrêter. Par run_start elle apparaît dans\n\
+         le fil, avec sa sortie en direct. Mets wait à vrai quand la suite dépend du\n\
+         résultat.\n",
+    );
+
     // --- les commandes lancées
     //
     // **C'est le filet de sécurité de tout le dispositif.** Une commande
