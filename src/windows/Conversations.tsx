@@ -20,7 +20,7 @@ import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Columns2, Copy, CornerUpLeft, FileText, Hash, List, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
+import { Columns2, Compass, Copy, CornerUpLeft, FileText, Hash, List, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import ColdNotice from "../components/ColdNotice";
 import ContextRing from "../components/ContextRing";
 import {
@@ -36,7 +36,7 @@ import getClassName from "../lib/classname";
 import { niceName } from "../lib/path";
 import Composer, { type ComposerHandle } from "../components/composer/Composer";
 import { useRefMenu } from "../components/composer/refMenu";
-import { useT } from "../i18n";
+import { translate, useT } from "../i18n";
 import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { useQuiet } from "../store/prefs";
@@ -55,7 +55,7 @@ import {
 } from "../store/acpStream";
 import { useOpenConversation } from "../store/openConversation";
 import { useOpenSubject } from "../store/openSubject";
-import { useSubjects } from "../store/subjects";
+import { useSubjects, type Subject } from "../store/subjects";
 import { useOpenDoc } from "../store/openDoc";
 import Document from "../components/Document";
 import styles from "./Conversations.module.scss";
@@ -228,6 +228,9 @@ const paneOf = (c: Conversation) => c.pane || c.id;
  * Le bloc-notes porte son icône, les fils portent leur pastille : une couleur
  * ne veut rien dire sur une note — elle ne colore aucun message et ne se
  * choisit nulle part.
+ *
+ * Un fil qui suit un sujet garde la pastille — c'est un bouton, pas un décor —
+ * mais elle change de glyphe. Voir `ColorDot`.
  */
 function leadOf(c: Conversation, onColor: (color: string) => void) {
   if (c.kind === "notes") return <NotebookPen size={11} strokeWidth={1.75} />;
@@ -235,6 +238,22 @@ function leadOf(c: Conversation, onColor: (color: string) => void) {
   // dépôt ne colorerait rien et ne se choisirait nulle part.
   if (c.kind === "doc") return <FileText size={11} strokeWidth={1.75} />;
   return <ColorDot conv={c} onColor={onColor} />;
+}
+
+/**
+ * L'infobulle d'un onglet.
+ *
+ * La boussole dit qu'un fil suit un cap, elle ne dit pas lequel — et le libellé
+ * est le titre du fil, jamais le nom du sujet. Rien à l'écran ne le nommait ;
+ * l'infobulle le fait, puisqu'elle est déjà là et qu'elle ne coûte pas de
+ * place.
+ */
+function tipOf(c: Conversation, subjects: Subject[]): string {
+  const label = c.title || "Untitled";
+  const name = subjects.find((s) => s.id === c.subject)?.name;
+  return name
+    ? translate("conversation.tabSubject", { title: label, subject: name })
+    : label;
 }
 
 /**
@@ -1433,6 +1452,12 @@ function Thread({
  * So it goes into a portal, like the context menu, and places itself from the
  * dot's **real rectangle**. Outside the flow, it knows nothing of what carries
  * it; that is precisely what we want.
+ *
+ * **Un fil qui suit un sujet porte la boussole du panneau à la place du rond,
+ * et rien d'autre ne change.** Remplacer le bouton par une simple icône aurait
+ * fait perdre la couleur sur exactement les fils qu'on garde le plus
+ * longtemps ; ici le geste est le même, la couleur passe dans le trait, et
+ * l'icône dit ce que la pastille ne disait pas.
  */
 function ColorDot({
   conv,
@@ -1510,15 +1535,25 @@ function ColorDot({
     };
   }, [open, place]);
 
+  const capped = !!conv.subject;
+
   return (
     <>
       <button
         ref={dot}
-        {...cn("dot")}
-        style={{ background: hexOf(conv.color) }}
+        {...cn("dot", { capped })}
+        // La couleur teinte le trait de la boussole, le fond du rond : dans les
+        // deux cas c'est elle qu'on lit, et le choix reste à un clic.
+        style={
+          capped
+            ? { color: hexOf(conv.color) }
+            : { background: hexOf(conv.color) }
+        }
         title={t("conversation.colour")}
         onClick={() => setOpen((v) => !v)}
-      />
+      >
+        {capped && <Compass size={11} strokeWidth={2} />}
+      </button>
 
       {open &&
         createPortal(
@@ -1587,6 +1622,9 @@ function moveWithin(list: Conversation[], id: string, to: number) {
  */
 export default function Conversations({ projectId }: { projectId: string }) {
   const t = useT();
+  // Lus ici pour l'infobulle des onglets : un fil ne porte que l'identifiant de
+  // son cap, et c'est le nom qu'on veut lire.
+  const subjects = useSubjects(projectId);
 
   // The stream is held between two dictations — that's what makes the second
   // one instant — but held forever, the OS microphone light stays on for a
@@ -2222,7 +2260,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
                 items={pane.tabs.map((t) => ({
                   id: t.id,
                   label: t.title || "Untitled",
-                  title: t.title,
+                  title: tipOf(t, subjects),
                   lead: leadOf(t, (color) => void recolor(t.id, color)),
                   cold: cold.has(t.id),
                 }))}

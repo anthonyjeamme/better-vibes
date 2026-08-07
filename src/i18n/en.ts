@@ -705,6 +705,7 @@ const en = {
     split: "Split — a frame beside",
     closeFrame: "Close this frame",
     colour: "Colour",
+    tabSubject: "{title} — follows “{subject}”",
     send: "Send — Enter",
     removeQueued: "Remove from queue",
     openLogs: "See the output",

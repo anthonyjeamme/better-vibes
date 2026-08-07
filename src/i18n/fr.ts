@@ -704,6 +704,7 @@ const fr: Partial_<Catalogue> = {
     split: "Scinder — un cadre à côté",
     closeFrame: "Fermer ce cadre",
     colour: "Couleur",
+    tabSubject: "{title} — suit « {subject} »",
     send: "Envoyer — Entrée",
     removeQueued: "Retirer de la file",
     openLogs: "Voir la sortie",

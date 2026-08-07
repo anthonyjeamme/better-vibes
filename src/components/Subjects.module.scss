@@ -48,6 +48,16 @@
   }
 }
 
+// La boussole du titre, rappelée sur chaque ligne : c'est ce qui relie une
+// ligne d'ici à l'onglet d'un fil qui suit ce sujet. La marge négative rattrape
+// l'espacement de la rangée — le nom se lit à côté de l'icône, pas à dix pixels.
+.mark {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  margin-right: -2px;
+  color: var(--text-faint);
+}
+
 // Le nom est le bouton : large, déjà lu, et rien de plus à viser qu'un mot.
 .name {
   flex: 1 1 auto;

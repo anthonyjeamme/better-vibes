@@ -182,6 +182,11 @@ function Row({
   return (
     <div {...cn("item")}>
       <div {...cn("row")} onContextMenu={menu.open}>
+        {/* La même boussole que sur l'onglet d'un fil qui suit ce sujet. Redite
+            avec le titre du panneau, qui la porte déjà : c'est elle qui relie
+            une ligne d'ici à un onglet là-haut, et ce lien-là ne se devine pas
+            depuis le titre. */}
+        <Compass {...cn("mark")} size={11} strokeWidth={1.75} />
         {/* Cliquer ouvre le fil du sujet. C'est le geste courant — bien plus que
             l'édition, qui est dans le menu contextuel avec la suppression. */}
         <button
