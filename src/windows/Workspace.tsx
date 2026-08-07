@@ -20,6 +20,7 @@ import Deploys from "../components/Deploys";
 import Git from "../components/Git";
 import {
   parseTaskResult,
+  queueKey,
   taskPrompt,
   tasks as api,
   taskThread,
@@ -102,8 +103,13 @@ export default function Workspace({
    *
    * Le miroir en `ref` parce que la fin de tour la consulte depuis une clôture
    * : la mettre en dépendance rejouerait l'effet à chaque bascule.
+   *
+   * **Allumée d'entrée**, parce qu'enchaîner est ce qu'on veut par défaut. Mais
+   * l'état initial ne *lance* rien : il promet seulement qu'à la fin d'un tour,
+   * la suivante partira. Ouvrir l'atelier ne démarre aucun agent — c'est la
+   * différence avec le geste manuel, où cliquer c'est demander.
    */
-  const [queue, setQueue] = useState(false);
+  const [queue, setQueue] = useState(true);
   const queued = useRef(false);
   queued.current = queue;
 
@@ -272,7 +278,11 @@ export default function Workspace({
        tourneraient sur un arbre cassé — le danger n'est pas qu'elles échouent,
        c'est qu'elles réparent autour, et on retrouve un tas au lieu d'une
        panne. Réserve honnête : on ne voit ici que les échecs durs. Une tâche
-       qui se déclare finie en ayant cassé le build passe pour un succès. */
+       qui se déclare finie en ayant cassé le build passe pour un succès.
+
+       Et depuis que la file est allumée par défaut, cette extinction-là est un
+       **signal** : l'interrupteur baissé ne veut plus dire « on n'enchaîne pas
+       aujourd'hui », il veut dire « la chaîne s'est arrêtée, viens voir ». */
     if (!done || done.state === "echouee" || done.state === "bloquee") {
       setQueue(false);
       return;
@@ -292,12 +302,11 @@ export default function Workspace({
       return;
     }
 
+    // Plus rien à enchaîner ? La file reste allumée et ne fait rien. L'éteindre
+    // ici baisserait l'interrupteur sans que personne l'ait touché, et on
+    // retrouverait la position par défaut abandonnée sans explication.
     const next = nextUp(all);
-    if (!next) {
-      setQueue(false);
-      return;
-    }
-    await launch.current.run?.(next);
+    if (next) await launch.current.run?.(next);
   };
 
   useEffect(() => {
@@ -529,15 +538,21 @@ export default function Workspace({
    * L'éteindre **n'interrompt pas** ce qui tourne : couper un agent au milieu
    * d'un tour perdrait son travail et son compte rendu. Ça décide de la suite,
    * ce qui est exactement ce que le mot veut dire.
+   *
+   * L'allumer, en revanche, **lance tout de suite** la suivante : le geste est
+   * une demande. C'est ce qui le sépare de l'état initial, allumé lui aussi
+   * mais qui ne fait que promettre — personne n'a rien demandé en ouvrant
+   * l'atelier.
    */
   const toggleQueue = () => {
     if (queue) return setQueue(false);
     setQueue(true);
     // Une tâche tourne : la fin de son tour prendra la main toute seule.
     if (running || framing) return;
+    // Rien à lancer : la file reste allumée pour ce qui viendra. L'éteindre
+    // ici rendrait le clic sans effet visible, le bouton se rebaissant seul.
     const next = nextUp(list);
     if (next) void run(next);
-    else setQueue(false);
   };
 
   // Ce que l'écouteur ci-dessus appellera. Renseigné ici parce que `run` et
@@ -705,18 +720,18 @@ export default function Workspace({
               </div>
             )}
 
-            {(waiting > 0 || queue) && (
-              <button
-                {...cn("queue", { on: queue })}
-                onClick={toggleQueue}
-                title={t("tasks.queueHow")}
-              >
-                <FastForward size={13} strokeWidth={1.75} />
-                {t(queue ? "tasks.queueOff" : "tasks.queueOn", {
-                  n: String(waiting),
-                })}
-              </button>
-            )}
+            {/* Toujours là, même sans rien en attente : c'est un interrupteur,
+                pas une conséquence de la liste. Le faire apparaître avec la
+                première tâche obligeait à attendre pour pouvoir décider — et
+                cachait la position par défaut à qui n'a encore rien à faire. */}
+            <button
+              {...cn("queue", { on: queue })}
+              onClick={toggleQueue}
+              title={t("tasks.queueHow")}
+            >
+              <FastForward size={13} strokeWidth={1.75} />
+              {t(queueKey(queue, waiting), { n: String(waiting) })}
+            </button>
 
             {sorted.length === 0 ? (
               <div {...cn("empty")}>

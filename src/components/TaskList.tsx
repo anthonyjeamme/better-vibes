@@ -4,7 +4,7 @@ import { useT } from "../i18n";
 import ContextMenu from "./ContextMenu";
 import StateIcon from "./TaskStateIcon";
 import { taskMenu } from "./taskMenu";
-import type { Task } from "../tasks";
+import { queueKey, type Task } from "../tasks";
 import styles from "./TaskList.module.scss";
 
 const cn = getClassName(styles);
@@ -97,6 +97,10 @@ export default function TaskList({
     .sort((a, b) => b.updated.localeCompare(a.updated));
   /** Ce qu'il resterait à enchaîner. Zéro : la file n'a rien à proposer. */
   const waiting = top.filter((k) => k.state === "en_attente").length;
+  /* Le bouton n'a pas de texte ici — donc cette phrase est tout ce qu'on peut
+     en lire, au survol comme au lecteur d'écran. Les deux la même : elle porte
+     déjà l'état et le compte. */
+  const queueSays = t(queueKey(queue, waiting), { n: String(waiting) });
 
   /**
    * L'avancement d'un but — et ce qui l'empêche de mentir.
@@ -171,15 +175,15 @@ export default function TaskList({
         {t("tasks.title")}
         {/* La file se commande depuis le titre : elle ne vise aucune ligne en
             particulier, elle décide de ce qui se passe après la ligne en cours.
-            Elle n'apparaît que s'il y a de quoi enchaîner — un bouton qui ne
-            ferait rien est pire que pas de bouton. */}
-        {onQueue && (waiting > 0 || queue) && (
+            Toujours visible, y compris sans rien en attente : c'est la position
+            par défaut du projet, et elle doit pouvoir se lire — et se baisser —
+            avant que la première tâche arrive. Le même mot que sur le tableau,
+            au même compte, sinon le bouton dirait autre chose selon la surface. */}
+        {onQueue && (
           <button
             {...cn("queue", { on: queue })}
-            aria-label={t(queue ? "tasks.queueOff" : "tasks.queueOn")}
-            title={t(queue ? "tasks.queueOff" : "tasks.queueOn", {
-              n: String(waiting),
-            })}
+            aria-label={queueSays}
+            title={queueSays}
             onClick={onQueue}
           >
             <FastForward size={12} strokeWidth={1.75} />

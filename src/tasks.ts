@@ -121,6 +121,21 @@ export interface Task {
  */
 export const taskThread = (id: string) => `task:${id}`;
 
+/**
+ * Ce que dit le bouton de la file, aux deux endroits où il existe.
+ *
+ * Trois cas et non deux, depuis que le bouton reste visible sans rien en
+ * attente : « Enchaîner les 0 en attente » serait une phrase qu'aucune langue
+ * ne dit. Le compte nul a sa propre formulation, qui parle de ce qui viendra
+ * plutôt que de ce qui manque.
+ *
+ * Ici et pas dans un composant : le tableau et le panneau des conversations
+ * doivent lire la même chose, et deux copies de ce choix finiraient par
+ * diverger.
+ */
+export const queueKey = (on: boolean, waiting: number) =>
+  on ? "tasks.queueOff" : waiting > 0 ? "tasks.queueOn" : "tasks.queueNone";
+
 const newId = () => stampId();
 
 export const tasks = {

@@ -128,6 +128,10 @@ const en = {
     none: "Nothing open.",
     noTaskYet: "{n} with no task",
     queueOn: "Run the {n} waiting",
+    // The button stays up with nothing waiting: “the 0 waiting” is not a
+    // sentence. With an empty list it speaks of what will come, not what is
+    // missing.
+    queueNone: "Run what comes next",
     queueOff: "Stop the queue",
     queueHow:
       "Each task runs in its own thread, and its work is committed before the next one starts. A failure stops the queue.",

@@ -127,6 +127,9 @@ const fr: Partial_<Catalogue> = {
     none: "Rien en cours.",
     noTaskYet: "{n} sans tâche",
     queueOn: "Enchaîner les {n} en attente",
+    // Le bouton reste visible quand rien n'attend : « les 0 en attente » n'est
+    // pas une phrase. On parle alors de ce qui viendra, pas de ce qui manque.
+    queueNone: "Enchaîner ce qui vient",
     queueOff: "Arrêter l'enchaînement",
     queueHow:
       "Chaque tâche part dans son propre fil, et son travail est commité avant la suivante. Un échec arrête la file.",

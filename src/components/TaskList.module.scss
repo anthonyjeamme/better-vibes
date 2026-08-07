@@ -12,11 +12,14 @@
   margin-bottom: 6px;
 }
 
+// Éteinte, elle doit se lire comme un interrupteur baissé — pas comme l'icône
+// du titre juste à côté. Depuis que la file est allumée par défaut, l'éteindre
+// est le seul écart : c'est ce que le cerne dit, sans couleur et sans alarme.
 .queue {
   margin-left: auto;
   display: inline-flex;
-  padding: 2px;
-  border: 0;
+  padding: 1px;
+  border: 1px solid var(--border);
   border-radius: 5px;
   background: transparent;
   color: var(--text-faint);
@@ -28,8 +31,11 @@
 
   // Elle tourne. La couleur suffit à le dire — c'est le même signe que partout
   // ailleurs ici pour « ça travaille », et il n'y a rien de neuf à apprendre.
+  // Le cerne suit, comme sur la pastille du tableau : un seul signe des deux
+  // côtés, une seule chose à apprendre.
   &.on {
     color: var(--warn);
+    border-color: var(--warn);
   }
 }
 
