@@ -23,6 +23,7 @@ import { useT } from "../i18n";
 import { stream, useAcpStream } from "../store/acpStream";
 import { Markdown } from "./Markdown";
 import Modal from "./Modal";
+import Said from "./Said";
 import Stream from "./Stream";
 import { tasks as api, type Task } from "../tasks";
 
@@ -273,7 +274,11 @@ export default function TaskDetail({
             {task.request !== task.title && (
               <section>
                 <h3 {...cn("section")}>{t("taskDetail.request")}</h3>
-                <p {...cn("body")}>{task.request}</p>
+                {/* La demande est du texte que tu as tapé, pas du markdown —
+                    d'où `Said` et non `Markdown` : les mêmes captures que dans
+                    le fil, montrées de la même façon, au même endroit de la
+                    phrase. Sans lui on lisait le chemin en toutes lettres. */}
+                <Said text={task.request} className={cn("body").className} />
               </section>
             )}
 

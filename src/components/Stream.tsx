@@ -1,13 +1,12 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { Brain, ChevronRight, Copy, FileDiff, GitBranch, Hammer, Layers, RotateCw, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { baseName } from "../lib/path";
-import { parseRefs } from "../lib/refs";
 import Avatar from "./Avatar";
 import CopyButton from "./CopyButton";
 import { useContextMenu } from "./ContextMenu";
-import Ref from "./Ref";
+import Said from "./Said";
 import type { Diff, Entry } from "../store/acpStream";
 import { Markdown } from "./Markdown";
 import ServiceWidget from "./ServiceWidget";
@@ -423,84 +422,6 @@ const ToolGroup = memo(
     a.items.length === b.items.length && a.items.every((t, i) => t === b.items[i])
 );
 
-/** A blank that only separated a paragraph from an image isn't prose. */
-function trimEdges(parts: ReactNode[]): ReactNode[] {
-  const out = [...parts];
-  if (typeof out[0] === "string") out[0] = out[0].replace(/^\s+/, "");
-  const last = out.length - 1;
-  if (typeof out[last] === "string") out[last] = out[last].replace(/\s+$/, "");
-  return out.filter((p) => p !== "");
-}
-
-/**
- * A sent message: its text, and the files it names.
- *
- * Attaching appends the paths to the message — that's what the agent reads, and
- * it stays true. But re-reading a thread, a line of path answers none of the
- * questions you actually have: “did I send the right screenshot?” needs the
- * screenshot.
- *
- * So the paths are found again on the way out and shown for what they are
- * (`lib/refs`), **in place**. Alone on their line, which is what attaching
- * writes, they gather into a row of thumbnails — the shape it has always had.
- * Named inside a sentence, they stay inside the sentence, because that is the
- * whole point of having put them there.
- *
- * Nothing changes in what was sent. This is a rendering, and it applies
- * backwards to everything already written.
- */
-function Said({ text }: { text: string }) {
-  const nodes = useMemo(() => parseRefs(text), [text]);
-
-  const out: ReactNode[] = [];
-  let para: ReactNode[] = [];
-  let row: string[] = [];
-
-  const flushRow = () => {
-    if (row.length === 0) return;
-    out.push(
-      <div key={out.length} {...cn("shots")}>
-        {row.map((p) => (
-          <Ref key={p} path={p} block />
-        ))}
-      </div>
-    );
-    row = [];
-  };
-
-  const flushPara = () => {
-    const parts = para.length > 0 ? trimEdges(para) : [];
-    para = [];
-    if (parts.length === 0) return;
-    out.push(
-      <div key={out.length} {...cn("text")}>
-        {parts}
-      </div>
-    );
-  };
-
-  nodes.forEach((n, i) => {
-    if (n.kind === "ref" && n.block) {
-      // The prose that came before closes here: what follows is the picture,
-      // not the end of the sentence.
-      flushPara();
-      row.push(n.path);
-      return;
-    }
-    // A lone newline between two blocks is their separator, and belongs to
-    // neither. Anything else reopens a paragraph.
-    if (n.kind === "text" && row.length > 0 && !n.text.trim()) return;
-    flushRow();
-    para.push(
-      n.kind === "text" ? n.text : <Ref key={i} path={n.path} block={false} />
-    );
-  });
-  flushPara();
-  flushRow();
-
-  return <>{out}</>;
-}
-
 /** The three states, named once: a template key can't be checked. */
 const COMPACT_STATE = {
   running: "stream.compactRunning",
@@ -799,7 +720,7 @@ function EntryViewBase({
         {/* The question asked disappears with its widget: without it, “the
             second one” on its own means nothing when you re-read. */}
         {e.question && <div {...cn("asked")}>{e.question}</div>}
-        <Said text={e.text} />
+        <Said text={e.text} className={cn("said").className} />
       </Message>
     );
   }

@@ -1216,6 +1216,21 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 args.get("request").and_then(Value::as_str).map(str::to_string),
                 args.get("parent").and_then(Value::as_str).map(str::to_string),
                 args.get("born").and_then(Value::as_str).map(str::to_string),
+                // **Le sujet vient du fil, pas de l'agent.** Il n'est donc dans
+                // aucun schéma d'outil, et c'est délibéré : l'atelier sait déjà
+                // sous quel cap on parle, le demander n'ajouterait qu'une
+                // occasion de se tromper. Un rattachement faux est pire
+                // qu'absent — il ferait remonter sous un cap du travail qui n'en
+                // relève pas, et c'est justement ce qu'on cherche à rendre
+                // fiable.
+                //
+                // Vide hors d'un fil (l'atelier, une capture) : il n'y a alors
+                // aucun cap, et `create_of` vérifie de toute façon que celui-ci
+                // existe encore.
+                crate::conversations::conversations_list(store.clone(), project_id.to_string())
+                    .into_iter()
+                    .find(|c| c.id == caller.conversation)
+                    .map(|c| c.subject),
                 args.get("domain")
                     .and_then(Value::as_array)
                     .map(|a| {

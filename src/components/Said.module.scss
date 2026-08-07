@@ -1,0 +1,31 @@
+// Les images d'un texte, sous lui. En ligne : trois captures côte à côte
+// tiennent dans une colonne, empilées elles la remplissent.
+.shots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+// The gap belongs **between** two blocks, not to one of them: a text can now
+// start with its images, or come back to prose after them. An unconditional
+// `margin-top` gave a first row an indent with nothing above it.
+.text + .shots,
+.shots + .text,
+.text + .text {
+  margin-top: 6px;
+}
+
+/* Ce que tu as écrit, tel quel — mais un mot sans espace se coupe.
+ *
+ * `pre-wrap` respecte tes retours à la ligne ; il ne sait rien faire d'un
+ * chemin de cent caractères. Même règle que la prose de l'agent, pour la même
+ * raison : la colonne ne doit pas s'élargir sous le texte.
+ *
+ * **Rien sur la couleur ni sur la taille, et c'est voulu.** Elles disent où on
+ * est — la tête d'un tour se lit à pleine force, le corps d'une tâche non — et
+ * la surface les pose par `className`. Deux règles de même poids dans deux
+ * fichiers, c'est l'ordre des imports qui trancherait ; il n'en reste qu'une. */
+.text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -530,6 +530,78 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
         if !s.scope.trim().is_empty() {
             out.push_str(&format!("{}\n", s.scope.trim()));
         }
+
+        // **L'acquis du sujet, et pas seulement son intention.**
+        //
+        // Le cap et le cadrage sont deux textes écrits à la main : ils disent ce
+        // qu'on veut, jamais ce qui a déjà été fait. Un sujet est pourtant la
+        // brique censée survivre à un fil — reprendre revenait donc à
+        // reconstruire son état de zéro, et c'est ce qu'un agent a fait sous nos
+        // yeux, en se rabattant sur sa mémoire et un nom de branche plutôt que
+        // sur ce que l'atelier sait.
+        //
+        // **Les terminées y sont, et c'est le point.** Les ouvertes disent ce
+        // qui attend, les dernières fermées disent où on en est — c'est ça,
+        // l'acquis. Trois suffisent : au-delà on paie un journal que personne ne
+        // relit, et le fil des tâches reste ouvert à qui veut remonter.
+        if crate::mcp::tasks_enabled(app, project_id) {
+            use crate::tasks::TaskState::*;
+            let all = crate::tasks::list_of(&store, project_id);
+            let mine: Vec<&crate::tasks::Task> =
+                all.iter().filter(|t| t.subject == s.id).collect();
+
+            let open: Vec<&&crate::tasks::Task> = mine
+                .iter()
+                .filter(|t| !matches!(t.state, Terminee | Echouee))
+                .collect();
+            if !open.is_empty() {
+                out.push_str("\nCe qui est ouvert dessus :\n");
+                for t in open.iter().take(MAX_TASKS) {
+                    out.push_str(&format!(
+                        "  {:<10} {}  {}\n",
+                        t.state.as_str(),
+                        t.id,
+                        clip(&t.title, 70)
+                    ));
+                }
+            }
+
+            // `list_of` rend déjà les tâches par `updated` décroissant : les
+            // premières sont les plus récemment touchées, ici comme au-dessus.
+            // C'est le bon ordre pour reprendre — pas celui de l'urgence, qui
+            // classe la liste du projet : sous un cap, ce qu'on vient de faire
+            // vaut mieux que ce qui crie le plus fort.
+            let done: Vec<&&crate::tasks::Task> = mine
+                .iter()
+                .filter(|t| matches!(t.state, Terminee | Echouee))
+                .take(3)
+                .collect();
+            if !done.is_empty() {
+                out.push_str("\nCe qui est déjà passé dessus :\n");
+                for t in done {
+                    out.push_str(&format!(
+                        "  {:<10} {}  {}\n",
+                        t.state.as_str(),
+                        t.id,
+                        clip(&t.title, 70)
+                    ));
+                }
+            }
+
+            if !mine.is_empty() {
+                out.push_str("Leur détail s'ouvre avec task_get.\n");
+            }
+            // **Dit même sur un sujet vide**, et c'est là que ça compte le plus :
+            // la première tâche du cap est celle où un agent cherche le
+            // paramètre qui n'existe pas. La même raison que pour le bloc des
+            // tâches plus haut — on parle de la création quand il n'y a encore
+            // rien, pas quand la liste est déjà pleine.
+            out.push_str(
+                "\nUne tâche créée dans ce fil est rattachée à ce cap toute seule : il n'y a\n\
+                 pas de paramètre pour ça, et rien à passer.\n",
+            );
+        }
+
         out.push_str(
             "\nTu réponds dans ce sujet. Ce qui n'en relève pas, tu le ranges au lieu de\n\
              le traiter : dis-le en une phrase, propose d'en parler dans un autre fil ou\n\

@@ -51,3 +51,5 @@ aussi --> faire des tests mais optimiser pour unit tester (voir e2e) au mieux. o
 Quand on fait une tache --> si ya des questions avant de poursuivre ? préanalyse ? non ? et un widget dans la conversation ?
 
 Une conversation pour écrire à ses taches ? (ou modifier son prompt si pas encore en cours ?)
+
+c'est pas over enginerrer que de stack pour éviter les conflits ? au pire, juste dire aux agents que d'autres tournent en parallele ! du coup

@@ -123,42 +123,18 @@
   }
 }
 
-// Les images d'un message, sous son texte. En ligne : trois captures côte à
-// côte tiennent dans une colonne, empilées elles la remplissent.
-.shots {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-// The gap belongs **between** two blocks, not to one of them: a message can now
-// start with its images, or come back to prose after them. An unconditional
-// `margin-top` gave a first row an indent with nothing above it.
-.text + .shots,
-.shots + .text,
-.text + .text {
-  margin-top: 6px;
-}
-
-/* Ce que tu as écrit, tel quel — mais un mot sans espace se coupe.
- *
- * `pre-wrap` respecte tes retours à la ligne ; il ne sait rien faire d'un
- * chemin de cent caractères. Même règle que la prose de l'agent, pour la même
- * raison : la colonne ne doit pas s'élargir sous le texte. */
-.text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.55;
-  color: var(--text);
-}
-
 /* Ce que tu as écrit se lit à pleine force.
  *
  * Le fil est une alternance : ta demande, puis ce qu'elle a produit. Depuis
  * qu'un tour est une vraie boîte, ton message en est littéralement la tête —
  * autant qu'il se lise comme telle. Un demi-pixel de plus et la couleur pleine
- * suffisent : ce n'est pas un titre, c'est une phrase qu'on doit retrouver. */
-.user .text {
+ * suffisent : ce n'est pas un titre, c'est une phrase qu'on doit retrouver.
+ *
+ * Le reste de la forme — les retours à la ligne respectés, la rangée de
+ * vignettes, l'espace entre deux blocs — vit avec `Said`, qui la rend ici comme
+ * dans le détail d'une tâche. Ne reste ici que ce qui parle du fil. */
+.said {
+  line-height: 1.55;
   font-size: 13.5px;
   color: var(--text-strong);
 }

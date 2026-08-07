@@ -86,9 +86,16 @@ const solo = (line: string) =>
  * opening bracket, which points at nothing, and the bracket disappeared from
  * the line. It counted as one reference either way, so only rebuilding the text
  * and comparing showed it.
+ *
+ * **Le guillemet oblique compte, des deux côtés.** C'est ainsi qu'on cite un
+ * chemin quand on en parle — `` `.better-vibes/attachments/…png` `` — et il est
+ * le seul de ces caractères à se poser *après* l'extension : `EXT` est ancrée à
+ * la fin, donc un guillemet qui reste ne rate pas seulement le nettoyage, il
+ * fait échouer la reconnaissance entière. Le chemin restait alors écrit en
+ * toutes lettres, sans que rien ne dise pourquoi.
  */
-const LEAD = /^[([{«"']+/;
-const TRAIL = /[.,;:!?)\]}»"'…]+$/;
+const LEAD = /^[([{«"'`]+/;
+const TRAIL = /[.,;:!?)\]}»"'`…]+$/;
 
 const path = (s: string) => !WEB.test(s) && LOOKS.test(s) && EXT.test(s);
 
