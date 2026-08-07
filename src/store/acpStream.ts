@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { acp, errorText, MAIN, type Ask, type PermissionRequest } from "../acp";
@@ -1825,4 +1825,77 @@ export function useAcpTurn(key: string = MAIN): TurnState {
     },
     () => turnViewOf(key)
   );
+}
+
+/**
+ * Le cache de prompt tient une heure, et **chaque appel la relance**.
+ *
+ * Un fil ne refroidit donc pas parce qu'il est vieux, mais parce que personne
+ * ne lui a parlé. Voir `Usage.at` : c'est l'âge de cet horodatage qui **est**
+ * la température.
+ */
+export const COLD_TTL = 60 * 60 * 1000;
+
+/** A-t-il dépassé l'heure, à cet instant ? */
+function isCold(key: string, now: number): boolean {
+  const s = stateOf(key);
+  // Au travail, chaque appel relance l'heure : un fil qui écrit n'est jamais
+  // froid, même si son dernier décompte date.
+  if (s.status === "busy") return false;
+  const at = s.usage.at;
+  return !!at && now - at >= COLD_TTL;
+}
+
+/**
+ * Quels fils, parmi ceux qu'on lui nomme, ont refroidi.
+ *
+ * **Un crochet pour une liste, et pas un par fil.** Une rangée d'onglets est
+ * dessinée par le parent, en une passe : il n'y a pas d'endroit où poser dix
+ * `useAcpStream`. Alors celui-ci s'abonne aux dix d'un coup et ne rend qu'un
+ * ensemble d'identifiants — l'ensemble reste **le même objet** tant que
+ * personne n'a changé d'état, sans quoi le parent se redessinerait à chaque
+ * jeton reçu dans n'importe lequel de ses onglets.
+ *
+ * Deux réveils, parce qu'il y a deux façons de refroidir : le flux, quand un
+ * tour se termine et repousse l'échéance, et **l'horloge**, quand il ne se
+ * passe précisément rien. Le second est celui qui compte : un fil devient
+ * froid en silence, et sans minuteur l'onglet mentirait jusqu'au prochain
+ * clic.
+ */
+const NONE_COLD: ReadonlySet<string> = new Set();
+
+export function useCold(keys: string[]): ReadonlySet<string> {
+  // Les identifiants ne changent qu'à l'ouverture ou à la fermeture d'un
+  // onglet ; le tableau, lui, est reconstruit à chaque rendu du parent. C'est
+  // la chaîne qui sert de dépendance, pas le tableau.
+  const sig = keys.join("\n");
+  const [cold, setCold] = useState<ReadonlySet<string>>(NONE_COLD);
+
+  useEffect(() => {
+    const ids = sig ? sig.split("\n") : [];
+
+    const scan = () => {
+      const now = Date.now();
+      const next = new Set(ids.filter((id) => isCold(id, now)));
+      setCold((prev) =>
+        prev.size === next.size && [...next].every((id) => prev.has(id))
+          ? prev
+          : next
+      );
+    };
+
+    scan();
+    const tick = setInterval(scan, 60_000);
+    const offs = ids.map((id) => {
+      const set = listenersOf(id);
+      set.add(scan);
+      return () => set.delete(scan);
+    });
+    return () => {
+      clearInterval(tick);
+      offs.forEach((off) => off());
+    };
+  }, [sig]);
+
+  return cold;
 }

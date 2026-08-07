@@ -65,6 +65,10 @@
   }
 }
 
+.flake {
+  flex: 0 0 auto;
+}
+
 .slotLead,
 .slotTrail {
   display: flex;
@@ -160,4 +164,17 @@
   .pick {
     cursor: grabbing;
   }
+}
+
+/* Le fil a passé l'heure : le prochain message le réécrira en entier au prix
+ * d'écriture. Le libellé et le flocon prennent la même teinte parce que c'est
+ * une seule information — le bleu clair se repère dans la rangée d'un coup
+ * d'œil, le flocon dit de quoi il s'agit.
+ *
+ * **En dernier, et c'est délibéré.** `.on`, `:hover` et `.ghost` pèsent tous
+ * autant que lui : c'est l'ordre qui tranche, et la température doit gagner
+ * partout. Elle ne dépend pas de l'onglet qu'on regarde ni de celui qu'on
+ * porte. */
+.tab.cold {
+  color: var(--cold);
 }

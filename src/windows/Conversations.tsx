@@ -50,6 +50,7 @@ import {
   startRun,
   streamOf,
   useAcpStream,
+  useCold,
   type Entry,
 } from "../store/acpStream";
 import { useOpenConversation } from "../store/openConversation";
@@ -2106,6 +2107,20 @@ export default function Conversations({ projectId }: { projectId: string }) {
     return out;
   }, [list]);
 
+  /**
+   * Les fils qui ont refroidi, pour les onglets qui les portent.
+   *
+   * L'heure de cache est la seule chose qu'un onglet ne peut pas dire de
+   * lui-même : le titre est dans le fichier, la couleur aussi, mais la
+   * température n'existe que dans le flux. Or c'est elle qui décide du prix du
+   * prochain message, et sans repère on rouvre celui d'hier sans savoir qu'il
+   * coûtera vingt fois celui d'à côté.
+   *
+   * Un onglet de notes ou un onglet en attente n'a pas de fil : il n'a pas
+   * d'horodatage non plus, donc il ne ressort jamais d'ici. Rien à filtrer.
+   */
+  const cold = useCold(list.map((c) => c.id));
+
   // Closing the last tab closes the frame — a frame exists only through its
   // tabs. When none are left, the screen has nothing to show: it offers to start
   // again rather than stay black.
@@ -2209,6 +2224,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
                   label: t.title || "Untitled",
                   title: t.title,
                   lead: leadOf(t, (color) => void recolor(t.id, color)),
+                  cold: cold.has(t.id),
                 }))}
                 active={current.id}
                 closable={list.length > 1}
@@ -2320,6 +2336,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
               id: carried.id,
               label: carried.title || "Untitled",
               lead: leadOf(carried, () => {}),
+              cold: cold.has(carried.id),
             }}
           />
         )}

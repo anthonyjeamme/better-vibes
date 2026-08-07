@@ -49,6 +49,12 @@
   --danger: #b86b6b;
   --ok: #7fa383;
 
+  /* Un fil dont le cache a expiré. Pas un état parmi les trois du dessus : il
+     n'y a rien de cassé ni rien à réparer, c'est une propriété du monde, et
+     elle a sa couleur d'évidence. Aussi désaturée que les autres — le bleu
+     signale ici en étant le seul, pas en criant. */
+  --cold: #8ba4d1;
+
   /* Text laid **on** a state colour. Fixed in both themes, and that isn't an
      oversight: those three colours sit in the middle of the ramp, so they are
      light in a dark theme and still light in a light one. What reads on them
@@ -161,6 +167,7 @@
   --warn: #a67c3e;
   --danger: #a85454;
   --ok: #5a8760;
+  --cold: #5b73a8;
 
   // Terminal colours, deepened for the same reason as the three above: they
   // have to hold against white. The named three follow `--warn`, `--danger`

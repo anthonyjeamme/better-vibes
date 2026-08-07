@@ -17,7 +17,7 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Pencil, X } from "lucide-react";
+import { Pencil, Snowflake, X } from "lucide-react";
 import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
@@ -33,6 +33,17 @@ export interface TabItem {
   /** What we put after, before the cross. */
   trail?: ReactNode;
   title?: string;
+  /**
+   * Le fil a refroidi : un flocon après le libellé, et les deux en bleu clair.
+   *
+   * **Dessiné ici plutôt que passé en `trail`.** L'appelant tient déjà le
+   * drapeau — c'est lui qui sait ce qu'est une heure de silence — mais la
+   * teinte doit prendre le libellé *et* l'icône, et le libellé appartient à la
+   * rangée. Deux endroits pour un seul état, c'est celui des deux qu'on
+   * oublierait de changer. Une rangée qui n'a pas de température ne pose
+   * simplement pas le drapeau.
+   */
+  cold?: boolean;
 }
 
 /**
@@ -53,9 +64,10 @@ export interface TabItem {
  */
 export function TabGhost({ item }: { item: TabItem }) {
   return (
-    <div {...cn("tab", "ghost")}>
+    <div {...cn("tab", "ghost", { cold: item.cold })}>
       {item.lead && <span {...cn("slotLead")}>{item.lead}</span>}
       <span {...cn("pick")}>{item.label}</span>
+      {item.cold && <Snowflake {...cn("flake")} size={12} strokeWidth={1.75} />}
     </div>
   );
 }
@@ -155,7 +167,7 @@ function Tab({
   // to the next, which no compiler flags here.
   if (editing) {
     return (
-      <div ref={setNodeRef} {...cn("tab", { on })}>
+      <div ref={setNodeRef} {...cn("tab", { on, cold: item.cold })}>
         <input
           {...cn("rename")}
           ref={field}
@@ -176,7 +188,7 @@ function Tab({
   return (
     <div
       ref={setNodeRef}
-      {...cn("tab", { on, dragging: isDragging })}
+      {...cn("tab", { on, cold: item.cold, dragging: isDragging })}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       title={item.title}
       onContextMenu={openMenu}
@@ -215,6 +227,11 @@ function Tab({
       >
         {item.label}
       </button>
+
+      {/* Après le libellé, avant la croix. Devant, il aurait fallu le mettre en
+          concurrence avec la pastille de couleur — qui, elle, se clique ; et un
+          fil froid n'appelle aucun geste ici, il annonce un prix. */}
+      {item.cold && <Snowflake {...cn("flake")} size={12} strokeWidth={1.75} />}
 
       {item.trail && (
         <span {...cn("slotTrail")} onPointerDown={(e) => e.stopPropagation()}>
