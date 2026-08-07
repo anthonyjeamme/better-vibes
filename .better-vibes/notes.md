@@ -53,3 +53,6 @@ Quand on fait une tache --> si ya des questions avant de poursuivre ? préanalys
 Une conversation pour écrire à ses taches ? (ou modifier son prompt si pas encore en cours ?)
 
 c'est pas over enginerrer que de stack pour éviter les conflits ? au pire, juste dire aux agents que d'autres tournent en parallele ! du coup si ya des conflits, c'est pas grave ils savent se débrouiller !
+
+
+Appli better vibes pour remote control ?

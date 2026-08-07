@@ -110,9 +110,15 @@ pub fn run() {
             // journal qui n'existe pas encore écrit dans le vide.
             vigil::watch_panics();
 
-            if let Some(when) = vigil::arm(app.handle()) {
+            // Une ligne par session morte : deux fenêtres peuvent être tombées
+            // ensemble, et n'en nommer qu'une laisserait croire que l'autre va
+            // bien. Sur une seule ligne chacune — le message d'avant traînait
+            // des tunnels d'espaces hérités d'un littéral coupé en trois, qui
+            // rendaient le journal illisible là où il compte le plus.
+            for who in vigil::arm(app.handle()) {
                 log::warn!(
-                    "[vigil] la session précédente (démarrée à {when}) ne s'est pas arrêtée                      normalement : plantage, arrêt forcé, ou mémoire épuisée. Ce qui suit                      est un nouveau départ."
+                    "[vigil] la session précédente ({who}) ne s'est pas arrêtée normalement : \
+                     plantage, arrêt forcé, ou mémoire épuisée. Ce qui suit est un nouveau départ."
                 );
             }
 
