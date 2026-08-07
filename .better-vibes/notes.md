@@ -50,5 +50,4 @@ aussi --> faire des tests mais optimiser pour unit tester (voir e2e) au mieux. o
 
 Quand on fait une tache --> si ya des questions avant de poursuivre ? préanalyse ? non ? et un widget dans la conversation ?
 
-
-![](attachments/1786098960563-image.png) 
+Une conversation pour écrire à ses taches ? (ou modifier son prompt si pas encore en cours ?)

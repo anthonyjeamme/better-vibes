@@ -13,6 +13,14 @@
   border-radius: 8px;
 }
 
+// Le même flocon et le même bleu que sur l'onglet froid : c'est le même fil et
+// la même raison, et c'est en venant de l'onglet qu'on lit ce bandeau. Le
+// flocon seul, pas la phrase — elle explique le prix, elle ne le signale pas.
+.flake {
+  flex: 0 0 auto;
+  color: var(--cold);
+}
+
 .text {
   flex: 1;
   min-width: 0;

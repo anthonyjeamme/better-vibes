@@ -49,10 +49,13 @@
 }
 
 // L'heure est passée. Le prochain message réécrit tout le fil à vingt fois le
-// prix chaud : c'est le seul état de cette liste qui coûte vraiment, et le seul
-// qui mérite le rouge.
+// prix chaud : c'est le seul état de cette liste qui coûte vraiment.
+//
+// En bleu clair, et pas en rouge : il n'y a rien de cassé ni rien à réparer,
+// c'est une propriété du monde. Le même bleu que le flocon des onglets, parce
+// que c'est le même froid — le rouge reste à ce qui va vraiment mal.
 .fill.cold {
-  background: var(--danger);
+  background: var(--cold);
 }
 
 // Là où le compactage automatique coupera. Un cran dans la couleur du panneau
@@ -97,7 +100,7 @@
   color: var(--warn);
 }
 .time.cold {
-  color: var(--danger);
+  color: var(--cold);
 }
 
 .left {

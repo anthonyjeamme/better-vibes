@@ -61,7 +61,7 @@ export default function ColdNotice({
 
   return (
     <div {...cn("ColdNotice")}>
-      <Snowflake size={12} strokeWidth={1.75} />
+      <Snowflake {...cn("flake")} size={12} strokeWidth={1.75} />
       <span {...cn("text")}>
         {t("cold.notice", { n: used.toLocaleString(locale()) })}
       </span>
