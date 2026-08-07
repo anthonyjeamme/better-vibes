@@ -244,8 +244,14 @@ const en = {
 
   cold: {
     notice:
-      "This thread weighs {n} tokens and has gone cold. The next message rewrites all of it at write price — compacting first costs the same and leaves it light.",
+      "This thread weighs {n} tokens and has gone cold: the next message rewrites all of it, at write price.",
     compact: "Compact first",
+    compactTip:
+      "Compacting now costs the same rewrite as your next message — and leaves the thread light for every one after it.",
+    clear: "Start over",
+    clearTip:
+      "Erases the thread and its transcript, with no way back. The price drops to zero, and so does what it knows.",
+    clearArmed: "Confirm",
   },
 
   context: {

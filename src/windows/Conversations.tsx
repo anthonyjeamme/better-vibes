@@ -1171,11 +1171,17 @@ function Thread({
           train d'écrire, pas sur ce qui tourne. */}
       <ColdNotice
         usage={s.usage}
+        busy={s.inFlight > 0}
         onCompact={
           s.inFlight === 0 && route(COMPACT, LOCAL, s.commands).to === "agent"
             ? () => void api.prompt(COMPACT, { command: COMPACT })
             : undefined
         }
+        /* Le même `/clear` que la commande, et pas une variante : c'est
+           `api.clear()` dans les deux cas, donc la même session neuve et le
+           même fichier vidé. Le brouillon en cours ne le regarde pas — on
+           efface le fil, pas ce qu'on était en train d'écrire. */
+        onClear={s.inFlight === 0 ? () => void api.clear() : undefined}
       />
 
       {runs.length > 0 && (

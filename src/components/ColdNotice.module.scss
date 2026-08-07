@@ -27,8 +27,9 @@
   line-height: 1.45;
 }
 
-// Une seule action, et l'autre est de ne rien faire : écrire son message. Un
-// bouton « garder tout » aurait demandé un geste pour obtenir le défaut.
+// Deux issues, et une troisième qui ne prend pas de place : écrire son message.
+// Elle reste le défaut, donc elle n'a pas de bouton — un bouton « continuer à
+// froid » aurait demandé un geste pour obtenir ce qu'on a déjà.
 .act {
   flex: 0 0 auto;
   padding: 3px 9px;
@@ -37,9 +38,20 @@
   background: transparent;
   color: var(--text);
   font-size: 11px;
+  white-space: nowrap;
 
   &:hover {
     border-color: var(--accent);
     color: var(--text-strong);
+  }
+
+  // Armé : le bouton dit déjà « confirmer », la couleur dit que ce qui suit ne
+  // se rattrape pas. Elle ne s'allume qu'après le premier clic — au repos,
+  // effacer n'est pas plus dangereux que compacter tant qu'on ne l'a pas
+  // demandé.
+  &.armed,
+  &.armed:hover {
+    border-color: var(--danger);
+    color: var(--danger);
   }
 }

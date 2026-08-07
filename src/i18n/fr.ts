@@ -242,9 +242,16 @@ const fr: Partial_<Catalogue> = {
   },
 
   cold: {
+    // Le fait seul : ce que les boutons proposent, ils le disent eux-mêmes.
     notice:
-      "Ce fil pèse {n} tokens et il a refroidi. Le prochain message le réécrit en entier au prix d'écriture — le compacter d'abord coûte pareil et le laisse léger.",
+      "Ce fil pèse {n} tokens et il a refroidi : le prochain message le réécrit en entier, au prix d'écriture.",
     compact: "Compacter d'abord",
+    compactTip:
+      "Compacter maintenant coûte la même réécriture que ton prochain message — et laisse le fil léger pour tous ceux d'après.",
+    clear: "Repartir de zéro",
+    clearTip:
+      "Efface le fil et sa transcription, sans retour possible. Le prix tombe à zéro, l'acquis aussi.",
+    clearArmed: "Confirmer",
   },
 
   context: {
