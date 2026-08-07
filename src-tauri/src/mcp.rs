@@ -414,7 +414,7 @@ fn all_tools() -> Value {
                     "name": { "type": "string", "description": "ce qu'on lira sur l'onglet — trois mots, pas la ligne de commande" },
                     "command": { "type": "string", "description": "la commande, telle qu'on la taperait" },
                     "dir": { "type": "string", "description": "dossier de lancement, relatif à la racine ; vide = la racine" },
-                    "wait": { "type": "boolean", "description": "attendre le verdict au lieu de rendre la main. Mets-le à vrai dès que tu dois enchaîner sur le résultat : un tour qui se termine ne peut plus rien apprendre, et personne ne te réveillera. Faux par défaut — tu es alors prévenu de la fin si ton tour dure encore, et la situation te le rappellera au tour suivant sinon." },
+                    "wait": { "type": "boolean", "description": "attendre le verdict au lieu de rendre la main. Mets-le à vrai dès que tu dois enchaîner sur le résultat : un tour qui se termine ne peut plus rien apprendre, et personne ne te réveillera. Faux par défaut — tu es alors prévenu de la fin si ton tour dure encore, et la situation te le rappellera au tour suivant sinon. Attendre ne rend pas la commande fragile : si ton tour est interrompu, l'attente s'arrête et la commande continue — tu récupères l'identifiant et l'état « en cours ». N'annonce jamais un lancement échoué sur une interruption, et ne relance rien : seul `service_stop` (ou le bouton d'arrêt) tue une commande." },
                     "timeoutMs": { "type": "number", "description": "délai maximum d'attente, 600000 par défaut et par plafond. Le dépasser n'est pas une erreur : la commande continue, son identifiant reste bon, et sa fin te sera annoncée puisque tu ne l'as pas obtenue." }
                 },
                 "required": ["command"], "additionalProperties": false
@@ -966,12 +966,31 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 timeout,
             ))?;
 
+            // **Rien n'a été lancé, et c'est la bonne nouvelle.** Un deuxième
+            // build sur le même dossier `target` pendant que le premier tourne
+            // ne casse pas seulement le second : il casse les deux.
+            if started.already_running {
+                return Ok(text_result(format!(
+                    "RIEN n'a été lancé : « {} » tourne DÉJÀ, avec cette commande exacte (identifiant {}). \
+                     Ne la relance pas par-dessus. `service_logs` avec cet identifiant pour voir où elle en est, \
+                     `service_stop` si tu veux vraiment l'arrêter avant.",
+                    started.name, started.id
+                )));
+            }
+
             if !started.finished {
                 return Ok(text_result(format!(
                     "lancé : {} (identifiant {}). {}",
                     started.name,
                     started.id,
-                    if wait {
+                    // **Trois façons de repartir sans verdict, et une seule est
+                    // un piège** : celle où l'attente a été coupée. L'agent qui
+                    // la lit vient de voir son tour s'interrompre, et sans cette
+                    // phrase il conclut que le lancement a échoué — alors que la
+                    // commande, elle, n'a rien vu passer.
+                    if started.interrupted {
+                        "Ton ATTENTE a été interrompue, PAS la commande : elle tourne toujours et ira jusqu'au bout. N'annonce pas un échec, et surtout ne la relance pas. `service_logs` avec cet identifiant pour suivre, `service_stop` si tu veux vraiment l'arrêter. Sa fin te sera annoncée."
+                    } else if wait {
                         "Le délai est passé et elle tourne toujours — `service_logs` avec cet identifiant pour suivre, `service_stop` pour l'arrêter. Sa fin te sera annoncée quand même, puisque tu ne l'as pas obtenue ici."
                     } else {
                         "Ne l'attends pas : sa fin te sera glissée dans ce tour si tu y es encore, et rappelée dans la situation sinon. `service_logs` avec cet identifiant pour lire la sortie."

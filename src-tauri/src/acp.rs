@@ -416,6 +416,13 @@ impl Wire {
             }
         }
     }
+
+    fn notify(&self, method: &str, params: Value) -> Result<(), String> {
+        write_msg(
+            &self.stdin,
+            &json!({ "jsonrpc": "2.0", "method": method, "params": params }),
+        )
+    }
 }
 
 impl Agent {
@@ -429,13 +436,6 @@ impl Agent {
 
     fn request(&self, method: &str, params: Value) -> Result<Value, String> {
         self.wire().request(method, params)
-    }
-
-    fn notify(&self, method: &str, params: Value) -> Result<(), String> {
-        write_msg(
-            &self.stdin,
-            &json!({ "jsonrpc": "2.0", "method": method, "params": params }),
-        )
     }
 }
 
@@ -1555,6 +1555,23 @@ pub async fn acp_set_config(
     }
 }
 
+/// Coupe le tour — **et laisse d'abord parler ce qui attendait**.
+///
+/// Le moteur abandonne ses appels d'outils en cours dès qu'il reçoit
+/// l'annulation, et fabrique à leur place une erreur à lui : « AbortError »,
+/// sans rien de ce que l'outil avait à dire. Pour un `run_start` en attente,
+/// c'est la pire des réponses — l'agent croit que rien n'a été lancé pendant
+/// qu'une publication va jusqu'au bout. Vu sur la 0.4.19.
+///
+/// Alors on inverse l'ordre : on coupe **les attentes** d'abord, elles rendent
+/// leur identifiant et leur « en cours » comme sur un dépassement de délai, et
+/// l'annulation ne part qu'ensuite. Le délai coûte au plus une demi-seconde, et
+/// seulement quand une attente était vraiment en cours — pendant laquelle
+/// l'agent était de toute façon bloqué dans son appel d'outil, donc muet.
+///
+/// Ce qu'on ne fait pas, et c'est délibéré : tuer la commande. Interrompre
+/// l'attente n'est pas interrompre le travail. Pour ça il y a le bouton
+/// d'arrêt.
 #[tauri::command]
 pub fn acp_cancel(
     state: tauri::State<'_, AcpState>,
@@ -1562,11 +1579,41 @@ pub fn acp_cancel(
     conversation: String,
 ) -> Result<(), String> {
     let key = format!("{project_id}/{conversation}");
-    let guard = held(&state.0);
-    let agent = guard
-        .get(&key)
-        .ok_or("aucune session ouverte pour cette conversation")?;
-    agent.notify("session/cancel", json!({ "sessionId": agent.session_id }))
+    // Le fil sort de dessous le verrou : celui-ci est le verrou de *toutes* les
+    // conversations, et on s'apprête à patienter. Voir `Wire`.
+    let (wire, session_id) = {
+        let guard = held(&state.0);
+        let agent = guard
+            .get(&key)
+            .ok_or("aucune session ouverte pour cette conversation")?;
+        (agent.wire(), agent.session_id.clone())
+    };
+    let params = json!({ "sessionId": session_id });
+
+    if crate::runs::cut_waits(&project_id, &conversation) == 0 {
+        return wire.notify("session/cancel", params);
+    }
+
+    // Rien de tout cela sur le fil de l'interface : le clic doit rendre la main
+    // tout de suite, l'annulation est une notification et n'attend pas de
+    // réponse.
+    std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        // Le registre se vide juste avant que la réponse ne parte…
+        while crate::runs::still_waiting(&project_id, &conversation)
+            && start.elapsed() < std::time::Duration::from_millis(500)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // … et le temps de l'écrire est le seul qu'on ne peut pas observer
+        // d'ici. Une poignée de millisecondes suffit, et le plafond au-dessus
+        // garantit qu'on ne retiendra jamais l'annulation bien longtemps.
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        if let Err(e) = wire.notify("session/cancel", params) {
+            log::warn!("[acp] annulation non transmise : {e}");
+        }
+    });
+    Ok(())
 }
 
 /// Stops **one** conversation. The process is only a cache: the session is

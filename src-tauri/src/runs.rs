@@ -65,22 +65,128 @@ pub struct Launched {
     /// Le code de sortie, quand on l'a attendu. `None` sinon — et `None` ne veut
     /// jamais dire zéro.
     pub code: Option<i32>,
+    /// L'attente a été **coupée** au lieu d'expirer.
+    ///
+    /// La commande, elle, n'a rien vu passer : les deux gestes ne se
+    /// distinguent que par ce mot, et l'appelant doit pouvoir le lire.
+    pub interrupted: bool,
+    /// Rien n'a été lancé — cette commande tournait déjà, et l'identifiant
+    /// rendu est le sien.
+    pub already_running: bool,
 }
 
-/// Le nom qu'on a donné à une exécution, par identifiant.
+/// Ce qu'on garde d'une exécution une fois qu'elle est partie.
 ///
 /// **Le superviseur ne peut pas le retenir**, et c'est normal : il oublie
 /// l'entrée avec le processus, et un code de sortie n'a pas de nom. Or c'est
 /// justement une fois finie qu'on veut la nommer — « Publication 0.4.5 a
 /// échoué » se lit, « run-1785930197258 a échoué » ne se lit pas.
 ///
+/// La ligne de commande vient avec, et pour une autre raison : c'est la seule
+/// façon de reconnaître qu'on nous redemande **ce qui tourne déjà**. Voir
+/// `already_running`.
+struct Memo {
+    name: String,
+    command: String,
+    dir: String,
+}
+
+/// Les exécutions dont on se souvient, par identifiant.
+///
 /// Une table qui ne grandit que d'une ligne par commande lancée, et qui meurt
 /// avec l'application : ce n'est pas de l'état de travail, c'est un souvenir de
 /// session.
-fn names() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
-    static N: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+fn memos() -> &'static std::sync::Mutex<std::collections::HashMap<String, Memo>> {
+    static N: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Memo>>> =
         std::sync::OnceLock::new();
     N.get_or_init(Default::default)
+}
+
+/// Les attentes en cours, par fil de conversation.
+///
+/// **Interrompre le tour n'interrompt pas la commande**, et c'est le
+/// malentendu que cette table existe pour lever. Quand l'humain coupe l'agent
+/// pendant un `run_start` en attente, le moteur abandonne l'appel d'outil et
+/// fabrique lui-même une erreur — « AbortError », sans identifiant, sans un mot
+/// sur la commande. L'agent en conclut que rien n'a été lancé ; la publication,
+/// elle, va jusqu'au bout. Vu pour de vrai sur la 0.4.19.
+///
+/// Alors on prend les devants : `cut_waits` lève le drapeau de chaque attente
+/// de ce fil, l'attente rend la main **comme un dépassement de délai**, et
+/// `acp_cancel` ne coupe le tour qu'après. Le drapeau ne touche jamais au
+/// processus : c'est l'attente qu'on abrège, pas la commande.
+fn waits() -> &'static std::sync::Mutex<Vec<(String, Arc<AtomicBool>)>> {
+    static W: std::sync::OnceLock<std::sync::Mutex<Vec<(String, Arc<AtomicBool>)>>> =
+        std::sync::OnceLock::new();
+    W.get_or_init(Default::default)
+}
+
+/// La clé d'un fil, écrite comme `acp` l'écrit — les deux tables se répondent.
+fn thread_key(project_id: &str, conversation: &str) -> String {
+    format!("{project_id}/{conversation}")
+}
+
+/// Coupe **l'attente** de tout ce que ce fil attend, et rend combien.
+///
+/// Zéro veut dire « rien à ménager » : l'appelant peut annuler le tour tout de
+/// suite. Au-dessus de zéro, il doit laisser ces attentes répondre d'abord.
+pub fn cut_waits(project_id: &str, conversation: &str) -> usize {
+    let key = thread_key(project_id, conversation);
+    let mut cut = 0;
+    for (k, flag) in held(&waits()).iter() {
+        if *k == key {
+            flag.store(true, Ordering::SeqCst);
+            cut += 1;
+        }
+    }
+    cut
+}
+
+/// Reste-t-il une attente de ce fil qui n'a pas encore rendu la main ?
+///
+/// L'entrée disparaît juste avant que la réponse ne parte : c'est le signal
+/// qu'attend `acp_cancel` pour savoir que l'agent a bien reçu son identifiant.
+pub fn still_waiting(project_id: &str, conversation: &str) -> bool {
+    let key = thread_key(project_id, conversation);
+    held(&waits()).iter().any(|(k, _)| *k == key)
+}
+
+/// Cette commande-là tourne-t-elle déjà dans ce projet ?
+///
+/// **Le second dégât de l'interruption, et le pire.** Un agent qui croit
+/// n'avoir rien lancé relance — un deuxième `tauri build` sur le même dossier
+/// `target`, et les deux se marchent dessus. Rendre l'identifiant ne suffisait
+/// pas : encore faut-il que la relance, si elle vient quand même, ne parte pas.
+///
+/// Même commande et même dossier : c'est ce qui définit un doublon ici. Deux
+/// exécutions du même build **l'une après l'autre** restent parfaitement
+/// normales — c'est la simultanéité qu'on refuse, pas la répétition.
+///
+/// Garde-fou et non verrou : deux appels vraiment simultanés pourraient encore
+/// passer tous les deux. Le cas qu'on traite est séquentiel — on relance parce
+/// qu'on a cru à un échec — et il ne demande pas plus.
+fn already_running(
+    sup: &Supervisor,
+    project_id: &str,
+    command: &str,
+    dir: &str,
+) -> Option<(String, String)> {
+    let mut live: Vec<String> = crate::services::known_of(sup, project_id)
+        .into_iter()
+        .filter(|(id, code)| code.is_none() && is_run(id))
+        .map(|(id, _)| id)
+        .collect();
+    // La plus ancienne d'abord : s'il y en avait deux, c'est celle qui a
+    // vraiment le dossier en main.
+    live.sort();
+
+    let memos = held(&memos());
+    live.into_iter().find_map(|id| {
+        memos
+            .get(&id)
+            .filter(|m| m.command == command && m.dir == dir)
+            .map(|m| (id.clone(), m.name.clone()))
+    })
 }
 
 /// Les exécutions dont on peut encore dire quelque chose, pour ce projet.
@@ -95,8 +201,13 @@ fn names() -> &'static std::sync::Mutex<std::collections::HashMap<String, String
 pub fn recent(sup: &Supervisor, project_id: &str) -> Vec<(String, String, Option<i32>)> {
     const DONE_MAX: usize = 3;
     let known = crate::services::known_of(sup, project_id);
-    let names = held(&names());
-    let named = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_string());
+    let memos = held(&memos());
+    let named = |id: &str| {
+        memos
+            .get(id)
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
 
     let mut live: Vec<(String, String, Option<i32>)> = known
         .iter()
@@ -165,6 +276,9 @@ const WATCH_MAX: std::time::Duration = std::time::Duration::from_secs(86_400);
 /// en premier**, toujours. Quand c'est le client qui tranche, l'appelant reçoit
 /// une erreur anglaise qui n'est pas la nôtre, sans identifiant et sans rien
 /// pour retrouver ce qu'il a lancé.
+///
+/// La même règle vaut pour l'interruption, qui coupe l'appel bien plus
+/// brutalement qu'un délai : on répond avant elle aussi. Voir `waits`.
 pub const WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Attend la fin, et l'annonce **avec son verdict**.
@@ -186,6 +300,62 @@ fn verdict_of(v: Ready) -> Option<Option<i32>> {
         // Toujours vivante : on ne conclut pas.
         Ready::Timeout => None,
         Ready::Ready | Ready::Unverifiable => Some(None),
+    }
+}
+
+/// Comment une attente s'est terminée.
+///
+/// Trois fins et non deux : le dépassement de délai et l'interruption laissent
+/// exactement le même monde derrière eux — une commande vivante, un identifiant
+/// bon — mais ne se racontent pas pareil. Les confondre, c'était laisser
+/// l'agent annoncer un échec là où il y avait un succès en cours.
+enum Waited {
+    Done(Option<i32>),
+    Timeout,
+    Cut,
+}
+
+/// Attend la fin **en gardant une oreille sur l'interruption**.
+///
+/// `wait_ready` à délai nul ne fait que constater : on s'en sert comme d'un
+/// coup d'œil, à la cadence de la maison — deux cents millisecondes, la sienne.
+/// Le drapeau, lui, se relit bien plus souvent : c'est une course contre le
+/// moteur, qui abandonne l'appel d'outil dès qu'il reçoit l'annulation. Voir
+/// `acp_cancel`, qui nous laisse gagner.
+fn wait_or_cut(
+    sup: &Supervisor,
+    project_id: &str,
+    service: &Service,
+    patience: std::time::Duration,
+    cut: &AtomicBool,
+) -> Waited {
+    const PROBE: std::time::Duration = std::time::Duration::from_millis(200);
+    const BEAT: std::time::Duration = std::time::Duration::from_millis(25);
+
+    let start = std::time::Instant::now();
+    let mut probed: Option<std::time::Instant> = None;
+    loop {
+        if probed.map_or(true, |t| t.elapsed() >= PROBE) {
+            probed = Some(std::time::Instant::now());
+            if let Some(code) = verdict_of(wait_ready(
+                sup,
+                project_id,
+                service,
+                std::time::Duration::ZERO,
+            )) {
+                return Waited::Done(code);
+            }
+        }
+        // Le drapeau avant le délai : quand les deux tombent ensemble, c'est
+        // l'interruption qu'il faut raconter, elle explique pourquoi on rend la
+        // main maintenant.
+        if cut.load(Ordering::SeqCst) {
+            return Waited::Cut;
+        }
+        if start.elapsed() >= patience {
+            return Waited::Timeout;
+        }
+        std::thread::sleep(BEAT);
     }
 }
 
@@ -299,8 +469,6 @@ pub async fn run_start(
         locks: Vec::new(),
     };
 
-    held(&names()).insert(id.clone(), name.clone());
-
     let handle = app.clone();
     let conversation = conversation.unwrap_or_default();
     let wait = wait.unwrap_or(false);
@@ -311,6 +479,32 @@ pub async fn run_start(
         let store = handle.state::<SharedStore>();
         let sup = handle.state::<Supervisor>();
         let watched = service.clone();
+
+        // **On ne double pas une commande qui tourne encore.** Voir
+        // `already_running` : c'est le garde-fou de l'agent qui a cru à un
+        // échec là où il y avait un succès en cours.
+        if let Some((live_id, live_name)) =
+            already_running(&sup, &project_id, &watched.command, &watched.dir)
+        {
+            return Ok(Launched {
+                id: live_id,
+                name: live_name,
+                finished: false,
+                code: None,
+                interrupted: false,
+                already_running: true,
+            });
+        }
+
+        held(&memos()).insert(
+            id.clone(),
+            Memo {
+                name: name.clone(),
+                command: watched.command.clone(),
+                dir: watched.dir.clone(),
+            },
+        );
+
         match start_of(&handle, &store, &sup, &project_id, service) {
             Ok(Start::Started) => {
                 // Le guetteur tourne dans les deux cas — l'écran a besoin de
@@ -346,20 +540,49 @@ pub async fn run_start(
                     }),
                 );
                 if !wait {
-                    return Ok(Launched { id, name, finished: false, code: None });
+                    return Ok(Launched {
+                        id,
+                        name,
+                        finished: false,
+                        code: None,
+                        interrupted: false,
+                        already_running: false,
+                    });
                 }
                 // On attend ici, dans le fil de `spawn_blocking` — jamais sur
-                // celui de l'interface. Le dépassement n'est pas une erreur : la
-                // commande vit toujours, et son identifiant reste bon.
-                match verdict_of(wait_ready(&sup, &project_id, &watched, patience)) {
-                    Some(code) => Ok(Launched { id, name, finished: true, code }),
-                    None => {
-                        // L'attente n'a rien rendu. Sans ça, l'appelant repartait
-                        // avec un identifiant et le silence : il avait demandé à
-                        // attendre, donc on s'était tu, et l'attente n'avait rien
-                        // donné. Le guetteur, lui, vit encore.
+                // celui de l'interface. Ni le dépassement ni l'interruption ne
+                // sont une erreur : la commande vit toujours, et son
+                // identifiant reste bon.
+                let cut = Arc::new(AtomicBool::new(false));
+                held(&waits()).push((thread_key(&project_id, &conversation), cut.clone()));
+                let waited = wait_or_cut(&sup, &project_id, &watched, patience, &cut);
+                // Retirée **avant** de répondre : `acp_cancel` guette cette
+                // disparition pour savoir qu'il peut couper le tour.
+                held(&waits()).retain(|(_, flag)| !Arc::ptr_eq(flag, &cut));
+
+                match waited {
+                    Waited::Done(code) => Ok(Launched {
+                        id,
+                        name,
+                        finished: true,
+                        code,
+                        interrupted: false,
+                        already_running: false,
+                    }),
+                    // L'attente n'a rien rendu. Sans ça, l'appelant repartait
+                    // avec un identifiant et le silence : il avait demandé à
+                    // attendre, donc on s'était tu, et l'attente n'avait rien
+                    // donné. Le guetteur, lui, vit encore.
+                    other => {
                         hanging.store(true, Ordering::SeqCst);
-                        Ok(Launched { id, name, finished: false, code: None })
+                        Ok(Launched {
+                            id,
+                            name,
+                            finished: false,
+                            code: None,
+                            interrupted: matches!(other, Waited::Cut),
+                            already_running: false,
+                        })
                     }
                 }
             }
