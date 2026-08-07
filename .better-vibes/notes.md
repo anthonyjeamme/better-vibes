@@ -1,5 +1,4 @@
 - Une pseudo conversation qui envoie des taches ? et les taches peuvent poser des questions ?
-- Tache créé affiche l'id, faut un petit bouton ?
 - Afficher le temps des taches !
 - Process de deploy dans les "services" ?
 
@@ -44,11 +43,12 @@ Ce qui reste ouvert de la session du 5 :
 
 --> montrer dans les tabs, que le cache va expirer ?
 
-Les taches sont stack ---> chiant
-
 
 aussi --> faire des tests mais optimiser pour unit tester (voir e2e) au mieux. on pourrait avoir kkpart une liste des tests a faire sur toutes les taches accomplies.
 
---> ne compacter QUE les fils qui ont encore un onglet ouvert ?
+--> auto compacter QUE les fils qui ont encore un onglet ouvert ?
 
 Quand on fait une tache --> si ya des questions avant de poursuivre ? préanalyse ? non ? et un widget dans la conversation ?
+
+
+![](attachments/1786098960563-image.png) 
