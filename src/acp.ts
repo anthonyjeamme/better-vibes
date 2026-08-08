@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 /** A raw notification from the agent, forwarded as it came by Rust. */
 export interface AcpNotification {
@@ -104,6 +105,32 @@ export interface Addressed<T> {
   conversation: string;
   payload: T;
 }
+
+/**
+ * Un message d'humain, tel qu'il entre dans le déroulé.
+ *
+ * Les champs de l'entrée `user` de `acpStream`, sans le `kind` que le
+ * destinataire remet. Décrit ici plutôt qu'importé de là-bas : cette couche ne
+ * dépend d'aucune autre, et c'est ce qui lui permet d'être la seule à parler
+ * d'événements.
+ */
+export interface Said {
+  text: string;
+  steering?: boolean;
+  question?: string;
+}
+
+/**
+ * Cette webview, pour ne pas s'écouter parler.
+ *
+ * À la demande et retenue ensuite : au chargement du module, rien ne garantit
+ * que la webview soit déjà là.
+ */
+let me = "";
+const label = () => {
+  if (!me) me = getCurrentWebview().label;
+  return me;
+};
 
 export const acp = {
   start: (projectId: string, conversation: string) =>
@@ -210,5 +237,39 @@ export const acp = {
   onClosed: (cb: (conversation: string) => void): Promise<UnlistenFn> =>
     listen<{ conversation: string }>("acp://closed", (e) =>
       cb(e.payload.conversation)
+    ),
+
+  /**
+   * Ce qu'un humain vient de dire, porté aux autres vues du même fil.
+   *
+   * **Le seul événement d'une conversation qui ne vienne pas de l'agent.** Tout
+   * le reste — texte, pensées, appels d'outils, fin de tour — remonte de Rust
+   * et arrive donc dans toutes les webviews à la fois. Le message de l'humain,
+   * lui, naît là où il a été tapé et n'en sortait pas.
+   *
+   * Ce que ça donnait dans la seconde vue : sa dernière entrée restait la
+   * réponse précédente, alors la réponse suivante s'y fondait — deux réponses
+   * dans une seule bulle, la question disparue entre les deux (la fusion vit
+   * dans `push`, côté `acpStream`). Le fil ne voulait plus rien dire, et il
+   * n'était pourtant pas abîmé : le fichier, lui, était intact.
+   *
+   * Même famille que `onTurnStart` juste au-dessus, et même raison — une vue
+   * qui suit sans piloter n'apprend que ce qu'on lui dit.
+   */
+  said: (conversation: string, said: Said) =>
+    emit("acp://said", { conversation, from: label(), said }),
+
+  onSaid: (
+    cb: (conversation: string, said: Said) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ conversation: string; from: string; said: Said }>(
+      "acp://said",
+      (e) => {
+        // L'émettrice s'entend elle-même : elle a déjà posé le message avant
+        // d'appeler. Par l'étiquette plutôt que par un registre de messages en
+        // vol — il n'y a rien à tenir à jour, donc rien à désynchroniser.
+        if (e.payload.from === label()) return;
+        cb(e.payload.conversation, e.payload.said);
+      }
     ),
 };

@@ -1,7 +1,14 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { acp, errorText, MAIN, type Ask, type PermissionRequest } from "../acp";
+import {
+  acp,
+  errorText,
+  MAIN,
+  type Ask,
+  type PermissionRequest,
+  type Said,
+} from "../acp";
 import { translate } from "../i18n";
 import { subscribe } from "../lib/subscribe";
 import { planSpent } from "./plan";
@@ -562,6 +569,35 @@ export function peek(key: string): StreamState {
   return stateOf(key);
 }
 
+/**
+ * Les fichiers que ce fil a **écrits**, en chemins absolus.
+ *
+ * Dérivé du déroulé, jamais tenu à part. Les diffs arrivent déjà avec les
+ * appels d'outils — l'adaptateur les met dans le contenu de l'appel, pour
+ * `Edit` comme pour `Write` (voir `Diff`) — et le transcrit les garde. Un
+ * ensemble parallèle vivrait à côté et finirait par le contredire ; surtout, il
+ * faudrait le remettre à zéro au bon moment, et le bon moment est exactement ce
+ * qu'on n'arrive jamais à tenir deux fois de suite.
+ *
+ * **La différence avec une photo de l'arbre avant/après.** Celle-ci répond à
+ * « qu'est-ce qui a changé », qui n'a plus de sens dès que deux fils écrivent
+ * en même temps. Celle-là répond à « qui a écrit », qui reste vrai quel que
+ * soit le nombre.
+ *
+ * **Ce qu'elle ne voit pas**, et c'est la limite à connaître : ce qui change
+ * sans passer par un outil d'édition. Un `cargo fmt`, un générateur lancé en
+ * commande, un sous-agent qui écrit dans son propre fil — rien de tout ça ne
+ * produit de diff ici. Voir `commitTask`, qui décide quoi en faire.
+ */
+export function written(key: string): string[] {
+  const out = new Set<string>();
+  for (const e of stateOf(key).entries) {
+    if (e.kind !== "tool") continue;
+    for (const d of e.diffs ?? []) if (d.path) out.add(d.path);
+  }
+  return [...out];
+}
+
 function stateOf(key: string): StreamState {
   let s = states.get(key);
   if (!s) {
@@ -850,6 +886,19 @@ function appendSummary(key: string, text: string) {
       return;
     }
   }
+}
+
+/**
+ * Un message d'humain : posé ici, **et** porté aux autres vues du même fil.
+ *
+ * Un seul passage pour les trois façons de parler — écrire, réorienter,
+ * répondre à une question — parce qu'une quatrième ajoutée un jour n'en ferait
+ * que la moitié, et que la moitié manquante est invisible depuis la fenêtre où
+ * l'on tape. Voir `acp.said` pour ce que la seconde vue affichait sans ça.
+ */
+function said(key: string, s: Said) {
+  push(key, { kind: "user", ...s });
+  void acp.said(key, s).catch(() => {});
 }
 
 /** Merges successive chunks of the same kind. */
@@ -1263,6 +1312,11 @@ function wire(): Promise<unknown> {
     })
   );
 
+  // Une autre vue du même fil vient de parler. On ne filtre pas sur les fils
+  // qu'on affiche : un état existe ici pour chaque fil qu'on a touché, et celui
+  // qu'on n'a jamais ouvert n'a pas d'entrées à décaler.
+  on(acp.onSaid((key, s) => push(key, { kind: "user", ...s })));
+
   on(acp.onPermission((key, p) => set(key, { permission: p })));
   on(acp.onRedirect((key, r) => set(key, { redirect: r })));
   on(acp.onAsk((key, a) => set(key, { ask: a })));
@@ -1506,11 +1560,7 @@ export function streamOf(key: string) {
 
       if (opts.echo !== false) {
         // A task sends a technical prompt; we show the human request.
-        push(key, {
-          kind: "user",
-          text: opts.echoText ?? text,
-          steering: opts.steering,
-        });
+        said(key, { text: opts.echoText ?? text, steering: opts.steering });
       }
       // The row opens with the turn, not with a banner: a compaction we asked
       // for announces nothing, and “nothing is happening” is the one thing that
@@ -1617,7 +1667,7 @@ export function streamOf(key: string) {
             text,
           });
           if (res?.outcome === "injected") {
-            push(key, { kind: "user", text, steering: true });
+            said(key, { text, steering: true });
             return;
           }
         } catch {
@@ -1673,7 +1723,7 @@ export function streamOf(key: string) {
       // The answer enters the transcript as a message: without that it
       // disappears with the question, and on re-reading you no longer know what
       // was settled.
-      push(key, { kind: "user", text, question: a.question });
+      said(key, { text, question: a.question });
       void acp.answerAsk(a.askId, text, picked);
     },
 

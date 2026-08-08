@@ -14,7 +14,7 @@ import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { subscribe } from "../lib/subscribe";
 import { MAIN } from "../acp";
-import { streamOf, useAcpTurn } from "../store/acpStream";
+import { streamOf, useAcpTurn, written } from "../store/acpStream";
 import CommitConfirm, { type Repo } from "../components/CommitConfirm";
 import Deploys from "../components/Deploys";
 import Git from "../components/Git";
@@ -48,6 +48,114 @@ import TaskList from "../components/TaskList";
 import styles from "./Workspace.module.scss";
 
 const cn = getClassName(styles);
+
+/**
+ * Combien de tâches à la fois.
+ *
+ * **Deux, en dur.** Un réglage demanderait à l'humain de choisir un nombre que
+ * personne ne sait choisir avant d'avoir essayé, et le premier essai est
+ * précisément ce qu'on est en train de faire. Deux suffit à faire apparaître
+ * tout ce qui suppose « une seule » — l'attribution des fichiers, les
+ * vérifications partagées, les ressources en un exemplaire — sans transformer
+ * l'atelier en salle des machines.
+ *
+ * Ce n'est pas la machine qui borne : un agent tient dans 400 Mo. C'est la
+ * relecture. Cinq tâches finies ensemble, ce sont cinq relectures en file, et
+ * le goulot se déplace sur l'humain sans que rien ne l'annonce.
+ */
+const SLOTS = 2;
+
+/**
+ * Une place occupée : la tâche, et à quel titre.
+ *
+ * Cadrer et exécuter tiennent le même créneau — un agent est un agent — mais ne
+ * se terminent pas pareil, d'où le mode. C'était deux variables (`running` et
+ * `framing`) qui se lisaient partout ensemble : partout où on comptait les
+ * places, il fallait penser aux deux, et un seul oubli rouvrait la porte.
+ */
+type Slot = { id: string; mode: "frame" | "run" };
+
+/**
+ * Ce qu'on retient d'une exécution, le temps qu'elle dure.
+ *
+ * Par tâche, et c'est tout l'enjeu : une photo de l'arbre pour toute la fenêtre
+ * ne veut plus rien dire dès que deux tâches partent à des instants différents.
+ */
+type Run = {
+  /**
+   * Ce qui était déjà sale au lancement de celle-ci.
+   *
+   * **Un veto, pas une définition.** Ce qui appartient à la tâche se lit dans
+   * ses écritures (`commitTask`) ; cette photo ne sert qu'à protéger ce qui
+   * traînait déjà — le travail en cours d'un autre agent, une expérience
+   * laissée de côté — du `git add -A` qu'on s'interdit ici.
+   */
+  before: Set<string>;
+  /**
+   * Personne d'autre n'a tourné pendant celle-ci, du début à la fin.
+   *
+   * Ça ne se reprend pas : dès qu'une seconde tâche démarre, plus aucune des
+   * deux n'est seule, même si l'autre finit avant. Ce qui apparaît sans passer
+   * par un outil d'édition n'est attribuable qu'à une tâche seule.
+   */
+  alone: boolean;
+};
+
+/**
+ * Un guetteur, un fil.
+ *
+ * **Pourquoi un composant plutôt qu'une boucle.** Surveiller un fil, c'est
+ * `useAcpTurn`, et un crochet ne se met pas dans une boucle : React exige le
+ * même nombre d'appels, dans le même ordre, à chaque rendu — un tableau de
+ * tâches qui grandit ferait varier ce nombre, et l'écran serait remplacé par
+ * une trace. Ce qu'on ne peut pas faire **dans** un composant, on le fait
+ * **avec** des composants : un par tâche, un crochet chacun, la règle est
+ * tenue, et le nombre d'instances, lui, peut bouger autant qu'il veut.
+ *
+ * Il n'affiche rien, et surtout **il ne retient rien** — pas même les tours
+ * déjà rangés. Il meurt avec la tâche et renaîtrait sans mémoire, juste à temps
+ * pour prendre un vieux numéro de tour pour un neuf et refermer une tâche sur
+ * le compte rendu d'avant. Le registre vit chez celui qui reste.
+ */
+function Watch({
+  thread,
+  onEnd,
+  onWaiting,
+}: {
+  thread: string;
+  onEnd: (thread: string, seq: number, text: string) => void;
+  onWaiting: (thread: string, waiting: boolean) => void;
+}) {
+  // Le tour, et rien de ce qui s'y dit : l'atelier attend une fin de tour, il
+  // n'affiche pas le transcrit. S'abonner à celui-ci redessinerait tout le
+  // tableau des tâches à chaque jeton produit.
+  const s = useAcpTurn(thread);
+  // Les rappels changent d'identité à chaque rendu du parent ; en dépendance,
+  // ils rejoueraient l'effet sans qu'il ne se soit rien passé.
+  const end = useRef(onEnd);
+  end.current = onEnd;
+  const wait = useRef(onWaiting);
+  wait.current = onWaiting;
+
+  // On ne range le résultat que lorsque **plus aucun** tour n'est en vol :
+  // sinon un message de réorientation refermerait la tâche avant l'heure.
+  useEffect(() => {
+    if (s.turnSeq === 0 || s.inFlight > 0) return;
+    end.current(thread, s.turnSeq, s.lastTurnText);
+  }, [thread, s.turnSeq, s.inFlight, s.lastTurnText]);
+
+  /* Une permission qui attend bloque la tâche en silence, et il peut y en avoir
+     une sur n'importe lequel des fils — pas seulement sur celui qu'on affiche.
+     Annoncée ici, donc, et retirée en partant : un guetteur qui meurt sur une
+     question laisserait le bandeau allumé sur un fil que plus personne ne
+     regarde. */
+  useEffect(() => {
+    wait.current(thread, s.permission !== null);
+    return () => wait.current(thread, false);
+  }, [thread, s.permission]);
+
+  return null;
+}
 
 /** Display order: what is waiting for the human first. */
 const ORDER: Record<Task["state"], number> = {
@@ -85,11 +193,22 @@ export default function Workspace({
 
   const [list, setList] = useState<Task[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [running, setRunning] = useState<string | null>(null);
-  /** La tâche dont on attend le cadrage. Distincte de `running` : rien ne
-   *  s'écrit pendant ce tour-là, et les deux fins de tour ne font pas la même
-   *  chose. */
-  const [framing, setFraming] = useState<string | null>(null);
+  /** Ce qui tourne, pour l'écran. `SLOTS` au plus. */
+  const [slots, setSlots] = useState<Slot[]>([]);
+  /**
+   * Les mêmes créneaux, tenus pour **décider** au lieu d'afficher.
+   *
+   * Deux tâches qui finissent dans le même battement enchaînent chacune sur la
+   * suivante, et toutes deux liraient le `slots` de leur rendu — inchangé,
+   * puisque React ne le rafraîchit qu'après. Elles lanceraient la même tâche,
+   * ou une de trop. La `ref` est écrite au moment du geste : la seconde voit ce
+   * que la première vient de faire.
+   */
+  const held = useRef<Slot[]>([]);
+  /** Ce qu'on retient de chaque exécution en cours. Vidé au commit. */
+  const runs = useRef<Map<string, Run>>(new Map());
+  /** Les fils qui attendent une permission — n'importe lequel, pas l'affiché. */
+  const [asking, setAsking] = useState<ReadonlySet<string>>(new Set());
   const [committing, setCommitting] = useState<Task | null>(null);
   const [gitKey, setGitKey] = useState(0);
 
@@ -114,19 +233,17 @@ export default function Workspace({
   queued.current = queue;
 
   /**
-   * Le fil qu'on suit, et il change avec la tâche.
+   * Le fil qu'on montre quand on demande « la conversation ».
    *
-   * Chaque tâche a le sien depuis qu'elles ne partagent plus `main` (voir
-   * `taskThread`). Ce crochet doit donc s'abonner à celui qui travaille — sinon
-   * on guette la fin d'un tour sur un flux où il ne se passe rien, et la tâche
-   * ne se referme jamais.
+   * **Un fil affiché, N fils surveillés** : la surveillance appartient aux
+   * guetteurs (`Watch`), l'écran n'en montre qu'un — on ne lit pas deux
+   * transcrits à la fois. Une permission qui attend passe devant : c'est le
+   * seul cas où l'écran a quelque chose à faire, et l'ouvrir ailleurs
+   * obligerait à chercher. Sinon le plus ancien créneau — arbitraire, mais
+   * stable, ce qui vaut mieux qu'un fil qui change de tâche en cours de
+   * lecture. Hors tâche, `main`, le fil des questions posées à l'atelier.
    */
-  const busyOn = running ?? framing;
-  const thread = busyOn ? taskThread(busyOn) : MAIN;
-  // Le tour, et rien de ce qui s'y dit : l'atelier attend une fin de tour, il
-  // n'affiche pas le transcrit. S'abonner à celui-ci redessinerait tout le
-  // tableau des tâches à chaque jeton produit par celle qui tourne.
-  const s = useAcpTurn(thread);
+  const thread = [...asking][0] ?? (slots[0] ? taskThread(slots[0].id) : MAIN);
   // Au-dessus des branches d'affichage : un fil se refroidit qu'on regarde
   // l'atelier, une conversation ou rien du tout.
   useAutoCompact(projectId);
@@ -144,15 +261,31 @@ export default function Workspace({
   const consumed = useRef<Set<string>>(new Set());
 
   /**
-   * Ce qui était déjà sale **avant** que la tâche ne commence.
+   * Prendre une place, et la rendre.
    *
-   * Le commit automatique ne prend que ce qui n'y figure pas. Sans cet
-   * instantané il ramasserait tout l'arbre — le travail en cours d'un autre
-   * agent, une expérience laissée de côté — et c'est exactement le `git add -A`
-   * qu'on s'interdit ici. Au pire on laisse de côté une retouche faite sur un
-   * fichier déjà modifié : c'est déjà ce qui se passe aujourd'hui.
+   * L'état et la `ref` bougent ensemble, ici et nulle part ailleurs : deux
+   * écritures séparées finiraient par se contredire, et c'est la `ref` qu'on
+   * croirait — celle qui décide.
    */
-  const before = useRef<Set<string>>(new Set());
+  const take = (id: string, mode: Slot["mode"]) => {
+    const next = [...held.current, { id, mode }];
+    held.current = next;
+    setSlots(next);
+    if (mode === "run") {
+      runs.current.set(id, { before: new Set(), alone: next.length === 1 });
+    }
+    // Dès qu'ils sont deux, plus personne n'est seul — et ça ne se reprend pas,
+    // même quand l'autre finit avant. Écrit ici, sur **toutes** les courses en
+    // cours : c'est le seul endroit qui voie une place se prendre.
+    if (next.length > 1) for (const r of runs.current.values()) r.alone = false;
+  };
+
+  const release = (id: string) => {
+    const next = held.current.filter((s) => s.id !== id);
+    held.current = next;
+    setSlots(next);
+  };
+
   const [prompting, setPrompting] = useState(false);
   const [draft, setDraft] = useState("");
 
@@ -232,21 +365,84 @@ export default function Workspace({
     new Set(repos.flatMap((r) => r.changes.map((c) => `${r.path} ${c.path}`)));
 
   /**
+   * Le chemin que l'agent nomme et celui que git nomme, rapprochés.
+   *
+   * **Par la fin, et pas par le début.** Git rend `src/lib/x.ts`, relatif au
+   * dépôt ; l'agent rend un chemin absolu dont la tête varie avec ce qui
+   * l'écrit — `C:\workspace\…` d'un outil, `/c/workspace/…` s'il est passé par
+   * un shell, à la casse du lecteur près. La queue, elle, est la même des deux
+   * côtés, et c'est la seule partie sur laquelle on peut s'appuyer.
+   *
+   * Deux fichiers de même nom dans deux dépôts différents ne se confondent pas
+   * pour autant : ce qu'on compare porte déjà le chemin **dans** le dépôt, et
+   * l'autre doit en plus être sale ici.
+   */
+  const samePath = (abs: string, rel: string) => {
+    const a = abs.replace(/\\/g, "/").toLowerCase();
+    const b = rel.replace(/\\/g, "/").toLowerCase();
+    return a === b || a.endsWith(`/${b}`);
+  };
+
+  /**
    * Commiter ce que la tâche vient d'écrire — **et rien d'autre**.
    *
    * Les chemins sont nommés un par un, jamais `-A` : ce dépôt a déjà vu le
    * travail d'un autre agent partir dans un commit qui ne le concernait pas.
-   * Ce qui était sale avant le lancement reste dehors (voir `before`).
+   *
+   * **On attribue par ce qui a été écrit, plus par ce qui a changé.** La photo
+   * d'avant répondait à « qu'est-ce qui a bougé depuis le départ », ce qui
+   * suppose que personne d'autre n'écrit — une hypothèse de tâche unique
+   * enfouie dans une soustraction qui n'en parlait pas. Le fil de la tâche, lui,
+   * sait nommer ses écritures (`written`), et ça reste vrai à N fils.
+   *
+   * Trois temps, dans cet ordre :
+   *
+   * 1. Ce qui était sale **avant** le lancement reste dehors, quoi qu'il
+   *    arrive — même si l'agent y a touché ensuite. C'est le travail de
+   *    quelqu'un d'autre, et l'emporter est exactement ce qu'on s'interdit.
+   *    `before` n'est donc plus la définition de « à moi », c'est un veto.
+   * 2. Ce que le fil a écrit lui appartient, nommément.
+   * 3. Le reste — voir plus bas, c'est le seul endroit qui devine encore, et il
+   *    ne devine que quand la tâche était seule.
    *
    * Un commit par dépôt, même message : un projet en tient plusieurs, et
    * `CommitConfirm` fait déjà exactement ça.
    */
   const commitTask = async (task: Task): Promise<string> => {
     const refs: string[] = [];
+    const rec = runs.current.get(task.id);
+    // Absente, la course n'a rien à protéger et rien à revendiquer : on reste du
+    // côté prudent — aucun veto, mais aucune déduction non plus.
+    const before = rec?.before ?? new Set<string>();
+    // Absolus, et pas encore rapprochés de ce que git voit : `samePath` fait
+    // le pont. Lu après la fin du tour — couper le processus ne vide pas le
+    // déroulé, c'est le processus qui est un cache, pas le transcrit.
+    const wrote = written(taskThread(task.id));
+
     for (const r of await dirty()) {
-      const paths = r.changes
+      const fresh = r.changes
         .map((c) => c.path)
-        .filter((p) => !before.current.has(`${r.path} ${p}`));
+        .filter((p) => !before.has(`${r.path} ${p}`));
+
+      const mine = fresh.filter((p) =>
+        wrote.some((w) => samePath(w, r.path ? `${r.path}/${p}` : p))
+      );
+
+      /* Apparu pendant le tour sans passer par un outil d'édition : un
+         `cargo fmt`, un générateur lancé en commande, un sous-agent qui écrit
+         depuis son propre fil.
+
+         **Seule, la tâche les prend ; accompagnée, elle les laisse.** Rien ne
+         les rattache à qui que ce soit, et les donner au premier qui finit
+         écrirait un mensonge dans un endroit permanent — un `git log` qui
+         remonte vers la mauvaise tâche ne se rattrape pas.
+
+         Les laisser ne les perd pas : un fichier non commité **reste sale**, et
+         le panneau Git le montre à l'endroit exact où l'on va chercher ce qui
+         n'est pas rangé. C'est l'annonce, et elle ne coûte aucun mécanisme. */
+      const orphans = rec?.alone ? fresh.filter((p) => !mine.includes(p)) : [];
+
+      const paths = [...mine, ...orphans];
       if (paths.length === 0) continue;
       const hash = await invoke<string>("git_commit", {
         projectId,
@@ -259,17 +455,41 @@ export default function Workspace({
     return refs.join(", ");
   };
 
-  /** La première en attente, dans l'ordre du tableau. Réordonner est la commande. */
-  const nextUp = (all: Task[]) =>
+  /**
+   * Les prochaines en attente, dans l'ordre du tableau.
+   *
+   * Réordonner reste la commande. Celles qui tiennent déjà un créneau sont
+   * retirées : leur bascule en `en_cours` est écrite sur le disque, mais la
+   * liste qu'on a en main date d'avant, et deux créneaux qu'on remplit d'un
+   * coup partiraient sur la même tâche.
+   */
+  const upNext = (all: Task[]) =>
     all
       .filter((k) => !k.parent && k.state === "en_attente")
-      .sort((a, b) => b.updated.localeCompare(a.updated))[0];
+      .filter((k) => !held.current.some((s) => s.id === k.id))
+      .sort((a, b) => b.updated.localeCompare(a.updated));
+
+  /**
+   * Remplir ce qui est libre.
+   *
+   * En série et non en parallèle : chaque lancement écrit l'état de sa tâche et
+   * relit la liste, et deux départs simultanés se marcheraient dessus sur ce
+   * fichier-là. Ce qui tourne ensemble, c'est ce qui suit — les agents, pas les
+   * lancements.
+   */
+  const fill = async (all: Task[]) => {
+    for (const task of upNext(all)) {
+      if (held.current.length >= SLOTS) return;
+      await launch.current.run?.(task);
+    }
+  };
 
   /**
    * Ce qui se passe quand une tâche de la file vient de finir.
    *
    * Trois temps, et le premier commande les deux autres : on regarde comment
-   * elle s'est terminée, on range ce qu'elle a écrit, on lance la suivante.
+   * elle s'est terminée, on range ce qu'elle a écrit, on remplit ce qu'elle
+   * vient de libérer.
    */
   const advance = async (doneId: string, all: Task[]) => {
     const done = all.find((k) => k.id === doneId);
@@ -284,6 +504,7 @@ export default function Workspace({
        **signal** : l'interrupteur baissé ne veut plus dire « on n'enchaîne pas
        aujourd'hui », il veut dire « la chaîne s'est arrêtée, viens voir ». */
     if (!done || done.state === "echouee" || done.state === "bloquee") {
+      runs.current.delete(doneId);
       setQueue(false);
       return;
     }
@@ -300,13 +521,82 @@ export default function Workspace({
       console.error(e);
       setQueue(false);
       return;
+    } finally {
+      // Après `commitTask`, qui la lit — et quoi qu'il arrive, sinon la carte
+      // d'une course finie servirait de veto à la prochaine du même nom.
+      runs.current.delete(doneId);
     }
 
     // Plus rien à enchaîner ? La file reste allumée et ne fait rien. L'éteindre
     // ici baisserait l'interrupteur sans que personne l'ait touché, et on
     // retrouverait la position par défaut abandonnée sans explication.
-    const next = nextUp(all);
-    if (next) await launch.current.run?.(next);
+    await fill(all);
+  };
+
+  /**
+   * Un tour vient de finir sur un fil qu'un guetteur surveille.
+   *
+   * **Le registre des tours rangés vit ici**, et pas dans le guetteur : celui-ci
+   * meurt avec sa tâche, et renaîtrait vierge pour une relance. Or `turnSeq` ne
+   * repart jamais de zéro — il vit avec la clé du fil, pour toute la session de
+   * l'application. Une tâche relancée retrouvait donc son ancien numéro et se
+   * refermait aussitôt sur le compte rendu d'avant, sans que rien n'ait tourné.
+   *
+   * La place est rendue **avant** le rangement : ce qui suit peut durer — écrire
+   * le résultat, commiter, enchaîner — et garder le créneau pendant ce temps
+   * ferait attendre une place déjà libre.
+   */
+  const ended = (thread: string, seq: number, text: string) => {
+    const key = `${thread}#${seq}`;
+    if (consumed.current.has(key)) return;
+    consumed.current.add(key);
+    const slot = held.current.find((s) => taskThread(s.id) === thread);
+    if (!slot) return;
+    release(slot.id);
+    if (slot.mode === "frame") void framed(slot.id, text);
+    else void ran(slot.id, text);
+  };
+
+  /**
+   * Fin du tour de cadrage : on range les quatre champs et on s'arrête là.
+   *
+   * Rien ne s'exécute derrière — c'est tout l'objet. Si l'agent n'a rien rendu
+   * d'exploitable, la tâche retombe en attente plutôt que de partir en travaux
+   * sur un cadrage qu'on n'a pas pu lire.
+   */
+  const framed = async (id: string, text: string) => {
+    const f = parseFraming(text);
+    if (f) await api.setFraming(projectId, id, f);
+    // Le fil n'est pas coupé ici, contrairement à la fin d'une exécution :
+    // cadrer, c'est lire le code, et l'exécution qui suit part du même fil. La
+    // rouvrir à neuf ferait relire ce qu'on vient de payer.
+    await reload();
+  };
+
+  /** Fin d'une exécution : le compte rendu, le fil qu'on ferme, la suite. */
+  const ran = async (id: string, text: string) => {
+    const parsed = parseTaskResult(text);
+    if (parsed) {
+      await api.setResult(projectId, id, parsed.resume, parsed.checks, parsed.notes);
+    } else {
+      // We never lose the result: failing a structure, we keep the text, and
+      // we say so.
+      await api.setResult(
+        projectId,
+        id,
+        text.trim().slice(-1500) || "L'agent n'a rien rendu d'exploitable.",
+        []
+      );
+    }
+
+    /* **Le fil meurt avec la tâche**, et c'est ce qui empêche la file
+       d'accumuler. Le compte rendu est écrit, le transcript reste sur le
+       disque : il n'y a plus rien à garder en contexte, et la tâche suivante
+       n'a aucune raison de payer la lecture de celle-ci. */
+    await streamOf(taskThread(id)).stop().catch(() => {});
+
+    const all = await reload();
+    if (queued.current) await advance(id, all);
   };
 
   useEffect(() => {
@@ -354,76 +644,6 @@ export default function Workspace({
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
   }, []);
-
-  /**
-   * End of turn: we only file the result when **no turn is in flight any**
-   * **more**. Otherwise a steering message would close the task prematurely.
-   */
-  /**
-   * Fin du tour de cadrage : on range les quatre champs et on s'arrête là.
-   *
-   * Rien ne s'exécute derrière — c'est tout l'objet. Si l'agent n'a rien rendu
-   * d'exploitable, la tâche retombe en attente plutôt que de partir en travaux
-   * sur un cadrage qu'on n'a pas pu lire.
-   */
-  useEffect(() => {
-    if (!framing || s.turnSeq === 0 || s.inFlight > 0) return;
-    const seq = `${thread}#${s.turnSeq}`;
-    if (consumed.current.has(seq)) return;
-    consumed.current.add(seq);
-
-    const id = framing;
-    setFraming(null);
-
-    void (async () => {
-      const f = parseFraming(s.lastTurnText);
-      if (f) await api.setFraming(projectId, id, f);
-      // Le fil n'est pas coupé ici, contrairement à la fin d'une exécution :
-      // cadrer, c'est lire le code, et l'exécution qui suit part du même fil.
-      // La rouvrir à neuf ferait relire ce qu'on vient de payer.
-      await reload();
-    })();
-  }, [framing, s.turnSeq, s.inFlight, s.lastTurnText, projectId, reload, thread]);
-
-  useEffect(() => {
-    if (!running || s.turnSeq === 0 || s.inFlight > 0) return;
-    const seq = `${thread}#${s.turnSeq}`;
-    if (consumed.current.has(seq)) return;
-    consumed.current.add(seq);
-
-    const id = running;
-    setRunning(null);
-
-    void (async () => {
-      const parsed = parseTaskResult(s.lastTurnText);
-      if (parsed) {
-        await api.setResult(projectId, id, parsed.resume, parsed.checks, parsed.notes);
-      } else {
-        // We never lose the result: failing a structure, we keep the text, and
-        // we say so.
-        await api.setResult(
-          projectId,
-          id,
-          s.lastTurnText.trim().slice(-1500) ||
-            "L'agent n'a rien rendu d'exploitable.",
-          []
-        );
-      }
-
-      /* **Le fil meurt avec la tâche**, et c'est ce qui empêche la file
-         d'accumuler. Le compte rendu est écrit, le transcript reste sur le
-         disque : il n'y a plus rien à garder en contexte, et la tâche suivante
-         n'a aucune raison de payer la lecture de celle-ci. */
-      await streamOf(taskThread(id)).stop().catch(() => {});
-
-      const all = await reload();
-      if (queued.current) await advance(id, all);
-    })();
-    // `advance` est reconstruit à chaque rendu ; ce qu'il lit d'utile — la file
-    // — passe par une `ref`. Le mettre en dépendance relancerait l'effet sans
-    // que rien n'ait changé.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, s.turnSeq, s.inFlight, s.lastTurnText, projectId, reload, thread]);
 
   /* A chip clicked in a conversation opens the record here.
    *
@@ -476,9 +696,23 @@ export default function Workspace({
 
   if (!ready) return <div {...cn("booting")} />;
 
+  /** Plus une place : le geste « lancer » n'a plus rien à proposer. */
+  const full = slots.length >= SLOTS;
+
   // A pending permission would block the task silently: a discreet signal,
   // arbitration in the conversation. The two-step rule.
-  const needsAnswer = s.permission !== null && view !== "conversation";
+  const needsAnswer = asking.size > 0 && view !== "conversation";
+
+  /**
+   * Une place est-elle libre pour cette tâche-ci ?
+   *
+   * Deux refus, pas un : le créneau, et la tâche elle-même. Une tâche déjà
+   * partie qu'on relance depuis une autre fenêtre, ou reprise par la file sur
+   * une liste d'avant, doublerait son agent sur le même fil.
+   */
+  const free = (task: Task) =>
+    held.current.length < SLOTS &&
+    !held.current.some((s) => s.id === task.id);
 
   /**
    * Premier temps : il lit, il ne touche à rien, il rend ce qu'il a compris.
@@ -488,27 +722,30 @@ export default function Workspace({
    * fois moins que quatre cents lignes de diff après.
    */
   const frame = async (task: Task) => {
-    if (running) return;
-    setFraming(task.id);
+    if (!free(task)) return;
+    take(task.id, "frame");
     try {
       const th = streamOf(taskThread(task.id));
       await th.start(projectId);
       await th.prompt(framePrompt(task.request), { echoText: task.request });
     } catch (e) {
-      setFraming(null);
+      release(task.id);
       console.error(e);
     }
   };
 
   const run = async (task: Task) => {
-    if (running) return;
-    setRunning(task.id);
+    if (!free(task)) return;
+    take(task.id, "run");
     await api.setState(projectId, task.id, "en_cours");
     await reload();
 
     // Avant la première écriture, jamais après : c'est la seule photo qui
-    // distingue ce que la tâche a fait de ce qui traînait déjà.
-    before.current = mark(await dirty());
+    // distingue ce que la tâche a fait de ce qui traînait déjà. Par tâche, et
+    // pas par fenêtre : deux tâches ne partent pas au même instant, et une
+    // photo commune daterait de la première pour les deux.
+    const rec = runs.current.get(task.id);
+    if (rec) rec.before = mark(await dirty());
 
     // We do NOT switch to the conversation: running a task must not eject you
     // from the board. The card says “running”, which is enough — and watching
@@ -523,7 +760,8 @@ export default function Workspace({
         echoText: task.request,
       });
     } catch (e) {
-      setRunning(null);
+      release(task.id);
+      runs.current.delete(task.id);
       await api.setState(projectId, task.id, "echouee");
       await reload();
       // Le lancement lui-même a échoué : rien ne sert d'enchaîner.
@@ -539,20 +777,19 @@ export default function Workspace({
    * d'un tour perdrait son travail et son compte rendu. Ça décide de la suite,
    * ce qui est exactement ce que le mot veut dire.
    *
-   * L'allumer, en revanche, **lance tout de suite** la suivante : le geste est
-   * une demande. C'est ce qui le sépare de l'état initial, allumé lui aussi
-   * mais qui ne fait que promettre — personne n'a rien demandé en ouvrant
+   * L'allumer, en revanche, **remplit tout de suite** ce qui est libre : le
+   * geste est une demande. C'est ce qui le sépare de l'état initial, allumé lui
+   * aussi mais qui ne fait que promettre — personne n'a rien demandé en ouvrant
    * l'atelier.
+   *
+   * Plus de place, ou rien à lancer : la file reste allumée et ne fait rien.
+   * `fill` s'en occupe, et l'éteindre ici rendrait le clic sans effet visible,
+   * le bouton se rebaissant seul.
    */
   const toggleQueue = () => {
     if (queue) return setQueue(false);
     setQueue(true);
-    // Une tâche tourne : la fin de son tour prendra la main toute seule.
-    if (running || framing) return;
-    // Rien à lancer : la file reste allumée pour ce qui viendra. L'éteindre
-    // ici rendrait le clic sans effet visible, le bouton se rebaissant seul.
-    const next = nextUp(list);
-    if (next) void run(next);
+    void fill(list);
   };
 
   // Ce que l'écouteur ci-dessus appellera. Renseigné ici parce que `run` et
@@ -637,6 +874,27 @@ export default function Workspace({
 
   return (
     <div {...cn("Workspace")}>
+      {/* Un guetteur par tâche qui tourne. Ils n'affichent rien : ils sont ici
+          parce qu'un crochet ne se met pas dans une boucle, et qu'un composant
+          par élément est la façon dont React laisse varier un nombre d'abonnés.
+          En tête de l'arbre, pour qu'un changement de vue — atelier, colonnes,
+          conversation — ne les démonte pas au milieu d'un tour. */}
+      {slots.map((sl) => (
+        <Watch
+          key={sl.id}
+          thread={taskThread(sl.id)}
+          onEnd={ended}
+          onWaiting={(th, on) =>
+            setAsking((w) => {
+              if (w.has(th) === on) return w;
+              const next = new Set(w);
+              if (on) next.add(th);
+              else next.delete(th);
+              return next;
+            })
+          }
+        />
+      ))}
       {mode === "conversations" ? (
         // The right-hand panel doesn't move: git, services and notes hold for
         // the project, not for a mode. Its width, though, is yours.
@@ -655,7 +913,7 @@ export default function Workspace({
                 détour que ce panneau existe pour éviter. */}
             <TaskList
               tasks={list}
-              busy={running !== null}
+              busy={full}
               queue={queue}
               onQueue={toggleQueue}
               onOpen={setOpenId}
@@ -749,7 +1007,7 @@ export default function Workspace({
                     key={t.id}
                     task={t}
                     subtasks={list.filter((k) => k.parent === t.id)}
-                    busy={running !== null}
+                    busy={full}
                     progress={progress(t.id)}
                     onOpen={() => setOpenId(t.id)}
                     onRun={() => void run(t)}
@@ -804,12 +1062,12 @@ export default function Workspace({
           <div {...cn("draftActions")}>
             <button
               {...cn(":btn", ":primary")}
-              disabled={!draft.trim() || running !== null}
+              disabled={!draft.trim() || full}
               onClick={() => void create()}
             >
               {t("workspace.createAndRun")}
             </button>
-            {running !== null && (
+            {full && (
               <span {...cn("hint")}>{t("workspace.taskRunning")}</span>
             )}
           </div>
@@ -835,7 +1093,8 @@ export default function Workspace({
           // Corriger plutôt que rejeter. On repart en cadrage avec la phrase en
           // plus — l'agent n'a pas à tout reprendre pour un mot de travers.
           onReframe={(fix) => {
-            setFraming(open.id);
+            if (!free(open)) return;
+            take(open.id, "frame");
             // Le fil de cette tâche, celui qui porte déjà le cadrage qu'on
             // corrige — pas `main`, qui n'en sait rien.
             void streamOf(taskThread(open.id)).prompt(framePrompt(`${open.request}
@@ -845,7 +1104,7 @@ Correction : ${fix}`), {
             });
           }}
           projectId={projectId}
-          busy={running !== null}
+          busy={full}
           onClose={() => setOpenId(null)}
           onRun={() => {
             setOpenId(null);

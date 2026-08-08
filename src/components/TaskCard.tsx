@@ -69,7 +69,7 @@ export default function TaskCard({
   onNature: (nature: string) => void;
   /** Remove the task. Absent = not offered (a running task). */
   onDelete?: () => void;
-  /** A task is already running: we don't offer to start another. */
+  /** No slot left: we don't offer to start one more. */
   busy: boolean;
   /**
    * “3 of 7” when the task has subtasks. **Derived from what is closed, never

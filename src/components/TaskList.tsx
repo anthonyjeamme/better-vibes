@@ -72,7 +72,7 @@ export default function TaskList({
   onRun: (task: Task) => void;
   onNature: (task: Task, nature: string) => void;
   onDelete: (task: Task) => void;
-  /** Une tâche tourne déjà : on n'en propose pas une seconde. */
+  /** Plus une place libre : on ne propose pas d'en lancer une de plus. */
   busy: boolean;
   /** La file enchaîne-t-elle les tâches en attente ? */
   queue?: boolean;

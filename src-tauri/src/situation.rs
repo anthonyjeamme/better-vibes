@@ -252,6 +252,76 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
                 ));
             }
         }
+
+        /* --- qui d'autre écrit, en ce moment même
+         *
+         * **La liste au-dessus ne suffit pas.** Elle porte déjà `en_cours`, mais
+         * elle se lit comme un inventaire : ce qui existe dans le projet. Ce qui
+         * manque est un fait sur *maintenant* — quelqu'un d'autre a les mains
+         * dans le même dépôt pendant que tu travailles.
+         *
+         * Rapporté du terrain, et c'est ce qui a ouvert la tâche `20260805200018`
+         * : « un typecheck partagé cesse d'être un signal quand un autre agent
+         * écrit. En plein milieu, il m'a rendu 5 erreurs dans un fichier auquel
+         * je n'avais pas touché. J'ai dû vérifier que mon propre travail n'était
+         * pas en cause avant de continuer. » Le coût n'est pas l'erreur, c'est le
+         * détour pour prouver son innocence — et il se paie à chaque
+         * vérification.
+         *
+         * **On le dit, on ne l'empêche pas.** C'était le niveau 2 des trois
+         * possibles : le préambule informe (ici), le résultat d'une vérification
+         * pourrait s'annoter, ou la vérification pourrait attendre. Le troisième
+         * rendrait la vérification fiable en faisant patienter, ce qui va contre
+         * tout le reste de ce qu'on construit ; le premier ne demande aucune
+         * discipline nouvelle et suffit à répondre à la seule question que
+         * l'agent se posait : « est-ce que ça vient de moi ? »
+         *
+         * **Rien à déclarer, rien à collecter** : l'atelier sait déjà quelles
+         * tâches sont `en_cours`, puisque c'est lui qui les y met. Aucun agent
+         * n'a à annoncer ses chemins.
+         */
+        if crate::mcp::tasks_enabled(app, project_id) {
+            let busy: Vec<&crate::tasks::Task> =
+                tasks.iter().filter(|t| matches!(t.state, EnCours)).collect();
+
+            // Le fil d'une tâche s'appelle `task:<id>` (voir `taskThread`, côté
+            // atelier). C'est ce qui permet de dire « les autres » plutôt que
+            // « celles-ci » — un agent qui se lit lui-même dans la liste des
+            // voisins irait chercher un conflit avec lui-même.
+            let me = conversation.strip_prefix("task:").unwrap_or_default();
+            let others: Vec<&&crate::tasks::Task> =
+                busy.iter().filter(|t| t.id != me).collect();
+
+            if !others.is_empty() {
+                gap(&mut state);
+                state.push_str(if others.len() == 1 {
+                    "Une autre tâche tourne en même temps que toi, dans le même dépôt :\n"
+                } else {
+                    "D'autres tâches tournent en même temps que toi, dans le même dépôt :\n"
+                });
+                for t in others.iter().take(MAX_TASKS) {
+                    let zones = t.domain.join(", ");
+                    state.push_str(&format!(
+                        "  {}  {}{}\n",
+                        t.id,
+                        clip(&t.title, 70),
+                        if zones.is_empty() {
+                            String::new()
+                        } else {
+                            format!("  [{zones}]")
+                        }
+                    ));
+                }
+                state.push_str(
+                    "\nCe n'est pas un obstacle : personne ne se verrouille, et deux agents qui\n\
+                     écrivent dans des fichiers différents ne se gênent pas. Mais une\n\
+                     vérification partagée — typecheck, build, tests — peut te rendre des\n\
+                     erreurs qui ne sont pas les tiennes. Regarde le fichier avant de te\n\
+                     croire responsable, et n'entreprends pas de réparer ce que tu n'as pas\n\
+                     touché : c'est du travail en vol, pas une panne.\n",
+                );
+            }
+        }
     }
 
     // --- services
