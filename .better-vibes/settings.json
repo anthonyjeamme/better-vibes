@@ -1,6 +1,5 @@
 {
   "compactIdle": "50",
   "compactNotes": "Do not summarise the state of the repository: not the list of modified files, not the version, not what is committed, pushed or deployed. These facts change after being written, and a summary states them in the present tense with no date — they then read as if they were still true, and get acted on. Say instead to run `git status` and `git log --oneline -5`. Never give a count of files in place of a list. Do keep, in detail: the decisions and the reason for each one, the corrections the user made in their exact words, what was verified and what was not, and what remains open.",
-  "tasks": "fork",
   "voiceLanguage": "fr"
 }

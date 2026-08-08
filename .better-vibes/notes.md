@@ -38,12 +38,6 @@ Ce qui reste ouvert de la session du 5 :
   suspect : l'injection par `_session/steering`.
 """
 
-/
- 
-
---> montrer dans les tabs, que le cache va expirer ?
-
-
 aussi --> faire des tests mais optimiser pour unit tester (voir e2e) au mieux. on pourrait avoir kkpart une liste des tests a faire sur toutes les taches accomplies.
 
 --> auto compacter QUE les fils qui ont encore un onglet ouvert ?
