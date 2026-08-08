@@ -48,16 +48,99 @@
   }
 }
 
-.section {
+/* Ce qu'on regarde : des fils, ou des fichiers.
+ *
+ * À la place du titre de section, pas au-dessus de lui. Deux onglets qui disent
+ * « Reprendre » et « Documents » nomment la liste aussi bien qu'un intitulé, et
+ * un intitulé par-dessus aurait répété le mot qui est déjà enfoncé. */
+.filter {
+  display: flex;
+  gap: 2px;
+  margin: 18px 0 6px;
+}
+
+.pick {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 18px 0 6px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
   font-size: 10px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--text-faint);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-muted);
+  }
+
+  &.on {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
+/* Créer, et l'endroit où on le nomme.
+ *
+ * En ligne dans le choix, pas dans une fenêtre par-dessus : le titre d'un
+ * document est un mot, et interrompre l'écran pour un mot est disproportionné.
+ * C'est aussi ce qui laisse la liste visible pendant qu'on le tape — on voit
+ * les noms déjà pris. */
+.make {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 7px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
+.naming {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--n-600);
+  border-radius: 8px;
+  color: var(--text-faint);
+}
+
+.namingBox {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+
+  &::placeholder {
+    color: var(--text-faint);
+  }
+}
+
+.failed {
+  margin: 0 2px 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--danger);
+  white-space: pre-wrap;
 }
 
 .hint {

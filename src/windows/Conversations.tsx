@@ -304,7 +304,11 @@ function Thread({
   onRename: (title: string) => void;
   /** Poser ou retirer le cap. Vide = détacher. */
   onSubject: (subject: string) => void;
-  onChoose: (resume?: PastSession, kind?: string) => void;
+  onChoose: (
+    resume?: PastSession,
+    kind?: string,
+    doc?: { path: string; name: string }
+  ) => void;
 }) {
   const t = useT();
   const s = useAcpStream(conv.id);
@@ -926,6 +930,7 @@ function Thread({
           onFresh={() => onChoose()}
           onNotes={() => onChoose(undefined, "notes")}
           onResume={(session) => onChoose(session)}
+          onDoc={(path, name) => onChoose(undefined, "doc", { path, name })}
         />
       </div>
     );
@@ -1772,7 +1777,44 @@ export default function Conversations({ projectId }: { projectId: string }) {
 
   /** The choice is made: we adopt the session, or we start over. */
   const choose = useCallback(
-    async (id: string, resume?: PastSession, kind?: string) => {
+    async (
+      id: string,
+      resume?: PastSession,
+      kind?: string,
+      doc?: { path: string; name: string }
+    ) => {
+      /**
+       * Un document, choisi dans l'onglet où l'on se tient.
+       *
+       * **Jamais deux fois le même fichier**, et c'est plus qu'une question
+       * d'encombrement depuis qu'un document s'écrit : deux onglets sur un même
+       * fichier sont deux éditeurs qui s'écrasent l'un l'autre. Déjà ouvert, on
+       * y va — l'onglet neuf reste neuf, il attend toujours qu'on lui dise quoi
+       * porter, et ce qu'on voulait vraiment était de voir ce document.
+       */
+      if (kind === "doc" && doc) {
+        const already = list.find((c) => c.kind === "doc" && c.doc === doc.path);
+        if (already) {
+          setActive((a) => ({ ...a, [paneOf(already)]: already.id }));
+          return;
+        }
+        setList((l) =>
+          l.map((c) =>
+            c.id === id
+              ? { ...c, pending: false, kind, doc: doc.path, title: doc.name }
+              : c
+          )
+        );
+        void invoke("conversation_rename", { projectId, id, title: doc.name });
+        void invoke("conversation_ready", {
+          projectId,
+          id,
+          kind,
+          doc: doc.path,
+        }).catch(() => {});
+        return;
+      }
+
       // Notes have neither a session to resume nor a title to guess: the tab's
       // name says what it carries, and it says it straight away.
       if (kind === "notes") {
@@ -1817,7 +1859,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
       setList((l) => l.map((c) => (c.id === id ? { ...c, pending: false } : c)));
       void invoke("conversation_ready", { projectId, id }).catch(() => {});
     },
-    [projectId]
+    [projectId, list]
   );
 
   // A mode that opens on emptiness asks for a gesture before it serves: there is
@@ -2327,7 +2369,9 @@ export default function Conversations({ projectId }: { projectId: string }) {
                   pending={t.pending}
                   onRename={(title) => void rename(t.id, title)}
                   onSubject={(subject) => recap(t.id, subject)}
-                  onChoose={(resume, kind) => void choose(t.id, resume, kind)}
+                  onChoose={(resume, kind, doc) =>
+                    void choose(t.id, resume, kind, doc)
+                  }
                 />
               ))}
             </section>

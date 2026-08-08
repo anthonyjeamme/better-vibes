@@ -30,7 +30,7 @@ export interface Refable {
   path: string;
   label: string;
   /** Which list it came from — the menu groups by it. */
-  kind: "task" | "conversation";
+  kind: "task" | "conversation" | "document";
   /** A word about its state, when it has one. Never a category of ours. */
   hint?: string;
 }
@@ -41,6 +41,14 @@ interface Conversation {
   kind: string;
 }
 
+interface Listed {
+  path: string;
+  name: string;
+}
+
+/** Le nom sans son extension : `.md` est vrai de tous, donc n'apprend rien. */
+const bare = (name: string) => name.replace(/[.](md|markdown|mdx)$/i, "");
+
 /**
  * Read at the moment the menu opens, never held.
  *
@@ -49,11 +57,12 @@ interface Conversation {
  * disk is in the way of nothing.
  */
 export async function refables(projectId: string): Promise<Refable[]> {
-  const [tasks, conversations] = await Promise.all([
+  const [tasks, conversations, documents] = await Promise.all([
     invoke<Task[]>("tasks_list", { projectId }).catch(() => [] as Task[]),
     invoke<Conversation[]>("conversations_list", { projectId }).catch(
       () => [] as Conversation[]
     ),
+    invoke<Listed[]>("document_list", { projectId }).catch(() => [] as Listed[]),
   ]);
 
   return [
@@ -62,6 +71,15 @@ export async function refables(projectId: string): Promise<Refable[]> {
       label: t.title || t.id,
       kind: "task" as const,
       hint: t.state,
+    })),
+    // Un document est déjà un chemin du dépôt : il n'y a rien à traduire, et
+    // c'est exactement pourquoi l'agent saura le lire sans qu'on lui explique.
+    // Avant les conversations, parce qu'on désigne bien plus souvent une spec
+    // qu'un fil d'il y a trois semaines.
+    ...documents.map((d) => ({
+      path: d.path,
+      label: bare(d.name),
+      kind: "document" as const,
     })),
     // A notes tab isn't a conversation: nobody answers in it, and pointing a
     // note at a note would be pointing at itself.
@@ -112,5 +130,12 @@ export function whatIs(path: string): { kind: Refable["kind"]; id: string } | nu
   if (task) return { kind: "task", id: task[1] };
   const convo = clean.match(/[.]better-vibes[/]logs[/]transcript-([\w-]+)[.]json$/);
   if (convo) return { kind: "conversation", id: convo[1] };
+  // Un markdown du dépôt s'ouvre — c'est un document, et son identité est son
+  // chemin ; il n'y a pas d'identifiant à en extraire. Ce qui vit sous
+  // `.better-vibes/` est exclu : les deux lignes du dessus l'ont déjà lu, et le
+  // reste y est du travail, pas de la documentation.
+  if (!clean.includes(".better-vibes/") && /[.](md|markdown|mdx)$/i.test(clean)) {
+    return { kind: "document", id: clean };
+  }
   return null;
 }

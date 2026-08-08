@@ -311,6 +311,16 @@ const fr: Partial_<Catalogue> = {
     findNone: "rien",
   },
 
+  document: {
+    tab: "Documents",
+    fresh: "Nouveau document",
+    name: "Son titre — il donnera son nom au fichier",
+    make: "Créer",
+    none: "Aucun document dans docs/ pour l'instant.",
+    read: "Lire le rendu",
+    write: "Écrire",
+  },
+
   app: {
     tryAgain: "Réessayer",
     backToProjects: "Retour aux projets",
@@ -520,7 +530,7 @@ const fr: Partial_<Catalogue> = {
     noTasks: "Aucune tâche.",
     nothingIn: "Rien dans {lens}.",
     createAndRun: "Créer et lancer",
-    taskRunning: "Une tâche tourne déjà.",
+    taskRunning: "Toutes les places sont prises.",
     newTask: "Nouvelle tâche",
     newTaskHint: "Décris ce qu'il y a à faire. Entrée pour lancer.",
     taskPlaceholder: "Corriger le clignotement de la barre de vie sous 20 %…",
@@ -615,7 +625,7 @@ const fr: Partial_<Catalogue> = {
     run: "Lancer",
     open: "Ouvrir",
     copyId: "Copier l'identifiant",
-    busy: "Une tâche tourne déjà",
+    busy: "Toutes les places sont prises",
     markAs: "Marquer {nature}",
     notNature: "Retirer {nature}",
     moreKids: "+{n} de plus",

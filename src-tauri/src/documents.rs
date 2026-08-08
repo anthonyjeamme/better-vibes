@@ -1,16 +1,26 @@
-//! Un fichier du dépôt, ouvert en lecture.
+//! Les documents du projet : lus, écrits, créés.
 //!
 //! **Le manque qu'il comble.** Un agent écrit « la spec est dans
 //! `docs/profils-visiteurs.md` », et ce chemin n'est qu'un mot. Le fichier a été
 //! écrit sous nos yeux, ses diffs défilent dans le fil, et il n'existe aucune
 //! façon de le *lire*. On sortait de l'outil pour ouvrir ce que l'outil venait
-//! de produire.
+//! de produire. Puis l'inverse : un document rédigé ailleurs — une discussion
+//! sur claude.ai, une note d'un collègue — n'avait aucune porte pour entrer
+//! dans le projet.
 //!
 //! **Pas de registre, et c'est la décision qui compte.** Déclarer quelque part
 //! la liste des documents du projet serait un second exemplaire de ce que git
 //! tient déjà, et il se désynchroniserait au premier fichier ajouté sans être
 //! déclaré. Le dépôt *est* le catalogue. Il n'y a donc rien à formaliser :
-//! seulement une lecture, confinée.
+//! seulement une lecture, une écriture, et un dossier où regarder.
+//!
+//! **Ce dossier est `docs/`**, et il n'est pas configurable. C'est l'endroit
+//! que les humains utilisent déjà, git le versionne, un agent l'y trouve sans
+//! qu'on lui dise rien. Un réglage n'aurait ajouté qu'une question à poser à
+//! chaque projet pour une réponse qui aurait été celle-là. Lister la racine
+//! entière était l'autre option : quatre mille fichiers ne rentrent pas dans un
+//! choix, et un catalogue qu'on ne peut pas parcourir n'est pas un catalogue.
+//! Ce qui vit ailleurs reste ouvrable — par son chemin, comme avant.
 //!
 //! **Confinée**, parce que le chemin vient d'un agent. C'est du texte produit
 //! par un modèle : `../../.ssh/id_rsa` est un chemin parfaitement valide, et
@@ -22,6 +32,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::held::held;
+use crate::notes::{from_disk, to_disk};
 use crate::projects::SharedStore;
 
 /// Au-delà, on refuse plutôt que de figer la fenêtre.
@@ -38,6 +49,26 @@ const MAX: u64 = 2 * 1024 * 1024;
 /// utilise, et il évite d'afficher un PNG sous forme de caractères de contrôle.
 const SNIFF: usize = 8192;
 
+/// Le dossier qu'on parcourt, et le seul.
+const HOME: &str = "docs";
+
+/// Jusqu'où on descend dans `docs/`.
+///
+/// Une documentation s'organise en sous-dossiers — `docs/api/`, `docs/adr/` —
+/// et s'arrêter au premier niveau les rendrait invisibles. Quatre étages
+/// suffisent à toutes celles qu'on a vues, et bornent le parcours d'un dossier
+/// où quelqu'un aurait posé un `node_modules` par accident.
+const DEPTH: usize = 4;
+
+/// Ce qu'on appelle un document.
+///
+/// Du markdown, et rien d'autre. Pas parce qu'on ne saurait pas afficher le
+/// reste — `document_read` lit n'importe quel texte — mais parce que la liste
+/// est un endroit où l'on *choisit* : y mettre les `.json` de configuration et
+/// les `.svg` d'un dossier de documentation, c'est noyer les trois pages qu'on
+/// venait chercher.
+const KEEP: [&str; 3] = ["md", "markdown", "mdx"];
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
@@ -50,6 +81,22 @@ pub struct Document {
     /// Le nom du fichier, seul. C'est ce que porte l'onglet.
     pub name: String,
     pub text: String,
+    /// La date de dernière écriture, en millisecondes.
+    ///
+    /// Elle voyage jusqu'à l'éditeur et revient avec l'enregistrement : c'est
+    /// **la seule chose qui empêche d'écraser en silence** ce qu'un agent a
+    /// écrit pendant qu'on tapait. Voir `document_write`.
+    pub stamp: u64,
+}
+
+/// Un document dans la liste : ce qu'il faut pour le choisir, pas pour le lire.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Listed {
+    pub path: String,
+    pub name: String,
+    pub stamp: u64,
+    pub size: u64,
 }
 
 fn root_of(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
@@ -99,6 +146,34 @@ fn relative(root: &Path, real: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// La date d'écriture en millisecondes, `0` quand le système ne la donne pas.
+///
+/// Zéro plutôt qu'une erreur : un système de fichiers qui ne date pas ses
+/// fichiers ne doit pas empêcher d'en écrire un. On perd alors la garde contre
+/// l'écrasement, on ne perd pas l'éditeur.
+fn stamp_of(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Où sont les pièces jointes, **vu depuis ce document**.
+///
+/// Une image collée dans l'éditeur est rangée dans
+/// `<racine>/.better-vibes/attachments/`, comme celles des notes et des
+/// messages — un seul dossier, sinon on cherche ses captures à trois endroits.
+/// Mais le chemin écrit dans le fichier doit être relatif, faute de quoi le
+/// document ne montre plus rien une fois le dépôt cloné ailleurs. Depuis
+/// `docs/x.md` c'est donc `../.better-vibes/attachments/`, et un étage de plus
+/// par sous-dossier.
+fn attachments_from(rel: &str) -> String {
+    let mut here = "../".repeat(rel.matches('/').count());
+    here.push_str(".better-vibes/attachments/");
+    here
+}
+
 #[tauri::command]
 pub fn document_read(
     store: tauri::State<'_, SharedStore>,
@@ -124,17 +199,197 @@ pub fn document_read(
         return Err("fichier binaire".into());
     }
 
+    let rel = relative(&root, &real);
+    // Sans perte : un fichier presque-UTF-8 se lit quand même, avec ses
+    // caractères douteux remplacés. Refuser serait pire — c'est justement
+    // le fichier qu'on veut regarder pour comprendre ce qui cloche.
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+
     Ok(Document {
-        path: relative(&root, &real),
+        text: from_disk(&text, &root, &attachments_from(&rel)),
         name: real
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| path.clone()),
-        // Sans perte : un fichier presque-UTF-8 se lit quand même, avec ses
-        // caractères douteux remplacés. Refuser serait pire — c'est justement
-        // le fichier qu'on veut regarder pour comprendre ce qui cloche.
-        text: String::from_utf8_lossy(&bytes).into_owned(),
+        stamp: stamp_of(&meta),
+        path: rel,
     })
+}
+
+/// Enregistrer un document, **sans écraser ce qu'on n'a pas vu**.
+///
+/// `stamp` est la date que l'éditeur avait sous les yeux. Si le fichier a été
+/// réécrit depuis — un agent qui travaille dessus, un `git pull`, l'autre
+/// fenêtre — on refuse au lieu de recouvrir. C'est délibérément la garde la
+/// moins chère possible : on ne verrouille rien, on n'interdit à personne
+/// d'écrire, on constate. Les notes courent le même risque depuis toujours et
+/// ne l'ont jamais dit ; ici on le dit, et c'est tout ce qu'on doit avant que
+/// la question de savoir qui édite quoi soit tranchée pour de bon.
+///
+/// `stamp: 0` passe outre : c'est ce que dit un éditeur qui n'a pas de date
+/// (voir `stamp_of`), et un fichier qu'on n'a pas su dater ne doit pas devenir
+/// un fichier qu'on ne peut plus enregistrer.
+#[tauri::command]
+pub fn document_write(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    path: String,
+    text: String,
+    stamp: u64,
+) -> Result<u64, String> {
+    let root = root_of(&store, &project_id)?;
+    let real = inside(&root, &path)?;
+
+    let meta = std::fs::metadata(&real).map_err(|e| format!("écriture impossible : {e}"))?;
+    if meta.is_dir() {
+        return Err("c'est un dossier".into());
+    }
+    let seen = stamp_of(&meta);
+    if stamp != 0 && seen != 0 && seen != stamp {
+        return Err("le fichier a changé sur le disque — rouvre-le avant d'écrire".into());
+    }
+
+    let rel = relative(&root, &real);
+    let content = to_disk(&text, &root, &attachments_from(&rel));
+    crate::fsx::write_atomic(&real, content).map_err(|e| format!("écriture impossible : {e}"))?;
+
+    let after = std::fs::metadata(&real).map_err(|e| format!("écriture impossible : {e}"))?;
+    Ok(stamp_of(&after))
+}
+
+/// Un nom de fichier tiré du titre.
+///
+/// Le titre est ce que quelqu'un a tapé ; le nom de fichier est ce que git, un
+/// terminal et un agent vont manipuler. On garde les lettres — accents compris,
+/// les trois systèmes savent les écrire — et tout le reste devient un tiret,
+/// sans jamais en doubler. Un titre qui ne laisse rien retombe sur `document` :
+/// mieux vaut un nom fade qu'un fichier qui s'appelle `.md`.
+fn slug(title: &str) -> String {
+    let mut out = String::new();
+    for c in title.trim().chars() {
+        if c.is_alphanumeric() {
+            out.extend(c.to_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+        if out.chars().count() >= 60 {
+            break;
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        "document".into()
+    } else {
+        out
+    }
+}
+
+/// Créer un document, et le rendre ouvert.
+///
+/// **On ne remplace jamais un fichier existant.** Deux documents peuvent porter
+/// le même titre — c'est même banal, « Notes de réunion » — et le second
+/// écrasant le premier serait une perte silencieuse. Le nom prend donc un
+/// numéro, comme n'importe quel dossier de téléchargements.
+///
+/// Le titre devient un `# titre` dans le fichier : le document s'ouvre sur
+/// quelque chose plutôt que sur du vide, et markdown veut de toute façon un
+/// titre en tête.
+#[tauri::command]
+pub fn document_create(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    title: String,
+) -> Result<Document, String> {
+    let root = root_of(&store, &project_id)?;
+    let home = root.join(HOME);
+    std::fs::create_dir_all(&home)
+        .map_err(|e| format!("impossible de créer {} : {e}", home.display()))?;
+
+    let base = slug(&title);
+    let mut file = home.join(format!("{base}.md"));
+    let mut n = 2;
+    while file.exists() {
+        file = home.join(format!("{base}-{n}.md"));
+        n += 1;
+    }
+
+    let head = title.trim();
+    let text = if head.is_empty() {
+        String::new()
+    } else {
+        format!("# {head}\n\n")
+    };
+    crate::fsx::write_atomic(&file, text.clone())
+        .map_err(|e| format!("création impossible : {e}"))?;
+
+    let stamp = std::fs::metadata(&file).map(|m| stamp_of(&m)).unwrap_or(0);
+    Ok(Document {
+        path: relative(&root, &file),
+        name: file
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        text,
+        stamp,
+    })
+}
+
+/// Le contenu de `docs/`, du plus récemment touché au plus ancien.
+///
+/// Par la date et non par le nom : ce qu'on rouvre est presque toujours ce
+/// qu'on vient d'écrire, et un ordre alphabétique enterre le document du jour
+/// derrière ceux dont le titre commence par un `a`.
+///
+/// Pas de dossier `docs/` : une liste vide, pas une erreur. Un projet qui n'a
+/// pas encore de documentation n'a rien fait de mal, et le premier document
+/// créera le dossier.
+#[tauri::command]
+pub fn document_list(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+) -> Result<Vec<Listed>, String> {
+    let root = root_of(&store, &project_id)?;
+    let mut out = Vec::new();
+    walk(&root, &root.join(HOME), 0, &mut out);
+    out.sort_by(|a, b| b.stamp.cmp(&a.stamp));
+    Ok(out)
+}
+
+fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Listed>) {
+    if depth > DEPTH {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        // Ce qui commence par un point ne se montre pas : `.git`, `.obsidian`,
+        // et le jour où quelqu'un range un brouillon dans `docs/.drafts/`, il a
+        // dit par le nom qu'il ne voulait pas le voir ici.
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() {
+            walk(root, &path, depth + 1, out);
+            continue;
+        }
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if !KEEP.contains(&ext.as_str()) {
+            continue;
+        }
+        out.push(Listed {
+            path: relative(root, &path),
+            name,
+            stamp: stamp_of(&meta),
+            size: meta.len(),
+        });
+    }
 }
 
 #[cfg(test)]
@@ -155,5 +410,29 @@ mod tests {
 
         assert!(inside(&inner, "ok.md").is_ok());
         assert!(inside(&inner, "../dehors.md").is_err());
+    }
+
+    #[test]
+    fn un_titre_devient_un_nom_de_fichier() {
+        assert_eq!(slug("Profils visiteurs"), "profils-visiteurs");
+        // Les séparateurs ne survivent pas : un titre ne choisit pas de dossier.
+        assert_eq!(slug("docs/../secret"), "docs-secret");
+        assert_eq!(slug("  !!  "), "document");
+        assert_eq!(slug("Spécification — v2"), "spécification-v2");
+    }
+
+    /// Le préfixe remonte d'autant d'étages que le document en descend, sinon
+    /// une capture collée dans `docs/api/x.md` pointe à côté.
+    #[test]
+    fn les_pieces_jointes_remontent_depuis_le_document() {
+        assert_eq!(attachments_from("README.md"), ".better-vibes/attachments/");
+        assert_eq!(
+            attachments_from("docs/x.md"),
+            "../.better-vibes/attachments/"
+        );
+        assert_eq!(
+            attachments_from("docs/api/x.md"),
+            "../../.better-vibes/attachments/"
+        );
     }
 }

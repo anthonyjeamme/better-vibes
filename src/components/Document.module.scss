@@ -39,6 +39,47 @@
   flex: 0 0 auto;
 }
 
+/* Lire ou écrire, sur le même bouton.
+ *
+ * Un seul, qui montre **où l'on va** et non où l'on est : c'est la règle des
+ * bascules de cette maison, et deux boutons dont un serait toujours enfoncé
+ * prendraient le double de place pour dire la même chose. */
+.mode {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
+// La même bande que dans les notes, au même endroit dans la lecture : ce qui
+// dit « enregistré » ne doit pas se chercher d'une surface à l'autre.
+.state {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-faint);
+
+  &.state-saved {
+    color: var(--ok);
+  }
+  &.state-error {
+    color: var(--danger);
+  }
+}
+
 .body {
   flex: 1;
   min-height: 0;
@@ -49,6 +90,14 @@
   // les surfaces qu'on manipule, pas celles qu'on cite.
   user-select: text;
   cursor: auto;
+}
+
+/* En écriture, le pavé tient son propre défilement et ses propres marges :
+ * un second conteneur défilant par-dessus donnerait deux barres imbriquées. */
+.body.edit {
+  display: flex;
+  overflow: hidden;
+  padding: 0;
 }
 
 .waiting,

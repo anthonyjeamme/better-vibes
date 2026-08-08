@@ -311,6 +311,16 @@ const en = {
     findNone: "nothing",
   },
 
+  document: {
+    tab: "Documents",
+    fresh: "New document",
+    name: "Its title — it will name the file",
+    make: "Create",
+    none: "No document in docs/ yet.",
+    read: "Read the rendering",
+    write: "Write",
+  },
+
   app: {
     tryAgain: "Try again",
     backToProjects: "Back to projects",
@@ -520,7 +530,7 @@ const en = {
     noTasks: "No tasks.",
     nothingIn: "Nothing in {lens}.",
     createAndRun: "Create and run",
-    taskRunning: "A task is already running.",
+    taskRunning: "Every slot is taken.",
     newTask: "New task",
     newTaskHint: "Describe what needs doing. Enter to run.",
     taskPlaceholder: "Fix the health bar flicker below 20%…",
@@ -615,7 +625,7 @@ const en = {
     run: "Run",
     open: "Open",
     copyId: "Copy id",
-    busy: "A task is already running",
+    busy: "Every slot is taken",
     markAs: "Mark as {nature}",
     notNature: "Not {nature}",
     moreKids: "+{n} more",

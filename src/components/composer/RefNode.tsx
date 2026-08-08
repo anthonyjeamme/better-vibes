@@ -11,6 +11,7 @@ import Ref from "../Ref";
 import { whatIs } from "../../lib/refable";
 import { openTask } from "../../store/openTask";
 import { openConversation } from "../../store/openConversation";
+import { openDoc } from "../../store/openDoc";
 
 export type SerializedRefNode = Spread<
   { path: string; label?: string },
@@ -161,7 +162,9 @@ function Chip({
           ? () => openTask(what.id)
           : what?.kind === "conversation"
             ? () => openConversation(what.id)
-            : undefined
+            : what?.kind === "document"
+              ? () => openDoc(what.id)
+              : undefined
       }
       block={false}
       onRemove={() =>

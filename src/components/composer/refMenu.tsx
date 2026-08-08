@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { ListTodo, MessagesSquare } from "lucide-react";
+import { FileText, ListTodo, MessagesSquare } from "lucide-react";
 import { matching, refables, type Refable } from "../../lib/refable";
 import { useContextMenu, type ContextMenuItem } from "../ContextMenu";
 import type { ComposerHandle } from "./Composer";
@@ -62,6 +62,8 @@ export function useRefMenu({
     icon:
       r.kind === "task" ? (
         <ListTodo size={12} strokeWidth={1.75} />
+      ) : r.kind === "document" ? (
+        <FileText size={12} strokeWidth={1.75} />
       ) : (
         <MessagesSquare size={12} strokeWidth={1.75} />
       ),
