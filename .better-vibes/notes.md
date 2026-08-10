@@ -50,3 +50,9 @@ c'est pas over enginerrer que de stack pour éviter les conflits ? au pire, just
 
 
 Appli better vibes pour remote control ?
+
+
+
+ctrl + p !
+
+scroll message !

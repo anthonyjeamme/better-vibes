@@ -4,3 +4,5 @@
 {"at":"2026-08-06T21:13:57","label":"title","model":"claude-haiku-4-5-20251001","messages":2,"input":20,"write_5m":0,"write_1h":16130,"read":43138,"output":356}
 {"at":"2026-08-07T12:49:15","label":"title","model":"claude-haiku-4-5-20251001","messages":2,"input":20,"write_5m":0,"write_1h":16376,"read":43138,"output":990}
 {"at":"2026-08-08T13:19:41","label":"title","model":"claude-haiku-4-5-20251001","messages":2,"input":20,"write_5m":0,"write_1h":16338,"read":43138,"output":1510}
+{"at":"2026-08-08T17:07:59","label":"title","model":"claude-haiku-4-5-20251001","messages":4,"input":36,"write_5m":0,"write_1h":16800,"read":102294,"output":1182}
+{"at":"2026-08-10T11:37:25","label":"title","model":"claude-haiku-4-5-20251001","messages":4,"input":36,"write_5m":0,"write_1h":26374,"read":103276,"output":1404}
