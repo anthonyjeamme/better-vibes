@@ -158,7 +158,51 @@ The identity now comes from the folder (`install--app`), and a lock
 
 ---
 
-## 6. The dam, and how porous it is
+## 6. The scan reads the files, it doesn't ask an agent
+
+Finding what a project can launch used to be a `oneshot`: a thirty-line prompt,
+Sonnet, a five-minute timeout — to open `package.json` files and list their
+scripts. **What can be done programmatically is done programmatically**, and the
+proof was already in the module next door: §5's install derives `pnpm install`
+from a lock file without asking anybody.
+
+`src-tauri/src/scan.rs` walks the repository — four levels deep, skipping
+`node_modules`, `target`, `dist`, `.git` — and reads what it finds:
+
+| file | what comes out |
+|---|---|
+| `package.json` | one entry per script, the manager read from the lock file (climbing to the workspace root), lifecycle scripts dropped |
+| `Cargo.toml` | `build` and `test`, plus `run` if there is a `[[bin]]` or a `src/main.rs`, all locking `target:<workspace>` |
+| `docker-compose*` / `compose*` | `docker compose -f <file> up` |
+| `Makefile` | only the targets whose name we recognise |
+| `manage.py` | `runserver`, if the file mentions django |
+
+**Nothing is invented.** A port is returned only when it is written in the
+command (`--port 3000`, `PORT=3000`) — never a framework's default, since §4
+observes the real one anyway. A lock is returned only when the conflict is
+verifiable: cargo's on `target/`, and `port:3000` when *two* commands declare
+the same port. One service alone on its port gets nothing.
+
+The one thing we can't read is the **nature**: it comes from the script's name,
+by a table of about forty words. The first recognised segment decides, so
+`build:watch` is a build while `dev:api` is a service. A name that says nothing
+falls back to `check` — the least harmful mistake, since it ends, waits for no
+port and promises no artefact. A `Makefile` is the exception: its unknown
+targets are dropped rather than defaulted, because unlike npm scripts they
+weren't written to be run by a human.
+
+What we lost with the agent is real and worth stating: a sentence of description
+per service, and the exotic script name classified right first time. The
+description is now the script's actual command — read, not written — and a wrong
+nature costs one correction at promotion time, which is §1's whole point.
+
+What we gained isn't the tokens. The scan went from *three minutes and a network
+call* to *instant and free*, which is what makes it runnable **when a project is
+opened** rather than on an explicit click.
+
+---
+
+## 7. The dam, and how porous it is
 
 `declared_service_in` refuses to let an agent launch a declared command by hand.
 The harm to prevent isn't the same for each nature:
@@ -179,7 +223,7 @@ permission prompt, not by the file system.
 
 ---
 
-## 7. Editing, and the right-click
+## 8. Editing, and the right-click
 
 Nothing let you write a definition by hand: everything came from the analysis,
 and fixing a command meant opening `services.json` in an editor. Yet `kind` and
@@ -211,7 +255,7 @@ port until the application closes. It's §10's orphan, through another door.
 
 ---
 
-## 8. What is still missing
+## 9. What is still missing
 
 The **execution station** of charter §3 doesn't exist. Locks are its poor
 version: they stop two things running together, but they don't know how to

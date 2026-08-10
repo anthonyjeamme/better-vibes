@@ -96,7 +96,7 @@ trap.
 | `terminal` | Claude Code on the command line, outside this tool | the **line**'s `entrypoint` |
 | `conversation` | a column — an exchange, someone is on the other side | `entrypoint` + the session registry |
 | `execution` | the `MAIN` thread: task resolution, a session, a question asked about a log. Nobody answers, you don't come back to it | same, entry `kind: work` |
-| `tool` | throwaway agents — breakdown, titling, service analysis, commit grouping, capture resolution | **our own registry** (§4) |
+| `tool` | throwaway agents — breakdown, titling, commit grouping, capture resolution | **our own registry** (§4) |
 
 The dividing line real use demanded: **`conversation` on one side, all the rest
 of the background work on the other.** `execution` and `tool` are two

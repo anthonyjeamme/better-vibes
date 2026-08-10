@@ -21,6 +21,7 @@ mod prefs;
 mod preview;
 mod projects;
 mod runs;
+mod scan;
 mod secrets;
 mod services;
 mod sessions;

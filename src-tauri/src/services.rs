@@ -390,104 +390,32 @@ pub fn services_write(
 
 // ----------------------------------------------------------------- analysis
 
-/// The analysis model.
-/// Haiku was tried: too tight, it missed a whole subproject on a repository
-/// with several roots. Exhaustiveness wins here, because a forgotten service is
-/// invisible — the human can't promote what they aren't shown, whereas one
-/// proposal too many costs a click.
-const ANALYZE_MODEL: &str = "sonnet";
-
-const ANALYZE_PROMPT: &str = r#"Analyse ce projet et identifie TOUT ce qui est lançable, de deux natures :
-
-- `kind: "service"` — ça TOURNE jusqu'à ce qu'on l'arrête : serveurs de développement, applications, sites, workers. Sa réussite est un port qui répond.
-- `kind: "build"` — ça FINIT en laissant quelque chose derrière : compilation, bundle, `dist`, exécutable, migration appliquée. On le lance parce qu'on veut ce qu'il fabrique.
-- `kind: "check"` — ça FINIT en ne laissant qu'une réponse : tests, typecheck, lint, audit. On le lance pour savoir, pas pour obtenir.
-
-`build` et `check` n'ont jamais de port. Dans le doute entre les deux, demande-toi si la commande **produit un fichier qu'on utilisera ensuite** : oui → `build`, non → `check`.
-
-Méthode, dans cet ordre :
-1. liste RÉCURSIVEMENT les fichiers de configuration du dépôt — `package.json`, `Cargo.toml`, `Makefile`, `docker-compose*`, `*.csproj`, `pyproject.toml` — sans t'arrêter à la racine, et en ignorant `node_modules`, `target`, `dist`, `build`, `.git` ;
-2. un dépôt contient souvent PLUSIEURS sous-projets côte à côte (un site, une application, une API) : traite chacun séparément ;
-3. pour chacun, ouvre le fichier et lis les scripts réellement définis.
-
-Règles :
-- appuie-toi UNIQUEMENT sur des fichiers réels ;
-- n'invente aucune commande : si tu n'es pas certain, n'inclus pas le service ;
-- mais n'omets pas un sous-projet parce qu'il est imbriqué : un oubli est invisible pour l'utilisateur ;
-- `dir` est le chemin RELATIF à la racine du projet depuis lequel la commande doit être lancée (chaîne vide pour la racine) ;
-- `port` uniquement si tu le lis quelque part, sinon null ; toujours null pour un `build` ou un `check` ;
-- `id` en kebab-case, court et stable.
-
-`locks` déclare les ressources EXCLUSIVES qu'un lancement retient : deux choses qui partagent un nom ne tourneront jamais en même temps. N'en mets que si le conflit est RÉEL et vérifiable dans les fichiers :
-- `"target"` pour tout ce qui appelle cargo dans la même racine Rust — cargo pose un verrou sur `target/` ;
-- `"port:3000"` quand deux commandes déclarent le même port ;
-- laisse `[]` si tu n'es sûr de rien. Un verrou inventé sérialise du travail qui pouvait aller en parallèle, et personne ne comprendra pourquoi.
-
-Réponds UNIQUEMENT avec un bloc ```json, sans aucun texte avant ni après :
-
-```json
-{"services":[
-  {"id":"website","name":"Site vitrine","dir":"website","command":"pnpm dev","port":3000,"kind":"service","locks":[],"description":"une phrase"},
-  {"id":"build-rust","name":"Build Rust","dir":"src-tauri","command":"cargo build","port":null,"kind":"build","locks":["target"],"description":"une phrase"},
-  {"id":"typecheck","name":"Typecheck","dir":"app","command":"tsc --noEmit","port":null,"kind":"check","locks":[],"description":"une phrase"}
-]}
-```"#;
-
-/// Extracts the first JSON object from an answer, with or without a markdown
-/// fence.
-fn extract_json(text: &str) -> Option<&str> {
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    if end > start {
-        Some(&text[start..=end])
-    } else {
-        None
-    }
-}
-
-/// Asks a throwaway agent what can be launched.
-/// Changes nothing: the proposal comes back to the interface, the human
-/// promotes (charter §1).
+/// Reads the project's manifests and proposes what can be launched.
 ///
-/// `async` + `spawn_blocking`: a **synchronous** Tauri command runs on the main
-/// thread, so an analysis taking several minutes froze the whole window. The
-/// blocking work goes off to a dedicated thread.
+/// **This was an agent, and it had no business being one.** A thirty-line
+/// prompt, Sonnet, a five-minute timeout — to open `package.json` files and
+/// list their scripts. What can be done programmatically is done
+/// programmatically: the rule was already applied ten lines below, in
+/// `service_install_plan`, which derives `pnpm install` from a lock file
+/// without asking anybody.
+///
+/// The scan itself lives in `crate::scan`, along with what it can and cannot
+/// read. Here we only turn it into a command.
+///
+/// Changes nothing: the proposal goes back to the interface and the human
+/// promotes (§1). It stays `async` — an interface waiting on this call must not
+/// hold the main thread while we walk a repository — but it now answers in
+/// milliseconds instead of minutes, which is what makes it usable when a
+/// project is opened rather than on an explicit click.
 #[tauri::command]
 pub async fn services_analyze(
-    app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Vec<Service>, String> {
-    // The lock is released before any wait: nothing must be held during the
-    // minutes of analysis.
-    let cwd = {
-        let root = project_root(&store, &project_id)?;
-        root.to_string_lossy().to_string()
-    };
-
-    // Haiku is enough: this is extraction from configuration files, not
-    // reasoning. And the proposal goes past the human before being kept anyway
-    // (charter §1), so a mistake costs a click.
-    let handle = app.clone();
-    let answer = tauri::async_runtime::spawn_blocking(move || {
-        crate::acp::oneshot(
-            &handle,
-            &cwd,
-            "services",
-            ANALYZE_PROMPT,
-            Some(ANALYZE_MODEL),
-            std::time::Duration::from_secs(300),
-        )
-    })
-    .await
-    .map_err(|e| format!("analysis interrupted: {e}"))??;
-
-    let raw = extract_json(&answer)
-        .ok_or_else(|| format!("unusable answer from the agent:\n{answer}"))?;
-
-    serde_json::from_str::<ServiceFile>(raw)
-        .map(|f| f.services)
-        .map_err(|e| format!("proposition illisible ({e}) :\n{raw}"))
+    let root = project_root(&store, &project_id)?;
+    tauri::async_runtime::spawn_blocking(move || crate::scan::scan(&root))
+        .await
+        .map_err(|e| format!("analysis interrupted: {e}"))
 }
 
 // ---------------------------------------------------------------- execution
