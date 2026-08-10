@@ -498,6 +498,65 @@
   border-top: 1px solid var(--border);
 }
 
+/* Quatre lignes au plus, puis ça défile.
+ *
+ * Le bandeau est calé sous le fil et au-dessus du champ : chaque ligne qu'il
+ * prend, c'est une ligne de conversation en moins, et rien ne bornait sa
+ * hauteur. Quatre — la poignée juste en dessous répond au reste, et une liste
+ * qui défile déjà à la cinquième ligne n'a pas besoin d'être plus haute. */
+.runList {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+/* Le pied du bandeau : ce qui agit sur la liste entière. La poignée à gauche,
+ * sous les noms qu'elle déplie ; le vidage à droite, dans la colonne des croix
+ * qu'il actionne toutes. Chacun tombe sous ce qu'il commande. */
+.runsFoot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
+
+.runsClean {
+  margin-left: auto;
+  // Même taille que les croix des lignes, sinon la colonne se voit tordue.
+  width: 20px;
+  height: 20px;
+}
+
+/* Ce qui reste dessous, et de quoi le déplier. Aligné à gauche et non étiré :
+ * c'est une poignée, pas une rangée de plus. */
+.runsMore {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  font-size: 10px;
+  color: var(--text-faint);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text-muted);
+  }
+
+  // Un échec replié reste un échec : c'est le seul état qui appelle un geste,
+  // et le masquer ne doit pas revenir à l'effacer.
+  &.failed {
+    color: var(--danger);
+  }
+}
+
 .run {
   display: flex;
   align-items: center;
@@ -988,11 +1047,11 @@
 }
 
 // Le bloc-notes occupe tout l'onglet : c'est une surface d'écriture, pas un
-// panneau posé dans un coin. Le composant gère son propre cadre, on ne lui
-// ajoute qu'un retrait et de la hauteur.
+// panneau posé dans un coin. **Jusqu'aux bords, sans retrait** : le retrait
+// laissait une marge de la couleur du volet tout autour, donc la feuille
+// flottait dedans comme un panneau — exactement ce qu'elle a cessé d'être en
+// perdant son cadre. Elle n'a plus qu'à recevoir de la hauteur.
 .notesTab {
-  padding: 10px;
-
   > * {
     flex: 1;
     min-height: 0;

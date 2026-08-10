@@ -20,7 +20,7 @@ import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Columns2, Compass, Copy, CornerUpLeft, FileText, Hash, List, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Columns2, Compass, Copy, CornerUpLeft, FileText, Hash, List, ListX, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import ColdNotice from "../components/ColdNotice";
 import ContextRing from "../components/ContextRing";
 import {
@@ -405,28 +405,56 @@ function Thread({
    */
   const stick = useRef(true);
   const stack = useRef<HTMLDivElement>(null);
+  const eye = useRef<ResizeObserver | null>(null);
 
-  useLayoutEffect(() => {
+  /** En bas, tout de suite — sauf si tu es parti lire ailleurs. */
+  const pin = useCallback(() => {
     const el = box.current;
-    const content = stack.current;
-    if (!el || !content) return;
-
-    const pin = () => {
-      // La barre aussi : un tour qui grandit sous toi change celui où tu es, et
-      // aucun événement de défilement ne le dit.
-      spy();
-      if (!stick.current) return;
-      el.scrollTop = el.scrollHeight;
-    };
-
-    // The content for what it becomes, the frame for the window being resized.
-    // Writing `scrollTop` changes no geometry: no loop is possible between the
-    // two.
-    const ro = new ResizeObserver(pin);
-    ro.observe(content);
-    ro.observe(el);
-    return () => ro.disconnect();
+    if (!el || !stick.current) return;
+    el.scrollTop = el.scrollHeight;
   }, []);
+
+  /**
+   * L'observateur se pose sur le cadre **quand le cadre arrive**.
+   *
+   * Il tenait dans un effet de montage à dépendances vides, et c'était le bug :
+   * le cadre n'existe pas toujours quand ce composant se monte. Un onglet neuf
+   * montre d'abord le choix de session, le fil n'apparaît qu'ensuite — l'effet
+   * observait donc `null`, ne se rejouait jamais, et **tout onglet ouvert au
+   * `+` a vécu sans recalage**. Seuls ceux rouverts au démarrage en avaient un,
+   * ce qui explique un défaut qu'on n'arrivait pas à reproduire : il dépendait
+   * de la façon dont l'onglet était né, pas de ce qu'on y faisait.
+   *
+   * Une ref de rappel plutôt qu'un effet mieux dépendu : React l'appelle quand
+   * l'élément arrive et quand il s'en va, ce qui est exactement la question. Une
+   * liste de dépendances, elle, redevient fausse au prochain retour anticipé
+   * qu'on ajoutera au-dessus.
+   */
+  const holdBox = useCallback(
+    (el: HTMLDivElement | null) => {
+      box.current = el;
+      eye.current?.disconnect();
+      eye.current = null;
+      // Les refs des enfants sont posées avant celle du parent : la pile est
+      // déjà là quand on arrive ici.
+      if (!el || !stack.current) return;
+
+      // The content for what it becomes, the frame for the window being
+      // resized. Writing `scrollTop` changes no geometry: no loop is possible
+      // between the two.
+      const ro = new ResizeObserver(() => {
+        // La barre aussi : un tour qui grandit sous toi change celui où tu es,
+        // et aucun événement de défilement ne le dit.
+        spy();
+        pin();
+      });
+      ro.observe(stack.current);
+      ro.observe(el);
+      eye.current = ro;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pin]
+  );
 
   /**
    * Sending hands the transcript back.
@@ -442,12 +470,18 @@ function Thread({
    * The second is the more explicit of the two — you produced what is at the
    * bottom.
    *
-   * The flag is enough: the entry lands, the height changes, the observer
-   * repositions. Writing `scrollTop` here would aim at a transcript that hasn't
-   * grown yet.
+   * **Le drapeau, et le geste.** Le drapeau seul suffisait en théorie — l'entrée
+   * arrive, la hauteur change, l'observateur recale — et il ne suffisait pas en
+   * pratique : au moment où l'on envoie, on est souvent déjà **au-dessus** du
+   * bas sans avoir rien fait pour, parce que le champ a grandi sous les lignes
+   * qu'on tapait et a rogné le cadre d'autant. Ce décalage-là ne vient d'aucune
+   * croissance à venir, donc rien ne l'aurait rattrapé. On saute donc tout de
+   * suite, puis l'observateur s'occupe de ce qui pousse après — le message, la
+   * réponse, les images qui se décodent.
    */
   const catchUp = () => {
     stick.current = true;
+    pin();
   };
 
   /**
@@ -460,11 +494,14 @@ function Thread({
    * est relu ici plutôt que capturé : il fabrique un objet à chaque appel.
    */
   const resend = useCallback((text: string) => {
+    // Renvoyer, c'est envoyer : même reprise en main que `catchUp`, à ceci près
+    // qu'on ne peut pas l'appeler d'ici sans rendre cette fonction instable.
     stick.current = true;
+    pin();
     void streamOf(conv.id)
       .prompt(text)
       .catch(() => {});
-  }, [conv.id]);
+  }, [conv.id, pin]);
 
   /**
    * Quel tour tu lis, et donc ce que tu as demandé pour l'obtenir.
@@ -587,11 +624,18 @@ function Thread({
    *
    * Only concerns the one that took over: the others are rendered at the bottom
    * by the general rule, which is exactly what we want.
+   *
+   * Et l'autre cas est écrit ici aussi, plutôt que laissé à l'observateur :
+   * celui qui suivait le bas y revient. Il y revenait déjà — la boîte renaît,
+   * sa taille change, le recalage suit — mais une image plus tard, donc visible
+   * à l'œil. Ici, c'est avant que ce soit peint.
    */
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && visible && !stick.current) el.scrollTop = kept.current;
-  }, [visible]);
+    if (!el || !visible) return;
+    if (stick.current) pin();
+    else el.scrollTop = kept.current;
+  }, [visible, pin]);
 
   /**
    * Attaching means **referencing**. The agent reads the disk: a path is enough
@@ -913,14 +957,58 @@ function Thread({
    * n'est pas allé la lire. La lire est ce qui la range — d'où `seen`. Sans
    * cette porte, le bandeau accumulerait toutes les commandes de la journée, et
    * une liste qui ne se vide jamais cesse d'être lue.
+   *
+   * **La dernière lancée en tête.** Le fil se lit du haut vers le bas, mais pas
+   * ce bandeau : il est collé au champ de saisie, on le regarde en écrivant, et
+   * ce qu'on vient de lancer est ce qu'on cherche. C'est aussi ce qui fait que
+   * replier la liste sur sa première ligne ne cache jamais la commande dont on
+   * s'occupe.
    */
   const runs = useMemo(
     () =>
-      s.entries.filter((e): e is Extract<Entry, { kind: "run" }> =>
-        e.kind === "run" && (e.state === "running" || !e.seen)
-      ),
+      s.entries
+        .filter((e): e is Extract<Entry, { kind: "run" }> =>
+          e.kind === "run" && (e.state === "running" || !e.seen)
+        )
+        // Sans danger : `filter` a déjà rendu un tableau à nous.
+        .reverse(),
     [s.entries]
   );
+
+  /**
+   * Le bandeau réduit à sa première ligne.
+   *
+   * **Replié par défaut**, et c'est le sens de la chose : trois commandes
+   * empilées au-dessus du champ, ça n'informe plus, ça pousse le fil vers le
+   * haut, et il faut les écarter une par une pour récupérer sa place. Repliée,
+   * la liste montre la dernière lancée — celle dont on s'occupe — et dit
+   * combien attendent derrière. Rien n'est perdu : un clic les rend toutes, et
+   * le repli ne range rien, il masque. Ce qui range reste `seen`.
+   *
+   * Par fil, et pas par commande : c'est une préférence d'affichage, pas un
+   * état de la commande, et elle n'a aucune raison de survivre à la fenêtre.
+   */
+  const [folded, setFolded] = useState(true);
+
+  /**
+   * Deux commandes ne se replient pas.
+   *
+   * La poignée coûte la ligne qu'elle ferait gagner, donc à deux elle ne gagne
+   * rien. Et c'est **la même condition** qui décide de la montrer et de plier :
+   * plier sans poignée laisserait la seconde commande hors de portée, sans
+   * rien à l'écran pour la rappeler.
+   */
+  const foldable = runs.length > 2;
+  const shownRuns = folded && foldable ? runs.slice(0, 1) : runs;
+
+  /**
+   * Vider d'un coup, à partir de deux commandes finies.
+   *
+   * À une seule, le geste existe déjà et il est à trois pixels : c'est la croix
+   * de la ligne. Un second bouton pour le même effet, ce serait deux façons de
+   * faire la même chose dont l'une est plus loin que l'autre.
+   */
+  const cleanable = runs.filter((r) => r.state !== "running").length > 1;
 
   if (pending) {
     return (
@@ -1014,7 +1102,7 @@ function Thread({
         </div>
       )}
 
-      <div {...cn("body")} ref={box} onScroll={follow}>
+      <div {...cn("body")} ref={holdBox} onScroll={follow}>
         {/* Ce que tu as demandé pour obtenir ce que tu lis.
          *
          * Elle flotte : l'enveloppe est collante et **haute de zéro pixel**, la
@@ -1191,54 +1279,103 @@ function Thread({
 
       {runs.length > 0 && (
         <div {...cn("runs")}>
-          {runs.map((r) => (
-            <div key={r.id} {...cn("run", { [r.state]: true })}>
-              <button
-                {...cn("runOpen")}
-                title={t("conversation.openLogs")}
-                onClick={() => {
-                  bottom.show(r.id, r.name);
-                  api.seenRun(r.id);
-                }}
-              >
-                <span {...cn("runDot", { [r.state]: true })} />
-                <span {...cn("runName")}>{r.name}</span>
-                <span {...cn("runState")}>
-                  {r.state === "running"
-                    ? t("conversation.runRunning")
-                    : r.state === "done"
-                      ? t("conversation.runDone")
-                      : t("conversation.runFailed")}
-                </span>
-              </button>
-              {/* Deux actions, jamais les deux à la fois, et c'est l'état qui
-                  décide laquelle a un sens. Arrêter une commande finie n'existe
-                  pas ; écarter une commande qui tourne serait la perdre de vue
-                  sans l'arrêter, ce qui est le contraire du service rendu. */}
-              {r.state === "running" ? (
+          <div {...cn("runList")}>
+            {shownRuns.map((r) => (
+              <div key={r.id} {...cn("run", { [r.state]: true })}>
                 <button
-                  {...cn("runAct")}
-                  title={t("conversation.stopRun")}
-                  onClick={() =>
-                    void invoke("service_stop", {
-                      projectId,
-                      serviceId: r.id,
-                    }).catch(() => {})
-                  }
+                  {...cn("runOpen")}
+                  title={t("conversation.openLogs")}
+                  onClick={() => {
+                    bottom.show(r.id, r.name);
+                    api.seenRun(r.id);
+                  }}
                 >
-                  <Square size={10} strokeWidth={2.25} />
+                  <span {...cn("runDot", { [r.state]: true })} />
+                  <span {...cn("runName")}>{r.name}</span>
+                  <span {...cn("runState")}>
+                    {r.state === "running"
+                      ? t("conversation.runRunning")
+                      : r.state === "done"
+                        ? t("conversation.runDone")
+                        : t("conversation.runFailed")}
+                  </span>
                 </button>
-              ) : (
+                {/* Deux actions, jamais les deux à la fois, et c'est l'état qui
+                    décide laquelle a un sens. Arrêter une commande finie
+                    n'existe pas ; écarter une commande qui tourne serait la
+                    perdre de vue sans l'arrêter, ce qui est le contraire du
+                    service rendu. */}
+                {r.state === "running" ? (
+                  <button
+                    {...cn("runAct")}
+                    title={t("conversation.stopRun")}
+                    onClick={() =>
+                      void invoke("service_stop", {
+                        projectId,
+                        serviceId: r.id,
+                      }).catch(() => {})
+                    }
+                  >
+                    <Square size={10} strokeWidth={2.25} />
+                  </button>
+                ) : (
+                  <button
+                    {...cn("runAct")}
+                    title={t("conversation.dismissRun")}
+                    onClick={() => api.seenRun(r.id)}
+                  >
+                    <X size={12} strokeWidth={2} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Le pied du bandeau : ce qui agit sur la liste entière, et rien qui
+              agisse sur une ligne. Il n'existe que s'il porte quelque chose. */}
+          {(foldable || cleanable) && (
+            <div {...cn("runsFoot")}>
+              {/* Ce qui reste dessous, et de quoi le déplier.
+                  À deux commandes il n'apparaît pas : la ligne qu'il coûte est
+                  celle qu'il ferait gagner, et un bouton qui ne sert à rien est
+                  un bouton qu'on lit quand même.
+
+                  Il prend la couleur de l'échec quand il en cache un : c'est le
+                  seul des trois états qui appelle un geste, et le replier ne
+                  doit pas revenir à l'effacer. */}
+              {foldable && (
                 <button
-                  {...cn("runAct")}
-                  title={t("conversation.dismissRun")}
-                  onClick={() => api.seenRun(r.id)}
+                  {...cn("runsMore", {
+                    failed:
+                      folded && runs.slice(1).some((r) => r.state === "failed"),
+                  })}
+                  onClick={() => setFolded(!folded)}
                 >
-                  <X size={12} strokeWidth={2} />
+                  {folded ? (
+                    <ChevronDown size={11} strokeWidth={2} />
+                  ) : (
+                    <ChevronUp size={11} strokeWidth={2} />
+                  )}
+                  {folded
+                    ? t("conversation.runsMore", { n: runs.length - 1 })
+                    : t("conversation.runsLess")}
+                </button>
+              )}
+
+              {/* Tout ce qui est fini s'en va ; ce qui tourne reste. Aligné sur
+                  la colonne des croix, parce que c'est la même action — celle
+                  d'une ligne, prise pour toutes. */}
+              {cleanable && (
+                <button
+                  {...cn("runAct", "runsClean")}
+                  title={t("conversation.clearRuns")}
+                  onClick={() => api.seenRuns()}
+                >
+                  <ListX size={12} strokeWidth={2} />
                 </button>
               )}
             </div>
-          ))}
+          )}
         </div>
       )}
 
@@ -1401,7 +1538,9 @@ function Thread({
               command didn't exist. One rule, two surfaces (see `commands.ts`).
 
               Not while a turn runs, though: compacting would queue behind it
-              and rewrite the memory under the answer being written. */}
+              and rewrite the memory under the answer being written. C'est
+              **l'entrée** qui s'en va, pas l'anneau : il s'ouvre pendant un
+              tour comme le reste du temps, et c'est même là qu'on le regarde. */}
           {/* À gauche de la jauge, et au même écart des réglages : ces deux-là
               sont des choses qu'on règle, ces deux-ci des choses qu'on lit. */}
           <button

@@ -62,6 +62,9 @@ const cn = getClassName(styles);
  * Ce n'est pas la machine qui borne : un agent tient dans 400 Mo. C'est la
  * relecture. Cinq tâches finies ensemble, ce sont cinq relectures en file, et
  * le goulot se déplace sur l'humain sans que rien ne l'annonce.
+ *
+ * **Un jumeau dans `src-tauri/src/mcp.rs`**, qui doit dire le même nombre :
+ * `task_start` refuse avant d'attendre, et il lui faut donc le connaître.
  */
 const SLOTS = 2;
 
@@ -120,10 +123,12 @@ type Run = {
 function Watch({
   thread,
   onEnd,
+  onDied,
   onWaiting,
 }: {
   thread: string;
   onEnd: (thread: string, seq: number, text: string) => void;
+  onDied: (thread: string) => void;
   onWaiting: (thread: string, waiting: boolean) => void;
 }) {
   // Le tour, et rien de ce qui s'y dit : l'atelier attend une fin de tour, il
@@ -134,6 +139,8 @@ function Watch({
   // ils rejoueraient l'effet sans qu'il ne se soit rien passé.
   const end = useRef(onEnd);
   end.current = onEnd;
+  const died = useRef(onDied);
+  died.current = onDied;
   const wait = useRef(onWaiting);
   wait.current = onWaiting;
 
@@ -143,6 +150,34 @@ function Watch({
     if (s.turnSeq === 0 || s.inFlight > 0) return;
     end.current(thread, s.turnSeq, s.lastTurnText);
   }, [thread, s.turnSeq, s.inFlight, s.lastTurnText]);
+
+  /**
+   * **Le processus est mort, et aucune fin de tour ne viendra.**
+   *
+   * Emporter un tour en mourant est déjà traité : `acpStream` incrémente
+   * `turnSeq` dans ce cas précis, et l'effet du dessus range la tâche sur un
+   * texte vide. Mourir **entre** deux tours ne bouge rien du tout — ni le
+   * numéro, ni le compteur en vol — donc rien ne se déclenche, la place reste
+   * prise, et la tâche est `en_cours` pour de bon. C'est le trou que cet
+   * effet-ci bouche, et le seul.
+   *
+   * **On ignore « morte » tant qu'on n'a pas vu le fil vivre.** L'état d'un fil
+   * survit à la tâche : il vit avec la clé, pour toute la session de
+   * l'application. Une tâche relancée sur un fil mort par sa course précédente
+   * verrait donc « morte » à la première image — avant même que `start` ait
+   * posé « démarrage » — et se refermerait sur le cadavre de la fois d'avant.
+   * `idle` compte comme mort pour la même raison : c'est ce que `stop` laisse
+   * derrière lui.
+   */
+  const lived = useRef(false);
+  useEffect(() => {
+    if (s.status === "starting" || s.status === "ready" || s.status === "busy") {
+      lived.current = true;
+      return;
+    }
+    if (s.status !== "dead" || !lived.current) return;
+    died.current(thread);
+  }, [thread, s.status]);
 
   /* Une permission qui attend bloque la tâche en silence, et il peut y en avoir
      une sur n'importe lequel des fils — pas seulement sur celui qu'on affiche.
@@ -207,6 +242,16 @@ export default function Workspace({
   const held = useRef<Slot[]>([]);
   /** Ce qu'on retient de chaque exécution en cours. Vidé au commit. */
   const runs = useRef<Map<string, Run>>(new Map());
+  /**
+   * Les tâches dont on est en train d'écrire la fin.
+   *
+   * Une place est rendue avant que le résultat soit écrit — c'est voulu, la
+   * suivante n'a pas à attendre la paperasse. Il existe donc un instant où une
+   * tâche bien vivante ressemble trait pour trait à une orpheline : `en_cours`
+   * sur le disque, aucun créneau pour elle. Cette liste est ce qui distingue
+   * les deux, et rien d'autre ne le peut.
+   */
+  const settling = useRef<Set<string>>(new Set());
   /** Les fils qui attendent une permission — n'importe lequel, pas l'affiché. */
   const [asking, setAsking] = useState<ReadonlySet<string>>(new Set());
   const [committing, setCommitting] = useState<Task | null>(null);
@@ -542,19 +587,55 @@ export default function Workspace({
    * l'application. Une tâche relancée retrouvait donc son ancien numéro et se
    * refermait aussitôt sur le compte rendu d'avant, sans que rien n'ait tourné.
    *
-   * La place est rendue **avant** le rangement : ce qui suit peut durer — écrire
-   * le résultat, commiter, enchaîner — et garder le créneau pendant ce temps
-   * ferait attendre une place déjà libre.
+   * Le rangement lui-même est commun avec la mort du fil : voir `file`.
    */
   const ended = (thread: string, seq: number, text: string) => {
     const key = `${thread}#${seq}`;
     if (consumed.current.has(key)) return;
     consumed.current.add(key);
+    file(thread, text);
+  };
+
+  /**
+   * **Le fil est mort sans rendre de tour.**
+   *
+   * Pas de registre ici, et c'est voulu : le créneau *est* le verrou. `release`
+   * écrit `held.current` sur-le-champ — c'est déjà ce sur quoi repose
+   * l'enchaînement de deux tâches finies dans le même battement — donc de deux
+   * appels qui se suivent, le second ne trouve plus rien à ranger. Une mort qui
+   * emporte un tour passe par les deux chemins ; le premier arrivé range, et
+   * l'ordre n'a pas d'importance.
+   *
+   * Passer par `consumed` aurait au contraire *manqué* le cas : une mort entre
+   * deux tours porte le numéro du tour précédent, déjà rangé, et l'appel serait
+   * reparti sans rien faire.
+   */
+  const died = (thread: string) => file(thread, "", true);
+
+  /**
+   * Ranger ce qu'un fil vient de rendre, et libérer sa place.
+   *
+   * La place est rendue **avant** le rangement : ce qui suit peut durer —
+   * écrire le résultat, commiter, enchaîner — et garder le créneau pendant ce
+   * temps ferait attendre une place déjà libre.
+   */
+  const file = (thread: string, text: string, dead = false) => {
     const slot = held.current.find((s) => taskThread(s.id) === thread);
     if (!slot) return;
     release(slot.id);
-    if (slot.mode === "frame") void framed(slot.id, text);
-    else void ran(slot.id, text);
+    // Entre la place rendue et le résultat écrit, la tâche est `en_cours` sans
+    // créneau — exactement la signature d'une orpheline. Le balayage la
+    // prendrait pour telle et écrirait par-dessus ; on le lui interdit le temps
+    // que ça passe.
+    settling.current.add(slot.id);
+    // `catch` avant `finally`, et pas l'inverse : un rangement qui échoue —
+    // le disque, un fichier verrouillé — rejetterait dans le vide, et la tâche
+    // resterait `en_cours` sans que rien ne l'ait dit. Consigné ici, relevé par
+    // le balayage juste après, puisqu'on aura bien rendu la marque.
+    const done = () => settling.current.delete(slot.id);
+    const fail = (e: unknown) => console.error(e);
+    if (slot.mode === "frame") void framed(slot.id, text).catch(fail).finally(done);
+    else void ran(slot.id, text, dead).catch(fail).finally(done);
   };
 
   /**
@@ -574,17 +655,25 @@ export default function Workspace({
   };
 
   /** Fin d'une exécution : le compte rendu, le fil qu'on ferme, la suite. */
-  const ran = async (id: string, text: string) => {
+  const ran = async (id: string, text: string, dead = false) => {
     const parsed = parseTaskResult(text);
     if (parsed) {
       await api.setResult(projectId, id, parsed.resume, parsed.checks, parsed.notes);
     } else {
       // We never lose the result: failing a structure, we keep the text, and
       // we say so.
+      //
+      // Et on ne dit pas la même chose selon la raison. « Rien d'exploitable »
+      // accuse l'agent d'avoir mal répondu ; mort en route, il n'a pas répondu
+      // du tout, et son travail est peut-être entier sur le disque. Confondre
+      // les deux enverrait relire un compte rendu là où il faut regarder git.
       await api.setResult(
         projectId,
         id,
-        text.trim().slice(-1500) || "L'agent n'a rien rendu d'exploitable.",
+        text.trim().slice(-1500) ||
+          (dead
+            ? "L'agent s'est arrêté en plein travail : aucun compte rendu. Ce qu'il avait écrit est peut-être encore là, non commité — le panneau Git le dira."
+            : "L'agent n'a rien rendu d'exploitable."),
         []
       );
     }
@@ -599,14 +688,126 @@ export default function Workspace({
     if (queued.current) await advance(id, all);
   };
 
+  /**
+   * **Ce qui restait `en_cours` alors que plus rien ne tournait.**
+   *
+   * Les créneaux vivent dans cette fenêtre ; la bascule en `en_cours`, elle,
+   * est écrite sur le disque au premier geste du lancement. Un rechargement
+   * sépare les deux : la mémoire repart vide, le fichier dit toujours « en
+   * cours », et plus personne n'ira ramasser le résultat. La tâche reste dans
+   * cet état pour toujours — le panneau montre « démarrage de l'agent… » sous
+   * un fil que rien n'alimente, la carte n'offre pas de suppression, et
+   * `task_start` refuse **toutes** les autres au nom de celle-là.
+   *
+   * **Le montage de l'atelier est l'instant où l'on peut trancher**, et c'est
+   * le seul. Un projet est ouvert dans une fenêtre au plus — `open_project`
+   * va chercher celle qui le tient plutôt que d'en ouvrir une seconde — donc
+   * l'atelier qui démarre est le seul endroit d'où une tâche de ce projet peut
+   * partir. S'il n'en a lancé aucune, aucune ne tourne. Ailleurs la question
+   * n'aurait pas de réponse sûre ; ici elle en a une.
+   *
+   * **Vers `a_valider`, et pas vers `en_attente`.** On ne sait pas où la tâche
+   * s'est arrêtée : au premier geste, ou le travail fini et commité. La
+   * remettre en attente la ferait relancer par la file — qui est allumée par
+   * défaut — et refaire un travail peut-être déjà livré. `a_valider` ne relance
+   * rien, met la tâche devant l'humain, et libère les autres.
+   *
+   * Rien n'est écrit dans le fichier pour l'expliquer : un `a_valider` sans
+   * compte rendu **dit déjà** que l'agent n'a rien rapporté, et le panneau le
+   * lit de là plutôt que d'une phrase qu'il aurait fallu stocker.
+   */
+  const orphansIn = (all: Task[]) =>
+    all.filter(
+      (t) =>
+        t.state === "en_cours" &&
+        // **Les sous-tâches ne sont pas à nous.** Celles qui portent un parent
+        // sont pilotées par l'aperçu, dans sa propre boucle et sa propre
+        // fenêtre : `upNext` les écarte déjà pour cette raison, et les ramasser
+        // ici couperait sous ses pieds une retouche en plein travail.
+        !t.parent &&
+        // Celles que cette fenêtre tient tournent pour de bon — un `task_start`
+        // arrivé pendant qu'on lisait la liste, par exemple.
+        !held.current.some((s) => s.id === t.id) &&
+        // Et celles dont on est justement en train d'écrire la fin.
+        !settling.current.has(t.id)
+    );
+
+  const adopt = useCallback(
+    async (orphans: Task[]) => {
+      if (orphans.length === 0) return;
+      for (const t of orphans) {
+        await api.setState(projectId, t.id, "a_valider").catch((e) => {
+          console.error(e);
+        });
+      }
+      await reload();
+    },
+    [projectId, reload]
+  );
+
+  const reconciled = useRef<string | null>(null);
+  const reconcile = useCallback(
+    async (all: Task[]) => {
+      if (reconciled.current === projectId) return;
+      reconciled.current = projectId;
+      await adopt(orphansIn(all));
+    },
+    // `orphansIn` ne lit que des `ref` et son argument : le rejouer à chaque
+    // rendu ne changerait rien, et la garde `reconciled` tient de toute façon.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [projectId, adopt]
+  );
+
+  /**
+   * **Le filet, pour tout ce que les deux autres n'attrapent pas.**
+   *
+   * Le montage tranche à l'ouverture, le guetteur tranche sur une mort. Reste
+   * ce qui casse entre les deux : un rangement qui échoue à écrire, une place
+   * rendue sur un chemin qu'on n'a pas prévu. Le symptôme est toujours le même
+   * — `en_cours`, aucun créneau — et la conséquence aussi : le tableau se fige,
+   * et `task_start` refuse tout au nom d'une tâche qui ne tourne pas.
+   *
+   * **Deux passages, pas un.** Un seul relèverait les instants où l'atelier est
+   * simplement en train de faire son travail entre deux écritures. Voir la même
+   * tâche orpheline trente secondes plus tard, elle, ne s'explique plus par une
+   * course : `settling` couvre les fenêtres légitimes, qui se comptent en
+   * millisecondes.
+   *
+   * On relit le disque plutôt que la liste en mémoire : c'est le fichier qui
+   * fait foi, et le prix est une trentaine de petits fichiers par demi-minute.
+   */
+  const suspect = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    // Les soupçons ne traversent pas un changement de projet : deux tâches nées
+    // dans la même seconde portent le même identifiant, et l'une hériterait de
+    // la mise en accusation de l'autre — confirmée du premier coup, sans le
+    // second passage qui est toute la garantie.
+    suspect.current = new Set();
+    const tick = async () => {
+      const now = orphansIn(await api.list(projectId));
+      const ids = new Set(now.map((t) => t.id));
+      const confirmed = now.filter((t) => suspect.current.has(t.id));
+      suspect.current = ids;
+      if (confirmed.length === 0) return;
+      console.warn(
+        "[atelier] tâches en_cours sans exécution, reprises :",
+        confirmed.map((t) => t.id).join(", ")
+      );
+      await adopt(confirmed);
+    };
+    const id = setInterval(() => void tick(), 30_000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, adopt]);
+
   useEffect(() => {
     void ipc.getProject(projectId).then((p) => {
       setProject(p);
       setReady(true);
       if (p) onLoaded(p.name);
     });
-    void reload();
-  }, [projectId, onLoaded, reload]);
+    void reload().then(reconcile);
+  }, [projectId, onLoaded, reload, reconcile]);
 
   // Tasks live in files, and the preview creates them too. Without this
   // listener, the board ignored everything not born in it.
@@ -884,6 +1085,7 @@ export default function Workspace({
           key={sl.id}
           thread={taskThread(sl.id)}
           onEnd={ended}
+          onDied={died}
           onWaiting={(th, on) =>
             setAsking((w) => {
               if (w.has(th) === on) return w;

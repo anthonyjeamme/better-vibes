@@ -14,19 +14,32 @@
       }
     </style>
     <script>
-      // Filet de sécurité de développement : une erreur au chargement des
-      // modules donne sinon une page blanche muette. On l'affiche à l'écran.
-      // (Charte, invariant 7 : ne jamais laisser l'information importante
-      // enfouie — ici, elle serait carrément invisible.)
+      // Une erreur au chargement des modules donne sinon une page blanche
+      // muette. On l'affiche à l'écran. (Charte, invariant 7 : ne jamais
+      // laisser l'information importante enfouie — ici, elle serait carrément
+      // invisible.)
+      //
+      // **Au démarrage, et seulement là.** Ces deux écouteurs attrapent
+      // n'importe quelle promesse rejetée, à n'importe quel moment de la vie de
+      // l'application — et il en reste une vingtaine sans `catch`, dont le clic
+      // sur un lien externe dans un message d'agent. Le panneau est en
+      // plein écran, en `z-index: 9999`, et `show` n'avait pas de retour : un
+      // lien mort suffisait à recouvrir définitivement une application qui
+      // marchait. Le remède était pire que le mal qu'il signalait.
+      //
+      // Ce qu'on regarde pour trancher, c'est **le fait** : `#root` a-t-il des
+      // enfants ? Vide, React n'a pas monté, il n'y a rien derrière le panneau
+      // et l'afficher est tout ce qu'on peut faire. Peuplé, l'application est
+      // là, utilisable, et une promesse rejetée dans un coin ne justifie pas de
+      // la cacher — elle part au journal, où elle se diagnostique.
       (function () {
+        function booted() {
+          var r = document.getElementById("root");
+          return !!r && r.childElementCount > 0;
+        }
         function show(kind, detail) {
-          var el = document.getElementById("boot-error");
-          if (el) {
-            el.style.display = "block";
-            el.textContent = kind + "\n\n" + detail;
-          }
-          // Et on la fait remonter côté Rust : une page blanche muette n'est
-          // diagnosticable par personne.
+          // Le journal d'abord, et dans tous les cas : c'est la partie qui ne
+          // dépend pas de ce qu'on décide d'afficher.
           try {
             var i = window.__TAURI_INTERNALS__;
             i.invoke("report_boot_error", {
@@ -34,6 +47,19 @@
               message: kind + " :: " + detail,
             });
           } catch (_) {}
+          if (booted()) return;
+          var el = document.getElementById("boot-error");
+          if (el) {
+            el.style.display = "block";
+            el.textContent =
+              kind + "\n\n" + detail + "\n\n(clic pour masquer ce panneau)";
+            // Une porte de sortie, même ici. Le montage peut très bien avoir
+            // échoué sur une fenêtre et pas sur l'autre, et rester enfermé
+            // n'apprend rien de plus que d'avoir lu le message.
+            el.onclick = function () {
+              el.style.display = "none";
+            };
+          }
         }
         window.addEventListener("error", function (e) {
           show(
@@ -67,6 +93,7 @@
         font: 12px/1.5 ui-monospace, Consolas, monospace;
         white-space: pre-wrap;
         overflow: auto;
+        cursor: pointer;
       "
     ></pre>
     <div id="root"></div>

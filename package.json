@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/check-hooks.mjs && node scripts/check-tracks.mjs && tsc && vite build",
+    "build": "node scripts/check-hooks.mjs && node scripts/check-tracks.mjs && node scripts/check-slots.mjs && node scripts/try-all.mjs && tsc && vite build",
+    "test": "node scripts/try-all.mjs && cargo test --manifest-path src-tauri/Cargo.toml",
     "art": "node scripts/make-installer-art.mjs",
     "vendor": "node scripts/vendor-agent.mjs",
     "preview": "vite preview",

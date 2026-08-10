@@ -20,13 +20,58 @@
   }
 }
 
-/* Dans un onglet : plus de cadre dans le cadre.
+/* Dans un onglet : une feuille, pas un panneau.
  *
- * L'onglet nomme déjà la note et le panneau a déjà ses bords ; un troisième
+ * L'onglet nomme déjà la note et le volet a déjà ses bords ; un troisième
  * contour autour de l'éditeur ne délimitait rien qui ne l'était pas. Le retrait
- * du contour lui-même est dans `Pad.module.scss`, avec l'éditeur. */
+ * du contour de l'éditeur est dans `Pad.module.scss`, celui du panneau est ici —
+ * il restait, et c'était le seul cadre qu'on voyait encore.
+ *
+ * **Ce qui le remplace n'est pas rien : un fond d'un cran plus sombre que le
+ * volet.** Un fil et une note s'affichaient sur la même surface de la même
+ * couleur, et rien ne disait laquelle des deux se tape. La teinte le dit sans
+ * bord et sans mot — et c'est déjà celle qu'a la zone d'écriture dans le tiroir
+ * latéral, donc on ne l'invente pas ici.
+ *
+ * L'arrondi de `:panel` s'en va avec le cadre : la note va d'un bord à l'autre
+ * de l'onglet (le retrait est retiré dans `Conversations.module.scss`), et des
+ * coins arrondis sur une surface qui touche les bords laissent quatre encoches
+ * de la couleur du volet. Ce n'est pas une feuille posée dans le volet, c'est
+ * le volet qui est devenu la feuille. */
 .Notes.bare {
   padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-0);
+}
+
+/* Ce que l'onglet ne peut pas dire : où le fichier vit, et que ce qu'on tape
+ * est parti sur le disque.
+ *
+ * La même bande qu'un document du dépôt, au même endroit — les deux montent le
+ * même pavé, ils n'ont pas à s'annoncer différemment. Elle ne répète pas
+ * l'onglet : l'onglet dit « Notes », elle dit où et depuis quand. */
+.head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  // Le retrait latéral est celui du pavé (`Pad.module.scss`, `.area.bare`) et
+  // non celui de la bande du document : le chemin doit tomber sur la même
+  // verticale que la première lettre de la note, sinon la bande flotte.
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.where {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
 }
 
 /* Il y avait ici un « Enregistré » flottant en haut à droite. Il disait ce qui

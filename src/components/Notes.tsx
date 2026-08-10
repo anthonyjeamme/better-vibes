@@ -9,6 +9,16 @@ import styles from "./Notes.module.scss";
 const cn = getClassName(styles);
 
 /**
+ * Où la note vit, tel qu'on l'écrirait dans un terminal.
+ *
+ * Recopié de `notes.rs` plutôt que demandé au disque : le chemin y est deux
+ * constantes figées — un projet ne choisit pas où sont ses notes —, et un
+ * aller-retour pour lire ce qui ne peut pas varier ferait clignoter la bande à
+ * chaque ouverture d'onglet.
+ */
+const WHERE = ".better-vibes/notes.md";
+
+/**
  * Scratch notes — capturing costs nothing.
  *
  * No form, no required field, no imposed structure. You write anything, it
@@ -78,9 +88,17 @@ export default function Notes({
 
   return (
     <div {...cn(":panel", "Notes", { bare })}>
-      {/* Dans un onglet, le titre est sur l'onglet : il ne reste rien à mettre
-          dans une barre, donc il n'y a plus de barre. */}
-      {!bare && (
+      {/* Dans un onglet, le titre est sur l'onglet — mais l'onglet ne dit ni où
+          le fichier vit, ni que ce qu'on tape est enregistré. C'est exactement
+          ce que garde la bande, et rien d'autre : le nom et l'icône restent à
+          l'onglet, qui les porte déjà. Dans le tiroir latéral, où rien ne nomme
+          la note, le titre reste. */}
+      {bare ? (
+        <div {...cn("head")}>
+          <span {...cn("where")}>{WHERE}</span>
+          <span {...cn("state", { state })}>{said}</span>
+        </div>
+      ) : (
         <div {...cn(":panel-title")}>
           <NotebookPen size={12} strokeWidth={1.75} />
           {t("notes.title")}

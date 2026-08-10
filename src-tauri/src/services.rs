@@ -545,49 +545,88 @@ pub fn status_of(
     project_id: &str,
     services: Vec<Service>,
 ) -> Vec<ServiceStatus> {
-    let mut running = held(&sup.running);
-    let mut exits = held(&sup.exits);
+    /* **Deux temps, et le partage n'est pas cosmétique : c'est le piège du
+       §10, payé deux fois déjà.**
 
-    // A process can be dead without us asking: we observe it here rather than
-    // keep a watchdog thread.
-    reap(sup, &mut running, &mut exits);
+       Sonder un port, c'est `port_answers` — 150 ms d'attente de connexion, une
+       fois par service. Fait sous les verrous, comme ici auparavant, ça les
+       retenait pour toute la durée du balayage : or l'écran interroge cet
+       état toutes les 2,5 s et `wait_ready` y revient toutes les 200 ms pendant
+       dix minutes. Démarrer, arrêter et lister attendaient donc derrière un
+       port mort, sans que rien ne dise pourquoi.
 
-    services
-        .into_iter()
-        .map(|service| {
-            let id = service.id;
-            let k = key(project_id, &id);
+       On lit d'abord ce que la mémoire sait — c'est instantané — on rend les
+       verrous, et on ne sonde le réseau qu'ensuite. Le troisième verrou,
+       `detected`, était en plus pris à l'intérieur des deux autres ; il rentre
+       dans le premier temps avec eux. */
+    struct Seen {
+        id: String,
+        up: bool,
+        pid: Option<u32>,
+        started_at: Option<i64>,
+        last_exit: Option<i32>,
+        detected: Option<u16>,
+        effective: Option<u16>,
+    }
 
-            let detected = held(&sup.detected)
-                .get(&k)
-                .and_then(|cell| *held(&cell));
-            // **The observed port wins over the declared port**, and the
-            // opposite was a flaw. The declared one is an intention, the
-            // observed one is a fact: when Vite or Next falls back to 3001
-            // because 3000 is taken, probing 3000 gets *someone else* to answer
-            // — we announced “ready” and gave the neighbour's address.
-            let effective = detected.or(service.port);
+    let seen: Vec<Seen> = {
+        let mut running = held(&sup.running);
+        let mut exits = held(&sup.exits);
 
-            match running.get(&k) {
-                Some(r) => ServiceStatus {
-                    id,
-                    running: true,
-                    pid: Some(r.child.id()),
-                    started_at: Some(r.started_at),
-                    last_exit: None,
-                    ready: effective.map(port_answers),
-                    detected_port: detected,
-                },
-                None => ServiceStatus {
-                    id,
-                    running: false,
-                    pid: None,
-                    started_at: None,
-                    last_exit: exits.get(&k).copied(),
-                    ready: None,
-                    detected_port: None,
-                },
-            }
+        // A process can be dead without us asking: we observe it here rather
+        // than keep a watchdog thread.
+        reap(sup, &mut running, &mut exits);
+
+        services
+            .into_iter()
+            .map(|service| {
+                let id = service.id;
+                let k = key(project_id, &id);
+
+                let detected = held(&sup.detected).get(&k).and_then(|cell| *held(&cell));
+                // **The observed port wins over the declared port**, and the
+                // opposite was a flaw. The declared one is an intention, the
+                // observed one is a fact: when Vite or Next falls back to 3001
+                // because 3000 is taken, probing 3000 gets *someone else* to
+                // answer — we announced “ready” and gave the neighbour's
+                // address.
+                let effective = detected.or(service.port);
+
+                match running.get(&k) {
+                    Some(r) => Seen {
+                        id,
+                        up: true,
+                        pid: Some(r.child.id()),
+                        started_at: Some(r.started_at),
+                        last_exit: None,
+                        detected,
+                        effective,
+                    },
+                    None => Seen {
+                        id,
+                        up: false,
+                        pid: None,
+                        started_at: None,
+                        last_exit: exits.get(&k).copied(),
+                        detected: None,
+                        effective: None,
+                    },
+                }
+            })
+            .collect()
+    };
+
+    seen.into_iter()
+        .map(|s| ServiceStatus {
+            id: s.id,
+            running: s.up,
+            pid: s.pid,
+            started_at: s.started_at,
+            last_exit: s.last_exit,
+            // Hors verrou, et seulement pour ce qui tourne : un service arrêté
+            // n'a pas de port à interroger, et ne répondait déjà pas ici.
+            ready: if s.up { s.effective.map(port_answers) } else { None },
+            detected_port: s.detected,
         })
         .collect()
 }
@@ -868,7 +907,15 @@ pub fn stop_of(
     if held(&sup.running).contains_key(&k) {
         note(sup, &k, "arrêté depuis l'atelier");
     }
-    if let Some(mut r) = held(&sup.running).remove(&k) {
+    // **Le retrait est lié avant le `if let`, et c'est tout l'objet de la
+    // ligne.** Dans un `if let`, le verrou temporaire du sujet vit jusqu'à
+    // l'accolade fermante : `kill_tree` — `taskkill /T /F` puis `child.wait()`
+    // — tournait donc avec le superviseur de toutes les conversations bloqué.
+    // Lié ici, le verrou tombe à la fin de cette instruction-ci. La forme juste
+    // était déjà employée plus haut, sur l'enfant qui perd la course ; celle-ci
+    // avait été manquée.
+    let gone = held(&sup.running).remove(&k);
+    if let Some(mut r) = gone {
         kill_tree(&mut r.child);
     }
     let _ = app.emit("service://changed", &project_id);

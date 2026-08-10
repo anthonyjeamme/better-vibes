@@ -260,6 +260,7 @@ const fr: Partial_<Catalogue> = {
     cost: "Cette conversation",
     inTokens: "en entrée",
     unknown: "Contexte : inconnu avant le premier échange — l'agent ne le rapporte qu'en travaillant.",
+    ring: "Contexte de la conversation",
     compact: "Compacter la conversation",
     keepOn: "Ne jamais compacter ce fil automatiquement",
     keepOff: "Autoriser à nouveau le compactage automatique",
@@ -469,6 +470,9 @@ const fr: Partial_<Catalogue> = {
     transcript: "Déroulé",
     starting: "Démarrage de l'agent…",
     done: "Ce qui a été fait",
+    noReport: "Aucun compte rendu",
+    noReportWhy:
+      "L'agent n'a rien rapporté : sa session s'est arrêtée avant la fin, et l'atelier a ramassé la tâche à l'ouverture. Ce qu'elle a écrit est peut-être encore là, non commité — le panneau Git le montre.",
     seen: "Vu, pas fait",
     toCheck: "À vérifier toi-même",
     left: "{count} restantes",
@@ -581,7 +585,7 @@ const fr: Partial_<Catalogue> = {
   stream: {
     turnEmpty: "Ce tour n’a rien produit — ton message n’a pas eu de réponse.",
     turnDelivered:
-      "Ton message est bien arrivé, mais aucun tour ne l’a repris. Je relance — ne le réécris pas.",
+      "Ton message est bien arrivé, mais aucun tour ne l’a repris — la relance non plus. Ne le réécris pas : l’agent l’a déjà.",
     resend: "Renvoyer",
     tools: "Outils",
     copy: "Copier le message",
@@ -730,6 +734,9 @@ const fr: Partial_<Catalogue> = {
     runRunning: "en cours",
     runDone: "terminée",
     runFailed: "échec",
+    runsMore: "{n} de plus",
+    runsLess: "Réduire",
+    clearRuns: "Retirer toutes les commandes terminées",
     attach: "Joindre des fichiers",
     write: "Écris…",
     stopTurn: "Arrêter",

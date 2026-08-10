@@ -196,6 +196,11 @@ export type Entry =
        * **dire deux fois** la même chose, et annoncer « ton message n'a pas eu
        * de réponse » est faux. Ce qui manque n'est pas le message, c'est le
        * tour — alors on le relance.
+       *
+       * D'où la rareté de cette entrée : tant que la relance fait son travail,
+       * il n'y a rien à signaler et rien n'est écrit. On n'arrive ici qu'une
+       * fois la relance tentée sans succès, quand plus rien d'automatique ne
+       * viendra reprendre le message.
        */
       delivered?: boolean;
     };
@@ -807,6 +812,28 @@ export function markRunSeen(key: string, id: string) {
   patchRun(key, id, { seen: true });
 }
 
+/**
+ * Toutes les commandes finies, vues d'un coup.
+ *
+ * **Une seule écriture, pas une par ligne.** `markRunSeen` recopie le transcrit
+ * entier à chaque appel ; le faire en boucle sur cinq commandes, c'est cinq
+ * recopies et cinq redessins du fil pour un seul geste de l'humain.
+ *
+ * Celles qui tournent ne sont pas concernées : les écarter reviendrait à les
+ * perdre de vue sans les arrêter, ce qui est exactement le contraire du service
+ * rendu — même règle qu'à la croix d'une ligne.
+ */
+export function markRunsSeen(key: string) {
+  const entries = stateOf(key).entries;
+  let touched = false;
+  const next = entries.map((e) => {
+    if (e.kind !== "run" || e.state === "running" || e.seen) return e;
+    touched = true;
+    return { ...e, seen: true };
+  });
+  if (touched) set(key, { entries: next });
+}
+
 function patchRun(
   key: string,
   id: string,
@@ -1165,8 +1192,8 @@ function wire(): Promise<unknown> {
       // What this turn actually cost, added to what the conversation had. The
       // agent hands us the turn's tally and forgets it; the running total is
       // ours to keep.
-      /** Le tour n'a rien produit mais le message, lui, est bien parvenu. */
-      let delivered = false;
+      /** On rouvre un tour nous-mêmes : décidé plus bas, agi tout à la fin. */
+      let relaunching = false;
       const u = t.result?.usage as Record<string, number> | undefined;
       // The stamp goes on even when the turn carried no tally: a turn that ends
       // is a call that was made, so the cache was refreshed whether or not
@@ -1227,16 +1254,36 @@ function wire(): Promise<unknown> {
         // sans risquer de faire deux fois ce qui a déjà été fait.
         const raw = errorText(t.error);
         const empty = !(t.text ?? "").trim();
+        /** Le tour n'a rien produit mais le message, lui, est bien parvenu. */
         // **Sauf quand le message est arrivé.** Alors renvoyer le dirait deux
         // fois, et c'est le tour qu'il faut refaire, pas le message.
-        delivered = empty && DELIVERED_UNANSWERED.test(raw);
+        const delivered = empty && DELIVERED_UNANSWERED.test(raw);
+        // **Un tour va rouvrir tout seul.** Un autre est encore en vol, ou la
+        // file part maintenant, ou le fil se reconstruit et repartira avec ce
+        // qui attend : dans les trois cas le message sera repris sans que
+        // personne ait à lever le petit doigt.
+        //
+        // On regarde **avant** le vidage de la file et avant `restale.delete`,
+        // plus bas : les deux effacent ce qu'on cherche à voir, et lus après
+        // ils répondaient toujours « rien n'attend ».
+        const covered =
+          inFlight > 0 || stateOf(key).queued.length > 0 || restale.has(key);
+        relaunching = delivered && !covered && !relaunched.has(key);
         const asked = empty && !delivered ? lastAsk(before.entries) : "";
-        push(key, {
-          kind: "error",
-          text: raw,
-          ...(asked ? { resend: asked } : {}),
-          ...(delivered ? { delivered: true } : {}),
-        });
+        // **Une panne qu'on répare n'est pas une panne.** Le tour manquant se
+        // rouvre dans la seconde, sans rien demander et sans rien perdre :
+        // l'annoncer ne laisserait à l'humain qu'une alerte rouge sous une
+        // conversation qui repart toute seule. On ne se tait que tant que ça
+        // marche — au deuxième tour vide d'affilée, la relance a déjà été
+        // tentée, et là il faut bien le dire.
+        if (!delivered || !(relaunching || covered)) {
+          push(key, {
+            kind: "error",
+            text: raw,
+            ...(asked ? { resend: asked } : {}),
+            ...(delivered ? { delivered: true } : {}),
+          });
+        }
       } else {
         // Un tour qui aboutit remet le compteur à zéro : la relance suivante,
         // s'il y en a une, aura de nouveau droit à son essai.
@@ -1282,13 +1329,9 @@ function wire(): Promise<unknown> {
       //
       // Une seule fois, et jamais par-dessus une file : ce qui attend fera le
       // même travail et portera en plus ce que l'humain a écrit entre-temps.
-      if (
-        delivered &&
-        inFlight === 0 &&
-        !relaunched.has(key) &&
-        stateOf(key).queued.length === 0 &&
-        !restale.has(key)
-      ) {
+      // La décision a été prise plus haut, quand la file et la reconstruction
+      // étaient encore lisibles ; il ne reste ici qu'à l'appliquer.
+      if (relaunching) {
         relaunched.add(key);
         void streamOf(key).prompt("", { echo: false });
       }
@@ -1478,6 +1521,11 @@ export function streamOf(key: string) {
     /** On est allé lire la sortie de cette commande : elle quitte le bandeau. */
     seenRun(id: string) {
       markRunSeen(key, id);
+    },
+
+    /** Le bandeau se vide de ce qui est fini. Voir `markRunsSeen`. */
+    seenRuns() {
+      markRunsSeen(key);
     },
 
     /**

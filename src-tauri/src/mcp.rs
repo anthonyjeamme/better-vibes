@@ -141,6 +141,17 @@ fn content_type_is(request: &tiny_http::Request, allowed: &[&str]) -> bool {
 const PICKUP_TRIES: u32 = 20;
 const PICKUP_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// Combien de tâches tournent ensemble. **Jumeau de `SLOTS`, dans
+/// `src/windows/Workspace.tsx`** — les deux doivent dire le même nombre.
+///
+/// Deux exemplaires parce que les deux côtés doivent répondre séparément :
+/// l'atelier tient les places pour de vrai, et lui seul peut lancer ; le
+/// serveur, lui, doit pouvoir refuser **avant** d'attendre. Le laisser dans
+/// l'ignorance était l'autre option, et c'est celle qu'on avait : il annonçait
+/// « une exécution à la fois » quand l'atelier en tenait deux, et refusait donc
+/// une place libre.
+const SLOTS: usize = 2;
+
 /// Starts the server and returns its state. Ephemeral port chosen by the
 /// system.
 pub fn start(app: AppHandle) -> Result<McpServer, String> {
@@ -1054,11 +1065,21 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
             // Long, because we're waiting for a human who is entitled to go and
             // get a coffee. But bounded: a forgotten question must not keep an
             // agent alive indefinitely.
+            //
+            // **Et borné par la même règle que tout le reste : on répond avant
+            // le client.** `runs::WAIT_MAX` la porte — dix minutes contre les
+            // quinze de `MCP_TOOL_TIMEOUT`, cinq de marge. Ici on attendait
+            // trente minutes, soit le double du plafond : à quinze, le moteur
+            // coupait l'appel et rendait à l'agent une erreur anglaise qui
+            // n'est pas la nôtre. Et comme le nettoyage n'a lieu qu'au retour
+            // de l'attente, la question restait encore un quart d'heure dans la
+            // table, prête à recevoir une réponse que plus personne n'écoutait.
+            //
             // The answer says **how** it was given. A bare string didn't tell a
             // click from a keystroke: over several questions in a row, nothing
             // recalled which one was being answered, nor whether “Section in the
             // task” was one of the choices or an idea of their own.
-            match rx.recv_timeout(std::time::Duration::from_secs(1800)) {
+            match rx.recv_timeout(crate::runs::WAIT_MAX) {
                 Ok(answer) => Ok(text_result(answer)),
                 Err(_) => {
                     held(&server.asks).remove(&ask_id);
@@ -1303,16 +1324,29 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
             if task.state.as_str() == "en_cours" {
                 return Err(format!("{} tourne déjà.", task.id));
             }
-            // Une seule exécution à la fois, et l'atelier le refusera de son
-            // côté : autant le dire ici plutôt que de laisser expirer l'attente
-            // et rendre « personne ne l'a prise », qui serait faux.
-            if let Some(busy) = crate::tasks::list_of(&store, project_id)
+            // Autant de places qu'en tient l'atelier, et pas une de plus : au-delà
+            // il refuserait de son côté, l'attente expirerait, et on rendrait
+            // « personne ne l'a prise » — qui serait faux. On le dit donc ici.
+            // Sans les sous-tâches : celles qui portent un parent sont menées
+            // par l'aperçu, dans sa propre boucle, et ne prennent aucune place
+            // à l'atelier. Les compter refusait un lancement au nom d'une
+            // retouche de page — un refus que rien à l'écran n'expliquait.
+            let busy: Vec<_> = crate::tasks::list_of(&store, project_id)
                 .into_iter()
-                .find(|t| t.state.as_str() == "en_cours")
-            {
+                .filter(|t| t.state.as_str() == "en_cours" && t.parent.is_empty())
+                .collect();
+            if busy.len() >= SLOTS {
+                // Sans conjuguer : « tourne » ou « tournent » selon le nombre
+                // de places serait une phrase à retoucher le jour où SLOTS bouge.
                 return Err(format!(
-                    "« {} » tourne déjà — une exécution à la fois. {} reste en attente.",
-                    busy.title, task.id
+                    "Les {} places sont prises : {}. {} reste en attente.",
+                    SLOTS,
+                    busy
+                        .iter()
+                        .map(|t| format!("« {} »", t.title))
+                        .collect::<Vec<_>>()
+                        .join(" et "),
+                    task.id
                 ));
             }
 

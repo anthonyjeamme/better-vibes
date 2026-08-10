@@ -263,6 +263,50 @@ export default function Preview({
     [refreshTasks]
   );
 
+  /**
+   * **Les retouches restées `en_cours` alors que plus rien ne les mène.**
+   *
+   * Le jumeau de ce que fait l'atelier au montage, pour les sous-tâches — qui
+   * sont à nous, et à nous seuls. La boucle de retouche bascule la sous-tâche
+   * en `en_cours`, envoie le tour, puis attend `waitTurn` ; entre les deux, tout
+   * ce qui pilote vit dans cette fenêtre. Un rechargement coupe le fil de
+   * l'attente sans rien effacer sur le disque, et la retouche reste « en
+   * cours » pour toujours, sa pastille grise sur la page, sans qu'aucun geste
+   * ne la reprenne.
+   *
+   * **Le montage tranche**, parce qu'un projet n'a qu'une fenêtre d'aperçu —
+   * `preview.rs` la nomme d'après le projet, précisément pour ça. Si celle qui
+   * démarre n'a rien lancé, rien ne tourne.
+   *
+   * Vers `a_valider` : la retouche a peut-être été faite en entier avant la
+   * coupure, et la remettre en attente la ferait refaire. C'est le même
+   * arbitrage qu'à l'atelier, pour la même raison.
+   */
+  const reconciled = useRef(false);
+  useEffect(() => {
+    if (reconciled.current) return;
+    reconciled.current = true;
+    void (async () => {
+      const all = await invoke<Task[]>("tasks_list", { projectId }).catch(
+        () => [] as Task[]
+      );
+      // `parent` non vide, et rien d'autre : les tâches de premier rang sont
+      // celles de l'atelier, qui les ramasse de son côté. Deux fenêtres qui
+      // ramassent les mêmes se les arracheraient.
+      const orphans = all.filter((t) => t.parent && t.state === "en_cours");
+      if (orphans.length === 0) return;
+      for (const t of orphans) {
+        await invoke("task_set_state", {
+          projectId,
+          id: t.id,
+          state: "a_valider",
+          stamp: stampNow(),
+        }).catch((e) => console.error(e));
+      }
+      refreshTasks();
+    })();
+  }, [projectId, refreshTasks]);
+
   /** The state of the subtask handling this capture, if there is one. */
   const stateOf = useCallback(
     (c: Capture) => tasks.find((t) => t.capture === c.stamp)?.state ?? null,

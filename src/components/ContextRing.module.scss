@@ -16,17 +16,15 @@
   border: 1px solid transparent;
   border-radius: 6px;
   background: none;
-  cursor: default;
+  // Toujours un bouton, plus « une jauge au repos qui devient un bouton quand
+  // il y a quelque chose à en faire » : il y a toujours quelque chose à en
+  // faire, ne serait-ce que lire ce qu'il mesure. La distinction se payait
+  // d'un bouton mort pendant tout un tour d'agent.
+  cursor: pointer;
 
-  // A gauge at rest, a button when there is something to do with it — and the
-  // difference shows before the click, not after.
-  &.live {
-    cursor: pointer;
-
-    &:hover {
-      background: var(--surface-2);
-      border-color: var(--border);
-    }
+  &:hover {
+    background: var(--surface-2);
+    border-color: var(--border);
   }
 }
 

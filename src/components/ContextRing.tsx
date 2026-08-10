@@ -115,6 +115,15 @@ const C = 2 * Math.PI * R;
  * The order matters — a modifier alone would have been a feature that doesn't
  * exist, on top of one that rewrites what the agent remembers.
  *
+ * **Le bouton ne s'éteint jamais.** Il l'a été tant que `/compact` n'était pas
+ * offert — pendant un tour, donc — et c'était confondre une surface avec l'un
+ * de ses actes : ce qu'on vient chercher ici c'est d'abord ce que la
+ * conversation occupe et ce qu'elle a coûté, et un agent qui répond est
+ * précisément le moment où ces chiffres bougent. Éteint, il emportait aussi la
+ * protection du fil et le choix du cap, qui n'ont rien à voir avec le tour en
+ * cours. Ce qui ne peut pas se faire maintenant ne s'affiche pas dans le menu ;
+ * le menu, lui, s'ouvre toujours.
+ *
  * **One colour step, at eighty percent.** Everywhere else this application
  * refuses to invent a threshold — the plan gauge takes its alert from the
  * service, because the service is the one that knows. Here nobody else knows:
@@ -132,7 +141,11 @@ export default function ContextRing({
   onSubject,
 }: {
   usage: Usage;
-  /** Absent when the agent hasn't announced `/compact`, or when it's busy. */
+  /**
+   * Absent when the agent hasn't announced `/compact`, or when it's busy.
+   *
+   * Ça retire une entrée du menu, **pas le bouton** : voir plus haut.
+   */
   onCompact?: () => void;
   /** Ce fil est-il protégé du compactage automatique ? */
   keep?: boolean;
@@ -224,16 +237,19 @@ export default function ContextRing({
       {...cn("ContextRing", {
         high: known && part >= HIGH,
         unknown: !known,
-        live: !!onCompact,
       })}
-      disabled={!onCompact}
       onClick={(e) => {
         // The accelerator. `metaKey` too, so the gesture is the same on a Mac.
-        if (e.ctrlKey || e.metaKey) return onCompact?.();
+        // Seulement quand l'acte existe : sinon le même geste ouvre le panneau,
+        // au lieu de ne rien faire du tout.
+        if ((e.ctrlKey || e.metaKey) && onCompact) return onCompact();
         open(e);
       }}
       onContextMenu={open}
-      aria-label={t("context.compact")}
+      // Le nom du bouton est ce qu'il montre, pas l'un des actes qu'il propose
+      // parfois : il s'appelait « compacter » alors qu'il ouvre un panneau de
+      // chiffres, y compris quand compacter n'y figure pas.
+      aria-label={t("context.ring")}
     >
       <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`}>
         {/* The whole window, so the part read is a part of something. */}

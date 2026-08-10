@@ -470,6 +470,28 @@ export default function TaskDetail({
           </section>
         )}
 
+        {/* **Une validation sans compte rendu, et on dit pourquoi.**
+
+            `a_valider` s'écrit normalement avec le rapport de l'agent, d'un
+            seul geste. Sans rapport, la tâche a été amenée là autrement — le
+            plus souvent par la réconciliation d'ouverture, qui ramasse ce qui
+            était resté `en_cours` sans que rien ne tourne. La section vide
+            laissait l'humain devant un écran qui ne disait rien de ce qu'il
+            devait faire ; §7 veut qu'un état changé annonce ce qu'il attend.
+
+            Dérivé, jamais stocké : l'absence de compte rendu est le fait
+            lui-même, et une phrase écrite dans le fichier aurait vieilli à la
+            première fois qu'on le remplit. */}
+        {task.state === "a_valider" && !task.result && (
+          <section {...cn("part", "flag")}>
+            <h3 {...cn("partHead")}>
+              <CircleDashed size={12} strokeWidth={2.25} />
+              {t("taskDetail.noReport")}
+            </h3>
+            <div {...cn("prose")}>{t("taskDetail.noReportWhy")}</div>
+          </section>
+        )}
+
         {task.notes && (
           <section {...cn("part", "flag")}>
             <h3 {...cn("partHead")}>

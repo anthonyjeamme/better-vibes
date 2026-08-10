@@ -12,6 +12,9 @@ import styles from "./ContextMenu.module.scss";
 
 const cn = getClassName(styles);
 
+/** Le menu ne dépasse pas ça : au-delà, il défile. */
+const TALL = 400;
+
 export interface ContextMenuOption {
   label: string;
   onSelect: () => void;
@@ -126,7 +129,10 @@ export function useContextMenu(
   };
 
   const open = (e: React.MouseEvent) => {
-    if (opts.disabled || options.length === 0) return;
+    // Une tête sans entrée n'est pas un menu vide : c'est un panneau qui ne
+    // propose rien pour l'instant, et ce qu'il donne à lire vaut d'être lu. La
+    // garde protégeait d'une boîte vide, pas de celle-là.
+    if (opts.disabled || (options.length === 0 && !opts.head)) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -150,46 +156,72 @@ export function useContextMenu(
   // Measured then realigned, before paint: otherwise you'd see the menu jump.
   useLayoutEffect(() => {
     if (!at || !menu.current) return;
-    const M = 8;
-    const r = menu.current.getBoundingClientRect();
-    let x: number;
-    let y: number;
+    const el = menu.current;
 
-    if ("rect" in at) {
-      const a = at.rect;
-      const GAP = 4;
-      // Below if it fits, above otherwise — and we compare the room actually
-      // available on both sides rather than flip as soon as it overflows by a
-      // pixel: near the bottom, above is sometimes worse.
-      const below = window.innerHeight - a.bottom - GAP - M;
-      const above = a.top - GAP - M;
-      y = r.height <= below || below >= above ? a.bottom + GAP : a.top - r.height - GAP;
+    const place = () => {
+      const M = 8;
 
-      // Left-aligned on the button, brought back into the frame if it overflows.
-      x = Math.min(a.left, window.innerWidth - r.width - M);
-      // At least as wide as what opens it: a choice narrower than its button
-      // reads as a display error.
-      menu.current.style.minWidth = `${a.width}px`;
-    } else {
-      x = at.x;
-      y = at.y;
-      // We flip to the side opposite the cursor rather than stick to the edge:
-      // that's what a native menu does, and it keeps the pointer at the corner.
-      if (x + r.width > window.innerWidth - M) x = Math.max(M, x - r.width);
-      if (y + r.height > window.innerHeight - M) y = Math.max(M, y - r.height);
-    }
+      // Le plafond **avant la mesure** : il change la hauteur, et une hauteur
+      // lue avant lui ferait basculer le menu vers le haut pour une taille
+      // qu'il n'aura jamais. Quatre cents pixels au plus — au-delà, la liste
+      // défile plutôt que d'occuper l'écran, comme les trois cent vingt de
+      // large : un menu haut comme la fenêtre ne se lit plus comme un menu.
+      el.style.maxHeight = `${Math.min(TALL, window.innerHeight - 2 * M)}px`;
 
-    // A menu taller than the window: we stick it to the top, it will scroll.
-    if (r.height > window.innerHeight - 2 * M) y = M;
+      const r = el.getBoundingClientRect();
+      let x: number;
+      let y: number;
 
-    // Positioned inline, not only by the stylesheet: rendered in a portal on
-    // `body`, this menu must depend on no container — and above all must not be
-    // clipped by a parent in `overflow: auto`.
-    menu.current.style.position = "fixed";
-    menu.current.style.left = `${Math.max(M, x)}px`;
-    menu.current.style.top = `${Math.max(M, y)}px`;
-    menu.current.style.maxHeight = `${window.innerHeight - 2 * M}px`;
-    menu.current.style.visibility = "visible";
+      if ("rect" in at) {
+        const a = at.rect;
+        const GAP = 4;
+        // Below if it fits, above otherwise — and we compare the room actually
+        // available on both sides rather than flip as soon as it overflows by a
+        // pixel: near the bottom, above is sometimes worse.
+        const below = window.innerHeight - a.bottom - GAP - M;
+        const above = a.top - GAP - M;
+        y =
+          r.height <= below || below >= above
+            ? a.bottom + GAP
+            : a.top - r.height - GAP;
+
+        // Left-aligned on the button, brought back into the frame if it overflows.
+        x = Math.min(a.left, window.innerWidth - r.width - M);
+        // At least as wide as what opens it: a choice narrower than its button
+        // reads as a display error.
+        el.style.minWidth = `${a.width}px`;
+      } else {
+        x = at.x;
+        y = at.y;
+        // We flip to the side opposite the cursor rather than stick to the edge:
+        // that's what a native menu does, and it keeps the pointer at the corner.
+        if (x + r.width > window.innerWidth - M) x = Math.max(M, x - r.width);
+        if (y + r.height > window.innerHeight - M) y = Math.max(M, y - r.height);
+      }
+
+      // Positioned inline, not only by the stylesheet: rendered in a portal on
+      // `body`, this menu must depend on no container — and above all must not be
+      // clipped by a parent in `overflow: auto`.
+      el.style.position = "fixed";
+      el.style.left = `${Math.max(M, x)}px`;
+      el.style.top = `${Math.max(M, y)}px`;
+      el.style.visibility = "visible";
+    };
+
+    place();
+
+    /**
+     * Replacé quand le contenu change de taille, pas seulement à l'ouverture.
+     *
+     * Une liste qu'on filtre en tapant maigrit à chaque touche : ouverte vers
+     * le haut — c'est le cas d'un champ en bas d'écran —, elle est ancrée par
+     * son bord supérieur et se décolle du curseur d'autant qu'elle a rétréci.
+     * Un observateur plutôt que la longueur des entrées : une entrée qui passe
+     * sur deux lignes change la hauteur sans changer le compte.
+     */
+    const eye = new ResizeObserver(place);
+    eye.observe(el);
+    return () => eye.disconnect();
   }, [at]);
 
   useEffect(() => {
@@ -241,18 +273,26 @@ export function useContextMenu(
         chosen.onSelect();
       }
     };
+    // Anything that moves the content under the menu makes it wrong: we close.
+    // Sauf ce qui défile **dans** le menu : depuis qu'il a un plafond, une
+    // liste longue défile chez elle, à la molette comme sous les flèches — et
+    // le `scrollIntoView` qui suit la sélection se refermerait tout seul dès
+    // la première touche.
+    const rolled = (e: Event) => {
+      if (menu.current?.contains(e.target as Node)) return;
+      close();
+    };
     document.addEventListener("mousedown", away, true);
     document.addEventListener("keydown", key, true);
-    // Anything that moves the content under the menu makes it wrong: we close.
     window.addEventListener("resize", close);
     window.addEventListener("blur", close);
-    document.addEventListener("scroll", close, true);
+    document.addEventListener("scroll", rolled, true);
     return () => {
       document.removeEventListener("mousedown", away, true);
       document.removeEventListener("keydown", key, true);
       window.removeEventListener("resize", close);
       window.removeEventListener("blur", close);
-      document.removeEventListener("scroll", close, true);
+      document.removeEventListener("scroll", rolled, true);
     };
   }, [at, close, hot, options, reachable]);
 

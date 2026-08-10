@@ -116,7 +116,15 @@ function MarkdownBase({
               href={href}
               onClick={(e) => {
                 e.preventDefault();
-                if (href) void invoke("open_external", { url: href });
+                // Le `catch` n'est pas décoratif : un lien qui n'ouvre pas —
+                // schéma inconnu, cible refusée — rejetait sans repreneur, et
+                // le filet de démarrage peignait alors tout l'écran. Un lien
+                // mort dans un message d'agent ne doit coûter qu'une ligne de
+                // journal, et il y en a un par message rendu.
+                if (href)
+                  void invoke("open_external", { url: href }).catch((err) =>
+                    console.error("open_external", href, err)
+                  );
               }}
             >
               {children}

@@ -260,6 +260,7 @@ const en = {
     cost: "This conversation",
     inTokens: "in",
     unknown: "Context: not known until the first exchange — the agent only reports it while it works.",
+    ring: "Conversation context",
     compact: "Compact the conversation",
     keepOn: "Never compact this thread automatically",
     keepOff: "Allow automatic compaction again",
@@ -469,6 +470,9 @@ const en = {
     transcript: "Transcript",
     starting: "Agent starting…",
     done: "What was done",
+    noReport: "No report",
+    noReportWhy:
+      "The agent reported nothing: its session stopped before the end, and the workshop picked the task up on opening. What it wrote may still be there, uncommitted — the Git panel shows it.",
     seen: "Seen, not done",
     toCheck: "To check yourself",
     left: "{count} left",
@@ -581,7 +585,7 @@ const en = {
   stream: {
     turnEmpty: "That turn produced nothing — your message got no answer.",
     turnDelivered:
-      "Your message did arrive, but no turn picked it up. Relaunching — don’t retype it.",
+      "Your message did arrive, but no turn picked it up — nor did the relaunch. Don’t retype it: the agent already has it.",
     resend: "Resend",
     tools: "Tools",
     copy: "Copy the message",
@@ -730,6 +734,9 @@ const en = {
     runRunning: "running",
     runDone: "done",
     runFailed: "failed",
+    runsMore: "{n} more",
+    runsLess: "Collapse",
+    clearRuns: "Dismiss every finished command",
     attach: "Attach files",
     write: "Write…",
     stopTurn: "Stop",
