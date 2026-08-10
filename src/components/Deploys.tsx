@@ -33,7 +33,10 @@ export interface Target {
 interface Key {
   id: string;
   provider: string;
+  /** Le nom donné à l'ajout. */
   label: string;
+  /** Le compte qu'elle ouvre, lu chez le fournisseur. */
+  account: string;
 }
 
 interface Choice {
@@ -125,10 +128,12 @@ export interface Wanted {
  * « dernier » à suivre.
  */
 function Picker({
+  projectId,
   followed,
   onDone,
   onClose,
 }: {
+  projectId: string;
   followed: Target[];
   /** Les projets voulus et leurs branches. À l'appelant d'arbitrer. */
   onDone: (wanted: Wanted[], shown: Set<string>) => void;
@@ -152,7 +157,7 @@ function Picker({
   useEffect(() => {
     let alive = true;
     void (async () => {
-      const keys = await invoke<Key[]>("deploy_keys_list").catch(() => []);
+      const keys = await invoke<Key[]>("deploy_keys_list", { projectId }).catch(() => []);
       if (!alive) return;
       if (keys.length === 0) {
         setNoKeys(true);
@@ -164,7 +169,13 @@ function Picker({
       const read = await Promise.all(
         keys.map(async (key) => {
           try {
-            return { key, choices: await invoke<Choice[]>("deploy_projects", { keyId: key.id }) };
+            return {
+              key,
+              choices: await invoke<Choice[]>("deploy_projects", {
+                projectId,
+                keyId: key.id,
+              }),
+            };
           } catch (e) {
             if (alive) setErrors((prev) => [...prev, `${key.label} : ${String(e)}`]);
             return { key, choices: [] };
@@ -176,7 +187,7 @@ function Picker({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [projectId]);
 
   /** Les projets dont les branches ont déjà été demandées. Une ref et pas
    *  l'état `opts` : la garde doit tenir au moment de l'appel, pas au dernier
@@ -190,6 +201,7 @@ function Picker({
     asked.current.add(c.project);
     setOpts((prev) => ({ ...prev, [c.project]: null }));
     void invoke<string[]>("deploy_branches", {
+      projectId,
       keyId,
       project: c.project,
       team: c.team,
@@ -199,7 +211,7 @@ function Picker({
         setOpts((prev) => ({ ...prev, [c.project]: [] }));
         setErrors((prev) => [...prev, `${c.name} : ${String(e)}`]);
       });
-  }, []);
+  }, [projectId]);
 
   /**
    * Chaque projet une seule fois, au premier compte qui le montre : deux clés
@@ -283,9 +295,18 @@ function Picker({
 
         {accounts.map(({ key, choices }) => (
           <div key={key.id} {...cn("account")}>
-            {/* Le compte n'apparaît qu'à plusieurs : seul, il ne distingue
-                rien. */}
-            {accounts.length > 1 && <div {...cn("accountName")}>{key.label}</div>}
+            {/* La clé ne se nomme qu'à plusieurs : seule, elle ne distingue
+                rien. Le compte suit le nom quand il en dit autre chose — deux
+                clés du même compte sont le cas courant, et alors seul le nom
+                les sépare. */}
+            {accounts.length > 1 && (
+              <div {...cn("accountName")}>
+                {key.label}
+                {key.account && key.account !== key.label && (
+                  <span {...cn("accountWho")}>{key.account}</span>
+                )}
+              </div>
+            )}
             {choices.filter(match).map((c) => (
               <div key={c.project}>
                 <button
@@ -539,6 +560,7 @@ export default function Deploys({
           pas la faire disparaître sous les doigts. */}
       {picking && (
         <Picker
+          projectId={projectId}
           followed={targets}
           onDone={(wanted, shown) => void applyPick(wanted, shown)}
           onClose={() => setPicking(false)}

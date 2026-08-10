@@ -388,7 +388,8 @@ const en = {
     deepinfraHint:
       "Transcribes voice notes taken in the preview. Stored in the system vault, never in the repository.",
     deploysHint:
-      "The keys the Deployments panel uses to read what ships. In the system vault, never in the repo — and they serve every project on this machine.",
+      "The keys the Deployments panel uses to read what ships. They belong to this project alone, and their value goes to the system vault, never to the repo. Several keys from one account can live side by side: the name is what tells them apart.",
+    deployKeyName: "key name (your call)…",
     deployKey: "paste the key…",
     keyStored: "A key is stored for this project.",
     removeKey: "remove",
@@ -591,6 +592,11 @@ const en = {
     copy: "Copy the message",
     copied: "Copied",
     compactTitle: "Conversation compaction",
+    compactAuto: "auto",
+    compactAutoIdle:
+      "Nobody asked for it. {n} min without a word: the thread summarised itself while still warm, rather than paying the full rewrite on the next message. The threshold is in the project settings.",
+    compactAutoSize:
+      "Nobody asked for it. The thread had gone past {n} tokens, the ceiling set for this project: every call re-reads all of it, so cutting early is what keeps it affordable.",
     compactRunning: "running",
     compactDone: "done",
     compactFailedState: "failed",

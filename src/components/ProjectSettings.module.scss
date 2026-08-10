@@ -189,7 +189,7 @@
   font-size: 12px;
 }
 
-// Le nom du compte porte la ligne ; il cède seul quand la place manque.
+// Le nom de la clé porte la ligne ; il cède seul quand la place manque.
 .keyLabel {
   flex: 1;
   min-width: 0;
@@ -197,6 +197,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
+}
+
+// Le compte, derrière le nom : il confirme, il ne distingue pas — deux clés
+// peuvent parfaitement le partager.
+.keyWho {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
 }
 
 .keyTypes {

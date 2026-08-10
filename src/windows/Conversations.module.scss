@@ -42,6 +42,69 @@
   }
 }
 
+/* Un point d'ancrage aux bords du plateau, là où il n'y a pas de poignée.
+ *
+ * Large de zéro : il s'insère dans la rangée sans rien décaler, et la zone
+ * qu'il porte déborde de part et d'autre. Une largeur réelle ferait sauter
+ * toutes les colonnes d'un cran au premier onglet soulevé. */
+.edge {
+  flex: 0 0 auto;
+  position: relative;
+  width: 0;
+}
+
+/* La zone qui reçoit une colonne.
+ *
+ * Elle mord sur ses voisines — on vise un interstice, pas un pixel. Elle ne
+ * reçoit **aucun clic** : la détection de dépôt compare des rectangles mesurés
+ * à la position du curseur, elle ne teste rien dans le DOM. C'est ce qui permet
+ * de la laisser en place en permanence sans qu'elle prenne jamais la poignée de
+ * redimensionnement qu'elle recouvre. */
+.gap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -14px;
+  right: -14px;
+  z-index: 5;
+  pointer-events: none;
+
+  &.edge {
+    left: -10px;
+    right: -10px;
+  }
+
+  /* Le trait, montré dès qu'on soulève un onglet et pas seulement sous le
+     curseur : ce sont des cibles qu'on ne peut pas deviner, et une cible
+     invisible n'en est pas une. Discret tant qu'on ne l'a pas atteinte, franc
+     quand on y est — c'est là que la colonne s'ouvrira. */
+  &::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: 50%;
+    width: 2px;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: var(--border-strong);
+    opacity: 0;
+    transition:
+      background var(--t),
+      box-shadow var(--t),
+      opacity var(--t);
+  }
+
+  &.live::after {
+    opacity: 1;
+  }
+
+  &.hot::after {
+    background: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+}
+
 // Un cadre, pas une colonne collée à sa voisine : chacun se lit pour lui-même.
 .pane {
   flex: 1;

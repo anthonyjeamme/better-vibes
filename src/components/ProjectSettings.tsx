@@ -102,6 +102,19 @@ function Help({ children }: { children: ReactNode }) {
   );
 }
 
+/** Miroir de `deploys.rs` : une clé se montre par son nom, jamais par sa
+ *  valeur. */
+interface DeployKey {
+  id: string;
+  provider: string;
+  /** Le nom donné à l'ajout — c'est lui qui distingue deux clés d'un même
+   *  compte. */
+  label: string;
+  /** Le compte qu'elle ouvre, lu chez le fournisseur : la preuve qu'elle
+   *  marche. */
+  account: string;
+}
+
 /**
  * What has no place in the repository.
  *
@@ -139,22 +152,30 @@ export default function ProjectSettings({
   const [tab, setTab] = useState<(typeof TABS)[number]>("agent");
 
   /**
-   * Deployment keys. They live **on this machine**, not in the project — a
-   * Vercel account belongs to the person — but this screen is where keys are
-   * managed, so they're managed here rather than in a second settings surface.
+   * Les clés de déploiement. Leur **valeur** reste hors du dépôt — au coffre
+   * du système, comme tout secret — mais la **liste** appartient au projet :
+   * c'est lui qui dépend de tel compte, pas la machine. Elles ont été communes
+   * au poste, et l'écran qui les proposait était déjà celui d'un projet : une
+   * clé ajoutée ici apparaissait partout ailleurs.
    */
-  const [keys, setKeys] = useState<{ id: string; provider: string; label: string }[]>([]);
+  const [keys, setKeys] = useState<DeployKey[]>([]);
   const [addingKey, setAddingKey] = useState(false);
   /** The chosen type. One provider today; the step exists for the next one. */
   const [keyType, setKeyType] = useState("vercel");
+  /** Le nom donné à la clé. Vide : on prendra le compte qu'elle ouvre. */
+  const [keyName, setKeyName] = useState("");
+  /** Pour qu'Entrée, dans le champ du nom, mène à la clé plutôt que nulle
+   *  part : le nom seul ne peut rien valider, et une touche qui ne fait rien
+   *  se lit comme une panne. */
+  const keyBox = useRef<HTMLInputElement>(null);
   const [keyValue, setKeyValue] = useState("");
   const [keyBusy, setKeyBusy] = useState(false);
 
   useEffect(() => {
-    void invoke<{ id: string; provider: string; label: string }[]>(
-      "deploy_keys_list"
-    ).then(setKeys).catch(() => {});
-  }, []);
+    void invoke<DeployKey[]>("deploy_keys_list", { projectId })
+      .then(setKeys)
+      .catch(() => {});
+  }, [projectId]);
 
   const addDeployKey = async () => {
     if (!keyValue.trim() || keyBusy) return;
@@ -162,11 +183,14 @@ export default function ProjectSettings({
     setError(null);
     try {
       setKeys(
-        await invoke<typeof keys>("deploy_key_add", {
+        await invoke<DeployKey[]>("deploy_key_add", {
+          projectId,
           provider: keyType,
+          label: keyName,
           token: keyValue,
         })
       );
+      setKeyName("");
       setKeyValue("");
       setAddingKey(false);
     } catch (e) {
@@ -177,7 +201,11 @@ export default function ProjectSettings({
   };
 
   const removeDeployKey = async (id: string) => {
-    setKeys(await invoke<typeof keys>("deploy_key_remove", { id }).catch(() => keys));
+    setKeys(
+      await invoke<DeployKey[]>("deploy_key_remove", { projectId, id }).catch(
+        () => keys
+      )
+    );
   };
 
   useEffect(() => {
@@ -572,6 +600,12 @@ export default function ProjectSettings({
             <div key={k.id} {...cn("stored")}>
               <Check size={13} strokeWidth={2.5} />
               <span {...cn("keyLabel")}>{k.label}</span>
+              {/* Le compte derrière le nom, et seulement s'il en dit autre
+                  chose : deux clés du même compte sont le cas courant, et le
+                  répéter en gros ne distinguerait rien. */}
+              {k.account && k.account !== k.label && (
+                <span {...cn("keyWho")}>{k.account}</span>
+              )}
               <span {...cn(":pill")}>{k.provider}</span>
               <button {...cn("clear")} onClick={() => void removeDeployKey(k.id)}>
                 {t("common.remove")}
@@ -598,8 +632,26 @@ export default function ProjectSettings({
                   </button>
                 ))}
               </div>
+              {/* Le nom avant la clé : c'est le champ qu'on remplit en pensant
+                  à ce qu'on ajoute, et il n'est pas obligatoire — laissé vide,
+                  le compte lu chez le fournisseur fera l'étiquette. */}
               <div {...cn("field")}>
                 <input
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder={t("projectSettings.deployKeyName")}
+                  value={keyName}
+                  onChange={(e) => setKeyName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter") return;
+                    if (keyValue.trim()) void addDeployKey();
+                    else keyBox.current?.focus();
+                  }}
+                />
+              </div>
+              <div {...cn("field")}>
+                <input
+                  ref={keyBox}
                   type="password"
                   spellCheck={false}
                   autoComplete="off"

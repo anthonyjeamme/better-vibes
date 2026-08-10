@@ -12,8 +12,11 @@ import {
   DragOverlay,
   PointerSensor,
   closestCenter,
+  pointerWithin,
+  useDroppable,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
@@ -217,6 +220,83 @@ const firstLine = (text: string) => {
  * cadres solitaires ensemble, sous la clé `""`.
  */
 const paneOf = (c: Conversation) => c.pane || c.id;
+
+/**
+ * Les interstices, comme cibles de dépôt.
+ *
+ * Un onglet lâché **sur un onglet** rejoint son cadre — c'est la règle
+ * d'origine, et elle ne sait dire que « avec celui-là ». Il manquait l'autre
+ * moitié : lâché **entre** deux cadres, ou contre un bord du plateau, l'onglet
+ * ouvre une colonne à cet endroit. C'est le seul geste qui permette d'en créer
+ * une ailleurs qu'à la fin.
+ *
+ * Le préfixe distingue les deux natures de cible dans le même contexte de
+ * glisser : `over.id` est soit l'identifiant d'une conversation, soit celui-ci
+ * suivi d'un rang de colonne.
+ */
+const GAP = "gap:";
+
+/**
+ * Une zone qui reçoit une colonne.
+ *
+ * **Toujours montée, jamais cliquable.** On aurait pu ne la faire exister que
+ * pendant le geste, puisqu'elle n'a de sens que là — mais les zones de dépôt
+ * sont mesurées au **début** du glisser, et une zone née après coup parie sur
+ * le fait qu'on la rattrape. Elle n'a de toute façon aucun besoin de recevoir
+ * un clic : la détection compare des rectangles mesurés à la position du
+ * curseur, elle ne teste rien dans le DOM. Transparente aux clics, elle ne
+ * dispute donc jamais la poignée de redimensionnement qu'elle recouvre.
+ *
+ * **Plus large que ce qu'elle montre.** On vise un interstice, pas un pixel :
+ * elle mord sur ses voisines, ce qui ne coûte rien puisqu'elle ne coûte rien.
+ *
+ * Le trait qu'elle porte paraît dès qu'on soulève un onglet, et pas seulement
+ * sous le curseur : ce sont des cibles qu'on ne peut pas deviner, et une cible
+ * invisible n'en est pas une.
+ */
+function Gap({
+  at,
+  live,
+  edge = false,
+}: {
+  at: number;
+  /** Un onglet est en l'air : c'est le seul moment où ces cibles se montrent. */
+  live: boolean;
+  edge?: boolean;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: `${GAP}${at}` });
+  const zone = (
+    <div ref={setNodeRef} {...cn("gap", { hot: isOver, live, edge })} />
+  );
+  // Entre deux cadres, la poignée fait déjà le repère : on se pose dedans. Au
+  // bord du plateau il n'y a rien, donc on apporte son propre point d'ancrage.
+  return edge ? <div {...cn("edge")}>{zone}</div> : zone;
+}
+
+/**
+ * Ce que le curseur désigne : un interstice, sinon l'onglet le plus proche.
+ *
+ * `closestCenter` seul ne pouvait pas voir les interstices. Ils vont du haut au
+ * bas d'une colonne, donc leur centre est à mi-hauteur, très loin de la rangée
+ * où l'onglet porté reste accroché — ils auraient perdu contre n'importe quel
+ * onglet, toujours. La question posée n'est d'ailleurs pas la même : un
+ * interstice se vise **avec le curseur**, on y est ou on n'y est pas.
+ *
+ * D'où les deux temps, et l'ordre entre eux : le curseur dans un interstice
+ * l'emporte, sur quoi que ce soit d'autre ; sinon on retombe sur la règle
+ * d'origine, débarrassée des interstices pour qu'elle ne puisse pas en élire un
+ * par accident.
+ */
+const collide: CollisionDetection = (args) => {
+  const gap = pointerWithin(args).find((c) => String(c.id).startsWith(GAP));
+  if (gap) return [gap];
+  return closestCenter({
+    ...args,
+    droppableContainers: args.droppableContainers.filter(
+      (d) => !String(d.id).startsWith(GAP)
+    ),
+  });
+};
 
 /**
  * Ce qui précède le libellé d'un onglet.
@@ -2255,6 +2335,24 @@ export default function Conversations({ projectId }: { projectId: string }) {
   );
 
   /**
+   * Les cadres, tels qu'ils se lisent : par ordre d'apparition dans la liste.
+   *
+   * Remonté au-dessus du glisser parce que celui-ci en dépend maintenant : un
+   * interstice se désigne par un **rang de colonne**, et seul ce découpage sait
+   * quelle conversation se trouve à ce rang-là.
+   */
+  const panes = useMemo(() => {
+    const out: { id: string; tabs: Conversation[] }[] = [];
+    for (const c of list) {
+      const key = paneOf(c);
+      const found = out.find((p) => p.id === key);
+      if (found) found.tabs.push(c);
+      else out.push({ id: key, tabs: [c] });
+    }
+    return out;
+  }, [list]);
+
+  /**
    * Un onglet passe d'un cadre à l'autre.
    *
    * **Un seul contexte de glisser, au-dessus des trois.** Chaque rangée avait
@@ -2263,7 +2361,8 @@ export default function Conversations({ projectId }: { projectId: string }) {
    *
    * On lâche **sur un onglet**, et c'est lui qui désigne le cadre d'arrivée :
    * le nom d'un cadre est l'identifiant de la conversation qui l'a fondé, un
-   * détail de rangement dont la souris n'a pas à connaître l'existence.
+   * détail de rangement dont la souris n'a pas à connaître l'existence. Ou bien
+   * **entre deux cadres**, et c'est une colonne qui s'ouvre là — voir `detach`.
    *
    * Relâcher dans le vide ne fait rien : un glisser abandonné doit ressembler à
    * un glisser abandonné.
@@ -2273,15 +2372,97 @@ export default function Conversations({ projectId }: { projectId: string }) {
    *
    * Gardé ici et pas dans la rangée : le calque est dessiné **au-dessus des
    * trois cadres**, comme le contexte de glisser, sinon il serait à nouveau
-   * découpé par celui d'où l'onglet part.
+   * découpé par celui d'où l'onglet part. Et c'est lui qui fait exister les
+   * interstices : ils n'ont de sens que pendant le geste.
    */
   const [carried, setCarried] = useState<Conversation | null>(null);
+
+  /**
+   * Lâché dans un interstice : l'onglet ouvre une colonne à ce rang.
+   *
+   * `at` est un rang de colonne, de zéro — tout à gauche — à `panes.length`,
+   * tout à droite. Le disque, lui, ne compte pas : on lui donne l'onglet qui
+   * doit rester à droite, parce qu'un rang cesse d'être vrai dès que la liste
+   * bouge, alors qu'un identifiant reste un identifiant.
+   *
+   * **Un cadre solitaire lâché contre lui-même ne va nulle part**, et c'est la
+   * seule garde nécessaire : pour tout le reste, l'onglet sort bien de quelque
+   * part. Sans elle, on écrirait sur le disque pour reconstruire exactement ce
+   * qui existait déjà.
+   *
+   * Le reste tombe juste tout seul, et c'est ce qui rend le geste utile
+   * au-delà de ce qu'on lui demandait : un cadre solitaire tiré vers un autre
+   * interstice change simplement de rang. Réordonner les colonnes n'était
+   * possible par aucun autre moyen.
+   */
+  const detach = (from: Conversation, at: number) => {
+    const mine = panes.findIndex((p) => p.tabs.some((c) => c.id === from.id));
+    if (mine < 0) return;
+    if (panes[mine].tabs.length === 1 && (at === mine || at === mine + 1)) return;
+
+    // Le premier onglet du cadre visé qui ne soit pas celui qu'on porte : lâché
+    // juste à gauche de son propre cadre, il se désignerait lui-même comme
+    // point de repère et se poserait avant sa propre place.
+    const before = panes[at]?.tabs.find((c) => c.id !== from.id)?.id ?? "";
+
+    /**
+     * Le fondateur s'en va : ceux qui restent portent son identifiant comme nom
+     * de cadre, et c'est ce nom-là que le détaché reprend. Sans renommage, les
+     * deux se regrouperaient aussitôt — la colonne qu'on vient d'ouvrir serait
+     * avalée par celle qu'on quitte. Le cadre d'origine prend donc le nom du
+     * premier onglet qui y reste.
+     */
+    const key = paneOf(from);
+    const heir =
+      key === from.id
+        ? list.find((c) => c.id !== from.id && paneOf(c) === key)?.id
+        : undefined;
+
+    // L'écran d'abord, le disque ensuite — et le disque refait exactement ceci.
+    setList((l) => {
+      let rest = l.filter((c) => c.id !== from.id);
+      if (heir)
+        rest = rest.map((c) => (paneOf(c) === key ? { ...c, pane: heir } : c));
+      const cut = before ? rest.findIndex((c) => c.id === before) : -1;
+      const to = cut < 0 ? rest.length : cut;
+      return [...rest.slice(0, to), { ...from, pane: from.id }, ...rest.slice(to)];
+    });
+    setActive((a) => ({ ...a, [from.id]: from.id }));
+
+    // La largeur suit le renommage. Elle est rangée sous le nom du cadre : sans
+    // ça, une colonne qu'on élargit à la main reprend sa part par défaut le jour
+    // où l'on en détache le fondateur, et rien à l'écran n'explique le saut.
+    if (heir)
+      setWeights((w) => {
+        if (w[key] === undefined) return w;
+        const next = { ...w, [heir]: w[key] };
+        delete next[key];
+        localStorage.setItem("conv:weights", JSON.stringify(next));
+        return next;
+      });
+    void invoke("conversation_detach", {
+      projectId,
+      id: from.id,
+      before,
+      // Un rangement refusé par le disque laisserait l'écran en avance sur le
+      // fichier : on ne devine pas, on relit.
+    }).catch(() =>
+      void invoke<Conversation[]>("conversations_list", { projectId })
+        .then(setList)
+        .catch(() => {})
+    );
+  };
 
   const onDragEnd = (e: DragEndEvent) => {
     setCarried(null);
     const from = list.find((c) => c.id === String(e.active.id));
-    const onto = list.find((c) => c.id === String(e.over?.id ?? ""));
-    if (!from || !onto || from.id === onto.id) return;
+    if (!from) return;
+
+    const over = String(e.over?.id ?? "");
+    if (over.startsWith(GAP)) return detach(from, Number(over.slice(GAP.length)));
+
+    const onto = list.find((c) => c.id === over);
+    if (!onto || from.id === onto.id) return;
 
     const target = paneOf(onto);
     const tabs = list.filter((c) => paneOf(c) === target);
@@ -2321,17 +2502,6 @@ export default function Conversations({ projectId }: { projectId: string }) {
     );
   };
 
-  const panes = useMemo(() => {
-    const out: { id: string; tabs: Conversation[] }[] = [];
-    for (const c of list) {
-      const key = paneOf(c);
-      const found = out.find((p) => p.id === key);
-      if (found) found.tabs.push(c);
-      else out.push({ id: key, tabs: [c] });
-    }
-    return out;
-  }, [list]);
-
   /**
    * Les fils qui ont refroidi, pour les onglets qui les portent.
    *
@@ -2363,7 +2533,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={closestCenter}
+      collisionDetection={collide}
       // Horizontal seulement : les rangées sont à la même hauteur. Mais **pas**
       // `restrictToParentElement` — c'est lui qui enfermait l'onglet.
       modifiers={[restrictToHorizontalAxis]}
@@ -2376,6 +2546,10 @@ export default function Conversations({ projectId }: { projectId: string }) {
       onDragEnd={onDragEnd}
     >
     <div {...cn("Conversations")}>
+      {/* Le bord gauche du plateau : une colonne peut s'ouvrir avant tout le
+          reste, et rien d'autre ne le permet. */}
+      <Gap at={0} live={!!carried} edge />
+
       {panes.map((pane, i) => {
         const current =
           pane.tabs.find((t) => t.id === active[pane.id]) ?? pane.tabs[0];
@@ -2548,11 +2722,18 @@ export default function Conversations({ projectId }: { projectId: string }) {
                     return next;
                   })
                 }
-              />
+              >
+                {/* La poignée **est** l'interstice : elle occupe déjà l'espace
+                    entre deux cadres, et c'est là qu'on vise. */}
+                <Gap at={i + 1} live={!!carried} />
+              </div>
             )}
           </div>
         );
       })}
+
+      {/* Et le bord droit, qui est le rang après le dernier cadre. */}
+      <Gap at={panes.length} live={!!carried} edge />
     </div>
 
       {/* Ce qu'on porte, dessiné hors de tout découpage. */}

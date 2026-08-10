@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { COMPACT, peek, streamOf } from "./acpStream";
+import { COMPACT, peek, streamOf, type Auto } from "./acpStream";
 
 /**
  * Compacter un fil resté silencieux, **avant qu'il ne refroidisse**.
@@ -120,8 +120,13 @@ async function sweep(projectId: string) {
     if (!big && !cooling) continue;
 
     running.add(c.id);
+    // La règle qui a tranché part avec la commande : c'est ce que la ligne
+    // « auto » aura à expliquer au survol, et personne d'autre ne le sait.
+    // La taille passe en premier quand les deux sont vraies — c'est elle qui
+    // pèse cinq fois l'autre, donc celle qu'on a voulu couper.
+    const auto: Auto = big ? { why: "size", n: ceiling } : { why: "idle", n: idle };
     void streamOf(c.id)
-      .prompt(notes ? `${COMPACT} ${notes}` : COMPACT, { command: COMPACT })
+      .prompt(notes ? `${COMPACT} ${notes}` : COMPACT, { command: COMPACT, auto })
       .catch(() => {})
       .finally(() => running.delete(c.id));
   }

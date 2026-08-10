@@ -388,7 +388,8 @@ const fr: Partial_<Catalogue> = {
     deepinfraHint:
       "Transcrit les notes vocales prises dans l'aperçu. Rangée dans le coffre du système, jamais dans le dépôt.",
     deploysHint:
-      "Les clés que le panneau Déploiements utilise pour lire ce qui se livre. Au coffre du système, jamais dans le dépôt — et elles valent pour tous les projets de ce poste.",
+      "Les clés que le panneau Déploiements utilise pour lire ce qui se livre. Elles valent pour ce projet seul, et leur valeur va au coffre du système, jamais dans le dépôt. Plusieurs clés d'un même compte cohabitent : c'est le nom qui les distingue.",
+    deployKeyName: "nom de la clé (au choix)…",
     deployKey: "colle la clé…",
     keyStored: "Une clé est enregistrée pour ce projet.",
     removeKey: "retirer",
@@ -591,6 +592,11 @@ const fr: Partial_<Catalogue> = {
     copy: "Copier le message",
     copied: "Copié",
     compactTitle: "Compactage de la conversation",
+    compactAuto: "auto",
+    compactAutoIdle:
+      "Personne ne l’a demandé. {n} min sans un mot : le fil s’est résumé pendant qu’il était encore au chaud, au lieu de payer la réécriture entière au message suivant. Le seuil se règle dans les réglages du projet.",
+    compactAutoSize:
+      "Personne ne l’a demandé. Le fil avait dépassé {n} jetons, le plafond réglé pour ce projet : chaque appel le relit en entier, donc le couper tôt est ce qui le garde payable.",
     compactRunning: "en cours",
     compactDone: "terminé",
     compactFailedState: "échec",

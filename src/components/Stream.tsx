@@ -13,7 +13,7 @@ import ServiceWidget from "./ServiceWidget";
 import { bottom } from "../store/bottom";
 import { openConversation } from "../store/openConversation";
 import styles from "./Stream.module.scss";
-import { translate, useLocale, useT } from "../i18n";
+import { locale, translate, useLocale, useT } from "../i18n";
 import { NAME, usePrefs } from "../store/prefs";
 import { workingWord } from "../i18n/working";
 
@@ -544,6 +544,27 @@ function EntryViewBase({
           <Layers size={12} strokeWidth={1.75} />
         )}
         <span {...cn("compactTitle")}>{translate("stream.compactTitle")}</span>
+        {/**
+         * Personne ne l'a demandé.
+         *
+         * Sans cette pastille, un compactage automatique est indiscernable
+         * d'un `/compact` tapé à la main : même ligne, même mots. Or c'est la
+         * première question qu'on se pose en retrouvant la couture — « c'est
+         * moi qui ai fait ça ? ». Le mot répond ; le survol dit sur quelle
+         * règle, parce que « auto » seul laisse croire à une fatalité alors
+         * que les deux seuils sont réglables, dans les réglages du projet.
+         */}
+        {e.auto && (
+          <span
+            {...cn("compactAuto")}
+            title={translate(
+              e.auto.why === "size" ? "stream.compactAutoSize" : "stream.compactAutoIdle",
+              { n: e.auto.n.toLocaleString(locale()) }
+            )}
+          >
+            {translate("stream.compactAuto")}
+          </span>
+        )}
         {/* What it said when it gave up — its words, not a category of ours. */}
         {e.reason && <span {...cn("compactWhy")}>{e.reason}</span>}
         <span {...cn("compactState")}>{translate(COMPACT_STATE[e.state])}</span>

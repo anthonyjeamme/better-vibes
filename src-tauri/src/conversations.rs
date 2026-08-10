@@ -285,6 +285,69 @@ pub fn conversation_regroup(
     Ok(list)
 }
 
+/// Détacher un onglet dans un cadre à lui, **à une place choisie**.
+///
+/// `conversation_regroup` sait déjà faire un cadre à soi — c'est son `beside`
+/// vide — mais il le pose toujours en dernier. L'ordre des cadres est l'ordre
+/// d'apparition dans la liste, donc « un cadre à soi » y a toujours voulu dire
+/// « tout à droite ». Lâcher un onglet **entre** deux cadres demande de dire
+/// lequel doit se retrouver à sa droite, et c'est tout ce que celui-ci ajoute.
+///
+/// `before` : le premier onglet du cadre qui doit rester à droite. Vide = à la
+/// fin, c'est-à-dire ce que `regroup` faisait déjà.
+///
+/// **Le fondateur qui s'en va, et ceux qui restent.** Un cadre porte le nom de
+/// l'onglet qui l'a fondé. Quand c'est lui qu'on détache, il reprend ce nom —
+/// et ceux qui restent le portent encore : les deux se regrouperaient aussitôt,
+/// et la colonne qu'on vient d'ouvrir serait avalée par celle qu'on quitte. On
+/// renomme donc le cadre d'origine d'après le premier onglet qui y reste. Le
+/// cas ne se pose pas pour `regroup`, où le détaché part sous un autre nom.
+#[tauri::command]
+pub fn conversation_detach(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    id: String,
+    before: String,
+) -> Result<Vec<Conversation>, String> {
+    let mut list = load(&store, &project_id);
+
+    let Some(from) = list.iter().position(|c| c.id == id) else {
+        return Ok(list);
+    };
+    let pane_of = |c: &Conversation| {
+        if c.pane.is_empty() { c.id.clone() } else { c.pane.clone() }
+    };
+
+    let key = pane_of(&list[from]);
+    let mut moved = list.remove(from);
+
+    if key == moved.id {
+        let heir = list
+            .iter()
+            .find(|c| pane_of(c) == key)
+            .map(|c| c.id.clone());
+        if let Some(heir) = heir {
+            for c in list.iter_mut().filter(|c| pane_of(c) == key) {
+                c.pane = heir.clone();
+            }
+        }
+    }
+
+    moved.pane = moved.id.clone();
+
+    let at = if before.is_empty() {
+        list.len()
+    } else {
+        list.iter()
+            .position(|c| c.id == before)
+            .unwrap_or(list.len())
+    };
+    list.insert(at.min(list.len()), moved);
+
+    save(&store, &project_id, &list)?;
+    Ok(list)
+}
+
 /// The choice is made: this tab is no longer waiting for anything.
 #[tauri::command]
 pub fn conversation_ready(

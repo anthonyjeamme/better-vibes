@@ -595,6 +595,29 @@
   color: var(--text-muted);
 }
 
+/* « auto » : personne n'a demandé celui-là.
+ *
+ * Une pastille et non un mot de plus dans la phrase — le titre ne change pas
+ * d'un compactage à l'autre, et c'est ce qui permet de le balayer sans le
+ * relire. La différence se pose à côté, dans la forme des étiquettes, et se
+ * lit sans occuper la ligne.
+ *
+ * Elle ne cède jamais la place : deux caractères qui rétrécissent ne gagnent
+ * rien, et ils sont la seule chose qui distingue les deux lignes. C'est la
+ * raison, à sa droite, qui se laisse couper. */
+.compactAuto {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+  cursor: help;
+}
+
 /* Ce qu'il a dit en abandonnant. Il cède la place en premier : le titre et
    l'état doivent rester lisibles, une raison longue non. */
 .compactWhy {

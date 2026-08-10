@@ -22,6 +22,22 @@ import { planSpent } from "./plan";
  * Hence a shared state, subscribed once.
  */
 
+/**
+ * Pourquoi un compactage est parti sans que personne le demande.
+ *
+ * **Le fait, pas la phrase.** Le transcrit se relit — et se relit dans la
+ * langue du moment, qui n'est pas forcément celle du jour où la ligne a été
+ * écrite. Une phrase rangée ici serait figée en français dans une interface
+ * passée à l'anglais. On garde donc les deux règles de `store/compact` telles
+ * qu'elles ont tranché, et la ligne les dit au moment où on la regarde.
+ *
+ * `n` porte la mesure qui a déclenché : des **minutes** de silence pour
+ * `idle`, des **jetons** pour `size`. C'est le seuil réglé, pas le relevé
+ * exact — le seuil est ce qui explique, le relevé n'est que l'instant où on
+ * l'a franchi.
+ */
+export type Auto = { why: "idle" | "size"; n: number };
+
 export type Entry =
   | {
       kind: "user";
@@ -116,6 +132,8 @@ export type Entry =
        * was said, and that's worth being able to open.
        */
       summary?: string;
+      /** Absent quand un humain l'a demandé. Voir `Auto`. */
+      auto?: Auto;
     }
   | {
       /**
@@ -629,8 +647,39 @@ function listenersOf(key: string): Set<() => void> {
  * So we cut from the top, and without regret: **you almost never scroll back
  * that far**, and above all the conversation isn't here. It's in the session
  * file, whole, re-readable; what the window shows is only a view of its end.
+ *
+ * ---
+ *
+ * **L'entrée est une mauvaise unité, et le chiffre doit en tenir compte.**
+ *
+ * Un transcrit plein de ce projet, compté : 250 entrées, dont 212 appels
+ * d'outils, 35 messages d'agent et **3 messages humains**. Le plafond est posé
+ * dans une unité que l'agent dépense, pas l'humain — quinze `Read` d'affilée
+ * consomment cinq fois ce que coûte un échange, et c'est le tour d'hier qui
+ * sort par le haut. Sur une conversation bavarde et pauvre en outils, les
+ * mêmes 250 tiendraient quatre-vingts messages. La profondeur visible dépend
+ * donc de la densité d'outils du travail, ce qui est exactement l'inverse de
+ * ce qu'on veut.
+ *
+ * On garde l'unité — c'est elle qui borne la mémoire, et la remplacer
+ * demanderait de peser chaque entrée — mais on monte le chiffre à la mesure du
+ * rapport observé : à 15 % d'entrées humaines, mille entrées font une douzaine
+ * de tes messages, ce qui est enfin une journée de travail.
+ *
+ * **Ce qui rend ce chiffre tenable n'existait pas quand 250 a été écrit.** Le
+ * coût redouté était le nombre de nœuds ; il a été traité ailleurs depuis. Les
+ * appels d'outils sont repliés par groupe (`Stream`, `ToolGroup`) : deux cents
+ * d'entre eux occupent une ligne, pas deux cents. `EntryView`, `ToolGroup` et
+ * `DiffView` sont mémoïsés, et `dropped` donne à chaque entrée un rang absolu
+ * qui ne bouge plus — sans lui, chaque coupe en tête décalait toutes les clés
+ * et redessinait le fil entier à chaque jeton. Le seul coût qui monte vraiment
+ * avec le plafond est le Markdown des messages d'agent, soit 15 % du tableau.
+ *
+ * Le second coût est sur disque : le transcrit est réécrit en entier à chaque
+ * fin de tour, et il pesait 324 Ko pour ces 250 entrées. Compter donc un peu
+ * plus d'un mégaoctet par fil chargé, écrit une fois par tour.
  */
-const MAX_ENTRIES = 250;
+const MAX_ENTRIES = 1000;
 
 
 function set(key: string, patch: Partial<StreamState>) {
@@ -1574,6 +1623,12 @@ export function streamOf(key: string) {
          * alone, with no situation at the head — and its result will be marked.
          */
         command?: string;
+        /**
+         * Personne ne l'a demandé : c'est le balayage qui l'a décidé, et voici
+         * sur quelle règle. Marque la ligne, et **supprime l'écho** — voir
+         * plus bas.
+         */
+        auto?: Auto;
       } = {}
     ) {
       // Here too: a prompt sent on a conversation nobody has started yet would
@@ -1595,6 +1650,13 @@ export function streamOf(key: string) {
       // the human's.
       const st = stateOf(key);
 
+      // Un tour a démarré entre le relevé du balayage et ici : on abandonne,
+      // on ne met pas en file. Ce qui attend dans la file part plus tard comme
+      // un message ordinaire — sans `command`, donc sans compactage réel, et
+      // avec le `/compact` en toutes lettres sous l'avatar de l'humain. Le
+      // passage suivant est dans une minute et retrouvera le fil au repos.
+      if (st.inFlight > 0 && opts.auto) return;
+
       // A turn is running: we queue rather than cut in. The message stays
       // visible, you can remove it, and it goes at the end.
       if (st.inFlight > 0 && opts.echo !== false) {
@@ -1606,7 +1668,16 @@ export function streamOf(key: string) {
         await this.start(projectId);
       }
 
-      if (opts.echo !== false) {
+      /**
+       * **Un compactage automatique n'a pas d'auteur, donc pas de bulle.**
+       *
+       * L'écho le signait de la main de l'humain : un `/compact` suivi de six
+       * lignes de consignes apparaissait sous son avatar, à une heure où il ne
+       * touchait pas au clavier. On relit ça un jour plus tard et on cherche
+       * quand on l'a écrit. La ligne « auto » plus bas dit le même fait sans
+       * mentir sur qui l'a voulu.
+       */
+      if (opts.echo !== false && !opts.auto) {
         // A task sends a technical prompt; we show the human request.
         said(key, { text: opts.echoText ?? text, steering: opts.steering });
       }
@@ -1615,7 +1686,10 @@ export function streamOf(key: string) {
       // must never be shown while something is.
       if (opts.command === COMPACT) {
         set(key, {
-          entries: [...stateOf(key).entries, { kind: "compact", state: "running" }],
+          entries: [
+            ...stateOf(key).entries,
+            { kind: "compact", state: "running", ...(opts.auto ? { auto: opts.auto } : {}) },
+          ],
         });
       }
       if (!opts.steering) set(key, { turnStart: stateOf(key).entries.length });

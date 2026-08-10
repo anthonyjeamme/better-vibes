@@ -149,6 +149,7 @@ pub fn run() {
             conversations::conversation_keep,
             conversations::conversation_move,
             conversations::conversation_regroup,
+            conversations::conversation_detach,
             conversations::conversation_ready,
             conversations::conversation_delete,
             conversations::conversation_suggest_title,
