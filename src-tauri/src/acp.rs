@@ -796,7 +796,13 @@ pub fn oneshot(
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        // **Surtout pas `null`.** Elle l'a été, et c'est ce qui a rendu le
+        // premier lancement de quelqu'un d'autre indéchiffrable : le moteur
+        // refusait de démarrer, il disait pourquoi sur cette sortie-là, on la
+        // jetait, et l'écran affichait « no answer for `initialize` » au bout
+        // de deux minutes de rien. Le chemin des conversations la tuyaute
+        // depuis toujours ; celui-ci ne le faisait pas.
+        .stderr(Stdio::piped());
 
     #[cfg(windows)]
     {
@@ -811,8 +817,27 @@ pub fn oneshot(
 
     let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("pas de stdin")?));
     let stdout = child.stdout.take().ok_or("pas de stdout")?;
+    let stderr = child.stderr.take().ok_or("pas de stderr")?;
     let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
     let collected = Arc::new(Mutex::new(String::new()));
+
+    /* La dernière plainte du moteur, gardée pour la joindre à l'échec.
+     *
+     * La dernière et pas toutes : ce qui précède est du bavardage de
+     * démarrage, et un message d'erreur qui déroule trente lignes ne se lit
+     * pas. Le journal, lui, garde tout. */
+    let moan = Arc::new(Mutex::new(String::new()));
+    {
+        let moan = moan.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                log::warn!("[acp oneshot stderr] {line}");
+                if !line.trim().is_empty() {
+                    *held(&moan) = line.trim().to_string();
+                }
+            }
+        });
+    }
 
     {
         let pending = pending.clone();
@@ -950,7 +975,13 @@ pub fn oneshot(
         Ok(held(&collected).clone())
     };
 
-    let out = run();
+    // L'échec emporte ce que le moteur a dit, quand il a dit quelque chose.
+    // « no answer for `initialize` » nomme le symptôme ; la plainte nomme la
+    // cause, et c'est elle qui dit quoi faire.
+    let out = run().map_err(|e| {
+        let said = held(&moan).clone();
+        if said.is_empty() { e } else { format!("{e} — {said}") }
+    });
     kill_tree(&mut child);
 
     // A one-off analysis isn't a conversation: it has no business in what we

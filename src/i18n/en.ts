@@ -214,7 +214,7 @@ const en = {
   onboarding: {
     hello: "Welcome to better-vibes",
     checksLead:
-      "The tool drives the Claude Code installed on this machine — it doesn't bundle it. Two things have to be there.",
+      "The tool drives the Claude Code installed on this machine — it doesn't bundle it. Here is what has to be in place.",
     recheck: "Check again",
     next: "Continue",
     youTitle: "Who are you?",
@@ -554,6 +554,8 @@ const en = {
     unreachable: "Could not reach the update server — try again later.",
     noBuild: "No build published for this platform — build from source to update.",
     requirements: "Requirements",
+    /** The line name, not a sentence: the check itself speaks in `about.rs`. */
+    account: "Claude account",
     whatChanged: "What changed",
   },
 

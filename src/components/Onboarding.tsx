@@ -21,6 +21,10 @@ interface About {
   version: string;
   claude: Requirement;
   node: Requirement;
+  /** Le compte connecté. **Absent quand on ne sait pas** — voir
+   *  `plan::account` : sur un Mac, l'affirmer demanderait le trousseau, et le
+   *  premier écran n'est pas l'endroit pour réclamer un mot de passe. */
+  account: Requirement | null;
 }
 
 /**
@@ -84,6 +88,11 @@ export default function Onboarding() {
                 <>
                   <Line name="Claude Code" req={about.claude} />
                   <Line name="Node" req={about.node} />
+                  {/* Le compte, sous les deux binaires : c'est l'ordre dans
+                      lequel ça casse — installé, puis connecté. */}
+                  {about.account && (
+                    <Line name={t("about.account")} req={about.account} />
+                  )}
                 </>
               ) : (
                 <p {...cn("hint")}>{t("about.checking")}</p>

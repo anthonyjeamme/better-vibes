@@ -213,7 +213,7 @@ const fr: Partial_<Catalogue> = {
   onboarding: {
     hello: "Bienvenue dans better-vibes",
     checksLead:
-      "L'outil pilote le Claude Code installé sur cette machine — il ne l'embarque pas. Deux choses doivent être là.",
+      "L'outil pilote le Claude Code installé sur cette machine — il ne l'embarque pas. Voici ce qui doit être en place.",
     recheck: "Revérifier",
     next: "Continuer",
     youTitle: "Tu es qui ?",
@@ -554,6 +554,7 @@ const fr: Partial_<Catalogue> = {
     unreachable: "Serveur de mise à jour injoignable — réessaie plus tard.",
     noBuild: "Aucune version publiée pour cette plateforme — reconstruis depuis les sources.",
     requirements: "Prérequis",
+    account: "Compte Claude",
     whatChanged: "Ce qui a changé",
   },
 

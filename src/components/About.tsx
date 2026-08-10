@@ -20,6 +20,9 @@ interface Info {
   version: string;
   claude: Requirement;
   node: Requirement;
+  /** Le compte connecté. **Absent quand on ne sait pas** — voir
+   *  `plan::account` : sur un Mac, l'affirmer demanderait le trousseau. */
+  account: Requirement | null;
 }
 
 /** A released version, as the release wrote it. */
@@ -184,6 +187,9 @@ export default function About({ onClose }: { onClose: () => void }) {
             <>
               <Line name="Claude Code" req={info.claude} />
               <Line name="Node" req={info.node} />
+              {info.account && (
+                <Line name={t("about.account")} req={info.account} />
+              )}
             </>
           ) : (
             <p {...cn("hint")}>{t("about.checking")}</p>

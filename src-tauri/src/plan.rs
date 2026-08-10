@@ -123,6 +123,50 @@ fn credentials() -> Result<String, &'static str> {
     Err("noSession")
 }
 
+/// Y a-t-il un compte Claude connecté sur cette machine ?
+///
+/// **`None` veut dire « on ne sait pas », et c'est une réponse.** La règle de
+/// ce module — dans le doute, on ne montre rien — vaut doublement ici : la
+/// réponse s'affiche sur le tout premier écran, et affirmer « pas de compte »
+/// à quelqu'un qui en a un est la façon la plus sûre de le faire désinstaller.
+///
+/// Sur macOS les identifiants sont au trousseau, et les lire demande
+/// `security`, qui peut lever une fenêtre système. À l'accueil, ce serait une
+/// demande de mot de passe posée à quelqu'un qui vient d'installer et n'a
+/// encore rien demandé. On lit donc le fichier, jamais le trousseau : présent,
+/// il tranche ; absent sur un Mac, on ne sait pas et on se tait.
+///
+/// Volontairement séparé de `credentials()` : celui-là sert le panneau de
+/// consommation, où l'on a le droit de déranger parce que l'humain vient de
+/// cliquer pour savoir.
+pub(crate) fn account() -> Option<bool> {
+    // Se connecter par jeton d'environnement ne laisse **aucune trace** dans
+    // le fichier : quelqu'un de parfaitement configuré s'y verrait accusé de
+    // ne pas l'être. On ne sait pas, donc on se tait — la même règle que pour
+    // le trousseau, pour la même raison.
+    for var in ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] {
+        if std::env::var_os(var).is_some_and(|v| !v.is_empty()) {
+            return None;
+        }
+    }
+
+    let home = crate::sessions::home()?;
+    let file = home.join(".claude").join(".credentials.json");
+
+    match std::fs::read_to_string(&file) {
+        Ok(raw) => Some(
+            serde_json::from_str::<serde_json::Value>(&raw)
+                .ok()
+                .and_then(|v| v.get("claudeAiOauth").cloned())
+                .is_some(),
+        ),
+        // Pas de fichier : sur un Mac il peut être au trousseau, ailleurs il
+        // n'y a nulle part où se cacher.
+        Err(_) if cfg!(target_os = "macos") => None,
+        Err(_) => Some(false),
+    }
+}
+
 fn fetch() -> Plan {
     let mut out = Plan::default();
 
