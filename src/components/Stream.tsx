@@ -87,6 +87,41 @@ function turns(groups: Group[]): Turn[] {
 }
 
 /**
+ * Le rang du seul message d'un tour qui soit une réponse.
+ *
+ * Ce qu'un agent écrit entre deux outils est du travail en cours : ça se lit
+ * comme une réponse, ça prend un écran, et c'est déjà périmé quand tu y
+ * arrives. Seule la dernière chose qu'il dit dans un tour t'est adressée — le
+ * reste se replie, à un clic pour qui veut relire le cheminement.
+ *
+ * **Déduit ici plutôt que marqué à la fin du tour, et c'est délibéré.** Un
+ * transcrit écrit avant que ceci existe ne porte aucun drapeau, alors que la
+ * déduction marche sur tout l'historique sans rien migrer. Et pendant qu'un
+ * tour tourne il n'y a pas *encore* de réponse — c'est ce que dit `live` — donc
+ * tout se replie derrière la ligne vivante, ce qui est exactement ce qu'on veut
+ * voir d'un travail en cours.
+ *
+ * Le prix, assumé : un tour interrompu laisse sa dernière narration dépliée
+ * comme si c'était une réponse. Le savoir demanderait le `stopReason` du
+ * turn-end, donc un drapeau dans le store, donc l'historique perdu.
+ */
+function finalAgentAt(turn: Turn, live: boolean): number | null {
+  if (live) return null;
+  for (let i = turn.groups.length - 1; i >= 0; i--) {
+    const g = turn.groups[i];
+    if (g.kind === "entry" && g.e.kind === "agent" && !g.e.command) return g.at;
+  }
+  return null;
+}
+
+/** La première ligne utile d'un texte, nettoyée de son balisage, pour un repli. */
+const firstLine = (text: string): string =>
+  (text.split(/\r?\n/).find((l) => l.trim()) ?? "")
+    .replace(/^#+\s*/, "")
+    .replace(/[*_`]/g, "")
+    .slice(0, 80);
+
+/**
  * Folds consecutive tool calls into a single block.
  *
  * `from` est le rang absolu de la première entrée reçue : ce qu'on affiche est
@@ -264,20 +299,24 @@ export default function Stream({
       <>
         {/* Same cut-up in both densities: losing your bearings has nothing to
             do with whether the mechanics are shown. */}
-        {turns(kept).map((turn) => (
-          <section key={turn.at} {...cn("turn")} data-ask={turn.ask || undefined}>
-            {turn.groups.map((g) =>
-              g.kind === "entry" ? (
-                <EntryView
-                  key={g.at}
-                  e={g.e}
-                  projectId={projectId}
-                  onResend={onResend}
-                />
-              ) : null
-            )}
-          </section>
-        ))}
+        {turns(kept).map((turn, i, all) => {
+          const finalAt = finalAgentAt(turn, !!live && i === all.length - 1);
+          return (
+            <section key={turn.at} {...cn("turn")} data-ask={turn.ask || undefined}>
+              {turn.groups.map((g) =>
+                g.kind === "entry" ? (
+                  <EntryView
+                    key={g.at}
+                    e={g.e}
+                    projectId={projectId}
+                    onResend={onResend}
+                    folded={g.e.kind === "agent" && g.at !== finalAt}
+                  />
+                ) : null
+              )}
+            </section>
+          );
+        })}
         {live && (
           <Working items={tail?.kind === "tools" ? tail.items : []} since={since} />
         )}
@@ -291,22 +330,26 @@ export default function Stream({
           the layout — the section inherits the column's own gap, so the
           spacing is declared in one place — and it gives the transcript
           something it never had: a place to ask “where am I”. */}
-      {turns(groups).map((turn) => (
-        <section key={turn.at} {...cn("turn")} data-ask={turn.ask || undefined}>
-          {turn.groups.map((g) =>
-            g.kind === "tools" ? (
-              <ToolGroup key={g.at} items={g.items} />
-            ) : (
-              <EntryView
-                key={g.at}
-                e={g.e}
-                projectId={projectId}
-                onResend={onResend}
-              />
-            )
-          )}
-        </section>
-      ))}
+      {turns(groups).map((turn, i, all) => {
+        const finalAt = finalAgentAt(turn, !!live && i === all.length - 1);
+        return (
+          <section key={turn.at} {...cn("turn")} data-ask={turn.ask || undefined}>
+            {turn.groups.map((g) =>
+              g.kind === "tools" ? (
+                <ToolGroup key={g.at} items={g.items} />
+              ) : (
+                <EntryView
+                  key={g.at}
+                  e={g.e}
+                  projectId={projectId}
+                  onResend={onResend}
+                  folded={g.e.kind === "agent" && g.at !== finalAt}
+                />
+              )
+            )}
+          </section>
+        );
+      })}
       {/* The tools are already listed above in this mode, so the line carries
           only what they can't say: that the turn is still alive between two of
           them. */}
@@ -491,9 +534,18 @@ function EntryViewBase({
   e,
   projectId,
   onResend,
+  folded,
 }: {
   e: Entry;
   projectId: string;
+  /**
+   * Ce message n'est pas la réponse du tour : une ligne, le texte à un clic.
+   *
+   * Décidé par l'appelant et pas ici : il faut voir le tour entier pour savoir
+   * lequel est le dernier, et une entrée ne se connaît pas de voisins. Voir
+   * `finalAgentAt`.
+   */
+  folded?: boolean;
   /**
    * Renvoyer un message dont le tour n'a rien donné.
    *
@@ -758,16 +810,31 @@ function EntryViewBase({
    * what it has just done, we don't summarise it in its place.
    */
   if (e.kind === "agent" && e.command) {
-    const head = (e.text.split(/\r?\n/).find((l) => l.trim()) ?? "")
-      .replace(/^#+\s*/, "")
-      .replace(/[*_`]/g, "")
-      .slice(0, 80);
+    const head = firstLine(e.text);
     return (
       <details {...cn("command")}>
         <summary>
           <Terminal size={12} strokeWidth={1.75} />
           <b>{e.command}</b>
           {head && <span>{head}</span>}
+        </summary>
+        <div {...cn("commandBody")}>
+          <Markdown projectId={projectId}>{e.text}</Markdown>
+        </div>
+      </details>
+    );
+  }
+
+  // Du travail en cours, pas une réponse : la même forme repliée que la pensée
+  // et la commande, parce que c'est le même geste — une ligne qui dit ce que
+  // c'est, le texte à un clic pour qui veut relire le cheminement.
+  if (folded) {
+    const head = firstLine(e.text);
+    return (
+      <details {...cn("folded")}>
+        <summary>
+          <ChevronRight size={12} strokeWidth={1.75} />
+          <span>{head}</span>
         </summary>
         <div {...cn("commandBody")}>
           <Markdown projectId={projectId}>{e.text}</Markdown>

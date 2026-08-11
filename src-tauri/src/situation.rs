@@ -571,6 +571,36 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
         }
     }
 
+    // --- comment on parle ici
+    //
+    // **Une contrainte d'affichage, dite comme telle.** Le fil replie tout ce
+    // qu'un agent écrit entre deux outils et ne laisse ouvert que son dernier
+    // message (`finalAgentAt`, côté rendu). Sans le savoir, il écrit chaque
+    // paragraphe comme s'il allait être lu — et il annonce, il commente, il
+    // récapitule, pour un lecteur qui ne verra qu'une ligne repliée. Lui dire
+    // où va son texte suffit à ce qu'il arrête, et ça vaut mieux que de lui
+    // interdire d'écrire : ce qui doit être dit reste dit, à un seul endroit.
+    //
+    // Le dernier paragraphe est le contrepoids, et il n'est pas décoratif : une
+    // consigne de brièveté seule s'obtient en cachant les ennuis. On demande
+    // court, pas lisse.
+    out.push_str(
+        "\n---\n\n\
+         Ce que tu écris pendant que tu travailles est replié dans le fil : personne\n\
+         ne le lit. Seul ton dernier message reste ouvert, et c'est le seul qu'on\n\
+         lise. Alors n'annonce pas ce que tu vas faire, ne commente pas ce que tu\n\
+         viens de faire, ne récapitule pas ce qui est déjà à l'écran — les commandes\n\
+         lancées, les fichiers touchés et les tests passés sont déjà dans le fil, les\n\
+         redire ne les rend pas plus vrais.\n\n\
+         Ce dernier message est court. Ce qu'on voulait savoir, et ce qu'il faut\n\
+         savoir en plus : souvent deux phrases. Pas de préambule, pas de plan, pas de\n\
+         récapitulatif de ce qu'on vient de vivre ensemble.\n\n\
+         Court ne veut pas dire lisse. Un test rouge, une hypothèse que tu n'as pas\n\
+         vérifiée, une partie du travail que tu n'as pas faite, un choix qui engage la\n\
+         suite : ça se dit, même si ça rallonge. Ce qu'on coupe, c'est le bruit, pas\n\
+         la mauvaise nouvelle.\n",
+    );
+
     // --- le cap de ce fil
     //
     // **En dernier, et c'est délibéré.** Tout ce qui précède décrit le projet ;

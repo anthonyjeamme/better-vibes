@@ -8,6 +8,7 @@
 .agent,
 .thought,
 .command,
+.folded,
 .tools {
   flex: 0 0 auto;
 }
@@ -173,9 +174,11 @@
   }
 }
 
-// Une commande rendue : même forme repliée que la pensée, parce que c'est le
-// même geste — une ligne qui dit ce que c'est, le contenu à un clic.
-.command {
+// Une commande rendue, et ce que l'agent dit en travaillant : même forme
+// repliée que la pensée, parce que c'est le même geste — une ligne qui dit ce
+// que c'est, le contenu à un clic.
+.command,
+.folded {
   font-size: 12px;
 
   > summary {
