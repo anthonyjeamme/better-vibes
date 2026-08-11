@@ -1,0 +1,60 @@
+// Le point d'interrogation. Assez discret pour qu'on le traverse sans le voir
+// quand on sait déjà, assez présent pour qu'on le trouve quand on ne sait pas.
+.helpWrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+
+  &:hover,
+  &.on {
+    border-color: var(--n-500);
+    color: var(--text);
+  }
+}
+
+// L'explication, posée par-dessus. Elle ne pousse rien : ce qu'on lisait reste
+// là où on l'a laissé quand la bulle se referme.
+.bubble {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: -9px;
+  z-index: 5;
+  width: 360px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  box-shadow: 0 12px 30px var(--shadow);
+  // Le titre de section est capitalisé et espacé ; l'explication est une phrase.
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: normal;
+
+  code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--surface-0);
+    font-family: var(--mono);
+    font-size: 10.5px;
+  }
+}

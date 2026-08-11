@@ -187,3 +187,86 @@ kbd {
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
+
+// Un écran de réglages : les noms des groupes à gauche, un seul groupe à
+// droite.
+//
+// Écrit pour les réglages du projet, devenu global quand les préférences ont
+// pris la même forme. Ce sont les deux mêmes questions — de quoi je viens
+// régler quelque chose, puis le règle — et les deux écrans doivent se lire
+// pareil : celui qui a appris l'un ne réapprend pas l'autre. Ce qui distingue
+// les deux reste dans leurs modules ; le meuble est ici.
+//
+// La hauteur ne dépend pas du groupe montré : la modale est fixée (`fill`), et
+// c'est la colonne de droite qui défile. Changer d'onglet redimensionnait la
+// surface entière — l'écran sautait à chaque clic dans la colonne de gauche,
+// ce qui est le contraire de ce qu'un menu doit faire.
+.settings {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 20px;
+}
+
+.settings-nav {
+  flex: 0 0 152px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  // Un trait, pas seulement du vide. Deux colonnes séparées par un écart ne
+  // disent pas où finit la liste des groupes et où commence ce qu'on règle :
+  // on lit deux morceaux de la même page. Le trait court sur toute la hauteur
+  // de la zone — c'est l'étirement du parent qui l'y mène, pas une hauteur
+  // posée à la main.
+  padding-right: 20px;
+  border-right: 1px solid var(--border);
+}
+
+.settings-tab {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: left;
+
+  &:hover {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+
+  // Le groupe montré. Un fond plein plutôt qu'un trait : il faut le voir sans
+  // le chercher, c'est la seule chose qui dise où l'on est.
+  &.on {
+    background: var(--surface-3);
+    color: var(--text-strong);
+  }
+}
+
+.settings-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  // Plus d'air : trois sections par écran au lieu de huit collées.
+  gap: 30px;
+  // La barre de défilement ne mange pas la bordure du dernier champ.
+  padding-right: 6px;
+}
+
+// Le titre d'un groupe de réglages. En `flex` parce qu'il porte souvent une
+// icône et presque toujours le point d'interrogation de `Help`.
+.settings-section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}

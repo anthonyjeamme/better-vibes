@@ -1,0 +1,109 @@
+// Une clé posée : le vert dit « ça tient », le nom dit laquelle.
+.stored {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent);
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  color: var(--ok);
+  font-size: 12px;
+}
+
+// Le nom de la clé porte la ligne ; il cède seul quand la place manque.
+.keyLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+// Le compte, derrière le nom : il confirme, il ne distingue pas — deux clés
+// peuvent parfaitement le partager.
+.keyWho {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.clear {
+  margin-left: auto;
+  background: transparent;
+  border: 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+
+  &:hover {
+    color: var(--n-100);
+  }
+}
+
+// Le fournisseur : des boutons, pas une liste déroulante. On voit ce qui est
+// possible et ce qui est retenu, sans rien ouvrir.
+.types {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.type {
+  padding: 6px 11px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-0);
+  color: var(--text-muted);
+  font-size: 12px;
+
+  &:hover {
+    border-color: var(--n-600);
+    color: var(--text);
+  }
+  &.on {
+    background: var(--surface-3);
+    border-color: var(--n-500);
+    color: var(--text);
+  }
+}
+
+.field {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+
+  input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 9px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-0);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+
+    &:focus {
+      outline: none;
+      border-color: var(--n-600);
+    }
+  }
+}
+
+.error {
+  margin: 10px 0 0;
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}

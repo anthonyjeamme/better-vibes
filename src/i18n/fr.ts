@@ -382,15 +382,18 @@ const fr: Partial_<Catalogue> = {
     quietWhy: "Une ligne en direct, puis le résultat.",
     title: "Préférences",
     subtitle: "Les tiennes, sur cette machine. Jamais versionnées avec le projet.",
+    tab_you: "Toi",
+    tab_conversation: "Conversation",
+    tab_deploys: "Déploiements",
+    deploysHint:
+      "Les clés que le panneau Déploiements utilise pour lire ce qui se livre. Elles valent pour tous tes projets — un jeton ouvre un compte chez un fournisseur, pas un dépôt — et leur valeur va au coffre du système, jamais dans un dépôt. Plusieurs clés d'un même compte cohabitent : c'est le nom qui les distingue.",
+    deployKeyName: "nom de la clé (au choix)…",
+    deployKey: "colle la clé…",
   },
 
   projectSettings: {
     deepinfraHint:
       "Transcrit les notes vocales prises dans l'aperçu. Rangée dans le coffre du système, jamais dans le dépôt.",
-    deploysHint:
-      "Les clés que le panneau Déploiements utilise pour lire ce qui se livre. Elles valent pour ce projet seul, et leur valeur va au coffre du système, jamais dans le dépôt. Plusieurs clés d'un même compte cohabitent : c'est le nom qui les distingue.",
-    deployKeyName: "nom de la clé (au choix)…",
-    deployKey: "colle la clé…",
     keyStored: "Une clé est enregistrée pour ce projet.",
     removeKey: "retirer",
     replaceKey: "remplacer la clé…",
@@ -414,7 +417,6 @@ const fr: Partial_<Catalogue> = {
     compactOff: "Jamais",
     tab_agent: "Agent",
     tab_preview: "Aperçu",
-    tab_delivery: "Livraison",
     compactSizeHint:
       "Le coût d'un fil monte comme le carré de sa longueur : chaque appel le relit en entier, et le nombre d'appels grandit avec lui. Le moteur compacte tout seul, mais seulement au plafond du million — à ce moment-là le trajet est déjà payé. Couper à 300 000 a ramené la moyenne mesurée de 428 000 à environ 180 000 par appel.",
     compactAt: "Au-delà de {n} tokens",
@@ -626,9 +628,9 @@ const fr: Partial_<Catalogue> = {
     add: "Ajouter…",
     pickTitle: "Suivre des déploiements",
     pickHint:
-      "Coche des projets, puis la ou les branches de chacun : le panneau ne montre que le dernier déploiement de chaque branche. Les clés s'ajoutent dans les réglages du projet.",
+      "Coche des projets, puis la ou les branches de chacun : le panneau ne montre que le dernier déploiement de chaque branche. Les clés s'ajoutent dans les préférences.",
     anyBranch: "Aucune branche cochée : le dernier, toutes branches confondues.",
-    noKeys: "Aucune clé de déploiement. Ajoute-en une dans les réglages du projet, et la liste apparaîtra ici.",
+    noKeys: "Aucune clé de déploiement. Ajoute-en une dans les préférences, et la liste apparaîtra ici.",
     reading: "Lecture des projets…",
     filter: "Filtrer…",
   },

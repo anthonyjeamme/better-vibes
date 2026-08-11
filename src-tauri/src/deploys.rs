@@ -11,15 +11,17 @@
 //!
 //! - **la cible** (`.better-vibes/deploys.json`, dans le dépôt, §6) : où ce
 //!   projet se livre est du travail partagé — qui clone sait où regarder ;
-//! - **les clés** (registre `deploy-keys.json` dans le dossier de config de
+//! - **les clés** (`deploy-keys.json` dans le dossier de config de
 //!   l'application, valeurs au coffre) : hors du dépôt, parce qu'une clé n'est
-//!   pas du travail — mais **rangées par projet**, parce que c'est le projet
-//!   qui décide de quels comptes il dépend. Elles ont d'abord été communes au
-//!   poste, et ça s'est payé : une clé ajoutée pour un projet apparaissait
-//!   dans les réglages de tous les autres, alors que l'écran qui la propose
-//!   est celui d'un projet. Le registre est donc une table `projet → clés` ;
+//!   pas du travail — et **communes au poste**, parce qu'un jeton Vercel ouvre
+//!   un *compte*, pas un projet. Elles ont été rangées par projet le temps
+//!   d'une version, pour que l'écran d'un projet ne montre pas les clés des
+//!   autres ; ça s'est payé plus cher que ça ne rapportait. Le même jeton
+//!   était à recoller dans chaque dépôt, et à remplacer autant de fois le jour
+//!   où il tourne. Ce qui appartient au projet, c'est la **cible** ; la clé
+//!   appartient à la personne, donc aux préférences ;
 //! - **le lien entre les deux** : nulle part. Une cible ne nomme pas sa clé —
-//!   on essaie celles du projet, et on retient celle qui répond. Une cible
+//!   on essaie celles du poste, et on retient celle qui répond. Une cible
 //!   survit donc au remplacement d'une clé sans qu'on ait rien à retoucher.
 //!
 //! On ne demande à l'humain que ce que lui seul sait : sa clé. Le reste —
@@ -162,78 +164,121 @@ pub fn load(store: &SharedStore, project_id: &str) -> Vec<Target> {
 
 // -------------------------------------------------------------------- clés
 
-/// Le registre : quel projet dispose de quelles clés.
-///
-/// Une table et pas une liste plate à champ `projectId` : la question posée
-/// est toujours « les clés de *ce* projet », jamais « toutes les clés ». Le
-/// fichier d'avant était un tableau — il ne se relit pas en table, et c'est
-/// très bien : les clés du poste n'avaient aucun projet à qui appartenir.
-type Registry = HashMap<String, Vec<Key>>;
-
 fn keys_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     let dir = app.path().app_config_dir().ok()?;
     let _ = std::fs::create_dir_all(&dir);
     Some(dir.join(KEYS_FILE))
 }
 
-fn keys_load(app: &tauri::AppHandle) -> Registry {
+/// Les clés du poste. Une liste, dans l'ordre où elles ont été ajoutées.
+fn keys_load(app: &tauri::AppHandle) -> Vec<Key> {
     let Some(p) = keys_path(app) else {
-        return Registry::default();
+        return Vec::new();
     };
     let Ok(raw) = std::fs::read_to_string(&p) else {
-        return Registry::default();
+        return Vec::new();
     };
-    if let Ok(reg) = serde_json::from_str::<Registry>(&raw) {
-        return reg;
+    if let Ok(list) = serde_json::from_str::<Vec<Key>>(&raw) {
+        return list;
     }
 
-    /* Le fichier d'avant : une liste plate, les clés du poste.
+    /* Le fichier d'entre-deux : une table `projet → clés`.
      *
-     * Elles sont perdues, et il n'y a pas mieux à faire — une clé commune à
-     * tout le poste n'appartenait à aucun projet, la ranger dans l'un d'eux
-     * serait un tirage au sort. Ce qu'on **doit** faire, en revanche, c'est
-     * retirer leurs valeurs du coffre : ce sont des jetons vivants, et plus
-     * une ligne de code ne sait les nommer. Abandonnés là, ils y resteraient
-     * pour toujours.
+     * Cette fois rien n'est perdu — on sait de quel projet chaque clé vient,
+     * donc où sa valeur dort au coffre, et on peut la déplacer. Le passage
+     * précédent avait dû abandonner les clés du poste faute de savoir dans
+     * quel projet les ranger ; dans ce sens-là, la question ne se pose pas :
+     * tout se range au même endroit.
      *
-     * Le fichier est réécrit dans la foulée, vide : c'est ce qui fait de ce
-     * passage un aller simple plutôt qu'un effet de bord à chaque lecture. */
-    if let Ok(old) = serde_json::from_str::<Vec<Key>>(&raw) {
-        for k in &old {
-            if let Ok(entry) = keyring::Entry::new("better-vibes", &format!("deploys/{}", k.id)) {
-                let _ = entry.delete_credential();
+     * Une `BTreeMap` et pas une `HashMap` : le tri arbitre les doublons — le
+     * même jeton collé dans trois projets ne doit pas donner trois lignes —
+     * et un ordre de parcours au hasard ferait de ce choix un tirage au sort.
+     *
+     * Le fichier est réécrit dans la foulée : c'est ce qui fait de ce passage
+     * un aller simple plutôt qu'un effet de bord à chaque lecture. */
+    if let Ok(table) = serde_json::from_str::<std::collections::BTreeMap<String, Vec<Key>>>(&raw) {
+        let Some(list) = adopt(table) else {
+            log::warn!(
+                "[deploys] le coffre n'a pas répondu : les clés restent rangées par projet, \
+                 on réessaiera au prochain démarrage."
+            );
+            return Vec::new();
+        };
+        log::info!("[deploys] {} clé(s) rendues au poste.", list.len());
+        let _ = keys_save(app, &list);
+        return list;
+    }
+    Vec::new()
+}
+
+/// Rapatrie les clés rangées par projet : la valeur change de nom au coffre,
+/// la ligne perd son projet, et les doublons tombent.
+///
+/// `None` quand le coffre ne répond pas — et **rien n'est réécrit** alors. Un
+/// service de secrets verrouillé ou absent fait échouer *toutes* les lectures :
+/// prendre ça pour « ces clés n'ont plus de valeur » viderait le registre d'un
+/// coup, en laissant les jetons dans un coffre que plus personne ne sait
+/// nommer. Réessayer au prochain démarrage coûte une lecture ; se tromper coûte
+/// les clés de quelqu'un.
+fn adopt(table: std::collections::BTreeMap<String, Vec<Key>>) -> Option<Vec<Key>> {
+    let mut out: Vec<Key> = Vec::new();
+    for (project, keys) in table {
+        for mut key in keys {
+            let old = entry(&format!("{project}/deploys/{}", key.id)).ok()?;
+            let token = match old.get_password() {
+                Ok(t) => t,
+                // Rien sous ce nom : la clé n'a plus de valeur, sa ligne ne
+                // vaut plus rien non plus.
+                Err(keyring::Error::NoEntry) => continue,
+                Err(_) => return None,
+            };
+            // Le même compte, le même nom, le même fournisseur : c'est le
+            // jeton qu'on a recollé projet après projet, et c'est précisément
+            // la corvée qui fait revenir les clés au poste. Sa valeur en trop
+            // sort du coffre — un jeton vivant que plus une ligne de code ne
+            // sait nommer y resterait pour toujours.
+            let twin = out.iter().any(|k| {
+                k.provider == key.provider && k.account == key.account && k.label == key.label
+            });
+            if twin {
+                let _ = old.delete_credential();
+                continue;
             }
+            // Deux projets ont pu tirer le même identifiant à la milliseconde
+            // près ; dans la même liste, le second écraserait la valeur du
+            // premier.
+            while out.iter().any(|k| k.id == key.id) {
+                key.id.push('x');
+            }
+            // La nouvelle valeur d'abord, l'ancienne effacée ensuite : à
+            // s'arrêter entre les deux, on préfère un jeton en double à un
+            // jeton disparu.
+            token_entry(&key.id).ok()?.set_password(&token).ok()?;
+            let _ = old.delete_credential();
+            out.push(key);
         }
-        log::info!(
-            "[deploys] {} clé(s) du poste retirées : les clés sont désormais par projet, \
-             elles sont à recoller dans les réglages de chacun.",
-            old.len()
-        );
-        let _ = crate::fsx::write_atomic(&p, "{}".to_string());
     }
-    Registry::default()
+    Some(out)
 }
 
-fn keys_of(app: &tauri::AppHandle, project_id: &str) -> Vec<Key> {
-    keys_load(app).remove(project_id).unwrap_or_default()
-}
-
-fn keys_save(app: &tauri::AppHandle, reg: &Registry) -> Result<(), String> {
+fn keys_save(app: &tauri::AppHandle, list: &[Key]) -> Result<(), String> {
     let p = keys_path(app).ok_or("config folder not found")?;
-    let body = serde_json::to_string_pretty(reg).map_err(|e| e.to_string())?;
+    let body = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
     crate::fsx::write_atomic(&p, body).map_err(|e| format!("cannot write: {e}"))
 }
 
-/// La valeur, au coffre — sous le projet, comme tout ce que garde
-/// `secrets.rs` : `{projet}/{nom}`. Un projet oublié emporte ainsi ses clés
-/// dans un préfixe qu'on sait nommer, au lieu de les laisser en vrac.
-fn token_entry(project_id: &str, key_id: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new("better-vibes", &format!("{project_id}/deploys/{key_id}"))
-        .map_err(|e| format!("coffre indisponible : {e}"))
+fn entry(name: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new("better-vibes", name).map_err(|e| format!("coffre indisponible : {e}"))
 }
 
-fn token_read(project_id: &str, key_id: &str) -> Result<String, String> {
-    Ok(token_entry(project_id, key_id)?
+/// La valeur, au coffre. Sans préfixe de projet : la clé n'appartient à aucun
+/// — c'est un compte chez un fournisseur, et le poste entier s'en sert.
+fn token_entry(key_id: &str) -> Result<keyring::Entry, String> {
+    entry(&format!("deploys/{key_id}"))
+}
+
+fn token_read(key_id: &str) -> Result<String, String> {
+    Ok(token_entry(key_id)?
         .get_password()
         .map_err(|_| "clé absente du coffre")?
         .trim()
@@ -248,9 +293,9 @@ fn worked() -> &'static Mutex<HashMap<String, String>> {
     MAP.get_or_init(Default::default)
 }
 
-/// Les clés du projet pour ce fournisseur, celle qui a déjà répondu en tête.
+/// Les clés du fournisseur, celle qui a déjà répondu pour cette cible en tête.
 fn keys_for(app: &tauri::AppHandle, project_id: &str, target: &Target) -> Vec<Key> {
-    let mut keys: Vec<Key> = keys_of(app, project_id)
+    let mut keys: Vec<Key> = keys_load(app)
         .into_iter()
         .filter(|k| k.provider == target.provider)
         .collect();
@@ -271,11 +316,11 @@ fn with_token<T>(
 ) -> Result<T, String> {
     let keys = keys_for(app, project_id, target);
     if keys.is_empty() {
-        return Err("aucune clé pour ce projet — ajoute-en une dans ses réglages".into());
+        return Err("aucune clé de déploiement — ajoute-en une dans les préférences".into());
     }
     let mut last = String::new();
     for key in &keys {
-        let token = match token_read(project_id, &key.id) {
+        let token = match token_read(&key.id) {
             Ok(t) => t,
             Err(e) => {
                 last = e;
@@ -339,11 +384,11 @@ pub fn deploys_write(
 }
 
 #[tauri::command]
-pub fn deploy_keys_list(app: tauri::AppHandle, project_id: String) -> Vec<Key> {
-    keys_of(&app, &project_id)
+pub fn deploy_keys_list(app: tauri::AppHandle) -> Vec<Key> {
+    keys_load(&app)
 }
 
-/// Ajoute une clé au projet. Le nom est libre, le compte est lu chez le
+/// Ajoute une clé au poste. Le nom est libre, le compte est lu chez le
 /// fournisseur — vérifier tout de suite, c'est refuser une clé morte au moment
 /// où l'on peut encore la recoller, plutôt qu'au premier rafraîchissement.
 ///
@@ -355,7 +400,6 @@ pub fn deploy_keys_list(app: tauri::AppHandle, project_id: String) -> Vec<Key> {
 #[tauri::command]
 pub async fn deploy_key_add(
     app: tauri::AppHandle,
-    project_id: String,
     provider: String,
     label: String,
     token: String,
@@ -373,8 +417,7 @@ pub async fn deploy_key_add(
             other => return Err(format!("fournisseur inconnu : {other}")),
         };
 
-        let mut reg = keys_load(&app);
-        let list = reg.entry(project_id.clone()).or_default();
+        let mut list = keys_load(&app);
         // L'horloge à la milliseconde suffisait quand un doublon était écrasé.
         // Plus rien ne l'est : deux clés collées coup sur coup doivent porter
         // deux identifiants, sinon la seconde écrase la valeur de la première
@@ -386,7 +429,7 @@ pub async fn deploy_key_add(
         while list.iter().any(|k| k.id == id) {
             id.push('x');
         }
-        token_entry(&project_id, &id)?
+        token_entry(&id)?
             .set_password(&token)
             .map_err(|e| format!("cannot write to the vault: {e}"))?;
         list.push(Key {
@@ -395,46 +438,37 @@ pub async fn deploy_key_add(
             label: if label.is_empty() { account.clone() } else { label },
             account,
         });
-        let out = list.clone();
-        keys_save(&app, &reg)?;
-        Ok(out)
+        keys_save(&app, &list)?;
+        Ok(list)
     })
     .await
     .map_err(|e| format!("ajout interrompu : {e}"))?
 }
 
+/// **`async`** : retirer une clé la retire du coffre, et le coffre est un
+/// service du système. Une attente hors processus sur le fil de l'interface est
+/// ce qui gèle l'application — voir le commentaire en tête de `secrets.rs`.
 #[tauri::command]
-pub fn deploy_key_remove(
-    app: tauri::AppHandle,
-    project_id: String,
-    id: String,
-) -> Result<Vec<Key>, String> {
-    if let Ok(entry) = token_entry(&project_id, &id) {
-        let _ = entry.delete_credential();
-    }
-    let mut reg = keys_load(&app);
-    let list: Vec<Key> = reg
-        .remove(&project_id)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|k| k.id != id)
-        .collect();
-    // Un projet sans clé sort de la table plutôt que d'y rester en liste vide :
-    // le fichier ne garde alors que ceux qui ont quelque chose à dire.
-    if !list.is_empty() {
-        reg.insert(project_id, list.clone());
-    }
-    keys_save(&app, &reg)?;
-    Ok(list)
+pub async fn deploy_key_remove(app: tauri::AppHandle, id: String) -> Result<Vec<Key>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(entry) = token_entry(&id) {
+            let _ = entry.delete_credential();
+        }
+        let list: Vec<Key> = keys_load(&app).into_iter().filter(|k| k.id != id).collect();
+        keys_save(&app, &list)?;
+        Ok(list)
+    })
+    .await
+    .map_err(|e| format!("retrait de la clé interrompu : {e}"))?
 }
 
 /// Tout ce qu'une clé donne à voir : ses équipes, leurs projets, les siens.
 /// C'est la liste dans laquelle on **choisit** — le contraire d'un champ
 /// `projectId` à recopier.
 #[tauri::command]
-pub async fn deploy_projects(project_id: String, key_id: String) -> Result<Vec<Choice>, String> {
+pub async fn deploy_projects(key_id: String) -> Result<Vec<Choice>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let token = token_read(&project_id, &key_id)?;
+        let token = token_read(&key_id)?;
         vercel::projects(&token)
     })
     .await
@@ -449,13 +483,12 @@ pub async fn deploy_projects(project_id: String, key_id: String) -> Result<Vec<C
 /// jamais déployée n'a pas de « dernier » à suivre.
 #[tauri::command]
 pub async fn deploy_branches(
-    project_id: String,
     key_id: String,
     project: String,
     team: String,
 ) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let token = token_read(&project_id, &key_id)?;
+        let token = token_read(&key_id)?;
         vercel::branches(&token, &project, &team)
     })
     .await

@@ -382,15 +382,18 @@ const en = {
     quietWhy: "One live line, then the result.",
     title: "Preferences",
     subtitle: "Yours, on this machine. Never versioned with the project.",
+    tab_you: "You",
+    tab_conversation: "Conversation",
+    tab_deploys: "Deployments",
+    deploysHint:
+      "The keys the Deployments panel uses to read what ships. They hold for all your projects — a token opens an account at a provider, not a repository — and their value goes to the system vault, never to a repo. Several keys from one account can live side by side: the name is what tells them apart.",
+    deployKeyName: "key name (your call)…",
+    deployKey: "paste the key…",
   },
 
   projectSettings: {
     deepinfraHint:
       "Transcribes voice notes taken in the preview. Stored in the system vault, never in the repository.",
-    deploysHint:
-      "The keys the Deployments panel uses to read what ships. They belong to this project alone, and their value goes to the system vault, never to the repo. Several keys from one account can live side by side: the name is what tells them apart.",
-    deployKeyName: "key name (your call)…",
-    deployKey: "paste the key…",
     keyStored: "A key is stored for this project.",
     removeKey: "remove",
     replaceKey: "replace the key…",
@@ -414,7 +417,6 @@ const en = {
     compactOff: "Never",
     tab_agent: "Agent",
     tab_preview: "Preview",
-    tab_delivery: "Delivery",
     compactSizeHint:
       "A thread's cost grows with the square of its length: every call re-reads all of it, and the number of calls grows with it too. The engine compacts on its own, but only at the million-token ceiling — by then the journey is paid for. Cutting at 300 000 brought the measured average per call down from 428 000 to about 180 000.",
     compactAt: "Past {n} tokens",
@@ -627,9 +629,9 @@ const en = {
     add: "Add…",
     pickTitle: "Follow deployments",
     pickHint:
-      "Tick projects, then each one's branch or branches: the panel only shows the latest deployment of each branch. Keys are added in the project settings.",
+      "Tick projects, then each one's branch or branches: the panel only shows the latest deployment of each branch. Keys are added in the preferences.",
     anyBranch: "No branch ticked: the latest, whatever the branch.",
-    noKeys: "No deployment key yet. Add one in the project settings, and the list will appear here.",
+    noKeys: "No deployment key yet. Add one in the preferences, and the list will appear here.",
     reading: "Reading the projects…",
     filter: "Filter…",
   },

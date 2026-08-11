@@ -1,45 +1,29 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import {
-  Check,
-  Globe,
-  KeyRound,
-  Languages,
-  Layers,
-  Rocket,
-  TriangleAlert,
-} from "lucide-react";
+import { Check, Globe, KeyRound, Languages, Layers, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
 import { locale, useT } from "../i18n";
 import { IDLE_DEFAULT, SIZES } from "../store/compact";
+import Help, { code } from "./Help";
 import Modal from "./Modal";
 import styles from "./ProjectSettings.module.scss";
 
 const cn = getClassName(styles);
 
 /**
- * Les trois groupes, dans l'ordre où on les ouvre.
+ * Les deux groupes, dans l'ordre où on les ouvre.
  *
- * Ce ne sont pas des catégories inventées pour ranger : ce sont les trois
- * choses dont on vient régler quelque chose — comment l'agent travaille, ce
- * que fait l'aperçu, ce qu'on livre. Le même découpage que les zones du
- * projet, et pour la même raison.
- */
-const TABS = ["agent", "preview", "delivery"] as const;
-
-/**
- * `like this` inside a translated sentence becomes a <code> element.
+ * Ce ne sont pas des catégories inventées pour ranger : ce sont les choses
+ * dont on vient régler quelque chose — comment l'agent travaille, ce que fait
+ * l'aperçu. Le même découpage que les zones du projet, et pour la même raison.
  *
- * The alternative was to cut the sentence into three strings around the markup,
- * which is exactly what a translator cannot reassemble: word order isn't the
- * same in every language. The sentence stays whole in the catalogue, and the
- * backticks travel with it.
+ * Il y en avait un troisième, « ce qu'on livre », et il ne tenait que les clés
+ * de déploiement. Elles sont parties aux préférences, où elles étaient
+ * attendues : une clé ouvre un compte chez un fournisseur, pas un dépôt. Ce
+ * que ce projet livre — les cibles suivies — n'a jamais été ici : ça se choisit
+ * dans le panneau Déploiements, et ça se versionne avec le projet.
  */
-function code(sentence: string) {
-  return sentence
-    .split(/`([^`]+)`/)
-    .map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
-}
+const TABS = ["agent", "preview"] as const;
 
 /**
  * Un champ de texte qui prend la hauteur de ce qu'on y écrit.
@@ -57,62 +41,6 @@ function grow(el: HTMLTextAreaElement | null) {
   if (!el) return;
   el.style.height = "auto";
   el.style.height = `${el.scrollHeight}px`;
-}
-
-/**
- * Un point d'interrogation, et l'explication derrière.
- *
- * Chaque réglage traînait son paragraphe, ouvert en permanence. Trois lignes
- * pour dire pourquoi un seuil vaut 300 000, c'est utile **une fois** — la
- * deuxième, c'est du bruit entre le nom du réglage et le bouton qu'on vient
- * cliquer. L'écran ne se lisait plus, il se traversait.
- *
- * Le texte ne disparaît pas pour autant : il est à un clic, au même endroit à
- * chaque fois. C'est le repli, pas la coupe — ce qu'on a écrit vaut toujours,
- * c'est sa présence permanente qui ne valait pas.
- */
-function Help({ children }: { children: ReactNode }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLSpanElement>(null);
-
-  // Un clic ailleurs referme. Une bulle qu'il faut refermer là où on l'a
-  // ouverte oblige à revenir en arrière ; celle-ci s'efface devant le geste
-  // suivant, quel qu'il soit.
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
-
-  return (
-    <span {...cn("helpWrap")} ref={box}>
-      <button
-        {...cn("help", { on: open })}
-        aria-label={t("common.help")}
-        onClick={() => setOpen(!open)}
-      >
-        ?
-      </button>
-      {open && <span {...cn("bubble")}>{children}</span>}
-    </span>
-  );
-}
-
-/** Miroir de `deploys.rs` : une clé se montre par son nom, jamais par sa
- *  valeur. */
-interface DeployKey {
-  id: string;
-  provider: string;
-  /** Le nom donné à l'ajout — c'est lui qui distingue deux clés d'un même
-   *  compte. */
-  label: string;
-  /** Le compte qu'elle ouvre, lu chez le fournisseur : la preuve qu'elle
-   *  marche. */
-  account: string;
 }
 
 /**
@@ -150,63 +78,6 @@ export default function ProjectSettings({
   const [browser, setBrowser] = useState("internal");
   /** Le groupe montré. L'agent d'abord : c'est ce qu'on vient régler. */
   const [tab, setTab] = useState<(typeof TABS)[number]>("agent");
-
-  /**
-   * Les clés de déploiement. Leur **valeur** reste hors du dépôt — au coffre
-   * du système, comme tout secret — mais la **liste** appartient au projet :
-   * c'est lui qui dépend de tel compte, pas la machine. Elles ont été communes
-   * au poste, et l'écran qui les proposait était déjà celui d'un projet : une
-   * clé ajoutée ici apparaissait partout ailleurs.
-   */
-  const [keys, setKeys] = useState<DeployKey[]>([]);
-  const [addingKey, setAddingKey] = useState(false);
-  /** The chosen type. One provider today; the step exists for the next one. */
-  const [keyType, setKeyType] = useState("vercel");
-  /** Le nom donné à la clé. Vide : on prendra le compte qu'elle ouvre. */
-  const [keyName, setKeyName] = useState("");
-  /** Pour qu'Entrée, dans le champ du nom, mène à la clé plutôt que nulle
-   *  part : le nom seul ne peut rien valider, et une touche qui ne fait rien
-   *  se lit comme une panne. */
-  const keyBox = useRef<HTMLInputElement>(null);
-  const [keyValue, setKeyValue] = useState("");
-  const [keyBusy, setKeyBusy] = useState(false);
-
-  useEffect(() => {
-    void invoke<DeployKey[]>("deploy_keys_list", { projectId })
-      .then(setKeys)
-      .catch(() => {});
-  }, [projectId]);
-
-  const addDeployKey = async () => {
-    if (!keyValue.trim() || keyBusy) return;
-    setKeyBusy(true);
-    setError(null);
-    try {
-      setKeys(
-        await invoke<DeployKey[]>("deploy_key_add", {
-          projectId,
-          provider: keyType,
-          label: keyName,
-          token: keyValue,
-        })
-      );
-      setKeyName("");
-      setKeyValue("");
-      setAddingKey(false);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setKeyBusy(false);
-    }
-  };
-
-  const removeDeployKey = async (id: string) => {
-    setKeys(
-      await invoke<DeployKey[]>("deploy_key_remove", { projectId, id }).catch(
-        () => keys
-      )
-    );
-  };
 
   useEffect(() => {
     void invoke<Record<string, string>>("settings_read", { projectId })
@@ -297,16 +168,16 @@ export default function ProjectSettings({
     // surface. Une modale qui se rétrécit sur le contenu du groupe montré fait
     // sauter tout ce qu'on regardait à chaque clic dans la colonne de gauche.
     <Modal wide fill title={t("projectSettings.title")} onClose={onClose}>
-      <div {...cn("Shell")}>
+      <div {...cn(":settings")}>
       {/* Une colonne de noms plutôt qu'un ruban de trois écrans de haut.
           Les groupes ne sont pas des catégories inventées : ils répondent à
-          « de quoi je viens régler quelque chose ? » — l'agent, l'aperçu, ce
-          qu'on livre — et c'est le même découpage que les zones du projet. */}
-      <nav {...cn("nav")}>
+          « de quoi je viens régler quelque chose ? » — l'agent, l'aperçu — et
+          c'est le même découpage que les zones du projet. */}
+      <nav {...cn(":settings-nav")}>
         {TABS.map((x) => (
           <button
             key={x}
-            {...cn("tab", { on: tab === x })}
+            {...cn(":settings-tab", { on: tab === x })}
             onClick={() => setTab(x)}
           >
             {t(`projectSettings.tab_${x}`)}
@@ -314,14 +185,14 @@ export default function ProjectSettings({
         ))}
       </nav>
 
-      <div {...cn("ProjectSettings")}>
+      <div {...cn(":settings-body")}>
 
         {tab === "agent" && (
           <>
         {/* Off by default: a conversation stays a conversation. We open tasks
             to the agent when we want them, not before. */}
         <section>
-          <h3 {...cn("section")}>
+          <h3 {...cn(":settings-section")}>
             {t("tasks.title")}
             <Help>{t("projectSettings.tasksHint")}</Help>
           </h3>
@@ -354,7 +225,7 @@ export default function ProjectSettings({
             préférences de la machine parce qu'il dépend du projet — un dépôt où
             les fils vivent une heure n'a pas le même besoin qu'un autre. */}
         <section>
-          <h3 {...cn("section")}>
+          <h3 {...cn(":settings-section")}>
             <Layers size={12} strokeWidth={1.75} />
             {t("projectSettings.compact")}
           </h3>
@@ -448,7 +319,7 @@ export default function ProjectSettings({
             agent, not a permission — and it has no effect for the arbiter
             themselves. */}
         <section>
-          <h3 {...cn("section")}>
+          <h3 {...cn(":settings-section")}>
             {t("projectSettings.arbiter")}
             <Help>{t("projectSettings.arbiterHint")}</Help>
           </h3>
@@ -470,7 +341,7 @@ export default function ProjectSettings({
             nothing can be built on. The register, on the other hand, has no
             reason to be the same everywhere. */}
         <section>
-          <h3 {...cn("section")}>
+          <h3 {...cn(":settings-section")}>
             {t("projectSettings.report")}
             <Help>{t("projectSettings.reportHint")}</Help>
           </h3>
@@ -492,7 +363,7 @@ export default function ProjectSettings({
         {tab === "preview" && (
           <>
         <section>
-          <h3 {...cn("section")}>
+          <h3 {...cn(":settings-section")}>
             <Globe size={12} strokeWidth={1.75} />
             {t("projectSettings.opening")}
             <Help>{t("projectSettings.openingHint")}</Help>
@@ -517,7 +388,7 @@ export default function ProjectSettings({
         </section>
 
         <section>
-          <h3 {...cn("section")}>
+          <h3 {...cn(":settings-section")}>
             <Languages size={12} strokeWidth={1.75} />
             {t("projectSettings.spoken")}
             <Help>{code(t("projectSettings.spokenHint"))}</Help>
@@ -536,7 +407,7 @@ export default function ProjectSettings({
         </section>
 
         <section>
-          <h3 {...cn("section")}>
+          <h3 {...cn(":settings-section")}>
             <KeyRound size={12} strokeWidth={1.75} />
             DeepInfra
             <Help>{t("projectSettings.deepinfraHint")}</Help>
@@ -587,94 +458,6 @@ export default function ProjectSettings({
           </>
         )}
 
-        {tab === "delivery" && (
-          <>
-        <section>
-          <h3 {...cn("section")}>
-            <Rocket size={12} strokeWidth={1.75} />
-            {t("deploys.title")}
-            <Help>{t("projectSettings.deploysHint")}</Help>
-          </h3>
-
-          {keys.map((k) => (
-            <div key={k.id} {...cn("stored")}>
-              <Check size={13} strokeWidth={2.5} />
-              <span {...cn("keyLabel")}>{k.label}</span>
-              {/* Le compte derrière le nom, et seulement s'il en dit autre
-                  chose : deux clés du même compte sont le cas courant, et le
-                  répéter en gros ne distinguerait rien. */}
-              {k.account && k.account !== k.label && (
-                <span {...cn("keyWho")}>{k.account}</span>
-              )}
-              <span {...cn(":pill")}>{k.provider}</span>
-              <button {...cn("clear")} onClick={() => void removeDeployKey(k.id)}>
-                {t("common.remove")}
-              </button>
-            </div>
-          ))}
-
-          {!addingKey ? (
-            <button {...cn(":btn", ":sm")} onClick={() => setAddingKey(true)}>
-              {t("common.add")}
-            </button>
-          ) : (
-            <>
-              {/* The type first — one today, and the step is already the shape
-                  the second one will land in. */}
-              <div {...cn("choices", "keyTypes")}>
-                {[{ id: "vercel", label: "Vercel" }].map((p) => (
-                  <button
-                    key={p.id}
-                    {...cn("choice", { on: keyType === p.id })}
-                    onClick={() => setKeyType(p.id)}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              {/* Le nom avant la clé : c'est le champ qu'on remplit en pensant
-                  à ce qu'on ajoute, et il n'est pas obligatoire — laissé vide,
-                  le compte lu chez le fournisseur fera l'étiquette. */}
-              <div {...cn("field")}>
-                <input
-                  spellCheck={false}
-                  autoComplete="off"
-                  placeholder={t("projectSettings.deployKeyName")}
-                  value={keyName}
-                  onChange={(e) => setKeyName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key !== "Enter") return;
-                    if (keyValue.trim()) void addDeployKey();
-                    else keyBox.current?.focus();
-                  }}
-                />
-              </div>
-              <div {...cn("field")}>
-                <input
-                  ref={keyBox}
-                  type="password"
-                  spellCheck={false}
-                  autoComplete="off"
-                  placeholder={t("projectSettings.deployKey")}
-                  value={keyValue}
-                  onChange={(e) => setKeyValue(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && keyValue.trim()) void addDeployKey();
-                  }}
-                />
-                <button
-                  {...cn(":btn", ":sm", ":primary")}
-                  disabled={!keyValue.trim() || keyBusy}
-                  onClick={() => void addDeployKey()}
-                >
-                  {keyBusy ? "…" : t("common.done")}
-                </button>
-              </div>
-            </>
-          )}
-        </section>
-          </>
-        )}
       </div>
       </div>
     </Modal>

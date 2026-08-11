@@ -1,12 +1,25 @@
+import { useState } from "react";
+import { Rocket } from "lucide-react";
 import Modal from "./Modal";
 import getClassName from "../lib/classname";
 import { setLocale, useLocale, useT, type Locale } from "../i18n";
 import { DENSITY, NAME, PROFILE, prefs, usePrefs, type Profile } from "../store/prefs";
 import { avatar } from "../store/avatar";
 import Avatar from "./Avatar";
+import DeployKeys from "./DeployKeys";
+import Help from "./Help";
 import styles from "./Preferences.module.scss";
 
 const cn = getClassName(styles);
+
+/**
+ * Les groupes, dans l'ordre où on les ouvre.
+ *
+ * Toi d'abord — c'est ce qu'on vient régler la première fois, et le seul
+ * groupe qu'on ouvre en sachant déjà ce qu'on cherche. Les déploiements en
+ * dernier : on n'y va qu'une fois, le jour où l'on colle une clé.
+ */
+const TABS = ["you", "conversation", "deploys"] as const;
 
 /**
  * What belongs to me, not to the project.
@@ -19,6 +32,12 @@ const cn = getClassName(styles);
  * screens. That was the wrong place, for a simple reason: the menu answers
  * “what do I open”, and a language answers “how do I read”. Nobody changes it
  * twice — it belongs where you go once, with the rest of what is yours.
+ *
+ * Deux colonnes, comme les réglages du projet, et le meuble est le même
+ * (`:settings`) : ce sont les deux écrans où l'on vient régler quelque chose,
+ * et celui qui a appris l'un ne doit pas réapprendre l'autre. La pile suffisait
+ * à trois sections ; les clés de déploiement en faisaient une quatrième, et
+ * elles n'ont rien à voir avec la couleur d'un fil.
  */
 export default function Preferences({ onClose }: { onClose: () => void }) {
   const t = useT();
@@ -26,88 +45,125 @@ export default function Preferences({ onClose }: { onClose: () => void }) {
   const p = usePrefs();
   const quiet = p[DENSITY] === "quiet";
   const profile = (p[PROFILE] as Profile) || "dev";
+  const [tab, setTab] = useState<(typeof TABS)[number]>("you");
 
   return (
+    // Pleine hauteur, fixée : changer de groupe ne redimensionne plus la
+    // surface. Voir `ProjectSettings`, qui a payé le contraire.
     <Modal
+      wide
+      fill
       title={t("prefs.title")}
       subtitle={t("prefs.subtitle")}
       onClose={onClose}
     >
-      <div {...cn("Preferences")}>
-        {/* It takes effect on the spot, with no restart and no confirmation:
-            at the far end there is only a local write (§7). The theme is the
-            other half of this pair and it isn't here — it lives in the menu,
-            because it's the one you flip rather than set. */}
-        {/* Asked once at the first launch, changed here — a picture and a name
-            are the kind of thing you set again a month later, and editing
-            `prefs.json` by hand shouldn't be the way. */}
-        <section>
-          <h3 {...cn("section")}>{t("prefs.you")}</h3>
-          <div {...cn("identity")}>
+      <div {...cn(":settings")}>
+        <nav {...cn(":settings-nav")}>
+          {TABS.map((x) => (
             <button
-              {...cn("pick")}
-              onClick={() => void avatar.pick().catch(() => {})}
-              title={t("onboarding.pickAvatar")}
+              key={x}
+              {...cn(":settings-tab", { on: tab === x })}
+              onClick={() => setTab(x)}
             >
-              <Avatar size={40} />
+              {t(`prefs.tab_${x}`)}
             </button>
-            <input
-              {...cn("name")}
-              value={p[NAME] ?? ""}
-              placeholder={t("onboarding.namePlaceholder")}
-              maxLength={40}
-              onChange={(e) => prefs.write(NAME, e.target.value)}
-            />
-          </div>
+          ))}
+        </nav>
 
-          <div {...cn("segmented", "spaced")}>
-            {(["dev", "product"] as Profile[]).map((v) => (
-              <button
-                key={v}
-                {...cn("segment", { on: profile === v })}
-                onClick={() => prefs.write(PROFILE, v)}
-              >
-                {t(v === "dev" ? "onboarding.dev" : "onboarding.product")}
-              </button>
-            ))}
-          </div>
-        </section>
+        <div {...cn(":settings-body", "Preferences")}>
+          {tab === "you" && (
+            <>
+              {/* Asked once at the first launch, changed here — a picture and a
+                  name are the kind of thing you set again a month later, and
+                  editing `prefs.json` by hand shouldn't be the way. */}
+              <section>
+                <h3 {...cn(":settings-section")}>{t("prefs.you")}</h3>
+                <div {...cn("identity")}>
+                  <button
+                    {...cn("pick")}
+                    onClick={() => void avatar.pick().catch(() => {})}
+                    title={t("onboarding.pickAvatar")}
+                  >
+                    <Avatar size={40} />
+                  </button>
+                  <input
+                    {...cn("name")}
+                    value={p[NAME] ?? ""}
+                    placeholder={t("onboarding.namePlaceholder")}
+                    maxLength={40}
+                    onChange={(e) => prefs.write(NAME, e.target.value)}
+                  />
+                </div>
 
-        <section>
-          <h3 {...cn("section")}>{t("menu.language")}</h3>
-          <div {...cn("segmented")}>
-            {(["en", "fr"] as Locale[]).map((l) => (
-              <button
-                key={l}
-                {...cn("segment", { on: locale === l })}
-                onClick={() => setLocale(l)}
-              >
-                {l === "en" ? "English" : "Français"}
-              </button>
-            ))}
-          </div>
-        </section>
+                <div {...cn("segmented", "spaced")}>
+                  {(["dev", "product"] as Profile[]).map((v) => (
+                    <button
+                      key={v}
+                      {...cn("segment", { on: profile === v })}
+                      onClick={() => prefs.write(PROFILE, v)}
+                    >
+                      {t(v === "dev" ? "onboarding.dev" : "onboarding.product")}
+                    </button>
+                  ))}
+                </div>
+              </section>
 
-        <section>
-          <h3 {...cn("section")}>{t("prefs.conversation")}</h3>
-          <p {...cn("hint")}>{t("prefs.conversationHint")}</p>
+              {/* It takes effect on the spot, with no restart and no
+                  confirmation: at the far end there is only a local write (§7).
+                  The theme is the other half of this pair and it isn't here —
+                  it lives in the menu, because it's the one you flip rather
+                  than set. */}
+              <section>
+                <h3 {...cn(":settings-section")}>{t("menu.language")}</h3>
+                <div {...cn("segmented")}>
+                  {(["en", "fr"] as Locale[]).map((l) => (
+                    <button
+                      key={l}
+                      {...cn("segment", { on: locale === l })}
+                      onClick={() => setLocale(l)}
+                    >
+                      {l === "en" ? "English" : "Français"}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
 
-          <div {...cn("choices")}>
-            {[
-              { id: "", name: t("prefs.everything"), why: t("prefs.everythingWhy") },
-              { id: "quiet", name: t("prefs.quiet"), why: t("prefs.quietWhy") },
-            ].map((o) => (
-              <button
-                key={o.id || "full"}
-                {...cn("choice", { on: quiet === (o.id === "quiet") })}
-                onClick={() => prefs.write(DENSITY, o.id)}
-              >
-                <span {...cn("choiceName")}>{o.name}</span>
-                <span {...cn("choiceWhy")}>{o.why}</span>
-              </button>
-            ))}
-          </div>
-        </section>
+          {tab === "conversation" && (
+            <section>
+              <h3 {...cn(":settings-section")}>{t("prefs.conversation")}</h3>
+              <p {...cn("hint")}>{t("prefs.conversationHint")}</p>
+
+              <div {...cn("choices")}>
+                {[
+                  { id: "", name: t("prefs.everything"), why: t("prefs.everythingWhy") },
+                  { id: "quiet", name: t("prefs.quiet"), why: t("prefs.quietWhy") },
+                ].map((o) => (
+                  <button
+                    key={o.id || "full"}
+                    {...cn("choice", { on: quiet === (o.id === "quiet") })}
+                    onClick={() => prefs.write(DENSITY, o.id)}
+                  >
+                    <span {...cn("choiceName")}>{o.name}</span>
+                    <span {...cn("choiceWhy")}>{o.why}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {tab === "deploys" && (
+            <section>
+              <h3 {...cn(":settings-section")}>
+                <Rocket size={12} strokeWidth={1.75} />
+                {t("deploys.title")}
+                <Help>{t("prefs.deploysHint")}</Help>
+              </h3>
+              <DeployKeys />
+            </section>
+          )}
+        </div>
       </div>
     </Modal>
   );

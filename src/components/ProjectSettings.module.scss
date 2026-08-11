@@ -1,79 +1,11 @@
-// Deux colonnes : les noms à gauche, un seul groupe à droite.
+// Le meuble à deux colonnes — les noms à gauche, un seul groupe à droite — est
+// global (`:settings` dans `primitives.scss`) : les préférences ont pris la
+// même forme, et les deux écrans doivent se lire pareil. Il ne reste ici que ce
+// qui est propre aux réglages du projet.
 //
 // L'écran empilait tout — huit sections, trois hauteurs de fenêtre, et le
 // réglage qu'on cherchait toujours hors champ. Une liste qui grandit finit
 // par ne plus se lire ; on choisit d'abord de quoi on parle.
-// La hauteur ne dépend plus du groupe montré : la modale est fixée, et c'est
-// la colonne de droite qui défile. Changer d'onglet redimensionnait la surface
-// entière — l'écran sautait à chaque clic dans la colonne de gauche, ce qui est
-// le contraire de ce qu'un menu doit faire.
-.Shell {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  gap: 20px;
-}
-
-.nav {
-  flex: 0 0 152px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  // Un trait, pas seulement du vide. Deux colonnes séparées par un écart ne
-  // disent pas où finit la liste des groupes et où commence ce qu'on règle :
-  // on lit deux morceaux de la même page. Le trait court sur toute la hauteur
-  // de la zone — c'est l'étirement du parent qui l'y mène, pas une hauteur
-  // posée à la main.
-  padding-right: 20px;
-  border-right: 1px solid var(--border);
-}
-
-.tab {
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  text-align: left;
-
-  &:hover {
-    color: var(--text);
-    background: var(--surface-2);
-  }
-
-  // Le groupe montré. Un fond plein plutôt qu'un trait : il faut le voir sans
-  // le chercher, c'est la seule chose qui dise où l'on est.
-  &.on {
-    background: var(--surface-3);
-    color: var(--text-strong);
-  }
-}
-
-.ProjectSettings {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  // Plus d'air : trois sections par écran au lieu de huit collées.
-  gap: 30px;
-  // La barre de défilement ne mange pas la bordure du dernier champ.
-  padding-right: 6px;
-}
-
-.section {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 10px;
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-faint);
-}
 
 // Les enfants d'une section qui en tient plusieurs. Un réglage seul ne veut
 // rien dire ici : « Taille du fil » ne se comprend que sous « Compactage
@@ -112,69 +44,9 @@
   color: var(--text-muted);
 }
 
-// Le point d'interrogation. Assez discret pour qu'on le traverse sans le voir
-// quand on sait déjà, assez présent pour qu'on le trouve quand on ne sait pas.
-.helpWrap {
-  position: relative;
-  display: inline-flex;
-}
-
-.help {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border-radius: 50%;
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text-faint);
-  font-size: 9px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: 0;
-
-  &:hover,
-  &.on {
-    border-color: var(--n-500);
-    color: var(--text);
-  }
-}
-
-// L'explication, posée par-dessus. Elle ne pousse rien : ce qu'on lisait reste
-// là où on l'a laissé quand la bulle se referme.
-.bubble {
-  position: absolute;
-  top: calc(100% + 7px);
-  left: -9px;
-  z-index: 5;
-  width: 360px;
-  padding: 9px 11px;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-2);
-  box-shadow: 0 12px 30px var(--shadow);
-  // Le titre de section est capitalisé et espacé ; l'explication est une phrase.
-  color: var(--text-muted);
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.5;
-  text-transform: none;
-  letter-spacing: 0;
-  white-space: normal;
-
-  code {
-    padding: 1px 4px;
-    border-radius: 4px;
-    background: var(--surface-0);
-    font-family: var(--mono);
-    font-size: 10.5px;
-  }
-}
-
 // Plus aucun paragraphe permanent sur cet écran : ce qui expliquait est replié
-// derrière `.help`, ce qui nommait est passé dans `.label`.
+// derrière le point d'interrogation de `Help`, ce qui nommait est passé dans
+// `.label`.
 
 .stored {
   display: flex;
@@ -187,33 +59,6 @@
   background: color-mix(in srgb, var(--ok) 8%, transparent);
   color: var(--ok);
   font-size: 12px;
-}
-
-// Le nom de la clé porte la ligne ; il cède seul quand la place manque.
-.keyLabel {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text);
-}
-
-// Le compte, derrière le nom : il confirme, il ne distingue pas — deux clés
-// peuvent parfaitement le partager.
-.keyWho {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--mono);
-  font-size: 10px;
-  color: var(--text-faint);
-}
-
-.keyTypes {
-  margin-bottom: 8px;
 }
 
 .clear {

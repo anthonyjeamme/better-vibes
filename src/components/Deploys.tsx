@@ -133,18 +133,16 @@ export interface Wanted {
  * La modale du choix : on coche des projets, puis la ou les branches de
  * chacun, et « Terminé » arbitre.
  *
- * Les clés viennent des réglages du projet — ici on ne colle rien, on
+ * Les clés viennent des préférences — ici on ne colle rien, on
  * **choisit** dans ce qu'elles donnent à voir. Les branches proposées sont
  * celles des derniers déploiements : une branche jamais déployée n'a pas de
  * « dernier » à suivre.
  */
 function Picker({
-  projectId,
   followed,
   onDone,
   onClose,
 }: {
-  projectId: string;
   followed: Target[];
   /** Les projets voulus et leurs branches. À l'appelant d'arbitrer. */
   onDone: (wanted: Wanted[], shown: Set<string>) => void;
@@ -168,7 +166,7 @@ function Picker({
   useEffect(() => {
     let alive = true;
     void (async () => {
-      const keys = await invoke<Key[]>("deploy_keys_list", { projectId }).catch(() => []);
+      const keys = await invoke<Key[]>("deploy_keys_list").catch(() => []);
       if (!alive) return;
       if (keys.length === 0) {
         setNoKeys(true);
@@ -182,10 +180,7 @@ function Picker({
           try {
             return {
               key,
-              choices: await invoke<Choice[]>("deploy_projects", {
-                projectId,
-                keyId: key.id,
-              }),
+              choices: await invoke<Choice[]>("deploy_projects", { keyId: key.id }),
             };
           } catch (e) {
             if (alive) setErrors((prev) => [...prev, `${key.label} : ${String(e)}`]);
@@ -198,7 +193,7 @@ function Picker({
     return () => {
       alive = false;
     };
-  }, [projectId]);
+  }, []);
 
   /** Les projets dont les branches ont déjà été demandées. Une ref et pas
    *  l'état `opts` : la garde doit tenir au moment de l'appel, pas au dernier
@@ -212,7 +207,6 @@ function Picker({
     asked.current.add(c.project);
     setOpts((prev) => ({ ...prev, [c.project]: null }));
     void invoke<string[]>("deploy_branches", {
-      projectId,
       keyId,
       project: c.project,
       team: c.team,
@@ -222,7 +216,7 @@ function Picker({
         setOpts((prev) => ({ ...prev, [c.project]: [] }));
         setErrors((prev) => [...prev, `${c.name} : ${String(e)}`]);
       });
-  }, [projectId]);
+  }, []);
 
   /**
    * Chaque projet une seule fois, au premier compte qui le montre : deux clés
@@ -621,7 +615,6 @@ export default function Deploys({
           pas la faire disparaître sous les doigts. */}
       {picking && (
         <Picker
-          projectId={projectId}
           followed={targets}
           onDone={(wanted, shown) => void applyPick(wanted, shown)}
           onClose={() => setPicking(false)}
