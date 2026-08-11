@@ -233,6 +233,34 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
                  pas celles-ci, rien de ce qu'on y écrit n'apparaît dans ce projet. Quand on\n\
                  te rappelle de t'en servir, c'est `task_create` qu'il faut entendre.\n",
             );
+
+            /* --- une tâche n'est pas du travail pour maintenant
+             *
+             * **Le vocabulaire des outils a été écrit pour le fil d'une tâche, et
+             * il est servi à tout le monde.** Là-bas, « en_cours : tu y
+             * travailles » est exact — l'agent EST l'exécutant, c'est l'objet du
+             * fil. Ici, la même phrase dit le contraire de ce qu'on veut, et
+             * elle est lue par quelqu'un qui vient d'écrire une tâche.
+             *
+             * Le résultat se voyait tous les jours : l'agent crée la tâche, la
+             * passe en `en_cours`, et la fait dans la conversation. Il obéit à la
+             * lettre à ce qu'il a lu — le défaut est dans ce qu'on lui a dit, pas
+             * dans ce qu'il en a fait. Et `en_cours` est en trop deux fois :
+             * c'est l'atelier qui l'y met en lançant (voir `run`, côté tableau).
+             *
+             * **Seulement hors d'un fil de tâche.** Dans `task:<id>`, l'agent est
+             * bien l'exécutant, et lui dire de ne pas faire le travail serait la
+             * faute exactement inverse. On sait lequel on est : le fil le dit.
+             */
+            if !conversation.starts_with("task:") {
+                state.push_str(
+                    "Une tâche que tu crées est du travail POUR PLUS TARD, pas pour ce tour-ci :\n\
+                     elle attend dans le dépôt, et elle partira dans son propre fil le jour où\n\
+                     on la lancera. Tu l'écris, tu ne la fais pas — et tu ne la passes pas en\n\
+                     `en_cours`, c'est l'atelier qui l'y met en la lançant. Si le travail est à\n\
+                     faire maintenant, ici, ne crée pas de tâche : fais-le.\n",
+                );
+            }
         }
 
         if !open.is_empty() && crate::mcp::tasks_enabled(app, project_id) {

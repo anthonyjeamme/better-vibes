@@ -1621,7 +1621,13 @@ pub fn acp_cancel(
     };
     let params = json!({ "sessionId": session_id });
 
-    if crate::runs::cut_waits(&project_id, &conversation) == 0 {
+    let cut = crate::runs::cut_waits(&project_id, &conversation);
+    // **Dit au journal, parce que sans ça on ne peut pas trancher.** Les deux
+    // façons de rater — aucune attente trouvée, ou la réponse partie trop tard —
+    // se lisent pareil depuis l'agent : un `AbortError` nu. On a passé une
+    // session entière à en accuser la mauvaise.
+    log::info!("[acp] annulation de {conversation} : {cut} attente(s) coupée(s)");
+    if cut == 0 {
         return wire.notify("session/cancel", params);
     }
 
@@ -1636,10 +1642,25 @@ pub fn acp_cancel(
         {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        // … et le temps de l'écrire est le seul qu'on ne peut pas observer
-        // d'ici. Une poignée de millisecondes suffit, et le plafond au-dessus
-        // garantit qu'on ne retiendra jamais l'annulation bien longtemps.
-        std::thread::sleep(std::time::Duration::from_millis(60));
+        /* … et le temps de l'écrire est le seul qu'on ne peut pas observer d'ici.
+         *
+         * **Une poignée de millisecondes ne suffisait pas, et soixante était une
+         * estimation, pas une mesure.** Le registre se vide quand la commande
+         * rend la main dans son fil bloquant — mais la réponse a encore tout le
+         * chemin à faire : le fil bloquant vers l'asynchrone, la réponse HTTP du
+         * serveur MCP, puis le moteur qui doit la lire et la ranger dans le tour.
+         * L'annulation partait au milieu de ce trajet, le moteur jetait l'appel
+         * en cours, et l'agent recevait `AbortError` — précisément ce que couper
+         * l'attente existe pour lui épargner. Constaté sur une publication : la
+         * commande est allée au bout, l'agent a cru qu'elle n'était jamais
+         * partie, et il a annoncé le contraire de ce qui s'était produit.
+         *
+         * Une demi-seconde, donc, le même ordre de grandeur que le plafond
+         * ci-dessus — et personne ne sent une demi-seconde entre un clic sur
+         * « arrêter » et l'arrêt. C'est toujours une heuristique : on ne peut pas
+         * voir depuis ici que le moteur a absorbé la réponse. Mais elle est
+         * maintenant du bon côté, et le journal dit ce qui s'est passé. */
+        std::thread::sleep(std::time::Duration::from_millis(500));
         if let Err(e) = wire.notify("session/cancel", params) {
             log::warn!("[acp] annulation non transmise : {e}");
         }

@@ -512,7 +512,7 @@ fn all_tools() -> Value {
         },
         {
             "name": "task_create",
-            "description": "Crée une tâche. L'identifiant et les dates sont produits par l'outil — ne les fournis pas et ne les invente pas. Le titre doit être un résumé court et lisible, pas le verbatim de la demande : la demande complète va dans `request`.",
+            "description": "Crée une tâche : du travail POUR PLUS TARD, que tu ne fais pas maintenant. Elle est écrite dans le dépôt, elle attend, et elle partira dans SON PROPRE FIL quand l'humain la lancera depuis le tableau — ce n'est pas toi qui l'exécuteras. Si le travail est à faire tout de suite, dans cette conversation, alors ne crée pas de tâche : fais-le. L'identifiant et les dates sont produits par l'outil — ne les fournis pas et ne les invente pas. Le titre doit être un résumé court et lisible, pas le verbatim de la demande : la demande complète va dans `request`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -552,7 +552,7 @@ fn all_tools() -> Value {
         },
         {
             "name": "task_set_state",
-            "description": "Change l'état d'une tâche. Vocabulaire fermé : en_attente (pas commencée), en_cours (tu y travailles), a_valider (fini de ton côté, l'humain doit regarder), terminee (clos — c'est l'humain qui clôt, pas toi), echouee, bloquee (tu t'arrêtes et tu poses une question : ce n'est pas un échec).",
+            "description": "Change l'état d'une tâche. Vocabulaire fermé : en_attente (pas commencée, elle attend d'être lancée), en_cours (quelqu'un y travaille EN CE MOMENT — c'est l'atelier qui l'y met en la lançant, tu n'as pas à le faire), a_valider (fini de ton côté, l'humain doit regarder), terminee (clos — c'est l'humain qui clôt, pas toi), echouee, bloquee (tu t'arrêtes et tu poses une question : ce n'est pas un échec).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
