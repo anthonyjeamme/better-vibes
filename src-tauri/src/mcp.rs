@@ -375,7 +375,7 @@ fn level(app: &AppHandle, project_id: &str) -> String {
         .unwrap_or_default()
 }
 
-fn tools(with_tasks: bool, with_forks: bool) -> Value {
+fn tools(with_tasks: bool, with_forks: bool, with_deploys: bool) -> Value {
     let all = all_tools();
     let Some(list) = all.as_array() else {
         return all;
@@ -389,6 +389,7 @@ fn tools(with_tasks: bool, with_forks: bool) -> Value {
                 // The five task tools share the same prefix.
                 n if n.starts_with("task") => with_tasks,
                 "fork" => with_forks,
+                n if n.starts_with("deploy") => with_deploys,
                 _ => true,
             }
         })
@@ -587,6 +588,30 @@ fn all_tools() -> Value {
             }
         },
         {
+            "name": "deploy_watch",
+            "description": "Se faire prévenir du PROCHAIN déploiement d'une branche. À appeler juste après un `git push` : le push rend la main tout de suite, mais ce qu'il déclenche dure des minutes et se termine chez le fournisseur — sans ça, tu annonces « poussé » et tu n'apprendras jamais que le build a cassé. Rend la main AUSSITÔT, sans le verdict : ne l'attends pas dans ce tour. Si un build tourne déjà sur cette branche, c'est celui-là qui est suivi. Le verdict te sera glissé dans ton tour s'il dure encore, et rappelé par la situation sinon : succès avec l'adresse, échec avec la fin du journal de build. Réarmer sur la même branche remplace la surveillance précédente.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "branch": { "type": "string", "description": "la branche, telle que la forge la nomme — celle que tu viens de pousser" },
+                    "target": { "type": "string", "description": "identifiant de la cible, quand le projet en suit plusieurs ; inutile s'il n'y en a qu'une" }
+                },
+                "required": ["branch"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "deploy_log",
+            "description": "Le journal de build complet d'un déploiement, par son identifiant. Le début est coupé, jamais la fin : dans un journal de build, la cause est en bas. À utiliser quand la fin de journal reçue avec un échec ne suffit pas à conclure.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "deployment": { "type": "string", "description": "l'identifiant du déploiement, tel qu'il t'a été annoncé" },
+                    "target": { "type": "string", "description": "identifiant de la cible ; sans lui, on essaie celles du projet" }
+                },
+                "required": ["deployment"], "additionalProperties": false
+            }
+        },
+        {
             "name": "service_logs",
             "description": "Dernières lignes de sortie d'un service ou d'une commande. Avec `match`, on filtre d'abord et on coupe ensuite : c'est ce qu'il faut quand un démarrage bavard a repoussé l'erreur hors des dernières lignes. Les logs complets sont aussi sur disque, dans .better-vibes/logs/<id>.log, et se lisent avec les outils de fichiers.",
             "inputSchema": {
@@ -635,7 +660,18 @@ fn dispatch(app: &AppHandle, caller: &Caller, method: &str, params: Value) -> Re
             // La règle survit intacte : elle est appliquée à l'appel, où elle
             // ne coûte qu'un tour, et dans le cas rare où l'agent essaie.
             let with_forks = forks_enabled(app, &caller.project_id);
-            Ok(json!({ "tools": tools(with_tasks, with_forks) }))
+            // **Pas de cible, pas d'outils** — la même règle que pour les
+            // tâches, et pour la même raison : un outil annoncé puis refusé
+            // coûte un tour et un peu de confiance. Un projet qui ne livre nulle
+            // part n'a rien à surveiller, et `deploy_watch` n'aurait rien à lui
+            // répondre que « ce projet ne suit aucune cible ».
+            //
+            // Varie par projet, jamais entre un fork et son parent : le préfixe
+            // de cache reste partagé, ce qui est tout ce que la note ci-dessus
+            // demande.
+            let store = app.state::<crate::projects::SharedStore>();
+            let with_deploys = !crate::deploys::load(&store, &caller.project_id).is_empty();
+            Ok(json!({ "tools": tools(with_tasks, with_forks, with_deploys) }))
         }
         "tools/call" => {
             let name = params
@@ -943,6 +979,96 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
             } else {
                 tail.join("\n")
             }))
+        }
+
+        // **Le seul outil qui promet quelque chose pour plus tard.**
+        //
+        // Les autres agissent et rendent un résultat. Celui-ci ne rend qu'une
+        // promesse : le verdict arrivera par un autre chemin, dans ce tour s'il
+        // dure encore, par la situation sinon. D'où le texte de retour, qui dit
+        // surtout ce qu'il ne faut PAS faire — attendre ici.
+        "deploy_watch" => {
+            let branch = args
+                .get("branch")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("paramètre `branch` manquant")?
+                .to_string();
+            let want = args.get("target").and_then(Value::as_str).map(str::trim);
+
+            let targets = crate::deploys::load(&store, project_id);
+            let target = match want {
+                Some(id) => targets
+                    .into_iter()
+                    .find(|t| t.id == id)
+                    .ok_or_else(|| format!("cible inconnue : {id}"))?,
+                // **On ne choisit pas à sa place quand il y a un choix.** Une
+                // cible, c'est évident ; deux, et deviner reviendrait à
+                // surveiller le mauvais projet sans que rien ne le dise.
+                None => {
+                    let mut list = targets;
+                    if list.len() > 1 {
+                        let names: Vec<String> = list
+                            .iter()
+                            .map(|t| format!("{} [{}]", t.name, t.id))
+                            .collect();
+                        return Err(format!(
+                            "ce projet suit plusieurs cibles : précise `target`. {}",
+                            names.join(" · ")
+                        ));
+                    }
+                    list.pop()
+                        .ok_or("ce projet ne suit aucune cible de déploiement")?
+                }
+            };
+
+            let name = target.name.clone();
+            let watch = crate::deploys::arm(
+                app,
+                project_id,
+                &caller.conversation,
+                target,
+                branch.clone(),
+            )?;
+
+            Ok(text_result(format!(
+                "{}\n\nNe l'attends pas dans ce tour : le verdict te sera glissé s'il dure \
+                 encore, et rappelé par la situation sinon. En cas d'échec tu recevras la fin \
+                 du journal de build ; `deploy_log` en donne le reste.",
+                if watch.deployment.is_empty() {
+                    format!("J'attends le prochain déploiement de « {branch} » sur « {name} ».")
+                } else {
+                    format!(
+                        "Un déploiement de « {branch} » tourne DÉJÀ sur « {name} » \
+                         (identifiant {}) : c'est celui-là que je suis.",
+                        watch.deployment
+                    )
+                }
+            )))
+        }
+
+        "deploy_log" => {
+            let deployment = args
+                .get("deployment")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("paramètre `deployment` manquant")?
+                .to_string();
+            let target = args
+                .get("target")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            Ok(text_result(crate::deploys::log_of(
+                app,
+                &store,
+                project_id,
+                &deployment,
+                target,
+            )?))
         }
 
         // Le seul outil qui **crée** ce qu'il lance.

@@ -482,6 +482,79 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
         }
     }
 
+    // --- ce qui se livre
+    //
+    // **Rien n'est interrogé ici, et c'est la contrainte qui dessine le bloc.**
+    // Ce texte part à chaque tour : un appel au fournisseur ferait payer un
+    // aller-retour réseau à chaque message, et un Vercel lent retarderait la
+    // conversation elle-même. On ne lit donc que ce qui est gratuit — le fichier
+    // des cibles, et ce que le guetteur a laissé en mémoire.
+    //
+    // Conséquence assumée : on ne dit jamais « où en est main » de nous-mêmes.
+    // C'est `deploy_watch` qui va regarder, et lui seul.
+    {
+        let targets = crate::deploys::load(&store, project_id);
+        if !targets.is_empty() {
+            gap(&mut state);
+            let line: Vec<String> = targets
+                .iter()
+                .map(|t| {
+                    // L'identifiant parce que c'est ce que `deploy_watch`
+                    // demande quand il y a plusieurs cibles — même raison
+                    // qu'au-dessus pour les services.
+                    let branches = if t.branches.is_empty() {
+                        "toutes branches".to_string()
+                    } else {
+                        t.branches.join(", ")
+                    };
+                    format!("{} [{}] {branches}", t.name, t.id)
+                })
+                .collect();
+            state.push_str(&format!("Cibles de déploiement : {}\n", line.join(" · ")));
+            // **Dit ici et pas seulement dans la description de l'outil.** Un
+            // schéma d'outil peut être différé — il n'arrive alors qu'une fois
+            // l'outil envisagé, donc après la décision qu'il devait éclairer.
+            // Le réflexe à prendre est au moment du push, pas après.
+            state.push_str(
+                "Après un `git push`, appelle `deploy_watch` avec la branche : le push rend la\n\
+                 main tout de suite, le build dure des minutes et finit chez le fournisseur.\n\
+                 Sans ça, personne ne t'annoncera qu'il a cassé — et « poussé » n'est pas\n\
+                 « livré ».\n",
+            );
+
+            let watched = crate::deploys::recent(project_id);
+            if !watched.is_empty() {
+                let line: Vec<String> = watched
+                    .iter()
+                    .map(|w| {
+                        let said = match w.outcome.as_str() {
+                            "" if w.deployment.is_empty() => "j'attends".to_string(),
+                            "" => "en cours".to_string(),
+                            "ready" => "réussi".to_string(),
+                            "error" => "ÉCHOUÉ".to_string(),
+                            "canceled" => "annulé".to_string(),
+                            "none" => "rien n'est parti".to_string(),
+                            "timeout" => "toujours en cours, délai dépassé".to_string(),
+                            "unreachable" => "illisible — le fournisseur n'a pas répondu".to_string(),
+                            other => other.to_string(),
+                        };
+                        format!("{} sur « {} » {said}", w.branch, w.name)
+                    })
+                    .collect();
+                state.push_str(&format!("Déploiements surveillés : {}\n", line.join(" · ")));
+                // Le journal d'un échec se relit tant que le guet est là : c'est
+                // exactement le cas où le verdict est tombé hors de tout tour, et
+                // où l'agent l'apprend ici plutôt qu'en direct.
+                if watched.iter().any(|w| w.outcome == "error") {
+                    state.push_str(
+                        "Le journal d'un build cassé se lit avec `deploy_log` et l'identifiant du\n\
+                         déploiement.\n",
+                    );
+                }
+            }
+        }
+    }
+
     // --- unsorted captures
     //
     // **The word was never explained**, and an agent said so: of everything in

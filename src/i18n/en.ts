@@ -623,6 +623,7 @@ const en = {
     production: "prod",
     preview: "preview",
     log: "Hand the build log to the agent",
+    watching: "Watched: the next deployment's verdict will be announced to the agent",
     add: "Add…",
     pickTitle: "Follow deployments",
     pickHint:

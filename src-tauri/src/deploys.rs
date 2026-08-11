@@ -34,9 +34,10 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::projects::SharedStore;
 use crate::held::held;
@@ -148,7 +149,10 @@ fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, Str
     Ok(root.join(DIR).join(FILE))
 }
 
-fn load(store: &SharedStore, project_id: &str) -> Vec<Target> {
+/// Les cibles du projet. `pub` parce que le serveur MCP en a besoin : c'est
+/// dans cette liste qu'un agent choisit ce qu'il surveille, et il n'y a pas de
+/// seconde source.
+pub fn load(store: &SharedStore, project_id: &str) -> Vec<Target> {
     path(store, project_id)
         .ok()
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -524,6 +528,438 @@ fn fetch_target(
     match target.provider.as_str() {
         "vercel" => with_token(app, project_id, target, |token| vercel::fetch(token, target)),
         other => Err(format!("fournisseur inconnu : {other}")),
+    }
+}
+
+// ---------------------------------------------------------------------- guet
+//
+// **Le pendant de `runs::watch`, pour ce qui se livre.** Un `git push` rend la
+// main tout de suite ; ce qu'il déclenche dure des minutes et se termine chez
+// quelqu'un d'autre. Sans guetteur, un agent annonce « poussé » et tient le
+// travail pour fini — il n'a aucun moyen d'apprendre que le build a cassé. Le
+// panneau, lui, ne le sait que tant qu'une fenêtre le regarde : son sondage vit
+// dans un composant React, et un onglet démonté n'attend plus rien.
+//
+// **Rien n'est sondé depuis la situation.** Le préambule part à chaque tour :
+// y glisser un appel HTTP ferait payer un aller-retour Vercel à chaque message,
+// et un fournisseur lent retarderait la conversation elle-même. Le guetteur
+// sonde dans son fil à lui ; la situation ne fait que lire ce qu'il a laissé.
+
+/// L'intervalle de sondage. Vercel n'a pas de rappel qui nous parvienne — on
+/// regarde, donc. Quinze secondes ne se voient pas à l'échelle d'un build et ne
+/// pèsent rien à celle d'une API.
+const BEAT: Duration = Duration::from_secs(15);
+
+/// Combien de temps on attend qu'un déploiement **apparaisse**.
+///
+/// Passé ce délai on le dit, au lieu de se taire : une branche que le
+/// fournisseur ne connaît pas ne produira jamais rien, et un guetteur muet
+/// laisserait croire qu'on attend encore.
+const APPEAR_MAX: Duration = Duration::from_secs(20 * 60);
+
+/// Et combien de temps on suit un build une fois qu'il est parti.
+const BUILD_MAX: Duration = Duration::from_secs(30 * 60);
+
+/// Combien de pannes de suite avant de renoncer. Un réseau qui hoquette ne doit
+/// pas tuer le guet ; une clé révoquée ne doit pas le faire tourner vingt
+/// minutes pour rien.
+const GIVE_UP: u32 = 5;
+
+/// Ce qui part **dans le tour** quand un build casse.
+///
+/// La fin du journal, pas tout : `vercel::log` en garde déjà 20 000 pour qui le
+/// demande, mais une nouvelle qui s'invite au milieu d'un tour doit tenir en
+/// quelques lignes. Le reste est à un appel de `deploy_log`.
+const NEWS_MAX: usize = 2_000;
+
+/// Une surveillance : « le prochain déploiement de cette branche ».
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watch {
+    pub project: String,
+    pub target: String,
+    /// Le nom de la cible, pour que la nouvelle se lise sans table de
+    /// correspondance.
+    pub name: String,
+    pub branch: String,
+    /// Le fil qui a armé : c'est à lui, et à personne d'autre, qu'on parlera.
+    pub conversation: String,
+    /// Le déploiement suivi, dès qu'il est apparu. Vide tant qu'on attend.
+    pub deployment: String,
+    /// Vide tant que le guet court. Sinon `ready` · `error` · `canceled` tels
+    /// que le fournisseur les donne, ou l'un des trois verdicts qui ne viennent
+    /// pas de lui : `none` (rien n'est parti), `timeout` (le build n'en finit
+    /// pas), `unreachable` (on n'a pas pu regarder).
+    pub outcome: String,
+    pub url: String,
+    /// L'heure de l'armement, en millisecondes. Elle ordonne la liste — et elle
+    /// sert de signature : un guet dont l'heure ne correspond plus à ce que
+    /// porte le registre a été remplacé, et se retire sans rien dire.
+    pub since: u64,
+}
+
+/// Les surveillances, par `projet:cible:branche`.
+///
+/// Une par branche suivie, donc bornée par construction — et ré-armer remplace
+/// au lieu d'empiler. Elle meurt avec l'application, ce qui est exact : « le
+/// prochain déploiement » est une question de maintenant, pas du travail à
+/// ranger dans le dépôt.
+fn watches() -> &'static Mutex<HashMap<String, Watch>> {
+    static W: OnceLock<Mutex<HashMap<String, Watch>>> = OnceLock::new();
+    W.get_or_init(Default::default)
+}
+
+fn watch_key(project_id: &str, target: &str, branch: &str) -> String {
+    format!("{project_id}:{target}:{branch}")
+}
+
+fn now_ms() -> u64 {
+    std::time::UNIX_EPOCH
+        .elapsed()
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Un état dont on ne bougera plus. Tout le guet tient à cette question.
+fn settled(state: &str) -> bool {
+    matches!(state, "ready" | "error" | "canceled")
+}
+
+/// **La question du guet, isolée** : ce que le fournisseur vient de rendre
+/// nous concerne-t-il ?
+///
+/// Trois réponses, et les confondre donne trois pannes différentes :
+///
+/// - on ne suit rien, et l'on revoit ce qu'on voyait à l'armement — rien n'est
+///   parti. C'est l'état normal des trente secondes qui suivent un push, et le
+///   prendre pour un verdict annoncerait le build **précédent** à la place du
+///   nôtre ;
+/// - on ne suit rien, et l'identifiant a changé : c'est le prochain, celui
+///   qu'on attendait ;
+/// - on suit déjà, et l'identifiant a changé : un push plus récent a supplanté
+///   le nôtre. C'est lui la question désormais — personne n'attend le verdict
+///   d'un build que le suivant a rendu caduc.
+///
+/// Le cas limite est celui où repère et suivi sont le **même** : c'est ce qui
+/// arrive quand on arme sur un build déjà en vol. La première clause le tient.
+fn concerns(following: Option<&str>, baseline: Option<&str>, id: &str) -> bool {
+    following == Some(id) || baseline != Some(id)
+}
+
+/// Le dernier déploiement d'une branche, ou rien si elle n'en a jamais eu.
+///
+/// Une cible **de circonstance** plutôt qu'une seconde requête écrite à la
+/// main : `fetch` sait déjà interroger une branche et essayer les préfixes de
+/// forge, on lui donne donc la branche qu'on veut. Le jour d'un deuxième
+/// fournisseur, ce chemin-ci n'aura rien à apprendre.
+fn latest(
+    app: &AppHandle,
+    project_id: &str,
+    target: &Target,
+    branch: &str,
+) -> Result<Option<Deployment>, String> {
+    let one = Target {
+        branches: vec![branch.to_string()],
+        ..target.clone()
+    };
+    Ok(fetch_target(app, project_id, &one)?.into_iter().next())
+}
+
+/// La fin du journal d'un build cassé, taillée pour un tour de conversation.
+fn tail(app: &AppHandle, project_id: &str, target: &Target, id: &str) -> Option<String> {
+    let full = with_token(app, project_id, target, |token| vercel::log(token, target, id)).ok()?;
+    if full.len() <= NEWS_MAX {
+        return Some(full);
+    }
+    let mut cut = full.len() - NEWS_MAX;
+    while cut < full.len() && !full.is_char_boundary(cut) {
+        cut += 1;
+    }
+    Some(format!("[…]\n{}", &full[cut..]))
+}
+
+/// On a adopté un déploiement : le registre doit le savoir, sinon l'écran et la
+/// situation continuent d'annoncer une attente.
+fn note(key: &str, d: &Deployment) {
+    if let Some(w) = held(&watches()).get_mut(key) {
+        w.deployment = d.id.clone();
+        w.url = d.url.clone();
+    }
+}
+
+/// Le verdict : on range, et on le dit.
+///
+/// **Une seule sortie pour tout le guet.** Il y a six façons d'en finir, et six
+/// émissions dispersées auraient fini par diverger — l'une oubliant le journal,
+/// l'autre le nom de la cible.
+///
+/// `detail` dit deux choses selon le verdict, et c'est assumé : la fin du
+/// journal quand le build a cassé, la raison quand on n'a pas pu regarder. Dans
+/// les deux cas c'est « ce qu'il faut lire pour comprendre », et le texte qui
+/// l'introduit est choisi par celui qui l'affiche.
+fn settle(
+    app: &AppHandle,
+    key: &str,
+    outcome: &str,
+    found: Option<&Deployment>,
+    detail: Option<String>,
+) {
+    let done = {
+        let mut all = held(&watches());
+        let Some(w) = all.get_mut(key) else { return };
+        w.outcome = outcome.to_string();
+        if let Some(d) = found {
+            w.deployment = d.id.clone();
+            w.url = d.url.clone();
+        }
+        w.clone()
+    };
+
+    let _ = app.emit(
+        "deploys://ended",
+        serde_json::json!({
+            "projectId": done.project,
+            "conversation": done.conversation,
+            "target": done.target,
+            "name": done.name,
+            "branch": done.branch,
+            "deployment": done.deployment,
+            "outcome": done.outcome,
+            "url": done.url,
+            "commit": found.map(|d| d.commit.clone()).unwrap_or_default(),
+            "message": found.map(|d| d.message.clone()).unwrap_or_default(),
+            "detail": detail.unwrap_or_default(),
+        }),
+    );
+}
+
+/// Arme une surveillance et rend ce qu'elle va suivre.
+///
+/// **La première lecture est synchrone**, et c'est ce qui permet de répondre
+/// autre chose qu'« entendu » : on sait dire, sur-le-champ, si un build tourne
+/// déjà ou si l'on attend le suivant. Un aller-retour dans un appel d'outil est
+/// exactement ce qu'un appel d'outil est censé coûter.
+pub fn arm(
+    app: &AppHandle,
+    project_id: &str,
+    conversation: &str,
+    target: Target,
+    branch: String,
+) -> Result<Watch, String> {
+    let seen = latest(app, project_id, &target, &branch)?;
+
+    // **Un build déjà en vol EST le déploiement de cette branche.** « Je
+    // surveille main » ne veut pas dire « j'ignore celui qui tourne pour
+    // attendre le suivant » : c'est celui-là qu'on regarde. Et c'est le cas
+    // normal, puisqu'on arme juste après un push — le temps de le dire, le
+    // fournisseur a déjà pris le travail.
+    let running = seen.as_ref().filter(|d| !settled(&d.state)).cloned();
+    // Le repère, sinon : est « le prochain » celui qui ne lui ressemble pas.
+    let baseline = seen.map(|d| d.id);
+
+    let watch = Watch {
+        project: project_id.to_string(),
+        target: target.id.clone(),
+        name: target.name.clone(),
+        branch: branch.clone(),
+        conversation: conversation.to_string(),
+        deployment: running.as_ref().map(|d| d.id.clone()).unwrap_or_default(),
+        outcome: String::new(),
+        url: running.as_ref().map(|d| d.url.clone()).unwrap_or_default(),
+        since: now_ms(),
+    };
+    let key = watch_key(project_id, &target.id, &branch);
+    held(&watches()).insert(key.clone(), watch.clone());
+    let _ = app.emit("deploys://watch", &watch);
+
+    let app = app.clone();
+    let project_id = project_id.to_string();
+    let stamp = watch.since;
+    let mut following = running.map(|d| d.id);
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let mut fails = 0u32;
+
+        loop {
+            std::thread::sleep(BEAT);
+
+            // Remplacé depuis : ce guet-ci n'a plus rien à dire, et surtout pas
+            // sur une branche que quelqu'un d'autre suit maintenant.
+            if held(&watches()).get(&key).map(|w| w.since) != Some(stamp) {
+                return;
+            }
+
+            let got = match latest(&app, &project_id, &target, &branch) {
+                Ok(v) => {
+                    fails = 0;
+                    v
+                }
+                // **Une panne ne tue pas le guet, une panne qui dure si.** Un
+                // réseau qui hoquette se rattrape au battement suivant ; une clé
+                // révoquée, jamais — et se taire vingt minutes serait alors le
+                // pire des deux, puisqu'on aurait promis de prévenir.
+                Err(e) => {
+                    fails += 1;
+                    if fails >= GIVE_UP {
+                        settle(&app, &key, "unreachable", None, Some(e));
+                        return;
+                    }
+                    continue;
+                }
+            };
+
+            // Rien encore, ou rien de neuf : on attend, dans la limite du délai.
+            let fresh =
+                got.filter(|d| concerns(following.as_deref(), baseline.as_deref(), &d.id));
+            let Some(d) = fresh else {
+                // **Deux silences, et les confondre enverrait chercher au mauvais
+                // endroit.** Tant qu'on n'a rien adopté, ne rien voir veut dire
+                // que rien n'est parti — la branche n'est peut-être pas
+                // connectée. Une fois qu'on suit, ne plus rien voir n'est pas
+                // ça : c'est un déploiement qui a disparu de la liste, et
+                // annoncer « rien n'est parti » serait faux.
+                let watching = following.is_some();
+                let deadline = if watching { BUILD_MAX } else { APPEAR_MAX };
+                if start.elapsed() >= deadline {
+                    settle(&app, &key, if watching { "timeout" } else { "none" }, None, None);
+                    return;
+                }
+                continue;
+            };
+
+            // Un identifiant qui change alors qu'on suivait déjà veut dire qu'un
+            // push plus récent a supplanté le nôtre. C'est lui, désormais, la
+            // question qu'on pose : personne n'attend le verdict d'un build que
+            // le suivant a déjà rendu caduc.
+            if following.as_deref() != Some(d.id.as_str()) {
+                following = Some(d.id.clone());
+                note(&key, &d);
+            }
+
+            if settled(&d.state) {
+                let detail = if d.state == "error" {
+                    tail(&app, &project_id, &target, &d.id)
+                } else {
+                    None
+                };
+                settle(&app, &key, &d.state, Some(&d), detail);
+                return;
+            }
+
+            if start.elapsed() >= BUILD_MAX {
+                settle(&app, &key, "timeout", Some(&d), None);
+                return;
+            }
+        }
+    });
+
+    Ok(watch)
+}
+
+/// Ce que la situation et l'écran doivent dire : les guets en cours, puis les
+/// derniers verdicts rendus.
+///
+/// Les terminés y sont, et c'est le point : un verdict tombé alors qu'aucun
+/// tour n'était ouvert n'a réveillé personne, et c'est ici qu'il se rattrape.
+pub fn recent(project_id: &str) -> Vec<Watch> {
+    const DONE_MAX: usize = 3;
+    let all = held(&watches());
+    let mine = || all.values().filter(|w| w.project == project_id);
+
+    let mut live: Vec<Watch> = mine().filter(|w| w.outcome.is_empty()).cloned().collect();
+    let mut done: Vec<Watch> = mine().filter(|w| !w.outcome.is_empty()).cloned().collect();
+    live.sort_by(|a, b| b.since.cmp(&a.since));
+    done.sort_by(|a, b| b.since.cmp(&a.since));
+    done.truncate(DONE_MAX);
+    live.extend(done);
+    live
+}
+
+#[tauri::command]
+pub fn deploys_watching(project_id: String) -> Vec<Watch> {
+    recent(&project_id)
+}
+
+/// Le journal d'un déploiement, **sans avoir à nommer sa cible**.
+///
+/// L'écran sait toujours de quelle cible vient la ligne qu'on clique ; un agent
+/// qui a lu un identifiant dans une nouvelle, non — et le lui faire deviner
+/// reviendrait à lui faire lister les cibles pour rien. On essaie donc celles du
+/// projet dans l'ordre, et on rend la première qui répond.
+pub fn log_of(
+    app: &AppHandle,
+    store: &SharedStore,
+    project_id: &str,
+    deployment_id: &str,
+    target_id: Option<&str>,
+) -> Result<String, String> {
+    let targets = load(store, project_id);
+    let mut tried: Vec<&Target> = targets.iter().collect();
+    if let Some(want) = target_id {
+        tried.retain(|t| t.id == want);
+        if tried.is_empty() {
+            return Err(format!("cible inconnue : {want}"));
+        }
+    }
+    if tried.is_empty() {
+        return Err("ce projet ne suit aucune cible de déploiement".into());
+    }
+
+    let mut last = String::new();
+    for t in tried {
+        match with_token(app, project_id, t, |token| vercel::log(token, t, deployment_id)) {
+            Ok(v) => return Ok(v),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{concerns, settled};
+
+    /// Le repère pris à l'armement. C'est le cas normal juste après un push :
+    /// le fournisseur n'a pas encore ouvert le build, et le dernier qu'on voit
+    /// est celui d'avant.
+    #[test]
+    fn le_deploiement_deja_la_ne_passe_pas_pour_le_prochain() {
+        assert!(!concerns(None, Some("dpl_vieux"), "dpl_vieux"));
+        assert!(concerns(None, Some("dpl_vieux"), "dpl_neuf"));
+    }
+
+    /// Une branche jamais déployée n'a pas de repère : le premier venu est bien
+    /// celui qu'on attendait.
+    #[test]
+    fn sans_repere_le_premier_venu_est_le_bon() {
+        assert!(concerns(None, None, "dpl_premier"));
+    }
+
+    /// **Armé sur un build déjà en vol** : repère et suivi valent le même
+    /// identifiant. Sans la première clause, le battement suivant reprendrait
+    /// notre propre déploiement pour le repère et l'on attendrait un « prochain »
+    /// qui ne viendra jamais.
+    #[test]
+    fn un_build_deja_en_vol_reste_celui_qu_on_suit() {
+        assert!(concerns(Some("dpl_encours"), Some("dpl_encours"), "dpl_encours"));
+    }
+
+    /// Un push plus récent supplante : c'est lui la question, désormais.
+    #[test]
+    fn un_push_plus_recent_prend_la_place() {
+        assert!(concerns(Some("dpl_neuf"), Some("dpl_vieux"), "dpl_plus_neuf"));
+    }
+
+    /// Et l'on ne rend un verdict que sur un état dont on ne bougera plus : un
+    /// `building` annoncé comme un résultat serait le pire des deux.
+    #[test]
+    fn seuls_les_etats_definitifs_rendent_un_verdict() {
+        for s in ["ready", "error", "canceled"] {
+            assert!(settled(s), "{s}");
+        }
+        for s in ["queued", "building", "initializing", ""] {
+            assert!(!settled(s), "{s}");
+        }
     }
 }
 

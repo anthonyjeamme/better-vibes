@@ -2201,6 +2201,64 @@ export default function Conversations({ projectId }: { projectId: string }) {
     [projectId]
   );
 
+  /**
+   * Le verdict d'un déploiement surveillé.
+   *
+   * Le jumeau de `runs://ended`, et il obéit à la même règle : `notify` se
+   * glisse dans le tour en cours et **ne réveille jamais** un agent au repos.
+   * Un build qui finit pendant que tu lis n'a pas à voler l'écran — la
+   * situation le dira au message suivant, gratuitement.
+   *
+   * La phrase est composée ici et pas côté Rust : c'est le seul endroit qui
+   * connaisse déjà le vocabulaire de l'atelier, et le module de déploiement n'a
+   * pas à savoir comment on parle à un agent.
+   */
+  useEffect(
+    () =>
+      subscribe(
+        listen<{
+          projectId: string;
+          conversation: string;
+          name: string;
+          branch: string;
+          deployment: string;
+          outcome: string;
+          url: string;
+          detail: string;
+        }>("deploys://ended", (e) => {
+          const d = e.payload;
+          if (d.projectId !== projectId || !d.conversation) return;
+
+          const what = `Le déploiement de « ${d.branch} » sur « ${d.name} »`;
+          const said = (() => {
+            switch (d.outcome) {
+              case "ready":
+                return `${what} a RÉUSSI.${d.url ? ` Adresse : ${d.url}` : ""}`;
+              case "error":
+                return (
+                  `${what} a ÉCHOUÉ.\n\nFin du journal de build :\n${d.detail}\n\n` +
+                  `Le journal complet se lit avec deploy_log et l'identifiant ${d.deployment}.`
+                );
+              case "canceled":
+                return `${what} a été ANNULÉ.`;
+              // Les trois verdicts qui ne viennent pas du fournisseur. Ils
+              // disent « je cesse de regarder », et pourquoi — un guetteur qui
+              // s'arrête en silence est pire que pas de guetteur du tout.
+              case "none":
+                return `${what} : rien n'est parti depuis vingt minutes. La branche n'est peut-être pas connectée au fournisseur. J'arrête de surveiller.`;
+              case "timeout":
+                return `${what} tourne toujours au bout de trente minutes. J'arrête de surveiller — le panneau des déploiements garde la suite.`;
+              default:
+                return `${what} : je n'ai pas pu le lire — ${d.detail || "le fournisseur n'a pas répondu"}. J'arrête de surveiller.`;
+            }
+          })();
+
+          void streamOf(d.conversation).notify(`[atelier] ${said}`);
+        })
+      ),
+    [projectId]
+  );
+
   useEffect(() => {
     localStorage.setItem("conv:active", JSON.stringify(active));
   }, [active]);

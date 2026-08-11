@@ -107,6 +107,18 @@
   color: var(--text);
 }
 
+// Un agent attend le verdict de cette branche.
+//
+// Collé à la branche et pas au bout de la ligne : ce n'est pas un état du
+// déploiement, c'est une chose qu'on a dite **de cette branche-là**. Discret
+// par construction — il informe, il ne réclame rien.
+.watch {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  color: var(--text-faint);
+}
+
 // Le message de commit porte la ligne : c'est lui qui dit **quoi** vient de
 // se livrer. Il cède seul quand la place manque.
 .what {

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
   Check,
   ChevronRight,
+  Eye,
   Plus,
   RefreshCw,
   Rocket,
@@ -11,6 +13,7 @@ import {
 import getClassName from "../lib/classname";
 import { translate, useT } from "../i18n";
 import { useFold } from "../lib/fold";
+import { subscribe } from "../lib/subscribe";
 import { stream } from "../store/acpStream";
 import Modal from "./Modal";
 import StatusDot, { type Status } from "./StatusDot";
@@ -61,6 +64,14 @@ interface Deployment {
 interface Fetched {
   list: Deployment[];
   errors: string[];
+}
+
+/** Miroir de `deploys::Watch` — un agent attend le verdict de cette branche. */
+interface Watch {
+  target: string;
+  branch: string;
+  /** Vide tant que le guet court. */
+  outcome: string;
 }
 
 /** Le vocabulaire du point : un build qui tourne **attend**, comme un service
@@ -460,6 +471,56 @@ export default function Deploys({
   }, [active, rows, refresh]);
 
   /**
+   * Les branches qu'un agent surveille.
+   *
+   * **On ne sonde pas d'ici** : le guetteur vit côté Rust, il tient déjà son
+   * horloge, et une seconde ici doublerait les appels au fournisseur pour la
+   * même question. On lit son registre à l'arrivée, puis à chaque fois qu'il
+   * bouge.
+   *
+   * Un verdict rendu vaut aussi relecture de la liste : s'il est tombé, c'est
+   * qu'un déploiement a bougé, et le panneau montrerait encore l'état d'avant.
+   */
+  const [watched, setWatched] = useState<Watch[]>([]);
+  const readWatched = useCallback(
+    () =>
+      invoke<Watch[]>("deploys_watching", { projectId })
+        .then(setWatched)
+        .catch(() => setWatched([])),
+    [projectId]
+  );
+
+  useEffect(() => {
+    void readWatched();
+  }, [readWatched]);
+
+  useEffect(
+    () =>
+      subscribe(
+        listen<{ projectId: string }>("deploys://watch", (e) => {
+          if (e.payload.projectId === projectId) void readWatched();
+        })
+      ),
+    [projectId, readWatched]
+  );
+
+  useEffect(
+    () =>
+      subscribe(
+        listen<{ projectId: string }>("deploys://ended", (e) => {
+          if (e.payload.projectId !== projectId) return;
+          void readWatched();
+          void refresh();
+        })
+      ),
+    [projectId, readWatched, refresh]
+  );
+
+  /** Un guet **en cours** sur cette branche. Un verdict rendu n'en est plus un. */
+  const watching = (target: string, branch: string) =>
+    watched.some((w) => !w.outcome && w.target === target && w.branch === branch);
+
+  /**
    * Le verdict de la modale. Une cible qui n'apparaissait pas dans la liste —
    * sa clé a été oubliée depuis — n'est **pas** désuivie en silence : on ne
    * retire que ce qui a été montré puis décoché. Un projet gardé reprend ses
@@ -600,6 +661,14 @@ export default function Deploys({
                       {/* La branche d'abord : c'est la ligne « où en est
                           main ? », le message ne fait que la dater. */}
                       {d.branch && <span {...cn("branch")}>{d.branch}</span>}
+                      {/* Un agent attend le verdict de cette branche. C'est
+                          l'information qui manquait le plus : sans elle, on ne
+                          sait pas si quelqu'un d'autre regarde déjà. */}
+                      {watching(target.id, d.branch) && (
+                        <span {...cn("watch")} title={t("deploys.watching")}>
+                          <Eye size={11} strokeWidth={1.75} />
+                        </span>
+                      )}
                       <span {...cn("env", { prod: d.env === "production" })}>
                         {t(d.env === "production" ? "deploys.production" : "deploys.preview")}
                       </span>

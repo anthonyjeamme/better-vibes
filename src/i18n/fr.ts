@@ -622,6 +622,7 @@ const fr: Partial_<Catalogue> = {
     production: "prod",
     preview: "préversion",
     log: "Donner le journal du build à l'agent",
+    watching: "Surveillée : le verdict du prochain déploiement sera annoncé à l'agent",
     add: "Ajouter…",
     pickTitle: "Suivre des déploiements",
     pickHint:
