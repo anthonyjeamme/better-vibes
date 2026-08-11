@@ -307,32 +307,49 @@ pub fn forget_project(store: State<'_, SharedStore>, id: String) -> Vec<Project>
     store.sorted()
 }
 
+/// **`async`, parce qu'on sort du processus.** Ouvrir l'Explorateur sur un
+/// dossier passe par le shell de Windows, qui peut mettre plusieurs secondes à
+/// répondre s'il est occupé — et sur le fil de l'interface, ces secondes-là sont
+/// une fenêtre gelée. Le `Result` n'est pas un caprice : Tauri l'exige d'une
+/// commande `async` qui emprunte un `State`.
 #[tauri::command]
-pub fn reveal_in_explorer(app: AppHandle, store: State<'_, SharedStore>, id: String) {
-    use tauri_plugin_opener::OpenerExt;
-
+pub async fn reveal_in_explorer(
+    app: AppHandle,
+    store: State<'_, SharedStore>,
+    id: String,
+) -> Result<(), String> {
     let Some(project) = held(&store).get(&id) else {
-        return;
+        return Ok(());
     };
-    if let Err(e) = app.opener().reveal_item_in_dir(&project.path) {
-        log::error!("reveal impossible : {e}");
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_opener::OpenerExt;
+        if let Err(e) = app.opener().reveal_item_in_dir(&project.path) {
+            log::error!("reveal impossible : {e}");
+        }
+    })
+    .await
+    .map_err(|e| format!("ouverture de l'Explorateur interrompue : {e}"))
 }
 
 /// Opens a URL in the system browser.
 /// Essential as soon as we render markdown: without it, clicking a link makes
 /// the webview navigate and the application disappears under the web page.
+///
+/// **`async` pour la même raison que ci-dessus** : lancer le navigateur est un
+/// appel au shell, et un navigateur qui démarre à froid prend son temps.
 #[tauri::command]
-pub fn open_external(app: AppHandle, url: String) {
-    use tauri_plugin_opener::OpenerExt;
-
+pub async fn open_external(app: AppHandle, url: String) {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         log::warn!("link refused (scheme not allowed): {url}");
         return;
     }
-    if let Err(e) = app.opener().open_url(url, None::<&str>) {
-        log::error!("ouverture du lien impossible : {e}");
-    }
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_opener::OpenerExt;
+        if let Err(e) = app.opener().open_url(url, None::<&str>) {
+            log::error!("ouverture du lien impossible : {e}");
+        }
+    })
+    .await;
 }
 
 /// What `.better-vibes/` must **not** carry into the repository.

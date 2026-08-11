@@ -15,7 +15,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -29,7 +29,9 @@ type Pending = Arc<Mutex<HashMap<i64, SyncSender<Result<Value, Value>>>>>;
 
 pub struct Agent {
     child: Child,
-    stdin: Arc<Mutex<ChildStdin>>,
+    /// L'entrée du fil d'écriture, pas le tuyau. Voir `spawn_writer` : c'est ce
+    /// remplacement qui a supprimé le gel quotidien.
+    stdin: Sender<Value>,
     next_id: Arc<AtomicI64>,
     pending: Pending,
     pub session_id: String,
@@ -372,14 +374,81 @@ fn spawn_failed(e: std::io::Error) -> String {
     }
 }
 
-fn write_msg(stdin: &Arc<Mutex<ChildStdin>>, msg: &Value) -> Result<(), String> {
-    let mut line = serde_json::to_string(msg).map_err(|e| e.to_string())?;
-    line.push('\n');
-    let mut guard = held(&stdin);
-    guard
-        .write_all(line.as_bytes())
-        .and_then(|_| guard.flush())
-        .map_err(|e| e.to_string())
+/// **Personne n'écrit dans le tuyau de l'agent. On dépose, un fil écrit.**
+///
+/// C'est le correctif d'un gel qui revenait deux fois par jour, et il vaut la
+/// peine d'être raconté, parce que le code d'avant avait l'air raisonnable.
+///
+/// Avant, `write_msg` prenait un `Mutex<ChildStdin>` et écrivait. Or **une
+/// écriture de tuyau n'a pas de délai d'attente** : elle rend la main quand le
+/// lecteur d'en face a consommé, et pas avant. Deux conséquences, qui se sont
+/// rejointes.
+///
+/// D'abord l'interblocage à deux tuyaux, classique et entièrement de notre
+/// fait. La boucle de lecture répondait aux demandes de l'agent **depuis la
+/// boucle elle-même** : sur `fs/read_text_file`, elle renvoyait le contenu
+/// entier du fichier dans `stdin`. Un fichier plus gros que le tampon, et
+/// l'écriture attend ; pendant qu'elle attend, la boucle ne vide plus `stdout` ;
+/// l'agent, lui, se bloque à écrire dans ce `stdout` plein, donc ne lit plus son
+/// `stdin` — et l'écriture qu'on attendait n'aboutira jamais. Chacun attend
+/// l'autre, pour toujours, sur une opération aussi ordinaire que lire un
+/// fichier.
+///
+/// Ensuite la contagion. Le fil bloqué gardait le `Mutex` du `stdin`, et
+/// `acp_respond_permission` — une commande **synchrone**, donc exécutée sur le
+/// fil de l'interface — le réclamait au premier clic de permission, en tenant
+/// déjà le verrou global de *toutes* les conversations. Toutes les fenêtres
+/// mouraient d'un coup, et Windows finissait par fermer la fenêtre
+/// (`AppHangB1`, même signature de gel `2e56` de la 0.4.0 à la 0.4.24).
+///
+/// **Une file supprime les deux d'un coup**, et pas par prudence : par forme.
+/// Déposer ne bloque pas. La boucle de lecture ne peut donc plus cesser de vider
+/// `stdout`, et l'interblocage n'est plus seulement improbable, il est
+/// impossible à construire. Si l'agent se fige quand même, un seul fil attend —
+/// celui-ci — et il n'a rien que quiconque réclame.
+///
+/// **Sans borne**, et c'est le choix délibéré : borner obligerait à jeter des
+/// messages ou à bloquer le déposant, c'est-à-dire à casser le protocole ou à
+/// réintroduire ce qu'on vient d'enlever. Une file qui gonfle est le symptôme
+/// d'un agent mort, et un agent mort se tue ; de la mémoire en trop se récupère,
+/// une session gelée non.
+fn spawn_writer(mut stdin: ChildStdin, who: String) -> Sender<Value> {
+    let (tx, rx) = channel::<Value>();
+    std::thread::spawn(move || {
+        for msg in rx {
+            let Ok(mut line) = serde_json::to_string(&msg) else {
+                continue;
+            };
+            line.push('\n');
+            if stdin
+                .write_all(line.as_bytes())
+                .and_then(|_| stdin.flush())
+                .is_err()
+            {
+                // Le tuyau est fermé : l'agent est parti. Rien à signaler —
+                // c'est la fin normale d'un processus qu'on a tué nous-mêmes,
+                // et la boucle de lecture l'annonce déjà par `acp://closed`.
+                break;
+            }
+        }
+        log::info!("[acp] fil d'écriture terminé pour {who}");
+    });
+    tx
+}
+
+/// Dépose un message pour l'agent. **Ne bloque jamais.**
+///
+/// Par valeur et non par référence : la réponse à `fs/read_text_file` porte un
+/// fichier entier, et le recopier pour l'envoyer serait un mégaoctet dupliqué à
+/// chaque lecture.
+///
+/// L'erreur ne se produit que si le fil d'écriture est mort, donc si l'agent
+/// l'est : la dire vaut mieux que de la taire, l'appelant a un tour en cours à
+/// refermer.
+fn write_msg(stdin: &Sender<Value>, msg: Value) -> Result<(), String> {
+    stdin
+        .send(msg)
+        .map_err(|_| "l'agent ne reçoit plus (fil d'écriture fermé)".to_string())
 }
 
 /// What a request needs, and nothing else — so it can be taken **out from
@@ -393,7 +462,7 @@ fn write_msg(stdin: &Arc<Mutex<ChildStdin>>, msg: &Value) -> Result<(), String> 
 struct Wire {
     next_id: Arc<AtomicI64>,
     pending: Pending,
-    stdin: Arc<Mutex<ChildStdin>>,
+    stdin: Sender<Value>,
 }
 
 impl Wire {
@@ -404,7 +473,7 @@ impl Wire {
 
         write_msg(
             &self.stdin,
-            &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
+            json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
         )?;
 
         match rx.recv_timeout(REQUEST_TIMEOUT) {
@@ -420,7 +489,7 @@ impl Wire {
     fn notify(&self, method: &str, params: Value) -> Result<(), String> {
         write_msg(
             &self.stdin,
-            &json!({ "jsonrpc": "2.0", "method": method, "params": params }),
+            json!({ "jsonrpc": "2.0", "method": method, "params": params }),
         )
     }
 }
@@ -452,7 +521,7 @@ fn spawn_reader(
     cwd: String,
     reader: impl BufRead + Send + 'static,
     pending: Pending,
-    stdin: Arc<Mutex<ChildStdin>>,
+    stdin: Sender<Value>,
     turn_text: Arc<Mutex<String>>,
 ) {
     std::thread::spawn(move || {
@@ -519,14 +588,14 @@ fn spawn_reader(
     });
 }
 
-fn reply(stdin: &Arc<Mutex<ChildStdin>>, id: i64, result: Value) {
-    let _ = write_msg(stdin, &json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+fn reply(stdin: &Sender<Value>, id: i64, result: Value) {
+    let _ = write_msg(stdin, json!({ "jsonrpc": "2.0", "id": id, "result": result }));
 }
 
-fn reply_err(stdin: &Arc<Mutex<ChildStdin>>, id: i64, code: i64, message: &str) {
+fn reply_err(stdin: &Sender<Value>, id: i64, code: i64, message: &str) {
     let _ = write_msg(
         stdin,
-        &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }),
+        json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }),
     );
 }
 
@@ -592,7 +661,7 @@ fn bare(cmd: &str) -> &str {
 /// The protocol only carries an option id: **a refusal can't carry a message**.
 /// That's why the rule is written in the situation — the refusal applies it, it
 /// doesn't teach it.
-fn refuse(stdin: &Arc<Mutex<ChildStdin>>, id: i64, params: &Value) {
+fn refuse(stdin: &Sender<Value>, id: i64, params: &Value) {
     let option = params
         .get("options")
         .and_then(Value::as_array)
@@ -701,7 +770,7 @@ fn handle_agent_request(
     project_id: &str,
     key: &str,
     cwd: &str,
-    stdin: &Arc<Mutex<ChildStdin>>,
+    stdin: &Sender<Value>,
     id: i64,
     method: &str,
     params: Option<&Value>,
@@ -815,7 +884,10 @@ pub fn oneshot(
         .map_err(spawn_failed)?;
     crate::jobs::adopt(&child);
 
-    let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("pas de stdin")?));
+    let stdin = spawn_writer(
+        child.stdin.take().ok_or("pas de stdin")?,
+        "une analyse jetable".to_string(),
+    );
     let stdout = child.stdout.take().ok_or("pas de stdout")?;
     let stderr = child.stderr.take().ok_or("pas de stderr")?;
     let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
@@ -910,7 +982,7 @@ pub fn oneshot(
         held(&pending).insert(id, tx);
         write_msg(
             &stdin,
-            &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
+            json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
         )?;
         match rx.recv_timeout(wait) {
             Ok(Ok(v)) => Ok(v),
@@ -1127,7 +1199,10 @@ fn boot(
         .map_err(spawn_failed)?;
     crate::jobs::adopt(&child);
 
-    let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("pas de stdin")?));
+    let stdin = spawn_writer(
+        child.stdin.take().ok_or("pas de stdin")?,
+        format!("{project_id}/{conversation}"),
+    );
     let stdout = child.stdout.take().ok_or("pas de stdout")?;
     let stderr = child.stderr.take().ok_or("pas de stderr")?;
     let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
@@ -1399,7 +1474,7 @@ pub async fn acp_prompt(
 
     write_msg(
         &agent.stdin,
-        &json!({
+        json!({
             "jsonrpc": "2.0",
             "id": id,
             "method": "session/prompt",
@@ -1447,8 +1522,20 @@ pub async fn acp_prompt(
     Ok(())
 }
 
+/// La réponse de l'humain à une demande de permission.
+///
+/// **`async`, et ce mot est le correctif d'un gel.** Une commande déclarée sans
+/// lui s'exécute sur le fil de l'interface — c'est le défaut de Tauri, pas un
+/// oubli de notre part — et celle-ci prenait le verrou de *toutes* les
+/// conversations avant d'écrire dans le tuyau d'un agent. Le jour où cette
+/// écriture n'aboutissait pas (voir `spawn_writer`), le clic sur « autoriser »
+/// emportait toutes les fenêtres d'un coup. La file a supprimé l'attente ; ce
+/// mot-ci s'assure qu'il n'y a plus rien à emporter même si elle revenait.
+///
+/// Et le verrou est rendu **avant** l'envoi : on prend de quoi écrire, on lâche,
+/// on écrit. Une conversation n'a aucune raison de faire patienter les autres.
 #[tauri::command]
-pub fn acp_respond_permission(
+pub async fn acp_respond_permission(
     state: tauri::State<'_, AcpState>,
     project_id: String,
     conversation: String,
@@ -1456,17 +1543,21 @@ pub fn acp_respond_permission(
     option_id: Option<String>,
 ) -> Result<(), String> {
     let key = format!("{project_id}/{conversation}");
-    let guard = held(&state.0);
-    let agent = guard
-        .get(&key)
-        .ok_or("aucune session ouverte pour cette conversation")?;
+    let stdin = {
+        let guard = held(&state.0);
+        guard
+            .get(&key)
+            .ok_or("aucune session ouverte pour cette conversation")?
+            .stdin
+            .clone()
+    };
     let outcome = match option_id {
         Some(id) => json!({ "outcome": "selected", "optionId": id }),
         None => json!({ "outcome": "cancelled" }),
     };
     write_msg(
-        &agent.stdin,
-        &json!({ "jsonrpc": "2.0", "id": request_id, "result": { "outcome": outcome } }),
+        &stdin,
+        json!({ "jsonrpc": "2.0", "id": request_id, "result": { "outcome": outcome } }),
     )
 }
 
@@ -1508,7 +1599,7 @@ pub async fn acp_steer(
 
         write_msg(
             &agent.stdin,
-            &json!({
+            json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "method": "_session/steering",
@@ -1565,7 +1656,7 @@ pub async fn acp_set_config(
 
         write_msg(
             &agent.stdin,
-            &json!({
+            json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "method": "session/set_config_option",
@@ -1795,4 +1886,67 @@ fn kill_tree(child: &mut Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// Un processus qui **ne lit jamais** son entrée, et qui vit assez longtemps
+    /// pour qu'on essaie de lui parler. C'est la situation exacte dans laquelle
+    /// un agent se mettait tout seul : bloqué à écrire dans un `stdout` que
+    /// personne ne vidait, donc sourd à son `stdin`.
+    fn deaf_child() -> Child {
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/c", "ping", "-n", "6", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("5");
+            c
+        };
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.spawn().expect("le processus de l'épreuve n'a pas démarré")
+    }
+
+    /// **Parler à un agent qui n'écoute plus ne doit retenir personne.**
+    ///
+    /// C'est toute la raison d'être de `spawn_writer`, et la panne d'avant mot
+    /// pour mot : le tampon du tuyau plein, `write_all` attendait sans limite,
+    /// et le fil de l'interface attendait derrière elle — deux fois par jour.
+    ///
+    /// On dépose bien plus que ce qu'un tampon de tuyau peut tenir : avec
+    /// l'ancien code, la boucle ci-dessous ne serait jamais allée à son terme.
+    #[test]
+    fn writing_to_a_deaf_agent_never_blocks() {
+        let mut child = deaf_child();
+        let stdin = spawn_writer(
+            child.stdin.take().expect("l'entrée du processus"),
+            "épreuve".to_string(),
+        );
+
+        let fat = "x".repeat(64 * 1024);
+        let start = Instant::now();
+        for i in 0..8 {
+            write_msg(&stdin, json!({ "id": i, "content": fat })).expect("le dépôt doit réussir");
+        }
+        let took = start.elapsed();
+
+        let _ = child.kill();
+        let _ = child.wait();
+
+        assert!(
+            took < Duration::from_secs(1),
+            "déposer huit messages a pris {took:?} — quelque chose attend encore le tuyau"
+        );
+    }
 }

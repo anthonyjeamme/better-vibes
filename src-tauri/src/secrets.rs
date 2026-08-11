@@ -25,29 +25,54 @@ pub fn read(project_id: &str, name: &str) -> Result<String, String> {
     Ok(value.trim().to_string())
 }
 
+/* **Les trois sont `async`, et ce n'est pas de la décoration.**
+ *
+ * Le coffre n'est pas un fichier : chaque appel est un aller-retour vers un
+ * service du système, hors de notre processus. Une commande déclarée sans
+ * `async` s'exécute sur le fil de l'interface — c'est le défaut de Tauri — et
+ * une attente hors processus posée là est exactement ce qui gelait
+ * l'application deux fois par jour ailleurs dans ce code (voir `acp::spawn_writer`).
+ *
+ * `spawn_blocking` et pas seulement `async` : le corps bloque pour de vrai, et
+ * le laisser sur un fil de l'exécuteur asynchrone déplacerait la panne au lieu
+ * de l'enlever. Même motif que `pick_project` et `deploy_branches`. */
+
 #[tauri::command]
-pub fn secret_set(project_id: String, name: String, value: String) -> Result<(), String> {
-    let value = value.trim();
+pub async fn secret_set(project_id: String, name: String, value: String) -> Result<(), String> {
+    let value = value.trim().to_string();
     if value.is_empty() {
         return Err("empty key".into());
     }
-    entry(&project_id, &name)?
-        .set_password(value)
-        .map_err(|e| format!("cannot write to the vault: {e}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        entry(&project_id, &name)?
+            .set_password(&value)
+            .map_err(|e| format!("cannot write to the vault: {e}"))
+    })
+    .await
+    .map_err(|e| format!("écriture au coffre interrompue : {e}"))?
 }
 
 #[tauri::command]
-pub fn secret_clear(project_id: String, name: String) -> Result<(), String> {
-    match entry(&project_id, &name)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("suppression impossible : {e}")),
-    }
+pub async fn secret_clear(project_id: String, name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match entry(&project_id, &name)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(format!("suppression impossible : {e}")),
+        }
+    })
+    .await
+    .map_err(|e| format!("suppression au coffre interrompue : {e}"))?
 }
 
 /// Presence only.
 #[tauri::command]
-pub fn secret_present(project_id: String, name: String) -> bool {
-    entry(&project_id, &name)
-        .map(|e| e.get_password().is_ok())
-        .unwrap_or(false)
+pub async fn secret_present(project_id: String, name: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        entry(&project_id, &name)
+            .map(|e| e.get_password().is_ok())
+            .unwrap_or(false)
+    })
+    .await
+    // Le coffre n'a pas répondu : on ne peut pas affirmer qu'une clé est là.
+    .unwrap_or(false)
 }

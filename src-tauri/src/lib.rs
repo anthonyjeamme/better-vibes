@@ -34,10 +34,34 @@ mod tasks;
 mod usage;
 mod vigil;
 mod voice;
+mod watch;
 mod windows;
 
 use std::sync::Mutex;
 use tauri::Manager;
+
+/// Nomme chaque commande au moment où elle prend le fil de l'interface.
+///
+/// **Un seul endroit plutôt que quatre-vingt-quinze.** Toutes les commandes
+/// passent par ce goulot — c'est le propre du répartiteur que `generate_handler!`
+/// fabrique — et on l'entoure au lieu d'aller poser un chronomètre dans chaque
+/// fonction. Une instrumentation qu'il faut penser à ajouter est une
+/// instrumentation qui manquera précisément là où personne n'a regardé.
+///
+/// Le garde vit le temps de l'appel : pour une commande synchrone, tout son
+/// travail ; pour une `async`, le seul temps de la confier. Voir `watch::enter`,
+/// qui explique pourquoi c'est la bonne mesure.
+fn watched<R, F>(handler: F) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static
+where
+    R: tauri::Runtime,
+    F: Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+{
+    move |invoke| {
+        let name = invoke.message.command().to_string();
+        let _frame = watch::enter(&name);
+        handler(invoke)
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -92,6 +116,17 @@ pub fn run() {
                     } else {
                         log::LevelFilter::Warn
                     })
+                    /* **L'heure de l'humain, pas celle de Greenwich.**
+                     *
+                     * Le greffon date en UTC par défaut, et on l'a payé : un
+                     * gel signalé par Windows à 16 h 08 se cherchait à
+                     * 14 h 08 dans le journal, deux heures plus tôt, dans des
+                     * lignes qui parlaient d'autre chose. Un journal qu'on ne
+                     * peut aligner ni sur l'observateur d'événements, ni sur
+                     * la date des fichiers, ni sur le souvenir de celui qui
+                     * était devant l'écran, ne sert qu'à moitié — et la
+                     * moitié qui manque est celle du jour où ça casse. */
+                    .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
                     .build(),
             )?;
 
@@ -123,10 +158,18 @@ pub fn run() {
                 );
             }
 
+            /* Le guetteur du fil de l'interface.
+             *
+             * Après le journal, comme le crochet de panique, et pour la même
+             * raison : il n'a qu'un moyen de parler. Avant la fenêtre, parce
+             * qu'une ouverture qui gèle est un gel comme un autre — et celui-là
+             * n'a jamais eu de témoin. */
+            watch::start(app.handle().clone());
+
             windows::open_launcher_window(app.handle(), windows::LAUNCHER)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(watched(tauri::generate_handler![
             projects::list_projects,
             projects::get_project,
             projects::pick_project,
@@ -273,7 +316,7 @@ pub fn run() {
             sessions::threads_weigh,
             sessions::session_tail,
             sessions::session_delete,
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("erreur au lancement de better-vibes")
         .run(|handle, event| {
