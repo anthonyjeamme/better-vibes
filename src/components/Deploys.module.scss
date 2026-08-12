@@ -24,24 +24,11 @@
   }
 }
 
-.group {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-
-  & + & {
-    margin-top: 7px;
-  }
-}
-
-.groupName {
-  font-size: 10.5px;
-  color: var(--text-faint);
-  margin-bottom: 2px;
-}
-
-// Une ligne = le déploiement, cliquable en entier, et à côté d'elle seulement
-// ce qui n'est pas « le regarder » — donner le journal à l'agent.
+// Une ligne = une cible, cliquable en entier, et à côté d'elle seulement ce
+// qui n'est pas « le regarder » — donner le journal à l'agent.
+//
+// Plus de groupes : une cible étant un flux, il n'y a plus de projet à
+// chapeauter ses branches.
 .line {
   display: flex;
   align-items: center;
@@ -94,11 +81,14 @@
   }
 }
 
-// La branche est la question de la ligne — « où en est main ? » — alors le
-// nom se lit en premier, dans la voix des choses techniques.
-.branch {
+// La cible est la question de la ligne — « où en est main ? » — alors son nom
+// se lit en premier, dans la voix des choses techniques.
+//
+// Plus large qu'une branche seule : le nom porte désormais le projet **et** le
+// flux (« boutique · main »), et neuf caractères le coupaient au premier mot.
+.name {
   flex: 0 0 auto;
-  max-width: 9ch;
+  max-width: 18ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -107,10 +97,10 @@
   color: var(--text);
 }
 
-// Un agent attend le verdict de cette branche.
+// Un agent attend le verdict de cette cible.
 //
-// Collé à la branche et pas au bout de la ligne : ce n'est pas un état du
-// déploiement, c'est une chose qu'on a dite **de cette branche-là**. Discret
+// Collé au nom et pas au bout de la ligne : ce n'est pas un état du
+// déploiement, c'est une chose qu'on a dite **de cette cible-là**. Discret
 // par construction — il informe, il ne réclame rien.
 .watch {
   flex: 0 0 auto;
@@ -281,15 +271,16 @@
   }
 }
 
-.teamName {
+// L'équipe chez Vercel, le workspace ailleurs : ce qui contient le projet.
+.scopeName {
   flex: 0 0 auto;
   font-size: 10px;
   color: var(--text-faint);
 }
 
-// Les branches d'un projet coché, en retrait sous lui : elles appartiennent
-// à son choix, pas à la liste.
-.branches {
+// Les flux d'un projet coché, en retrait sous lui : ils appartiennent à son
+// choix, pas à la liste.
+.streams {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -300,10 +291,10 @@
   }
 }
 
-// Une ligne de branche : même geste qu'un projet, une taille en dessous.
-// `branchRow`, et surtout pas `branch` : ce nom-là est la puce du panneau,
-// dont la troncature à 9ch coupait « master » en « mas… » ici.
-.choice.branchRow {
+// Une ligne de flux : même geste qu'un projet, une taille en dessous.
+// `streamRow`, et surtout pas `name` : ce nom-là est la puce du panneau, dont
+// la troncature coupait « master » en « mas… » ici.
+.choice.streamRow {
   padding: 3px 6px;
   font-size: 11px;
   font-family: var(--mono);

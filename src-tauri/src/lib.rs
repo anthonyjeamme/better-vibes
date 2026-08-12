@@ -221,7 +221,7 @@ pub fn run() {
             deploys::deploy_key_add,
             deploys::deploy_key_remove,
             deploys::deploy_projects,
-            deploys::deploy_branches,
+            deploys::deploy_streams,
             voice::voice_transcribe,
             tasks::tasks_decompose,
             tasks::captures_resolve,

@@ -13,26 +13,50 @@
 //!   projet se livre est du travail partagé — qui clone sait où regarder ;
 //! - **les clés** (`deploy-keys.json` dans le dossier de config de
 //!   l'application, valeurs au coffre) : hors du dépôt, parce qu'une clé n'est
-//!   pas du travail — et **communes au poste**, parce qu'un jeton Vercel ouvre
-//!   un *compte*, pas un projet. Elles ont été rangées par projet le temps
-//!   d'une version, pour que l'écran d'un projet ne montre pas les clés des
-//!   autres ; ça s'est payé plus cher que ça ne rapportait. Le même jeton
-//!   était à recoller dans chaque dépôt, et à remplacer autant de fois le jour
-//!   où il tourne. Ce qui appartient au projet, c'est la **cible** ; la clé
-//!   appartient à la personne, donc aux préférences ;
+//!   pas du travail — et **communes au poste**, parce qu'un jeton ouvre un
+//!   *compte*, pas un projet. Ce qui appartient au projet, c'est la **cible** ;
+//!   la clé appartient à la personne, donc aux préférences ;
 //! - **le lien entre les deux** : nulle part. Une cible ne nomme pas sa clé —
 //!   on essaie celles du poste, et on retient celle qui répond. Une cible
 //!   survit donc au remplacement d'une clé sans qu'on ait rien à retoucher.
 //!
-//! On ne demande à l'humain que ce que lui seul sait : sa clé. Le reste —
-//! l'identifiant du projet, l'équipe — se **choisit** dans une liste que
-//! Vercel fournit, il ne se recopie pas depuis un écran de réglages.
+//! On ne demande à l'humain que ce que lui seul sait : sa clé. Le reste — le
+//! projet, ce qu'on y suit — se **choisit** dans une liste que le fournisseur
+//! fournit, il ne se recopie pas depuis un écran de réglages.
 //!
-//! Les appels sortent d'ici, côté Rust : la clé ne traverse jamais la
-//! webview, et la CSP n'aura pas besoin d'une exception par fournisseur.
-//! Un fournisseur aujourd'hui (Vercel). La frontière est le `match` de
-//! `fetch_target` : un deuxième fournisseur est un bras de plus dans le
-//! `match`, pas une abstraction de plus.
+//! Les appels sortent d'ici, côté Rust : la clé ne traverse jamais la webview,
+//! et la CSP n'aura pas besoin d'une exception par fournisseur.
+//!
+//!
+//! ## Deux niveaux, et c'est tout ce que les fournisseurs ont en commun
+//!
+//! Ce module a d'abord été écrit pour Vercel seul, et il en portait la forme :
+//! une cible était un projet, et l'on y suivait **des branches**. Railway a
+//! montré ce que cette forme avait de particulier — chez lui la branche n'est
+//! pas un axe de requête, c'est une propriété du *service*, et ce qui se
+//! déploie tient en trois identifiants (projet, service, environnement) là où
+//! Vercel en demande deux.
+//!
+//! Ce que les deux ont vraiment en commun est plus pauvre, et donc plus solide :
+//!
+//! 1. une clé voit des **projets** ([`Choice`]) ;
+//! 2. un projet contient des **flux** ([`Stream`]) — une branche chez Vercel,
+//!    un service × environnement chez Railway ;
+//! 3. un flux a un **dernier déploiement**, et c'est la seule question qu'on
+//!    pose.
+//!
+//! D'où [`Target`] : **une cible est un flux, un seul**. Suivre deux branches
+//! d'un même projet fait deux cibles, pas une cible à deux branches. Tout ce
+//! qui était indexé par `(cible, branche)` — le guet, sa clé, l'écran, l'outil
+//! de l'agent — l'est par la cible seule.
+//!
+//! Ce qui identifie un flux **chez le fournisseur** reste opaque
+//! ([`Target::stream`]) : celui qui l'a écrit est le seul à le relire. C'est ce
+//! qui permet à Railway d'y ranger trois choses et à Vercel une, sans que
+//! `Target` gagne un champ par fournisseur.
+//!
+//! La frontière est le trait [`Provider`] et la fonction [`of`] : un troisième
+//! fournisseur est une implémentation de plus, et rien d'autre à toucher.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -41,44 +65,57 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::projects::SharedStore;
 use crate::held::held;
+use crate::projects::SharedStore;
 
 const DIR: &str = ".better-vibes";
 const FILE: &str = "deploys.json";
 const KEYS_FILE: &str = "deploy-keys.json";
 
-/// Une cible de déploiement : « ce projet se livre là ».
+/// Une cible : « ce projet livre ça, là ».
 ///
-/// Une liste et pas un champ unique : un dépôt livre souvent deux choses — le
-/// front chez l'un, l'API chez l'autre — et une cible par ligne coûte moins
-/// qu'une deuxième vérité le jour où ça arrive.
+/// **Un flux, un seul.** Le panneau montre une ligne par cible, le guetteur en
+/// suit une par cible, et l'agent en nomme une. Suivre `main` et `dev` du même
+/// projet fait deux cibles — c'est plus de lignes dans le fichier, et une
+/// question de moins partout ailleurs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Target {
     /// Tirée par l'interface à la création, stable ensuite.
     pub id: String,
-    /// `vercel` — le seul aujourd'hui. Le nom reste dans le fichier pour que
-    /// le jour d'un deuxième, les cibles existantes n'aient rien à migrer.
+    /// `vercel` · `railway`.
     pub provider: String,
-    /// Ce que l'humain lit dans le panneau. Vient du nom du projet chez le
-    /// fournisseur, puisqu'on l'y a choisi.
+    /// Ce que l'humain lit dans le panneau, flux compris : « better-vibes ·
+    /// main », « api · production ». Vient du fournisseur, puisqu'on l'y a
+    /// choisi.
     pub name: String,
+    /// L'équipe, le workspace — ce qui contient le projet quand il n'est pas
+    /// personnel. Vide sinon.
+    ///
+    /// `alias = "team"` : c'est le nom qu'il portait quand Vercel était seul.
+    /// Le relire coûte une ligne ; le perdre casserait toutes les cibles
+    /// d'équipe, qui répondent « projet inconnu » sans leur portée.
+    #[serde(default, alias = "team")]
+    pub scope: String,
     /// L'identifiant du projet **chez le fournisseur**.
     #[serde(default)]
     pub project: String,
-    /// L'équipe, quand le projet n'est pas personnel. Vide sinon.
+    /// Le flux suivi, **tel que son fournisseur l'écrit** — opaque ici, et
+    /// relu par lui seul (voir [`Provider`]). Vide : le dernier déploiement du
+    /// projet, quel qu'il soit.
     #[serde(default)]
-    pub team: String,
-    /// Les branches suivies. Le panneau ne montre que **le dernier**
-    /// déploiement de chacune — c'est la question qu'on se pose (« où en est
-    /// main ? »), pas l'historique. Vide : le dernier tout court, toutes
-    /// branches confondues.
-    #[serde(default)]
+    pub stream: String,
+
+    /// **Rampe à sens unique**, lue et jamais réécrite.
+    ///
+    /// Les cibles d'avant portaient une liste de branches. `load` les éclate en
+    /// une cible par branche ; `skip_serializing` fait que le fichier se
+    /// répare tout seul à la première écriture du panneau.
+    #[serde(default, skip_serializing)]
     pub branches: Vec<String>,
 }
 
-/// Une clé du projet : son étiquette, jamais sa valeur.
+/// Une clé du poste : son étiquette, jamais sa valeur.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Key {
@@ -99,15 +136,34 @@ pub struct Key {
     pub account: String,
 }
 
-/// Un projet proposé au choix, chez le fournisseur.
-#[derive(Debug, Clone, Serialize)]
+/// Un projet proposé au choix, chez le fournisseur. Le premier des deux
+/// niveaux : on le coche, puis on choisit ses flux.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Choice {
+    pub provider: String,
     pub project: String,
     pub name: String,
-    pub team: String,
-    /// Le nom de l'équipe, pour lire la liste — vide pour le compte personnel.
-    pub team_name: String,
+    /// L'équipe ou le workspace qui le contient. Vide pour le compte personnel.
+    #[serde(default)]
+    pub scope: String,
+    /// Son nom, pour lire la liste.
+    #[serde(default)]
+    pub scope_name: String,
+}
+
+/// Ce qu'on peut suivre dans un projet. Le second niveau.
+///
+/// Une branche chez Vercel, un service × environnement chez Railway — et l'un
+/// comme l'autre se cochent de la même façon.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stream {
+    /// Ce qui atterrit dans [`Target::stream`] : opaque, écrit et relu par le
+    /// seul fournisseur qui le comprend.
+    pub id: String,
+    /// Ce que l'humain coche.
+    pub name: String,
 }
 
 /// Un déploiement, ramené au vocabulaire de la maison — plus aucun mot du
@@ -122,6 +178,9 @@ pub struct Deployment {
     pub state: String,
     /// `production` ou `preview`.
     pub env: String,
+    /// **Lu, jamais interrogé.** La branche ne sert plus à désigner quoi que ce
+    /// soit — c'est la cible qui le fait — mais elle reste ce qui date une
+    /// livraison à l'œil.
     pub branch: String,
     pub commit: String,
     pub message: String,
@@ -141,6 +200,76 @@ pub struct Fetched {
     pub errors: Vec<String>,
 }
 
+// ---------------------------------------------------------------- fournisseurs
+
+/// Ce qu'un fournisseur doit savoir faire, et rien de plus.
+///
+/// Cinq questions, dont aucune ne suppose comment il range ses affaires. Tout
+/// ce qui lui est propre — REST ou GraphQL, deux identifiants ou trois, une
+/// branche ou un service — tient derrière, et notamment dans le contenu de
+/// [`Target::stream`], qu'il est **seul** à écrire et à relire.
+trait Provider: Sync {
+    /// Le nom sous lequel il est rangé dans les fichiers.
+    fn id(&self) -> &'static str;
+
+    /// Le compte qu'une clé ouvre. Sert d'étiquette — et de preuve que la clé
+    /// marche, au moment où on la colle.
+    fn whoami(&self, token: &str) -> Result<String, String>;
+
+    /// Les projets que cette clé voit.
+    fn choices(&self, token: &str) -> Result<Vec<Choice>, String>;
+
+    /// Ce qu'on peut suivre dans l'un d'eux.
+    fn streams(&self, token: &str, choice: &Choice) -> Result<Vec<Stream>, String>;
+
+    /// Le dernier déploiement d'une cible, ou rien si elle n'en a jamais eu.
+    fn latest(&self, token: &str, target: &Target) -> Result<Option<Deployment>, String>;
+
+    /// Le journal de build d'un déploiement.
+    fn log(&self, token: &str, target: &Target, deployment: &str) -> Result<String, String>;
+}
+
+/// La seule frontière. Un troisième fournisseur s'ajoute ici et nulle part
+/// ailleurs.
+fn of(provider: &str) -> Result<&'static dyn Provider, String> {
+    match provider {
+        "vercel" => Ok(&vercel::Vercel),
+        "railway" => Ok(&railway::Railway),
+        other => Err(format!("fournisseur inconnu : {other}")),
+    }
+}
+
+/// Le client HTTP, commun aux fournisseurs — c'est la seule chose qu'ils
+/// partagent vraiment.
+///
+/// `http_status_as_error(false)` : même leçon que `voice.rs` — un 4xx en erreur
+/// nue perd le corps, et le corps est ce qui dit pourquoi (jeton invalide,
+/// projet inconnu, quota).
+fn http() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+/// Au-delà, on coupe **le début** : dans un journal de build, la cause est à la
+/// fin — c'est la partie qu'un agent doit lire.
+const LOG_MAX: usize = 20_000;
+
+/// Coupe par le début, sur une frontière de caractère.
+fn clip(mut out: String, max: usize, said: &str) -> String {
+    if out.len() <= max {
+        return out;
+    }
+    let mut cut = out.len() - max;
+    while cut < out.len() && !out.is_char_boundary(cut) {
+        cut += 1;
+    }
+    out = format!("{said}\n{}", &out[cut..]);
+    out
+}
+
 // ------------------------------------------------------------------- cibles
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
@@ -155,11 +284,44 @@ fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, Str
 /// dans cette liste qu'un agent choisit ce qu'il surveille, et il n'y a pas de
 /// seconde source.
 pub fn load(store: &SharedStore, project_id: &str) -> Vec<Target> {
-    path(store, project_id)
+    let list = path(store, project_id)
         .ok()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|raw| serde_json::from_str::<Vec<Target>>(&raw).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    expand(list)
+}
+
+/// Une cible par flux, y compris pour celles écrites du temps où une cible
+/// portait une liste de branches.
+///
+/// Rien n'est réécrit ici : c'est une lecture, elle doit rester sans effet. Le
+/// fichier se range à la première écriture du panneau, parce que `branches` ne
+/// se sérialise plus.
+fn expand(list: Vec<Target>) -> Vec<Target> {
+    let mut out = Vec::new();
+    for t in list {
+        if t.branches.is_empty() {
+            out.push(Target {
+                branches: Vec::new(),
+                ..t
+            });
+            continue;
+        }
+        // Les identifiants dérivent de l'ancien, et sont donc **stables** d'une
+        // lecture à l'autre : le guet et l'écran les gardent comme clés, un
+        // tirage au sort les ferait changer à chaque relecture du fichier.
+        for (i, branch) in t.branches.iter().enumerate() {
+            out.push(Target {
+                id: format!("{}~{i}", t.id),
+                name: format!("{} · {branch}", t.name),
+                stream: branch.clone(),
+                branches: Vec::new(),
+                ..t.clone()
+            });
+        }
+    }
+    out
 }
 
 // -------------------------------------------------------------------- clés
@@ -329,14 +491,26 @@ fn with_token<T>(
         };
         match call(&token) {
             Ok(v) => {
-                held(&worked())
-                    .insert(format!("{project_id}:{}", target.id), key.id.clone());
+                held(&worked()).insert(format!("{project_id}:{}", target.id), key.id.clone());
                 return Ok(v);
             }
             Err(e) => last = e,
         }
     }
     Err(last)
+}
+
+/// La clé et le fournisseur derrière un identifiant de clé — ce que les
+/// commandes du choix ont besoin de savoir avant d'appeler quoi que ce soit.
+fn keyed(
+    app: &tauri::AppHandle,
+    key_id: &str,
+) -> Result<(String, &'static dyn Provider), String> {
+    let key = keys_load(app)
+        .into_iter()
+        .find(|k| k.id == key_id)
+        .ok_or("clé inconnue")?;
+    Ok((token_read(&key.id)?, of(&key.provider)?))
 }
 
 // ------------------------------------------------------------------- commands
@@ -360,16 +534,10 @@ pub fn deploys_write(
             id: t.id.trim().to_string(),
             provider: t.provider.trim().to_lowercase(),
             name: t.name.trim().to_string(),
+            scope: t.scope.trim().to_string(),
             project: t.project.trim().to_string(),
-            team: t.team.trim().to_string(),
-            branches: {
-                let mut seen = std::collections::HashSet::new();
-                t.branches
-                    .iter()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty() && seen.insert(s.clone()))
-                    .collect()
-            },
+            stream: t.stream.trim().to_string(),
+            branches: Vec::new(),
         })
         .filter(|t| !t.id.is_empty() && !t.provider.is_empty() && !t.project.is_empty())
         .collect();
@@ -412,10 +580,7 @@ pub async fn deploy_key_add(
     }
 
     tauri::async_runtime::spawn_blocking(move || {
-        let account = match provider.as_str() {
-            "vercel" => vercel::whoami(&token)?,
-            other => return Err(format!("fournisseur inconnu : {other}")),
-        };
+        let account = of(&provider)?.whoami(&token)?;
 
         let mut list = keys_load(&app);
         // L'horloge à la milliseconde suffisait quand un doublon était écrasé.
@@ -424,7 +589,10 @@ pub async fn deploy_key_add(
         // au coffre.
         let mut id = format!(
             "{:x}",
-            std::time::UNIX_EPOCH.elapsed().map(|d| d.as_millis()).unwrap_or(0)
+            std::time::UNIX_EPOCH
+                .elapsed()
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
         );
         while list.iter().any(|k| k.id == id) {
             id.push('x');
@@ -435,7 +603,11 @@ pub async fn deploy_key_add(
         list.push(Key {
             id,
             provider,
-            label: if label.is_empty() { account.clone() } else { label },
+            label: if label.is_empty() {
+                account.clone()
+            } else {
+                label
+            },
             account,
         });
         keys_save(&app, &list)?;
@@ -462,44 +634,55 @@ pub async fn deploy_key_remove(app: tauri::AppHandle, id: String) -> Result<Vec<
     .map_err(|e| format!("retrait de la clé interrompu : {e}"))?
 }
 
-/// Tout ce qu'une clé donne à voir : ses équipes, leurs projets, les siens.
-/// C'est la liste dans laquelle on **choisit** — le contraire d'un champ
-/// `projectId` à recopier.
+/// Les projets qu'une clé donne à voir. Le premier des deux niveaux du choix —
+/// le contraire d'un champ `projectId` à recopier.
 #[tauri::command]
-pub async fn deploy_projects(key_id: String) -> Result<Vec<Choice>, String> {
+pub async fn deploy_projects(app: tauri::AppHandle, key_id: String) -> Result<Vec<Choice>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let token = token_read(&key_id)?;
-        vercel::projects(&token)
+        let (token, provider) = keyed(&app, &key_id)?;
+        let mut list = provider.choices(&token)?;
+        // Le fournisseur se nomme ici plutôt que dans chaque implémentation :
+        // une `Choice` qui ne saurait pas d'où elle vient créerait une cible
+        // que personne ne saurait relire.
+        for c in &mut list {
+            c.provider = provider.id().to_string();
+        }
+        Ok(list)
     })
     .await
     .map_err(|e| format!("lecture des projets interrompue : {e}"))?
 }
 
-/// Les branches qu'un projet a déployées récemment, la plus fraîche en tête.
+/// Ce qu'on peut suivre dans un projet. Le second niveau.
 ///
-/// Il n'y a pas de « liste des branches » chez Vercel : une branche n'existe
-/// pour lui que par ses déploiements. On lit donc les derniers et on relève
-/// les noms — ce qui est exactement la bonne définition ici : une branche
-/// jamais déployée n'a pas de « dernier » à suivre.
+/// Chez Vercel ce sont les branches vues dans les derniers déploiements — il
+/// n'y a pas de « liste des branches » chez lui, une branche n'existe que par
+/// ses déploiements, et c'est la bonne définition ici : une branche jamais
+/// déployée n'a pas de « dernier » à suivre. Chez Railway ce sont les services,
+/// croisés avec les environnements.
+///
+/// La clé est passée à part et n'est pas rangée dans la [`Choice`] : c'est
+/// l'écran qui sait par quelle clé ce projet est apparu, et une clé qui
+/// voyagerait dans une structure destinée au disque finirait par s'y écrire.
 #[tauri::command]
-pub async fn deploy_branches(
+pub async fn deploy_streams(
+    app: tauri::AppHandle,
     key_id: String,
-    project: String,
-    team: String,
-) -> Result<Vec<String>, String> {
+    choice: Choice,
+) -> Result<Vec<Stream>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let token = token_read(&key_id)?;
-        vercel::branches(&token, &project, &team)
+        let (token, provider) = keyed(&app, &key_id)?;
+        provider.streams(&token, &choice)
     })
     .await
-    .map_err(|e| format!("lecture des branches interrompue : {e}"))?
+    .map_err(|e| format!("lecture des flux interrompue : {e}"))?
 }
 
 /// Lit les derniers déploiements de toutes les cibles.
 ///
 /// **`async` obligatoire** : chaque cible est un aller-retour HTTP, et le
 /// panneau interroge en arrivant — sur le thread principal, ouvrir un projet
-/// gèlerait la fenêtre le temps que Vercel réponde.
+/// gèlerait la fenêtre le temps que le fournisseur réponde.
 #[tauri::command]
 pub async fn deploys_fetch(
     app: tauri::AppHandle,
@@ -513,7 +696,8 @@ pub async fn deploys_fetch(
         let mut errors = Vec::new();
         for target in &targets {
             match fetch_target(&app, &project_id, target) {
-                Ok(mut d) => list.append(&mut d),
+                Ok(Some(d)) => list.push(d),
+                Ok(None) => {}
                 Err(e) => errors.push(format!("{} : {e}", target.name)),
             }
         }
@@ -542,26 +726,27 @@ pub async fn deploy_log(
         .find(|t| t.id == target_id)
         .ok_or("cible inconnue")?;
 
-    tauri::async_runtime::spawn_blocking(move || match target.provider.as_str() {
-        "vercel" => with_token(&app, &project_id, &target, |token| {
-            vercel::log(token, &target, &deployment_id)
-        }),
-        other => Err(format!("fournisseur inconnu : {other}")),
+    tauri::async_runtime::spawn_blocking(move || {
+        let provider = of(&target.provider)?;
+        with_token(&app, &project_id, &target, |token| {
+            provider.log(token, &target, &deployment_id)
+        })
     })
     .await
     .map_err(|e| format!("lecture du journal interrompue : {e}"))?
 }
 
-/// La frontière fournisseur. Un deuxième = un bras de plus ici.
+/// Le dernier déploiement d'une cible. Le seul chemin par lequel on interroge
+/// un fournisseur pour lire un état.
 fn fetch_target(
     app: &tauri::AppHandle,
     project_id: &str,
     target: &Target,
-) -> Result<Vec<Deployment>, String> {
-    match target.provider.as_str() {
-        "vercel" => with_token(app, project_id, target, |token| vercel::fetch(token, target)),
-        other => Err(format!("fournisseur inconnu : {other}")),
-    }
+) -> Result<Option<Deployment>, String> {
+    let provider = of(&target.provider)?;
+    with_token(app, project_id, target, |token| {
+        provider.latest(token, target)
+    })
 }
 
 // ---------------------------------------------------------------------- guet
@@ -574,20 +759,21 @@ fn fetch_target(
 // dans un composant React, et un onglet démonté n'attend plus rien.
 //
 // **Rien n'est sondé depuis la situation.** Le préambule part à chaque tour :
-// y glisser un appel HTTP ferait payer un aller-retour Vercel à chaque message,
-// et un fournisseur lent retarderait la conversation elle-même. Le guetteur
-// sonde dans son fil à lui ; la situation ne fait que lire ce qu'il a laissé.
+// y glisser un appel HTTP ferait payer un aller-retour au fournisseur à chaque
+// message, et un fournisseur lent retarderait la conversation elle-même. Le
+// guetteur sonde dans son fil à lui ; la situation ne fait que lire ce qu'il a
+// laissé.
 
-/// L'intervalle de sondage. Vercel n'a pas de rappel qui nous parvienne — on
-/// regarde, donc. Quinze secondes ne se voient pas à l'échelle d'un build et ne
-/// pèsent rien à celle d'une API.
+/// L'intervalle de sondage. Aucun de nos fournisseurs n'a de rappel qui nous
+/// parvienne — on regarde, donc. Quinze secondes ne se voient pas à l'échelle
+/// d'un build et ne pèsent rien à celle d'une API.
 const BEAT: Duration = Duration::from_secs(15);
 
 /// Combien de temps on attend qu'un déploiement **apparaisse**.
 ///
-/// Passé ce délai on le dit, au lieu de se taire : une branche que le
-/// fournisseur ne connaît pas ne produira jamais rien, et un guetteur muet
-/// laisserait croire qu'on attend encore.
+/// Passé ce délai on le dit, au lieu de se taire : un flux que le fournisseur
+/// ne connaît pas ne produira jamais rien, et un guetteur muet laisserait
+/// croire qu'on attend encore.
 const APPEAR_MAX: Duration = Duration::from_secs(20 * 60);
 
 /// Et combien de temps on suit un build une fois qu'il est parti.
@@ -600,21 +786,20 @@ const GIVE_UP: u32 = 5;
 
 /// Ce qui part **dans le tour** quand un build casse.
 ///
-/// La fin du journal, pas tout : `vercel::log` en garde déjà 20 000 pour qui le
-/// demande, mais une nouvelle qui s'invite au milieu d'un tour doit tenir en
-/// quelques lignes. Le reste est à un appel de `deploy_log`.
+/// La fin du journal, pas tout : les fournisseurs en gardent déjà 20 000 pour
+/// qui le demande, mais une nouvelle qui s'invite au milieu d'un tour doit
+/// tenir en quelques lignes. Le reste est à un appel de `deploy_log`.
 const NEWS_MAX: usize = 2_000;
 
-/// Une surveillance : « le prochain déploiement de cette branche ».
+/// Une surveillance : « le prochain déploiement de cette cible ».
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Watch {
     pub project: String,
     pub target: String,
-    /// Le nom de la cible, pour que la nouvelle se lise sans table de
-    /// correspondance.
+    /// Le nom de la cible — flux compris, puisqu'une cible **est** un flux.
+    /// C'est ce qui se lit dans la nouvelle, sans table de correspondance.
     pub name: String,
-    pub branch: String,
     /// Le fil qui a armé : c'est à lui, et à personne d'autre, qu'on parlera.
     pub conversation: String,
     /// Le déploiement suivi, dès qu'il est apparu. Vide tant qu'on attend.
@@ -631,19 +816,19 @@ pub struct Watch {
     pub since: u64,
 }
 
-/// Les surveillances, par `projet:cible:branche`.
+/// Les surveillances, par `projet:cible`.
 ///
-/// Une par branche suivie, donc bornée par construction — et ré-armer remplace
-/// au lieu d'empiler. Elle meurt avec l'application, ce qui est exact : « le
-/// prochain déploiement » est une question de maintenant, pas du travail à
-/// ranger dans le dépôt.
+/// Une par cible, donc bornée par construction — et ré-armer remplace au lieu
+/// d'empiler. Elle meurt avec l'application, ce qui est exact : « le prochain
+/// déploiement » est une question de maintenant, pas du travail à ranger dans
+/// le dépôt.
 fn watches() -> &'static Mutex<HashMap<String, Watch>> {
     static W: OnceLock<Mutex<HashMap<String, Watch>>> = OnceLock::new();
     W.get_or_init(Default::default)
 }
 
-fn watch_key(project_id: &str, target: &str, branch: &str) -> String {
-    format!("{project_id}:{target}:{branch}")
+fn watch_key(project_id: &str, target: &str) -> String {
+    format!("{project_id}:{target}")
 }
 
 fn now_ms() -> u64 {
@@ -679,28 +864,13 @@ fn concerns(following: Option<&str>, baseline: Option<&str>, id: &str) -> bool {
     following == Some(id) || baseline != Some(id)
 }
 
-/// Le dernier déploiement d'une branche, ou rien si elle n'en a jamais eu.
-///
-/// Une cible **de circonstance** plutôt qu'une seconde requête écrite à la
-/// main : `fetch` sait déjà interroger une branche et essayer les préfixes de
-/// forge, on lui donne donc la branche qu'on veut. Le jour d'un deuxième
-/// fournisseur, ce chemin-ci n'aura rien à apprendre.
-fn latest(
-    app: &AppHandle,
-    project_id: &str,
-    target: &Target,
-    branch: &str,
-) -> Result<Option<Deployment>, String> {
-    let one = Target {
-        branches: vec![branch.to_string()],
-        ..target.clone()
-    };
-    Ok(fetch_target(app, project_id, &one)?.into_iter().next())
-}
-
 /// La fin du journal d'un build cassé, taillée pour un tour de conversation.
 fn tail(app: &AppHandle, project_id: &str, target: &Target, id: &str) -> Option<String> {
-    let full = with_token(app, project_id, target, |token| vercel::log(token, target, id)).ok()?;
+    let provider = of(&target.provider).ok()?;
+    let full = with_token(app, project_id, target, |token| {
+        provider.log(token, target, id)
+    })
+    .ok()?;
     if full.len() <= NEWS_MAX {
         return Some(full);
     }
@@ -755,10 +925,10 @@ fn settle(
             "conversation": done.conversation,
             "target": done.target,
             "name": done.name,
-            "branch": done.branch,
             "deployment": done.deployment,
             "outcome": done.outcome,
             "url": done.url,
+            "branch": found.map(|d| d.branch.clone()).unwrap_or_default(),
             "commit": found.map(|d| d.commit.clone()).unwrap_or_default(),
             "message": found.map(|d| d.message.clone()).unwrap_or_default(),
             "detail": detail.unwrap_or_default(),
@@ -777,11 +947,10 @@ pub fn arm(
     project_id: &str,
     conversation: &str,
     target: Target,
-    branch: String,
 ) -> Result<Watch, String> {
-    let seen = latest(app, project_id, &target, &branch)?;
+    let seen = fetch_target(app, project_id, &target)?;
 
-    // **Un build déjà en vol EST le déploiement de cette branche.** « Je
+    // **Un build déjà en vol EST le déploiement de cette cible.** « Je
     // surveille main » ne veut pas dire « j'ignore celui qui tourne pour
     // attendre le suivant » : c'est celui-là qu'on regarde. Et c'est le cas
     // normal, puisqu'on arme juste après un push — le temps de le dire, le
@@ -794,14 +963,13 @@ pub fn arm(
         project: project_id.to_string(),
         target: target.id.clone(),
         name: target.name.clone(),
-        branch: branch.clone(),
         conversation: conversation.to_string(),
         deployment: running.as_ref().map(|d| d.id.clone()).unwrap_or_default(),
         outcome: String::new(),
         url: running.as_ref().map(|d| d.url.clone()).unwrap_or_default(),
         since: now_ms(),
     };
-    let key = watch_key(project_id, &target.id, &branch);
+    let key = watch_key(project_id, &target.id);
     held(&watches()).insert(key.clone(), watch.clone());
     let _ = app.emit("deploys://watch", &watch);
 
@@ -817,12 +985,12 @@ pub fn arm(
             std::thread::sleep(BEAT);
 
             // Remplacé depuis : ce guet-ci n'a plus rien à dire, et surtout pas
-            // sur une branche que quelqu'un d'autre suit maintenant.
+            // sur une cible que quelqu'un d'autre suit maintenant.
             if held(&watches()).get(&key).map(|w| w.since) != Some(stamp) {
                 return;
             }
 
-            let got = match latest(&app, &project_id, &target, &branch) {
+            let got = match fetch_target(&app, &project_id, &target) {
                 Ok(v) => {
                     fails = 0;
                     v
@@ -842,19 +1010,24 @@ pub fn arm(
             };
 
             // Rien encore, ou rien de neuf : on attend, dans la limite du délai.
-            let fresh =
-                got.filter(|d| concerns(following.as_deref(), baseline.as_deref(), &d.id));
+            let fresh = got.filter(|d| concerns(following.as_deref(), baseline.as_deref(), &d.id));
             let Some(d) = fresh else {
                 // **Deux silences, et les confondre enverrait chercher au mauvais
                 // endroit.** Tant qu'on n'a rien adopté, ne rien voir veut dire
-                // que rien n'est parti — la branche n'est peut-être pas
-                // connectée. Une fois qu'on suit, ne plus rien voir n'est pas
-                // ça : c'est un déploiement qui a disparu de la liste, et
-                // annoncer « rien n'est parti » serait faux.
+                // que rien n'est parti — le flux n'est peut-être pas connecté.
+                // Une fois qu'on suit, ne plus rien voir n'est pas ça : c'est un
+                // déploiement qui a disparu de la liste, et annoncer « rien n'est
+                // parti » serait faux.
                 let watching = following.is_some();
                 let deadline = if watching { BUILD_MAX } else { APPEAR_MAX };
                 if start.elapsed() >= deadline {
-                    settle(&app, &key, if watching { "timeout" } else { "none" }, None, None);
+                    settle(
+                        &app,
+                        &key,
+                        if watching { "timeout" } else { "none" },
+                        None,
+                        None,
+                    );
                     return;
                 }
                 continue;
@@ -940,7 +1113,13 @@ pub fn log_of(
 
     let mut last = String::new();
     for t in tried {
-        match with_token(app, project_id, t, |token| vercel::log(token, t, deployment_id)) {
+        let Ok(provider) = of(&t.provider) else {
+            last = format!("fournisseur inconnu : {}", t.provider);
+            continue;
+        };
+        match with_token(app, project_id, t, |token| {
+            provider.log(token, t, deployment_id)
+        }) {
             Ok(v) => return Ok(v),
             Err(e) => last = e,
         }
@@ -950,7 +1129,7 @@ pub fn log_of(
 
 #[cfg(test)]
 mod tests {
-    use super::{concerns, settled};
+    use super::*;
 
     /// Le repère pris à l'armement. C'est le cas normal juste après un push :
     /// le fournisseur n'a pas encore ouvert le build, et le dernier qu'on voit
@@ -961,7 +1140,7 @@ mod tests {
         assert!(concerns(None, Some("dpl_vieux"), "dpl_neuf"));
     }
 
-    /// Une branche jamais déployée n'a pas de repère : le premier venu est bien
+    /// Un flux jamais déployé n'a pas de repère : le premier venu est bien
     /// celui qu'on attendait.
     #[test]
     fn sans_repere_le_premier_venu_est_le_bon() {
@@ -974,7 +1153,11 @@ mod tests {
     /// qui ne viendra jamais.
     #[test]
     fn un_build_deja_en_vol_reste_celui_qu_on_suit() {
-        assert!(concerns(Some("dpl_encours"), Some("dpl_encours"), "dpl_encours"));
+        assert!(concerns(
+            Some("dpl_encours"),
+            Some("dpl_encours"),
+            "dpl_encours"
+        ));
     }
 
     /// Un push plus récent supplante : c'est lui la question, désormais.
@@ -994,28 +1177,268 @@ mod tests {
             assert!(!settled(s), "{s}");
         }
     }
+
+    fn old(json: &str) -> Vec<Target> {
+        expand(serde_json::from_str(json).expect("le fichier d'avant doit se lire"))
+    }
+
+    /// **La rampe.** Une cible d'avant portait `team` et une liste de branches ;
+    /// elle doit ressortir en une cible par branche, sa portée intacte — sans
+    /// quoi tout projet d'équipe répondrait « projet inconnu ».
+    #[test]
+    fn une_cible_d_avant_s_eclate_en_une_cible_par_branche() {
+        let list = old(
+            r#"[{"id":"a1","provider":"vercel","name":"boutique",
+                 "project":"prj_1","team":"team_9","branches":["main","dev"]}]"#,
+        );
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].stream, "main");
+        assert_eq!(list[1].stream, "dev");
+        assert_eq!(list[0].name, "boutique · main");
+        assert!(list.iter().all(|t| t.scope == "team_9"));
+        // Stables d'une lecture à l'autre : le guet et l'écran s'en servent de clé.
+        assert_eq!(list[0].id, "a1~0");
+        assert_ne!(list[0].id, list[1].id);
+    }
+
+    /// Sans branche, elle passe telle quelle — « le dernier, quel qu'il soit »
+    /// est une cible parfaitement valable.
+    #[test]
+    fn une_cible_sans_branche_traverse_intacte() {
+        let list = old(r#"[{"id":"b2","provider":"vercel","name":"site","project":"prj_2"}]"#);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, "b2");
+        assert!(list[0].stream.is_empty());
+    }
+
+    /// Et une cible neuve ne repasse pas par la rampe.
+    #[test]
+    fn une_cible_neuve_ne_bouge_pas() {
+        let list = old(
+            r#"[{"id":"c3","provider":"railway","name":"api · production",
+                 "project":"prj_3","scope":"","stream":"svc_1/env_1/production"}]"#,
+        );
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].stream, "svc_1/env_1/production");
+    }
+
+    /// Le fournisseur inconnu se refuse **par son nom**, et pas par un panneau
+    /// muet : c'est ce qui distingue « pas encore écrit » de « cassé ».
+    #[test]
+    fn un_fournisseur_inconnu_se_nomme() {
+        assert!(of("vercel").is_ok());
+        assert!(of("railway").is_ok());
+        // `err()` et pas `unwrap_err()` : le cas passant porte un `dyn
+        // Provider`, que rien n'oblige à savoir se décrire.
+        let refus = of("heroku").err().expect("un inconnu doit être refusé");
+        assert!(refus.contains("heroku"), "{refus}");
+    }
 }
 
 // -------------------------------------------------------------------- vercel
+//
+// **REST.** Une URL par question, un `GET`, le jeton en `Authorization`.
 
 mod vercel {
-    use super::{Choice, Deployment, Target};
+    use super::{clip, http, Choice, Deployment, Provider, Stream, Target, LOG_MAX};
     use serde_json::Value;
-    use std::time::Duration;
 
-    fn agent() -> ureq::Agent {
-        // `http_status_as_error(false)` : même leçon que `voice.rs` — un 4xx
-        // en erreur nue perd le corps, et le corps est ce qui dit pourquoi
-        // (jeton invalide, projet inconnu, quota).
-        ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(20)))
-            .http_status_as_error(false)
-            .build()
-            .into()
+    pub struct Vercel;
+
+    impl Provider for Vercel {
+        fn id(&self) -> &'static str {
+            "vercel"
+        }
+
+        /// Le compte que cette clé ouvre. Sert d'étiquette — et de preuve que la
+        /// clé marche, au moment où on la colle.
+        fn whoami(&self, token: &str) -> Result<String, String> {
+            let parsed = get(token, "https://api.vercel.com/v2/user")?;
+            let user = parsed.get("user").unwrap_or(&Value::Null);
+            let label = ["username", "name", "email"]
+                .iter()
+                .find_map(|k| user.get(k).and_then(Value::as_str))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if label.is_empty() {
+                return Err("clé refusée par Vercel".into());
+            }
+            Ok(label)
+        }
+
+        /// Tous les projets que la clé voit : les personnels, puis ceux de
+        /// chaque équipe. Un périmètre qui échoue n'éteint pas les autres — une
+        /// clé d'équipe n'a souvent pas de compte personnel à montrer.
+        fn choices(&self, token: &str) -> Result<Vec<Choice>, String> {
+            let mut scopes: Vec<(String, String)> = vec![(String::new(), String::new())];
+            if let Ok(parsed) = get(token, "https://api.vercel.com/v2/teams?limit=40") {
+                if let Some(teams) = parsed.get("teams").and_then(Value::as_array) {
+                    for t in teams {
+                        let id = t.get("id").and_then(Value::as_str).unwrap_or("");
+                        let name = t
+                            .get("name")
+                            .or_else(|| t.get("slug"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        if !id.is_empty() {
+                            scopes.push((id.to_string(), name.to_string()));
+                        }
+                    }
+                }
+            }
+
+            // **Un projet, une ligne.** Le périmètre par défaut d'une clé
+            // d'équipe liste les projets de l'équipe *sans* étiquette, puis
+            // l'appel explicite les reliste avec : le même identifiant arrivait
+            // deux fois, et cocher l'un cochait l'autre. On garde une seule
+            // entrée — celle qui sait nommer son équipe.
+            let mut order: Vec<String> = Vec::new();
+            let mut by_id: std::collections::HashMap<String, Choice> =
+                std::collections::HashMap::new();
+            let mut last_err = String::new();
+            for (scope, scope_name) in &scopes {
+                let url = if scope.is_empty() {
+                    "https://api.vercel.com/v9/projects?limit=100".to_string()
+                } else {
+                    format!("https://api.vercel.com/v9/projects?limit=100&teamId={scope}")
+                };
+                match get(token, &url) {
+                    Ok(parsed) => {
+                        for p in parsed
+                            .get("projects")
+                            .and_then(Value::as_array)
+                            .unwrap_or(&Vec::new())
+                        {
+                            let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+                            let name = p.get("name").and_then(Value::as_str).unwrap_or("");
+                            if id.is_empty() {
+                                continue;
+                            }
+                            let choice = Choice {
+                                provider: String::new(),
+                                project: id.to_string(),
+                                name: name.to_string(),
+                                scope: scope.clone(),
+                                scope_name: scope_name.clone(),
+                            };
+                            match by_id.get_mut(id) {
+                                Some(existing) => {
+                                    if existing.scope.is_empty() && !choice.scope.is_empty() {
+                                        *existing = choice;
+                                    }
+                                }
+                                None => {
+                                    order.push(id.to_string());
+                                    by_id.insert(id.to_string(), choice);
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => last_err = e,
+                }
+            }
+            let out: Vec<Choice> = order.iter().filter_map(|id| by_id.remove(id)).collect();
+
+            if out.is_empty() {
+                return Err(if last_err.is_empty() {
+                    "cette clé ne voit aucun projet".into()
+                } else {
+                    last_err
+                });
+            }
+            Ok(out)
+        }
+
+        /// **Les branches, et c'est tout ce que Vercel sait découper.**
+        ///
+        /// Il n'y a pas de « liste des branches » chez lui : une branche
+        /// n'existe que par ses déploiements. On lit donc les derniers et on
+        /// relève les noms — ce qui est exactement la bonne définition ici, une
+        /// branche jamais déployée n'ayant pas de « dernier » à suivre.
+        fn streams(&self, token: &str, choice: &Choice) -> Result<Vec<Stream>, String> {
+            let url = format!(
+                "https://api.vercel.com/v6/deployments?projectId={}&limit=30{}",
+                choice.project,
+                scope_suffix(&choice.scope)
+            );
+            let parsed = get(token, &url)?;
+            let rows = parsed
+                .get("deployments")
+                .and_then(Value::as_array)
+                .ok_or("réponse sans liste de déploiements")?;
+
+            let mut seen = std::collections::HashSet::new();
+            let mut out = Vec::new();
+            for d in rows {
+                let meta = d.get("meta").cloned().unwrap_or(Value::Null);
+                let branch = meta_str(&meta, "CommitRef");
+                if !branch.is_empty() && seen.insert(branch.clone()) {
+                    out.push(Stream {
+                        id: branch.clone(),
+                        name: branch,
+                    });
+                }
+            }
+            Ok(out)
+        }
+
+        /// **Le dernier, et rien d'autre.** Le panneau répond à « où en est
+        /// cette branche ? », pas à « que s'est-il passé ? » — l'historique,
+        /// c'est le tableau de bord du fournisseur qui l'a déjà.
+        ///
+        /// Une requête `limit=1` filtrée par les métadonnées git — la seule
+        /// façon d'avoir *vraiment* le dernier d'une branche calme, que trente
+        /// déploiements d'une autre auraient poussée hors de toute page. Le
+        /// préfixe de forge est essayé dans l'ordre ; on s'arrête au premier qui
+        /// répond.
+        fn latest(&self, token: &str, target: &Target) -> Result<Option<Deployment>, String> {
+            if target.stream.is_empty() {
+                return Ok(query(token, target, "&limit=1")?.into_iter().next());
+            }
+            for forge in ["github", "gitlab", "bitbucket"] {
+                let found = query(
+                    token,
+                    target,
+                    &format!("&limit=1&meta-{forge}CommitRef={}", q(&target.stream)),
+                )?;
+                if let Some(d) = found.into_iter().next() {
+                    return Ok(Some(d));
+                }
+            }
+            Ok(None)
+        }
+
+        fn log(&self, token: &str, target: &Target, deployment_id: &str) -> Result<String, String> {
+            let url = format!(
+                "https://api.vercel.com/v3/deployments/{}/events?builds=1&limit=500{}",
+                deployment_id,
+                scope_suffix(&target.scope)
+            );
+            let parsed = get(token, &url)?;
+
+            let events = parsed.as_array().ok_or("réponse sans événements")?;
+            let mut out = String::new();
+            for e in events {
+                let text = e
+                    .pointer("/payload/text")
+                    .or_else(|| e.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !text.is_empty() {
+                    out.push_str(text);
+                    out.push('\n');
+                }
+            }
+            if out.trim().is_empty() {
+                return Err("journal vide — le build n'a peut-être rien écrit".into());
+            }
+            Ok(clip(out, LOG_MAX, "[…début du journal coupé]"))
+        }
     }
 
     fn get(token: &str, url: &str) -> Result<Value, String> {
-        let mut resp = agent()
+        let mut resp = http()
             .get(url)
             .header("Authorization", &format!("Bearer {token}"))
             .call()
@@ -1048,113 +1471,14 @@ mod vercel {
         serde_json::from_str(&text).map_err(|e| format!("réponse illisible : {e}"))
     }
 
-    /// Le compte que cette clé ouvre. Sert d'étiquette — et de preuve que la
-    /// clé marche, au moment où on la colle.
-    pub fn whoami(token: &str) -> Result<String, String> {
-        let parsed = get(token, "https://api.vercel.com/v2/user")?;
-        let user = parsed.get("user").unwrap_or(&Value::Null);
-        let label = ["username", "name", "email"]
-            .iter()
-            .find_map(|k| user.get(k).and_then(Value::as_str))
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if label.is_empty() {
-            return Err("clé refusée par Vercel".into());
-        }
-        Ok(label)
-    }
-
-    /// Tous les projets que la clé voit : les personnels, puis ceux de chaque
-    /// équipe. Un périmètre qui échoue n'éteint pas les autres — une clé
-    /// d'équipe n'a souvent pas de compte personnel à montrer.
-    pub fn projects(token: &str) -> Result<Vec<Choice>, String> {
-        let mut scopes: Vec<(String, String)> = vec![(String::new(), String::new())];
-        if let Ok(parsed) = get(token, "https://api.vercel.com/v2/teams?limit=40") {
-            if let Some(teams) = parsed.get("teams").and_then(Value::as_array) {
-                for t in teams {
-                    let id = t.get("id").and_then(Value::as_str).unwrap_or("");
-                    let name = t
-                        .get("name")
-                        .or_else(|| t.get("slug"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    if !id.is_empty() {
-                        scopes.push((id.to_string(), name.to_string()));
-                    }
-                }
-            }
-        }
-
-        // **Un projet, une ligne.** Le périmètre par défaut d'une clé d'équipe
-        // liste les projets de l'équipe *sans* étiquette, puis l'appel
-        // explicite les reliste avec : le même identifiant arrivait deux fois,
-        // et cocher l'un cochait l'autre. On garde une seule entrée — celle
-        // qui sait nommer son équipe.
-        let mut order: Vec<String> = Vec::new();
-        let mut by_id: std::collections::HashMap<String, Choice> =
-            std::collections::HashMap::new();
-        let mut last_err = String::new();
-        for (team, team_name) in &scopes {
-            let url = if team.is_empty() {
-                "https://api.vercel.com/v9/projects?limit=100".to_string()
-            } else {
-                format!("https://api.vercel.com/v9/projects?limit=100&teamId={team}")
-            };
-            match get(token, &url) {
-                Ok(parsed) => {
-                    for p in parsed
-                        .get("projects")
-                        .and_then(Value::as_array)
-                        .unwrap_or(&Vec::new())
-                    {
-                        let id = p.get("id").and_then(Value::as_str).unwrap_or("");
-                        let name = p.get("name").and_then(Value::as_str).unwrap_or("");
-                        if id.is_empty() {
-                            continue;
-                        }
-                        let choice = Choice {
-                            project: id.to_string(),
-                            name: name.to_string(),
-                            team: team.clone(),
-                            team_name: team_name.clone(),
-                        };
-                        match by_id.get_mut(id) {
-                            Some(existing) => {
-                                if existing.team.is_empty() && !choice.team.is_empty() {
-                                    *existing = choice;
-                                }
-                            }
-                            None => {
-                                order.push(id.to_string());
-                                by_id.insert(id.to_string(), choice);
-                            }
-                        }
-                    }
-                }
-                Err(e) => last_err = e,
-            }
-        }
-        let out: Vec<Choice> = order.iter().filter_map(|id| by_id.remove(id)).collect();
-
-        if out.is_empty() {
-            return Err(if last_err.is_empty() {
-                "cette clé ne voit aucun projet".into()
-            } else {
-                last_err
-            });
-        }
-        Ok(out)
-    }
-
-    /// `&teamId=` quand la cible en porte une : sans elle, l'API cherche dans
-    /// le compte personnel et répond « projet inconnu » pour un projet
-    /// d'équipe parfaitement réel.
-    fn team_suffix(target: &Target) -> String {
-        if target.team.is_empty() {
+    /// `&teamId=` quand la cible en porte une : sans elle, l'API cherche dans le
+    /// compte personnel et répond « projet inconnu » pour un projet d'équipe
+    /// parfaitement réel.
+    fn scope_suffix(scope: &str) -> String {
+        if scope.is_empty() {
             String::new()
         } else {
-            format!("&teamId={}", target.team)
+            format!("&teamId={scope}")
         }
     }
 
@@ -1172,9 +1496,9 @@ mod vercel {
         .to_string()
     }
 
-    /// La première clé servie : Vercel préfixe ses métadonnées git du nom de
-    /// la forge (`githubCommitRef`, `gitlabCommitRef`…), et le projet peut
-    /// vivre sur n'importe laquelle.
+    /// La première clé servie : Vercel préfixe ses métadonnées git du nom de la
+    /// forge (`githubCommitRef`, `gitlabCommitRef`…), et le projet peut vivre
+    /// sur n'importe laquelle.
     fn meta_str(meta: &Value, suffix: &str) -> String {
         for forge in ["github", "gitlab", "bitbucket"] {
             if let Some(s) = meta.get(format!("{forge}{suffix}")).and_then(Value::as_str) {
@@ -1196,70 +1520,11 @@ mod vercel {
             .collect()
     }
 
-    /// **Le dernier, et rien d'autre.** Le panneau répond à « où en est cette
-    /// branche ? », pas à « que s'est-il passé ? » — l'historique, c'est le
-    /// tableau de bord du fournisseur qui l'a déjà.
-    ///
-    /// Une requête `limit=1` par branche, filtrée par les métadonnées git —
-    /// la seule façon d'avoir *vraiment* le dernier d'une branche calme, que
-    /// trente déploiements d'une autre auraient poussée hors de toute page.
-    /// Le préfixe de forge est essayé dans l'ordre ; on s'arrête au premier
-    /// qui répond.
-    pub fn fetch(token: &str, target: &Target) -> Result<Vec<Deployment>, String> {
-        if target.branches.is_empty() {
-            return query(token, target, "&limit=1");
-        }
-        let mut out = Vec::new();
-        for branch in &target.branches {
-            for forge in ["github", "gitlab", "bitbucket"] {
-                let mut found = query(
-                    token,
-                    target,
-                    &format!("&limit=1&meta-{forge}CommitRef={}", q(branch)),
-                )?;
-                if !found.is_empty() {
-                    out.append(&mut found);
-                    break;
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    /// Les branches vues dans les derniers déploiements, la plus fraîche en
-    /// tête, sans doublon.
-    pub fn branches(token: &str, project: &str, team: &str) -> Result<Vec<String>, String> {
-        let suffix = if team.is_empty() {
-            String::new()
-        } else {
-            format!("&teamId={team}")
-        };
-        let url = format!(
-            "https://api.vercel.com/v6/deployments?projectId={project}&limit=30{suffix}"
-        );
-        let parsed = get(token, &url)?;
-        let rows = parsed
-            .get("deployments")
-            .and_then(Value::as_array)
-            .ok_or("réponse sans liste de déploiements")?;
-
-        let mut seen = std::collections::HashSet::new();
-        let mut out = Vec::new();
-        for d in rows {
-            let meta = d.get("meta").cloned().unwrap_or(Value::Null);
-            let branch = meta_str(&meta, "CommitRef");
-            if !branch.is_empty() && seen.insert(branch.clone()) {
-                out.push(branch);
-            }
-        }
-        Ok(out)
-    }
-
     fn query(token: &str, target: &Target, extra: &str) -> Result<Vec<Deployment>, String> {
         let url = format!(
             "https://api.vercel.com/v6/deployments?projectId={}{}{}",
             target.project,
-            team_suffix(target),
+            scope_suffix(&target.scope),
             extra
         );
         let parsed = get(token, &url)?;
@@ -1306,42 +1571,393 @@ mod vercel {
             })
             .collect())
     }
+}
 
-    /// Au-delà, on coupe **le début** : dans un journal de build, la cause est
-    /// à la fin — c'est la partie qu'un agent doit lire.
-    const LOG_MAX: usize = 20_000;
+// ------------------------------------------------------------------- railway
+//
+// **GraphQL.** Un seul point d'entrée, tout en `POST`, et les erreurs arrivent
+// dans un `200` — c'est la première chose à lire, avant même le code HTTP.
+//
+// **Trois identifiants, pas deux.** Chez Vercel un projet se déploie ; chez
+// Railway un projet *contient* des services, et chaque service se déploie dans
+// chaque environnement. Lire un déploiement demande donc `projectId`,
+// `serviceId` et `environmentId`. Les deux derniers tiennent dans
+// `Target::stream`, avec le nom de l'environnement en troisième — ce nom dit à
+// lui seul si l'on regarde une production ou une préversion, et l'y ranger
+// évite une requête de plus à chaque battement du guetteur.
+//
+// **La branche ne se demande pas.** Elle n'est pas un axe de requête chez
+// Railway : c'est le service qui est câblé à une branche, et la branche d'un
+// déploiement ne se lit qu'après coup, dans `meta`. C'est ce constat qui a fait
+// abandonner « une cible, des branches » pour « une cible, un flux ».
 
-    pub fn log(token: &str, target: &Target, deployment_id: &str) -> Result<String, String> {
-        let url = format!(
-            "https://api.vercel.com/v3/deployments/{}/events?builds=1&limit=500{}",
-            deployment_id,
-            team_suffix(target)
-        );
-        let parsed = get(token, &url)?;
+mod railway {
+    use super::{clip, http, Choice, Deployment, Provider, Stream, Target, LOG_MAX};
+    use serde_json::{json, Value};
 
-        let events = parsed.as_array().ok_or("réponse sans événements")?;
+    pub struct Railway;
+
+    const API: &str = "https://backboard.railway.com/graphql/v2";
+
+    impl Provider for Railway {
+        fn id(&self) -> &'static str {
+            "railway"
+        }
+
+        /// **Un jeton de workspace n'a pas d'identité personnelle à donner**, et
+        /// `me` lui répond `null`. On retombe alors sur ce qu'on cherchait
+        /// vraiment : la preuve que la clé ouvre quelque chose. Lister les
+        /// projets la donne, et l'étiquette reste honnête — c'est un accès
+        /// Railway, sans plus de précision, et le nom saisi par l'humain est là
+        /// pour dire lequel.
+        fn whoami(&self, token: &str) -> Result<String, String> {
+            if let Ok(data) = call(token, "query { me { name email } }", json!({})) {
+                let me = data.get("me").unwrap_or(&Value::Null);
+                let label = ["name", "email"]
+                    .iter()
+                    .find_map(|k| me.get(k).and_then(Value::as_str))
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !label.is_empty() {
+                    return Ok(label);
+                }
+            }
+            call(token, PROJECTS, json!({}))?;
+            Ok("Railway".into())
+        }
+
+        fn choices(&self, token: &str) -> Result<Vec<Choice>, String> {
+            let data = call(token, PROJECTS, json!({}))?;
+            let out: Vec<Choice> = nodes(&data, "/projects/edges")
+                .iter()
+                .filter_map(|p| {
+                    let id = p.get("id").and_then(Value::as_str)?;
+                    Some(Choice {
+                        provider: String::new(),
+                        project: id.to_string(),
+                        name: p
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or(id)
+                            .to_string(),
+                        // Railway ne demande pas de portée pour lire : le projet
+                        // suffit. Rien à ranger, donc, plutôt qu'un champ rempli
+                        // pour la forme.
+                        scope: String::new(),
+                        scope_name: String::new(),
+                    })
+                })
+                .collect();
+            if out.is_empty() {
+                return Err("cette clé ne voit aucun projet".into());
+            }
+            Ok(out)
+        }
+
+        /// Le produit des services par les environnements : c'est exactement ce
+        /// qui se déploie, un déploiement Railway étant toujours « ce service,
+        /// dans cet environnement ».
+        ///
+        /// L'environnement ne se nomme qu'à plusieurs — un projet qui n'a que
+        /// `production` afficherait la même parenthèse sur chaque ligne, et elle
+        /// ne distinguerait rien.
+        fn streams(&self, token: &str, choice: &Choice) -> Result<Vec<Stream>, String> {
+            let data = call(token, STREAMS, json!({ "id": choice.project }))?;
+            let services = nodes(&data, "/project/services/edges");
+            let envs = nodes(&data, "/project/environments/edges");
+            if services.is_empty() || envs.is_empty() {
+                return Ok(Vec::new());
+            }
+
+            let mut out = Vec::new();
+            for s in &services {
+                let (Some(sid), sname) = (
+                    s.get("id").and_then(Value::as_str),
+                    s.get("name").and_then(Value::as_str).unwrap_or(""),
+                ) else {
+                    continue;
+                };
+                for e in &envs {
+                    let Some(eid) = e.get("id").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let ename = e.get("name").and_then(Value::as_str).unwrap_or("");
+                    out.push(Stream {
+                        id: format!("{sid}/{eid}/{ename}"),
+                        name: if envs.len() > 1 {
+                            format!("{sname} · {ename}")
+                        } else {
+                            sname.to_string()
+                        },
+                    });
+                }
+            }
+            Ok(out)
+        }
+
+        fn latest(&self, token: &str, target: &Target) -> Result<Option<Deployment>, String> {
+            let (service, env, env_name) = parse(&target.stream);
+            let mut input = json!({ "projectId": target.project });
+            if !service.is_empty() {
+                input["serviceId"] = json!(service);
+            }
+            if !env.is_empty() {
+                input["environmentId"] = json!(env);
+            }
+
+            let data = call(token, LATEST, json!({ "input": input }))?;
+            let Some(d) = nodes(&data, "/deployments/edges").into_iter().next() else {
+                return Ok(None);
+            };
+
+            let meta = d.get("meta").cloned().unwrap_or(Value::Null);
+            // `staticUrl` est le domaine stable du service ; `url` change à
+            // chaque déploiement. C'est le premier qu'on veut ouvrir, et le
+            // second ne sert que s'il manque.
+            let host = ["staticUrl", "url"]
+                .iter()
+                .find_map(|k| d.get(k).and_then(Value::as_str))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            Ok(Some(Deployment {
+                id: d
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                target: target.id.clone(),
+                state: state_of(d.get("status").and_then(Value::as_str).unwrap_or("")),
+                // L'environnement dit tout : c'est lui qui sépare une
+                // production d'une préversion chez Railway, pas un drapeau
+                // porté par le déploiement.
+                env: if env_name.eq_ignore_ascii_case("production") {
+                    "production".into()
+                } else {
+                    "preview".into()
+                },
+                branch: meta_str(&meta, &["branch", "commitRef", "gitBranch"]),
+                commit: meta_str(&meta, &["commitHash", "commitSha", "commit"]),
+                message: meta_str(&meta, &["commitMessage", "message"]),
+                url: match host.is_empty() {
+                    true => String::new(),
+                    false if host.starts_with("http") => host,
+                    false => format!("https://{host}"),
+                },
+                created: millis(d.get("createdAt").and_then(Value::as_str).unwrap_or("")),
+            }))
+        }
+
+        /// Le journal de build d'abord, celui du service ensuite.
+        ///
+        /// Les deux échecs ne s'écrivent pas au même endroit : un build cassé
+        /// laisse ses traces dans `buildLogs`, un service qui démarre puis meurt
+        /// dans `deploymentLogs`. Chercher dans un seul, c'est rendre « journal
+        /// vide » la moitié du temps, au moment précis où l'agent en a besoin.
+        fn log(&self, token: &str, target: &Target, deployment: &str) -> Result<String, String> {
+            let _ = target;
+            let mut last = String::new();
+            for (query, field) in [(BUILD_LOGS, "buildLogs"), (DEPLOY_LOGS, "deploymentLogs")] {
+                match call(token, query, json!({ "id": deployment, "limit": 500 })) {
+                    Ok(data) => {
+                        let out = lines(&data, field);
+                        if !out.trim().is_empty() {
+                            return Ok(clip(out, LOG_MAX, "[…début du journal coupé]"));
+                        }
+                    }
+                    Err(e) => last = e,
+                }
+            }
+            Err(if last.is_empty() {
+                "journal vide — le build n'a peut-être rien écrit".into()
+            } else {
+                last
+            })
+        }
+    }
+
+    const PROJECTS: &str = "query { projects { edges { node { id name } } } }";
+
+    const STREAMS: &str = "query streams($id: String!) {
+        project(id: $id) {
+            services { edges { node { id name } } }
+            environments { edges { node { id name } } }
+        }
+    }";
+
+    const LATEST: &str = "query last($input: DeploymentListInput!) {
+        deployments(input: $input, first: 1) {
+            edges { node { id status createdAt url staticUrl meta } }
+        }
+    }";
+
+    const BUILD_LOGS: &str = "query build($id: String!, $limit: Int) {
+        buildLogs(deploymentId: $id, limit: $limit) { message }
+    }";
+
+    const DEPLOY_LOGS: &str = "query deploy($id: String!, $limit: Int) {
+        deploymentLogs(deploymentId: $id, limit: $limit) { message }
+    }";
+
+    /// **Les erreurs d'abord, le code HTTP ensuite.** GraphQL répond `200` avec
+    /// un tableau `errors` : lire le statut en premier ferait passer un jeton
+    /// révoqué pour un succès, et l'on chercherait ensuite pourquoi `data` est
+    /// vide.
+    fn call(token: &str, query: &str, variables: Value) -> Result<Value, String> {
+        // Le corps sérialisé à la main plutôt que par `send_json` : celui-ci
+        // demande une option de `ureq` qu'on n'active pas, et le seul service
+        // qu'il rendrait — poser l'en-tête — tient sur une ligne. Même forme
+        // que `voice.rs`, qui envoie déjà ses octets avec son type.
+        let body = serde_json::to_vec(&json!({ "query": query, "variables": variables }))
+            .map_err(|e| format!("requête illisible : {e}"))?;
+
+        let mut resp = http()
+            .post(API)
+            .header("Authorization", &format!("Bearer {token}"))
+            .header("Content-Type", "application/json")
+            .send(&body[..])
+            .map_err(|e| format!("appel impossible : {e}"))?;
+
+        let status = resp.status();
+        let text = resp
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| format!("réponse illisible : {e}"))?;
+        let parsed: Value =
+            serde_json::from_str(&text).map_err(|e| format!("réponse illisible : {e}"))?;
+
+        if let Some(said) = parsed.pointer("/errors/0/message").and_then(Value::as_str) {
+            return Err(format!("Railway a répondu : {said}"));
+        }
+        if !status.is_success() {
+            return Err(format!("Railway a répondu {status}"));
+        }
+        parsed
+            .get("data")
+            .filter(|d| !d.is_null())
+            .cloned()
+            .ok_or_else(|| "réponse sans données".to_string())
+    }
+
+    /// Les `node` d'une connexion Relay, dépouillés de leurs `edges`.
+    fn nodes(data: &Value, path: &str) -> Vec<Value> {
+        data.pointer(path)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|e| e.get("node").cloned()).collect())
+            .unwrap_or_default()
+    }
+
+    /// `service/environnement/nom`, tel que `streams` l'a écrit.
+    ///
+    /// `splitn(3)` et pas `split` : le nom d'un environnement peut contenir une
+    /// barre, les deux identifiants qui le précèdent non.
+    fn parse(stream: &str) -> (&str, &str, &str) {
+        let mut parts = stream.splitn(3, '/');
+        (
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+        )
+    }
+
+    /// Le vocabulaire de Railway, ramené au nôtre.
+    ///
+    /// **`REMOVED` est le piège.** C'est ce que devient un déploiement quand le
+    /// suivant prend sa place : un état définitif, et fréquent. Le ranger parmi
+    /// les états vivants ferait tourner le guetteur trente minutes pour rien ;
+    /// le ranger dans `ready` annoncerait un succès pour quelque chose qui n'est
+    /// plus en ligne. `canceled` est le seul des trois qui ne mente pas — un
+    /// verdict, sans prétendre à la réussite.
+    ///
+    /// `ACTIVE` et `COMPLETED` disent la même chose de deux natures de travail :
+    /// un service web reste actif, une tâche s'achève. Les deux ont réussi.
+    fn state_of(raw: &str) -> String {
+        match raw {
+            "INITIALIZING" | "QUEUED" | "WAITING" | "NEEDS_APPROVAL" => "queued",
+            "BUILDING" | "DEPLOYING" => "building",
+            "SUCCESS" | "ACTIVE" | "COMPLETED" | "SLEEPING" => "ready",
+            "FAILED" | "CRASHED" => "error",
+            "REMOVED" | "REMOVING" | "SKIPPED" => "canceled",
+            other => return other.to_lowercase(),
+        }
+        .to_string()
+    }
+
+    /// **`meta` est un JSON libre, et Railway ne documente pas son contenu.**
+    ///
+    /// On essaie donc plusieurs noms plutôt qu'un seul, et l'on rend vide si
+    /// aucun ne répond : le panneau perd une branche affichée, il ne casse pas.
+    /// C'est une supposition assumée — à corriger sur du constaté, le jour où
+    /// un vrai déploiement passe par ici.
+    fn meta_str(meta: &Value, keys: &[&str]) -> String {
+        keys.iter()
+            .find_map(|k| meta.get(*k).and_then(Value::as_str))
+            .unwrap_or("")
+            .to_string()
+    }
+
+    /// Railway date en ISO 8601 ; la maison compte en millisecondes.
+    fn millis(raw: &str) -> i64 {
+        chrono::DateTime::parse_from_rfc3339(raw)
+            .map(|d| d.timestamp_millis())
+            .unwrap_or(0)
+    }
+
+    fn lines(data: &Value, field: &str) -> String {
         let mut out = String::new();
-        for e in events {
-            let text = e
-                .pointer("/payload/text")
-                .or_else(|| e.get("text"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if !text.is_empty() {
-                out.push_str(text);
+        for row in data.get(field).and_then(Value::as_array).unwrap_or(&Vec::new()) {
+            if let Some(m) = row.get("message").and_then(Value::as_str) {
+                out.push_str(m);
                 out.push('\n');
             }
         }
-        if out.trim().is_empty() {
-            return Err("journal vide — le build n'a peut-être rien écrit".into());
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Le flux se relit tel qu'il s'écrit, y compris quand l'environnement
+        /// porte une barre dans son nom.
+        #[test]
+        fn le_flux_se_relit_entier() {
+            assert_eq!(parse("svc_1/env_2/production"), ("svc_1", "env_2", "production"));
+            assert_eq!(parse("svc_1/env_2/pr/42"), ("svc_1", "env_2", "pr/42"));
+            assert_eq!(parse(""), ("", "", ""));
         }
-        if out.len() > LOG_MAX {
-            let mut cut = out.len() - LOG_MAX;
-            while cut < out.len() && !out.is_char_boundary(cut) {
-                cut += 1;
+
+        /// **Le piège de `REMOVED`.** Ni vivant — le guetteur tournerait pour
+        /// rien — ni réussi.
+        #[test]
+        fn un_deploiement_retire_est_un_verdict_sans_etre_un_succes() {
+            assert_eq!(state_of("REMOVED"), "canceled");
+            assert!(super::super::settled(&state_of("REMOVED")));
+            assert_ne!(state_of("REMOVED"), "ready");
+        }
+
+        /// Un service qui tourne et une tâche qui s'achève ont tous deux réussi.
+        #[test]
+        fn actif_et_termine_ont_reussi_tous_les_deux() {
+            for s in ["SUCCESS", "ACTIVE", "COMPLETED"] {
+                assert_eq!(state_of(s), "ready", "{s}");
             }
-            out = format!("[…début du journal coupé]\n{}", &out[cut..]);
         }
-        Ok(out)
+
+        /// Un état qu'on ne connaît pas ne doit surtout pas passer pour
+        /// définitif : le guetteur continuerait de regarder, ce qui est le bon
+        /// défaut.
+        #[test]
+        fn un_etat_inconnu_reste_en_cours() {
+            assert!(!super::super::settled(&state_of("SOMETHING_NEW")));
+        }
+
+        #[test]
+        fn la_date_iso_devient_des_millisecondes() {
+            assert_eq!(millis("1970-01-01T00:00:01Z"), 1000);
+            assert_eq!(millis("pas une date"), 0);
+        }
     }
 }

@@ -589,14 +589,13 @@ fn all_tools() -> Value {
         },
         {
             "name": "deploy_watch",
-            "description": "Se faire prévenir du PROCHAIN déploiement d'une branche. À appeler juste après un `git push` : le push rend la main tout de suite, mais ce qu'il déclenche dure des minutes et se termine chez le fournisseur — sans ça, tu annonces « poussé » et tu n'apprendras jamais que le build a cassé. Rend la main AUSSITÔT, sans le verdict : ne l'attends pas dans ce tour. Si un build tourne déjà sur cette branche, c'est celui-là qui est suivi. Le verdict te sera glissé dans ton tour s'il dure encore, et rappelé par la situation sinon : succès avec l'adresse, échec avec la fin du journal de build. Réarmer sur la même branche remplace la surveillance précédente.",
+            "description": "Se faire prévenir du PROCHAIN déploiement d'une cible. À appeler juste après un `git push` : le push rend la main tout de suite, mais ce qu'il déclenche dure des minutes et se termine chez le fournisseur — sans ça, tu annonces « poussé » et tu n'apprendras jamais que le build a cassé. Une cible est ce que le projet suit — une branche chez Vercel, un service chez Railway ; la situation les liste avec leur identifiant. Rend la main AUSSITÔT, sans le verdict : ne l'attends pas dans ce tour. Si un build y tourne déjà, c'est celui-là qui est suivi. Le verdict te sera glissé dans ton tour s'il dure encore, et rappelé par la situation sinon : succès avec l'adresse, échec avec la fin du journal de build. Réarmer sur la même cible remplace la surveillance précédente.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "branch": { "type": "string", "description": "la branche, telle que la forge la nomme — celle que tu viens de pousser" },
                     "target": { "type": "string", "description": "identifiant de la cible, quand le projet en suit plusieurs ; inutile s'il n'y en a qu'une" }
                 },
-                "required": ["branch"], "additionalProperties": false
+                "additionalProperties": false
             }
         },
         {
@@ -988,14 +987,11 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
         // dure encore, par la situation sinon. D'où le texte de retour, qui dit
         // surtout ce qu'il ne faut PAS faire — attendre ici.
         "deploy_watch" => {
-            let branch = args
-                .get("branch")
+            let want = args
+                .get("target")
                 .and_then(Value::as_str)
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or("paramètre `branch` manquant")?
-                .to_string();
-            let want = args.get("target").and_then(Value::as_str).map(str::trim);
+                .filter(|s| !s.is_empty());
 
             let targets = crate::deploys::load(&store, project_id);
             let target = match want {
@@ -1024,24 +1020,18 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
             };
 
             let name = target.name.clone();
-            let watch = crate::deploys::arm(
-                app,
-                project_id,
-                &caller.conversation,
-                target,
-                branch.clone(),
-            )?;
+            let watch = crate::deploys::arm(app, project_id, &caller.conversation, target)?;
 
             Ok(text_result(format!(
                 "{}\n\nNe l'attends pas dans ce tour : le verdict te sera glissé s'il dure \
                  encore, et rappelé par la situation sinon. En cas d'échec tu recevras la fin \
                  du journal de build ; `deploy_log` en donne le reste.",
                 if watch.deployment.is_empty() {
-                    format!("J'attends le prochain déploiement de « {branch} » sur « {name} ».")
+                    format!("J'attends le prochain déploiement de « {name} ».")
                 } else {
                     format!(
-                        "Un déploiement de « {branch} » tourne DÉJÀ sur « {name} » \
-                         (identifiant {}) : c'est celui-là que je suis.",
+                        "Un déploiement de « {name} » tourne DÉJÀ (identifiant {}) : \
+                         c'est celui-là que je suis.",
                         watch.deployment
                     )
                 }

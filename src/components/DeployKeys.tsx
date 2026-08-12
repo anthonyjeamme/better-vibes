@@ -23,8 +23,8 @@ export interface DeployKey {
 /**
  * Les clés qui ouvrent les comptes de déploiement.
  *
- * **Elles sont du poste, pas du projet.** Un jeton Vercel ouvre un compte, et
- * un compte porte plusieurs dépôts : rangées par projet, elles se recollaient
+ * **Elles sont du poste, pas du projet.** Un jeton ouvre un compte, et un
+ * compte porte plusieurs dépôts : rangées par projet, elles se recollaient
  * une fois par dépôt, et se remplaçaient autant de fois le jour où le jeton
  * tourne. Ce qui appartient au projet, c'est **la cible** — ce qu'on suit se
  * choisit dans le panneau Déploiements, et reste versionné avec lui.
@@ -37,7 +37,7 @@ export default function DeployKeys() {
   const [keys, setKeys] = useState<DeployKey[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  /** The chosen type. One provider today; the step exists for the next one. */
+  /** Le fournisseur choisi. */
   const [type, setType] = useState("vercel");
   /** Le nom donné à la clé. Vide : on prendra le compte qu'elle ouvre. */
   const [name, setName] = useState("");
@@ -102,10 +102,13 @@ export default function DeployKeys() {
         </button>
       ) : (
         <>
-          {/* The type first — one today, and the step is already the shape the
-              second one will land in. */}
+          {/* Le fournisseur d'abord : c'est lui qui décide de ce qu'on peut
+              suivre ensuite, et la clé n'a de sens que rapportée à lui. */}
           <div {...cn("types")}>
-            {[{ id: "vercel", label: "Vercel" }].map((p) => (
+            {[
+              { id: "vercel", label: "Vercel" },
+              { id: "railway", label: "Railway" },
+            ].map((p) => (
               <button
                 key={p.id}
                 {...cn("type", { on: type === p.id })}

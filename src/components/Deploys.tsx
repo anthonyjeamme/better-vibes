@@ -22,15 +22,21 @@ import styles from "./Deploys.module.scss";
 const cn = getClassName(styles);
 
 /** Miroir de `deploys.rs` — le vocabulaire de la maison, pas celui du
- *  fournisseur. */
+ *  fournisseur.
+ *
+ *  **Une cible est un flux, un seul** : une branche chez Vercel, un service ×
+ *  environnement chez Railway. Suivre deux branches du même projet fait deux
+ *  cibles — d'où une ligne par cible dans le panneau, et plus de groupes. */
 export interface Target {
   id: string;
   provider: string;
+  /** Ce qui se lit, flux compris : « boutique · main ». */
   name: string;
+  /** L'équipe ou le workspace. Vide pour un compte personnel. */
+  scope: string;
   project: string;
-  team: string;
-  /** Les branches suivies. Vide : le dernier, toutes branches confondues. */
-  branches: string[];
+  /** Opaque : seul le fournisseur qui l'a écrit sait le relire. */
+  stream: string;
 }
 
 interface Key {
@@ -42,11 +48,20 @@ interface Key {
   account: string;
 }
 
+/** Un projet chez le fournisseur — le premier des deux niveaux du choix. */
 interface Choice {
+  provider: string;
   project: string;
   name: string;
-  team: string;
-  teamName: string;
+  scope: string;
+  scopeName: string;
+}
+
+/** Ce qu'on peut suivre dans un projet — le second niveau. Une branche, un
+ *  service : le mot change, le geste non. */
+interface Stream {
+  id: string;
+  name: string;
 }
 
 interface Deployment {
@@ -66,10 +81,9 @@ interface Fetched {
   errors: string[];
 }
 
-/** Miroir de `deploys::Watch` — un agent attend le verdict de cette branche. */
+/** Miroir de `deploys::Watch` — un agent attend le verdict de cette cible. */
 interface Watch {
   target: string;
-  branch: string;
   /** Vide tant que le guet court. */
   outcome: string;
 }
@@ -123,20 +137,23 @@ interface Seen {
   choices: Choice[];
 }
 
-/** Ce que la modale rend : un projet voulu, et ses branches. */
+/** Ce que la modale rend : un projet voulu, et ses flux. */
 export interface Wanted {
   choice: Choice;
-  branches: string[];
+  streams: Stream[];
 }
 
 /**
- * La modale du choix : on coche des projets, puis la ou les branches de
- * chacun, et « Terminé » arbitre.
+ * La modale du choix : on coche des projets, puis ce qu'on suit dans chacun,
+ * et « Terminé » arbitre.
  *
- * Les clés viennent des préférences — ici on ne colle rien, on
- * **choisit** dans ce qu'elles donnent à voir. Les branches proposées sont
- * celles des derniers déploiements : une branche jamais déployée n'a pas de
- * « dernier » à suivre.
+ * **Deux niveaux, et c'est tout ce que les fournisseurs ont en commun.** Ce
+ * qu'on coche au second dépend de celui qui répond — des branches chez Vercel,
+ * des services × environnements chez Railway — et l'écran n'a pas à le savoir :
+ * il affiche des noms et rend des identifiants qu'il ne relit jamais.
+ *
+ * Les clés viennent des préférences — ici on ne colle rien, on **choisit** dans
+ * ce qu'elles donnent à voir.
  */
 function Picker({
   followed,
@@ -144,7 +161,7 @@ function Picker({
   onClose,
 }: {
   followed: Target[];
-  /** Les projets voulus et leurs branches. À l'appelant d'arbitrer. */
+  /** Les projets voulus et leurs flux. À l'appelant d'arbitrer. */
   onDone: (wanted: Wanted[], shown: Set<string>) => void;
   onClose: () => void;
 }) {
@@ -155,12 +172,15 @@ function Picker({
   const [sel, setSel] = useState<Set<string>>(
     () => new Set(followed.map((x) => x.project))
   );
-  /** Les branches cochées, par projet. Prend le suivi actuel au départ. */
-  const [picked, setPicked] = useState<Record<string, Set<string>>>(() =>
-    Object.fromEntries(followed.map((x) => [x.project, new Set(x.branches)]))
-  );
-  /** Les branches que le projet a montrées. `null` = en cours de lecture. */
-  const [opts, setOpts] = useState<Record<string, string[] | null>>({});
+  /** Les flux cochés, par projet. Prend le suivi actuel au départ — une cible
+   *  étant un flux, chaque cible suivie y met le sien. */
+  const [picked, setPicked] = useState<Record<string, Set<string>>>(() => {
+    const out: Record<string, Set<string>> = {};
+    for (const t of followed) (out[t.project] ??= new Set()).add(t.stream);
+    return out;
+  });
+  /** Les flux que le projet a montrés. `null` = en cours de lecture. */
+  const [opts, setOpts] = useState<Record<string, Stream[] | null>>({});
   const [filter, setFilter] = useState("");
 
   useEffect(() => {
@@ -195,22 +215,18 @@ function Picker({
     };
   }, []);
 
-  /** Les projets dont les branches ont déjà été demandées. Une ref et pas
+  /** Les projets dont les flux ont déjà été demandés. Une ref et pas
    *  l'état `opts` : la garde doit tenir au moment de l'appel, pas au dernier
    *  rendu — lue depuis un effet, la version d'état était périmée et chaque
    *  coche relançait toutes les lectures. */
   const asked = useRef<Set<string>>(new Set());
 
-  /** Les branches d'un projet coché, lues une seule fois. */
-  const loadBranches = useCallback((keyId: string, c: Choice) => {
+  /** Les flux d'un projet coché, lus une seule fois. */
+  const loadStreams = useCallback((keyId: string, c: Choice) => {
     if (asked.current.has(c.project)) return;
     asked.current.add(c.project);
     setOpts((prev) => ({ ...prev, [c.project]: null }));
-    void invoke<string[]>("deploy_branches", {
-      keyId,
-      project: c.project,
-      team: c.team,
-    })
+    void invoke<Stream[]>("deploy_streams", { keyId, choice: c })
       .then((list) => setOpts((prev) => ({ ...prev, [c.project]: list })))
       .catch((e) => {
         setOpts((prev) => ({ ...prev, [c.project]: [] }));
@@ -231,22 +247,22 @@ function Picker({
     ),
   }));
 
-  // Les projets déjà suivis montrent leurs branches dès l'ouverture : c'est
-  // eux qu'on vient le plus souvent retoucher. La garde est dans
-  // `loadBranches` — l'effet peut repasser sans coût.
+  // Les projets déjà suivis montrent leurs flux dès l'ouverture : c'est eux
+  // qu'on vient le plus souvent retoucher. La garde est dans `loadStreams` —
+  // l'effet peut repasser sans coût.
   useEffect(() => {
     if (!seen) return;
     for (const { key, choices } of seen) {
       for (const c of choices) {
-        if (sel.has(c.project)) loadBranches(key.id, c);
+        if (sel.has(c.project)) loadStreams(key.id, c);
       }
     }
-  }, [seen, sel, loadBranches]);
+  }, [seen, sel, loadStreams]);
 
   const all = accounts.flatMap((s) => s.choices);
   const shown = new Set(all.map((c) => c.project));
   const match = (c: Choice) =>
-    `${c.teamName} ${c.name}`.toLowerCase().includes(filter.trim().toLowerCase());
+    `${c.scopeName} ${c.name}`.toLowerCase().includes(filter.trim().toLowerCase());
 
   const toggleProject = (keyId: string, c: Choice) =>
     setSel((prev) => {
@@ -255,25 +271,33 @@ function Picker({
         next.delete(c.project);
       } else {
         next.add(c.project);
-        loadBranches(keyId, c);
+        loadStreams(keyId, c);
       }
       return next;
     });
 
-  const toggleBranch = (project: string, branch: string) =>
+  const toggleStream = (project: string, stream: string) =>
     setPicked((prev) => {
       const mine = new Set(prev[project] ?? []);
-      if (mine.has(branch)) mine.delete(branch);
-      else mine.add(branch);
+      if (mine.has(stream)) mine.delete(stream);
+      else mine.add(stream);
       return { ...prev, [project]: mine };
     });
 
-  /** Cochées d'abord — une branche suivie mais sortie des dernières lectures
-   *  reste visible, sinon on ne pourrait plus la décocher. */
-  const branchesOf = (project: string): string[] => {
+  /**
+   * Cochés d'abord — un flux suivi mais absent de la liste fraîche reste
+   * visible, sinon on ne pourrait plus le décocher.
+   *
+   * Son nom retombe alors sur son identifiant, faute de mieux : chez Vercel
+   * c'est exactement la branche, et chez Railway c'est un service qui n'existe
+   * plus — le voir écrit brut dit précisément ça.
+   */
+  const streamsOf = (project: string): Stream[] => {
     const known = opts[project] ?? [];
-    const mine = [...(picked[project] ?? [])].filter((b) => !known.includes(b));
-    return [...mine, ...known];
+    const extra: Stream[] = [...(picked[project] ?? [])]
+      .filter((id) => !known.some((s) => s.id === id))
+      .map((id) => ({ id, name: id || t("deploys.anyStream") }));
+    return [...extra, ...known];
   };
 
   return (
@@ -322,35 +346,36 @@ function Picker({
                     {sel.has(c.project) && <Check size={11} strokeWidth={2.5} />}
                   </span>
                   <span {...cn("what")}>{c.name}</span>
-                  {c.teamName && <span {...cn("teamName")}>{c.teamName}</span>}
+                  {c.scopeName && <span {...cn("scopeName")}>{c.scopeName}</span>}
                 </button>
 
-                {/* Les branches, sous le projet coché. Aucune cochée : le
-                    dernier tout court, et la liste le dit. */}
+                {/* Ce qu'on suit, sous le projet coché. Rien de coché : rien
+                    n'est suivi — cocher le projet ouvre la liste, il ne
+                    décide de rien tout seul. */}
                 {sel.has(c.project) && (
-                  <div {...cn("branches")}>
+                  <div {...cn("streams")}>
                     {opts[c.project] === null && (
                       <p {...cn("empty")}>{t("deploys.reading")}</p>
                     )}
-                    {branchesOf(c.project).map((b) => (
+                    {streamsOf(c.project).map((s) => (
                       <button
-                        key={b}
-                        {...cn("choice", "branchRow", {
-                          on: picked[c.project]?.has(b) ?? false,
+                        key={s.id || "any"}
+                        {...cn("choice", "streamRow", {
+                          on: picked[c.project]?.has(s.id) ?? false,
                         })}
-                        onClick={() => toggleBranch(c.project, b)}
+                        onClick={() => toggleStream(c.project, s.id)}
                       >
                         <span {...cn("box")}>
-                          {(picked[c.project]?.has(b) ?? false) && (
+                          {(picked[c.project]?.has(s.id) ?? false) && (
                             <Check size={11} strokeWidth={2.5} />
                           )}
                         </span>
-                        <span {...cn("what")}>{b}</span>
+                        <span {...cn("what")}>{s.name}</span>
                       </button>
                     ))}
                     {(picked[c.project]?.size ?? 0) === 0 &&
                       opts[c.project] !== null && (
-                        <p {...cn("empty")}>{t("deploys.anyBranch")}</p>
+                        <p {...cn("empty")}>{t("deploys.nothingPicked")}</p>
                       )}
                   </div>
                 )}
@@ -372,7 +397,12 @@ function Picker({
                   .filter((c) => sel.has(c.project))
                   .map((c) => ({
                     choice: c,
-                    branches: [...(picked[c.project] ?? [])],
+                    // Les objets, pas les identifiants : c'est leur nom qui
+                    // fera celui de la cible, et le rechercher plus tard
+                    // supposerait que la liste est encore là.
+                    streams: streamsOf(c.project).filter((s) =>
+                      picked[c.project]?.has(s.id)
+                    ),
                   })),
                 shown
               )
@@ -510,37 +540,50 @@ export default function Deploys({
     [projectId, readWatched, refresh]
   );
 
-  /** Un guet **en cours** sur cette branche. Un verdict rendu n'en est plus un. */
-  const watching = (target: string, branch: string) =>
-    watched.some((w) => !w.outcome && w.target === target && w.branch === branch);
+  /** Un guet **en cours** sur cette cible. Un verdict rendu n'en est plus un. */
+  const watching = (target: string) =>
+    watched.some((w) => !w.outcome && w.target === target);
 
   /**
    * Le verdict de la modale. Une cible qui n'apparaissait pas dans la liste —
    * sa clé a été oubliée depuis — n'est **pas** désuivie en silence : on ne
-   * retire que ce qui a été montré puis décoché. Un projet gardé reprend ses
-   * branches telles que cochées, identité comprise.
+   * retire que ce qui a été montré puis décoché.
+   *
+   * Une cible étant un flux, l'arbitrage se fait **par flux** et non plus par
+   * projet : décocher une branche retire sa cible et laisse l'autre intacte,
+   * avec son identifiant — donc son guet en cours et sa place à l'écran.
    */
   const applyPick = async (wanted: Wanted[], shown: Set<string>) => {
     setPicking(false);
     const current = targets ?? [];
-    const wantedBy = new Map(wanted.map((w) => [w.choice.project, w]));
-    const kept = current
-      .filter((x) => !shown.has(x.project) || wantedBy.has(x.project))
-      .map((x) => {
-        const w = wantedBy.get(x.project);
-        return w ? { ...x, branches: w.branches } : x;
-      });
-    const known = new Set(current.map((x) => x.project));
-    const added: Target[] = wanted
-      .filter((w) => !known.has(w.choice.project))
-      .map((w, i) => ({
+    // **Le couple projet+flux désigne une cible, et rien d'autre ne le fait.**
+    // Encodé plutôt que collé avec un séparateur : un flux Railway porte déjà
+    // des barres et peut porter des espaces, et parier sur un caractère qu'il
+    // ne contiendra jamais est le genre de pari qu'on perd une fois.
+    const at = (project: string, stream: string) => JSON.stringify([project, stream]);
+    const want = new Map(
+      wanted.flatMap((w) =>
+        w.streams.map((s) => [at(w.choice.project, s.id), { choice: w.choice, stream: s }] as const)
+      )
+    );
+
+    const kept = current.filter(
+      (x) => !shown.has(x.project) || want.has(at(x.project, x.stream))
+    );
+    const known = new Set(kept.map((x) => at(x.project, x.stream)));
+    const added: Target[] = [...want.entries()]
+      .filter(([k]) => !known.has(k))
+      .map(([, w], i) => ({
         id: `${Date.now().toString(36)}-${i}`,
-        provider: "vercel",
-        name: w.choice.name,
+        provider: w.choice.provider,
+        // Le projet ET le flux : « boutique » seul ne dirait pas laquelle des
+        // deux lignes on regarde.
+        name: [w.choice.name, w.stream.name].filter(Boolean).join(" · "),
+        scope: w.choice.scope,
         project: w.choice.project,
-        team: w.choice.team,
-        branches: w.branches,
+        stream: w.stream.id,
       }));
+
     const saved = await invoke<Target[]>("deploys_write", {
       projectId,
       targets: [...kept, ...added],
@@ -555,10 +598,12 @@ export default function Deploys({
    *  de validation travaille sur le déploiement réel. */
   const look = (d: Deployment) => {
     if (!d.url) return;
+    // Le nom de la cible porte déjà le flux : y rajouter la branche la
+    // répéterait chez Vercel.
     const name = targets?.find((x) => x.id === d.target)?.name ?? "";
     void invoke("open_preview", {
       url: d.url,
-      title: [name, d.branch].filter(Boolean).join(" · ") || d.url,
+      title: name || d.url,
       projectId,
     }).catch((e) => setErrors([String(e)]));
   };
@@ -629,62 +674,68 @@ export default function Deploys({
             </p>
           ))}
 
-          {targets.map((target) => {
-            const mine = rows.filter((d) => d.target === target.id);
-            return (
-              <div key={target.id} {...cn("group")}>
-                {/* Le nom du projet n'apparaît qu'à plusieurs : seul, il ne
-                    distinguerait rien. */}
-                {targets.length > 1 && (
-                  <div {...cn("groupName")}>{target.name || target.project}</div>
-                )}
-                {mine.length === 0 && !fetching && (
-                  <p {...cn("empty")}>{t("deploys.empty")}</p>
-                )}
-                {mine.map((d) => (
-                  <div key={d.id} {...cn("line")}>
-                    <button
-                      {...cn("row")}
-                      title={[d.message, d.commit.slice(0, 7), d.url]
-                        .filter(Boolean)
-                        .join("\n")}
-                      onClick={() => look(d)}
-                    >
-                      <StatusDot status={dotOf(d.state)} />
-                      {/* La branche d'abord : c'est la ligne « où en est
-                          main ? », le message ne fait que la dater. */}
-                      {d.branch && <span {...cn("branch")}>{d.branch}</span>}
-                      {/* Un agent attend le verdict de cette branche. C'est
-                          l'information qui manquait le plus : sans elle, on ne
-                          sait pas si quelqu'un d'autre regarde déjà. */}
-                      {watching(target.id, d.branch) && (
-                        <span {...cn("watch")} title={t("deploys.watching")}>
-                          <Eye size={11} strokeWidth={1.75} />
-                        </span>
-                      )}
-                      <span {...cn("env", { prod: d.env === "production" })}>
-                        {t(d.env === "production" ? "deploys.production" : "deploys.preview")}
-                      </span>
-                      <span {...cn("what")}>
-                        {d.message || d.id.slice(0, 7)}
-                      </span>
-                      <span {...cn("when")}>{ago(d.created)}</span>
-                    </button>
-                    {d.state === "error" && (
-                      <button
-                        {...cn(":icon", "log")}
-                        title={t("deploys.log")}
-                        disabled={sendingLog === d.id}
-                        onClick={() => void handLog(d)}
-                      >
-                        <ScrollText size={12} strokeWidth={1.75} />
-                      </button>
-                    )}
+          {/* **Une ligne par cible**, la plus fraîche en tête et les muettes
+              en dernier : le panneau raconte « ce qui vient de se livrer ».
+              Une cible étant un flux, il n'y a plus rien à grouper. */}
+          {[...targets]
+            .sort(
+              (a, b) =>
+                (rows.find((d) => d.target === b.id)?.created ?? -1) -
+                (rows.find((d) => d.target === a.id)?.created ?? -1)
+            )
+            .map((target) => {
+              const d = rows.find((x) => x.target === target.id);
+              if (!d) {
+                return fetching ? null : (
+                  <div key={target.id} {...cn("line")}>
+                    <span {...cn("name")}>{target.name}</span>
+                    <span {...cn("empty")}>{t("deploys.empty")}</span>
                   </div>
-                ))}
-              </div>
-            );
-          })}
+                );
+              }
+              return (
+                <div key={target.id} {...cn("line")}>
+                  <button
+                    {...cn("row")}
+                    // La branche est ici et pas sur la ligne : chez Vercel elle
+                    // répète le nom de la cible, chez Railway elle le complète.
+                    // En infobulle, elle informe sans jamais faire doublon.
+                    title={[d.branch, d.message, d.commit.slice(0, 7), d.url]
+                      .filter(Boolean)
+                      .join("\n")}
+                    onClick={() => look(d)}
+                  >
+                    <StatusDot status={dotOf(d.state)} />
+                    {/* Le nom de la cible d'abord : c'est la ligne « où en est
+                        main ? », le message ne fait que la dater. */}
+                    <span {...cn("name")}>{target.name}</span>
+                    {/* Un agent attend le verdict de cette cible. C'est
+                        l'information qui manquait le plus : sans elle, on ne
+                        sait pas si quelqu'un d'autre regarde déjà. */}
+                    {watching(target.id) && (
+                      <span {...cn("watch")} title={t("deploys.watching")}>
+                        <Eye size={11} strokeWidth={1.75} />
+                      </span>
+                    )}
+                    <span {...cn("env", { prod: d.env === "production" })}>
+                      {t(d.env === "production" ? "deploys.production" : "deploys.preview")}
+                    </span>
+                    <span {...cn("what")}>{d.message || d.id.slice(0, 7)}</span>
+                    <span {...cn("when")}>{ago(d.created)}</span>
+                  </button>
+                  {d.state === "error" && (
+                    <button
+                      {...cn(":icon", "log")}
+                      title={t("deploys.log")}
+                      disabled={sendingLog === d.id}
+                      onClick={() => void handLog(d)}
+                    >
+                      <ScrollText size={12} strokeWidth={1.75} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
 
           <button
             {...cn(targets.length === 0 ? "link" : "linkMore")}

@@ -629,8 +629,9 @@ const en = {
     add: "Add…",
     pickTitle: "Follow deployments",
     pickHint:
-      "Tick projects, then each one's branch or branches: the panel only shows the latest deployment of each branch. Keys are added in the preferences.",
-    anyBranch: "No branch ticked: the latest, whatever the branch.",
+      "Tick projects, then what you follow in each — branches on Vercel, services on Railway. The panel only shows the latest deployment of each. Keys are added in the preferences.",
+    nothingPicked: "Nothing ticked: this project won't be followed.",
+    anyStream: "the latest, whatever it is",
     noKeys: "No deployment key yet. Add one in the preferences, and the list will appear here.",
     reading: "Reading the projects…",
     filter: "Filter…",

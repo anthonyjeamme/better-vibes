@@ -529,13 +529,10 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
                 .map(|t| {
                     // L'identifiant parce que c'est ce que `deploy_watch`
                     // demande quand il y a plusieurs cibles — même raison
-                    // qu'au-dessus pour les services.
-                    let branches = if t.branches.is_empty() {
-                        "toutes branches".to_string()
-                    } else {
-                        t.branches.join(", ")
-                    };
-                    format!("{} [{}] {branches}", t.name, t.id)
+                    // qu'au-dessus pour les services. Le nom porte déjà le flux
+                    // suivi : une cible **est** un flux, il n'y a rien à
+                    // détailler à côté.
+                    format!("{} [{}]", t.name, t.id)
                 })
                 .collect();
             state.push_str(&format!("Cibles de déploiement : {}\n", line.join(" · ")));
@@ -544,7 +541,7 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
             // l'outil envisagé, donc après la décision qu'il devait éclairer.
             // Le réflexe à prendre est au moment du push, pas après.
             state.push_str(
-                "Après un `git push`, appelle `deploy_watch` avec la branche : le push rend la\n\
+                "Après un `git push`, appelle `deploy_watch` avec la cible : le push rend la\n\
                  main tout de suite, le build dure des minutes et finit chez le fournisseur.\n\
                  Sans ça, personne ne t'annoncera qu'il a cassé — et « poussé » n'est pas\n\
                  « livré ».\n",
@@ -566,7 +563,7 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
                             "unreachable" => "illisible — le fournisseur n'a pas répondu".to_string(),
                             other => other.to_string(),
                         };
-                        format!("{} sur « {} » {said}", w.branch, w.name)
+                        format!("« {} » {said}", w.name)
                     })
                     .collect();
                 state.push_str(&format!("Déploiements surveillés : {}\n", line.join(" · ")));

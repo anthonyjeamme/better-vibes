@@ -628,8 +628,9 @@ const fr: Partial_<Catalogue> = {
     add: "Ajouter…",
     pickTitle: "Suivre des déploiements",
     pickHint:
-      "Coche des projets, puis la ou les branches de chacun : le panneau ne montre que le dernier déploiement de chaque branche. Les clés s'ajoutent dans les préférences.",
-    anyBranch: "Aucune branche cochée : le dernier, toutes branches confondues.",
+      "Coche des projets, puis ce que tu suis dans chacun — des branches chez Vercel, des services chez Railway. Le panneau ne montre que le dernier déploiement de chacun. Les clés s'ajoutent dans les préférences.",
+    nothingPicked: "Rien de coché : ce projet ne sera pas suivi.",
+    anyStream: "le dernier, quel qu'il soit",
     noKeys: "Aucune clé de déploiement. Ajoute-en une dans les préférences, et la liste apparaîtra ici.",
     reading: "Lecture des projets…",
     filter: "Filtrer…",
