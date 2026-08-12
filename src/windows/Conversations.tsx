@@ -31,6 +31,7 @@ import {
   type ContextMenuItem,
 } from "../components/ContextMenu";
 import Select from "../components/Select";
+import SubjectBar from "../components/SubjectBar";
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
 import Stream, { asksOf } from "../components/Stream";
@@ -393,6 +394,11 @@ function Thread({
   const t = useT();
   const s = useAcpStream(conv.id);
   const subjects = useSubjects(projectId);
+  /* Le sujet que ce fil suit, résolu ici plutôt que dans la barre : `subjects`
+     est déjà lu à cet étage pour l'infobulle des onglets, et un sujet supprimé
+     laisse un identifiant qui ne désigne plus rien — un fil perd son cap sans
+     que rien ne casse, ce qui est la règle décidée dans `subjects.rs`. */
+  const cap = subjects.find((x) => x.id === conv.subject);
   const api = streamOf(conv.id);
   const quiet = useQuiet();
   const [draft, setDraft] = useState("");
@@ -1181,6 +1187,13 @@ function Thread({
           </button>
         </div>
       )}
+
+      {/* Le cap de ce fil, s'il en a un.
+       *
+       * **Sous la permission et le refus, au-dessus du fil.** Ces deux-là
+       * bloquent quelque chose et ne durent qu'un instant ; le cap ne bloque
+       * rien et ne bouge pas. L'urgent passe devant, le permanent s'installe. */}
+      {cap && <SubjectBar projectId={projectId} subject={cap} />}
 
       <div {...cn("body")} ref={holdBox} onScroll={follow}>
         {/* Ce que tu as demandé pour obtenir ce que tu lis.
