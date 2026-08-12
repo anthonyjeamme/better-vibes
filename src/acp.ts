@@ -118,6 +118,7 @@ export interface Said {
   text: string;
   steering?: boolean;
   question?: string;
+  command?: string;
 }
 
 /**

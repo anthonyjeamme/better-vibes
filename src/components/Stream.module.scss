@@ -5,6 +5,7 @@
 // pour elle-même, quel que soit le conteneur qui l'accueille.
 .error,
 .user,
+.ask,
 .agent,
 .thought,
 .command,
@@ -93,6 +94,55 @@
     border-color: color-mix(in srgb, var(--warn) 55%, transparent);
     background: color-mix(in srgb, var(--warn) 10%, var(--surface-3));
   }
+}
+
+/* Une commande envoyée : une ligne, pas une bulle.
+ *
+ * Elle se lit à la hauteur du compte rendu qu'elle produit (`.command`, plus
+ * bas) et non à celle d'une phrase : même taille, même gris, même geste de
+ * l'œil qui passe. Un `/compact` encadré comme une question avait le poids de
+ * la question qu'on avait posée juste avant, et il n'y a pas de quoi.
+ *
+ * Le visage reste. C'est la seule chose qui distingue une commande **envoyée**
+ * de son résultat, et la retirer laisserait deux lignes grises identiques dont
+ * on ne saurait plus laquelle est la nôtre. */
+.ask {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+/* Le mot lui-même, en pastille : c'est ce qu'on est venu chercher en relisant.
+ *
+ * La couleur de la conversation, comme le cadre d'un message et comme le nom —
+ * c'est la même main qui parle. Sans couleur choisie, le trait suffit : une
+ * pastille grise reste une pastille. */
+.askCommand {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-strong);
+  background: color-mix(in srgb, var(--convo, var(--border-strong)) 16%, transparent);
+  border: 1px solid
+    color-mix(in srgb, var(--convo, var(--border-strong)) 40%, transparent);
+  border-radius: 5px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+// Ce qu'on lui a passé — des consignes de compactage, une phrase — tient sur la
+// ligne ou n'y tient pas : c'est ce qui cède en premier.
+.askArg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 11px;
 }
 
 // Ce qui précise le message, pas la personne : après le nom, en plus discret.

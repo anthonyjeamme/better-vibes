@@ -51,6 +51,16 @@ export type Entry =
        * choice without knowing what it was about.
        */
       question?: string;
+      /**
+       * The command this message is, when it is one.
+       *
+       * Same fact as on the agent's reply, on the other side of the exchange:
+       * we sent it, so we know it — and knowing it is what separates
+       * `/compact focus on the API` from a sentence starting with a slash.
+       * Absent on a transcript read back from disk, where `lib/commands`
+       * recognises the bare form on its own.
+       */
+      command?: string;
     }
   | {
       kind: "agent";
@@ -1679,7 +1689,11 @@ export function streamOf(key: string) {
        */
       if (opts.echo !== false && !opts.auto) {
         // A task sends a technical prompt; we show the human request.
-        said(key, { text: opts.echoText ?? text, steering: opts.steering });
+        said(key, {
+          text: opts.echoText ?? text,
+          steering: opts.steering,
+          command: opts.command,
+        });
       }
       // The row opens with the turn, not with a banner: a compaction we asked
       // for announces nothing, and “nothing is happening” is the one thing that

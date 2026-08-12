@@ -66,6 +66,32 @@ export function all(local: Command[], announced: Announced[]): Command[] {
   ];
 }
 
+/**
+ * The command a message **is**, for whoever re-reads it.
+ *
+ * `sent` is what we knew when it went out, and it is the authority: it is the
+ * only thing that can tell `/compact focus on the API` — a command with an
+ * argument — from a sentence that happens to start with a slash.
+ *
+ * Without it we only recognise the bare form, and that restraint is the point.
+ * A transcript read back from disk (`session_tail`) carries no memory of what
+ * was routed where; `/context` alone on its line is still plainly a command,
+ * while `/tmp is full` is a sentence and must stay one.
+ */
+export function asked(
+  text: string,
+  sent?: string
+): { name: string; arg: string } | null {
+  const body = text.trim();
+  const name = sent ?? (LOOKS_LIKE.test(body) ? body : null);
+  if (!name || !body.startsWith(name)) return null;
+  const rest = body.slice(name.length);
+  // The name has to end where the word ends: `/co` in front of `/compact` is
+  // not that command, it's the start of another one.
+  if (rest && !/^\s/.test(rest)) return null;
+  return { name, arg: rest.trim() };
+}
+
 export type Routed =
   /**
    * To the agent. `command` is set when it is an announced **command**: it must

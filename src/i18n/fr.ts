@@ -277,6 +277,14 @@ const fr: Partial_<Catalogue> = {
       "Aucun cadrage écrit : le nom seul fera office de cap, ce qui marche moins bien.",
     scopePlaceholder:
       "Ce que ce sujet couvre, et ce qu'il ne couvre pas. Ce texte part en tête de chaque tour du fil qui le suit — écris-le pour qu'il serve, pas pour qu'il se lise.",
+    // La barre en tête du fil. L'infobulle dit ce qu'on gagne à déplier, parce
+    // qu'une ligne repliée ne montre pas ce qu'elle cache.
+    barHint: "Le cap de ce fil — déplier pour le cadrage et les tâches",
+    openOne: "1 ouverte",
+    open: "{n} ouvertes",
+    doneOne: "1 faite",
+    done: "{n} faites",
+    nothingYet: "Aucune tâche sous ce cap pour l'instant.",
   },
 
   threads: {
@@ -615,6 +623,8 @@ const fr: Partial_<Catalogue> = {
     thinking: "Réflexion",
     you: "toi",
     youMidTurn: "toi, en cours de tour",
+    asked: "{name} a demandé {command}",
+    askedYou: "Tu as demandé {command}",
   },
 
   deploys: {

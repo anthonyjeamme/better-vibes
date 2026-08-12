@@ -2,6 +2,7 @@ import { memo, useEffect, useState, type ReactNode } from "react";
 import { Brain, ChevronRight, Copy, FileDiff, GitBranch, Hammer, Layers, RotateCw, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
+import { asked } from "../lib/commands";
 import { baseName } from "../lib/path";
 import Avatar from "./Avatar";
 import CopyButton from "./CopyButton";
@@ -243,6 +244,43 @@ function Speaker({ steering }: { steering: boolean }) {
       {name}
       {steering && <span {...cn("midTurn")}>{t("stream.midTurn")}</span>}
     </>
+  );
+}
+
+/**
+ * A command you sent, on one line.
+ *
+ * It was a message like any other: your avatar, your name, a framed bubble —
+ * for a word you didn't write to anyone. `/compact` isn't something you said,
+ * it's a lever you pulled, and what it produced is already two lines below in
+ * its own folded row. So the ask takes the same weight as that report: a
+ * discreet line, the pair reading as one event instead of a bubble and an
+ * afterthought.
+ *
+ * **The sentence is one string with a hole in it, not two halves glued
+ * together.** French puts a verb where English puts a preposition, and only the
+ * catalogue can know that (`i18n`, on `translate`). The `{command}` hole comes
+ * back untouched — an unfilled placeholder is left as it came — which is what
+ * lets us split on it and give what goes inside its own shape.
+ */
+function Asked({ name, arg }: { name: string; arg: string }) {
+  const who = usePrefs()[NAME] ?? "";
+  const t = useT();
+  const [before, after] = t(who ? "stream.asked" : "stream.askedYou", {
+    name: who,
+  }).split("{command}");
+
+  return (
+    <div {...cn("ask")}>
+      <Avatar size={14} />
+      {before?.trim() && <span>{before.trim()}</span>}
+      <b {...cn("askCommand")}>{name}</b>
+      {/* What it was asked to do with, when there is such a thing: after the
+          command, in the mono font, and the first thing to give way when the
+          column narrows — the command must stay readable, its notes need not. */}
+      {arg && <span {...cn("askArg")}>{arg}</span>}
+      {after?.trim() && <span>{after.trim()}</span>}
+    </div>
   );
 }
 
@@ -778,6 +816,11 @@ function EntryViewBase({
   }
 
   if (e.kind === "user") {
+    // An answer to a question is never a command, whatever it starts with:
+    // the widget's choices are ours, and one of them could be a slash word.
+    const command = e.question ? null : asked(e.text, e.command);
+    if (command) return <Asked {...command} />;
+
     return (
       <Message
         className={cn("user", { steering: e.steering }).className}

@@ -277,6 +277,12 @@ const en = {
       "No framing written: the name alone will do the steering, which works less well.",
     scopePlaceholder:
       "What this subject covers, and what it doesn't. This text goes out at the head of every turn in the thread that follows it — write it to be used, not to be read.",
+    barHint: "This thread's heading — unfold for the framing and the tasks",
+    openOne: "1 open",
+    open: "{n} open",
+    doneOne: "1 done",
+    done: "{n} done",
+    nothingYet: "No task under this heading yet.",
   },
 
   threads: {
@@ -616,6 +622,14 @@ const en = {
     thinking: "Thinking",
     you: "you",
     youMidTurn: "you, mid-turn",
+    /**
+     * A command you sent, said as a sentence. `{command}` is the one hole the
+     * code fills itself — it renders the word, it doesn't translate it — and
+     * it can go wherever the language needs it.
+     */
+    asked: "{name} asked for {command}",
+    /** The same, before you've given your name. */
+    askedYou: "You asked for {command}",
   },
 
   deploys: {
