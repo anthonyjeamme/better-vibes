@@ -208,26 +208,34 @@ fn is_manifest(name: &str) -> bool {
     )
 }
 
+/// The lock files we know how to read, and the manager each one names.
+///
+/// `bun` twice on purpose: the binary lock came first, the text one after, and a
+/// project can carry either.
+const LOCKS: &[(&str, &str)] = &[
+    ("pnpm-lock.yaml", "pnpm"),
+    ("yarn.lock", "yarn"),
+    ("bun.lockb", "bun"),
+    ("bun.lock", "bun"),
+    ("package-lock.json", "npm"),
+];
+
 /// The package manager the project was **built with**, read from its lock file.
 ///
-/// Same rule as `service_install_plan`, and for the same reason: it is not a
-/// preference. In a monorepo the lock sits at the workspace root, so we climb —
-/// a `packages/ui` with no lock of its own still belongs to the pnpm workspace
-/// above it.
+/// Not a preference, and not a guess: the lock names it. In a monorepo the lock
+/// sits at the workspace root, so we climb — a `packages/ui` with no lock of its
+/// own still belongs to the pnpm workspace above it.
+///
+/// No lock anywhere is `npm`, and that one *is* a default. It's the one every
+/// machine with node on it can run, and the alternative — proposing nothing —
+/// leaves a freshly cloned project with no way to install itself.
 fn package_manager(root: &Path, dir: &Path) -> &'static str {
     let mut here = dir;
     loop {
-        if here.join("pnpm-lock.yaml").is_file() {
-            return "pnpm";
-        }
-        if here.join("yarn.lock").is_file() {
-            return "yarn";
-        }
-        if here.join("bun.lockb").is_file() || here.join("bun.lock").is_file() {
-            return "bun";
-        }
-        if here.join("package-lock.json").is_file() {
-            return "npm";
+        for (file, manager) in LOCKS {
+            if here.join(file).is_file() {
+                return manager;
+            }
         }
         if here == root {
             return "npm";
@@ -237,6 +245,46 @@ fn package_manager(root: &Path, dir: &Path) -> &'static str {
             None => return "npm",
         }
     }
+}
+
+/// Installing the dependencies of one folder — the command, where to run it, and
+/// what it holds while it runs.
+///
+/// **One place, two callers, and that is the whole point.** The workshop asks
+/// “are they missing?” (`services::service_install_plan`) and the scan asks
+/// “what can this project install?”; they are the same answer to two questions,
+/// and the day they were two functions one of them read the lock file next to
+/// the folder while the other climbed to the workspace.
+///
+/// The identity is the **folder's**, never the caller's: three services in
+/// `app/` share one `node_modules`, and naming the install after whoever asked
+/// made three of them — three concurrent installs into one folder, which is the
+/// corruption §10 is about. The lock says the same thing to whatever else might
+/// come near it.
+///
+/// `None` when there is nothing to install: no `package.json`, nothing to read,
+/// and we don't invent a command for a folder that never asked for one.
+pub fn install_of(root: &Path, dir: &Path) -> Option<crate::services::Service> {
+    if !dir.join("package.json").is_file() {
+        return None;
+    }
+    let rel = relative(root, dir);
+    let owner = if rel.is_empty() {
+        "root".to_string()
+    } else {
+        slug(&rel)
+    };
+
+    Some(Service {
+        id: format!("install--{owner}"),
+        name: format!("Dependencies · {}", if rel.is_empty() { "root" } else { &rel }),
+        command: format!("{} install", package_manager(root, dir)),
+        port: None,
+        description: String::new(),
+        kind: Kind::Install,
+        locks: vec![format!("node_modules:{owner}")],
+        dir: rel,
+    })
 }
 
 // -------------------------------------------------------------- package.json
@@ -620,6 +668,12 @@ fn unique_ids(services: &mut [Service]) {
 /// Proposes, decides nothing: the list goes back to the interface and the human
 /// promotes what they keep (§1).
 pub fn scan(root: &Path) -> Vec<Service> {
+    /* Les installations en tête, et ce n'est pas de la hiérarchie : c'est
+       l'ordre dans lequel on s'en sert. Un dépôt qu'on vient de cloner n'a
+       aucun `node_modules`, et la première chose qu'on y cherche est de quoi
+       le préparer — la trouver en douzième position, entre deux scripts de
+       vérification, c'est la chercher. */
+    let mut installs = Vec::new();
     let mut out = Vec::new();
 
     for path in manifests(root) {
@@ -628,7 +682,15 @@ pub fn scan(root: &Path) -> Vec<Service> {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
         match name.as_str() {
-            "package.json" => from_package_json(root, &path, &mut out),
+            "package.json" => {
+                // Un dossier qui a des dépendances a de quoi les installer, et
+                // ça se lit dans les mêmes fichiers que ses scripts. Un par
+                // dossier : c'est là que `node_modules` atterrit.
+                if let Some(plan) = path.parent().and_then(|dir| install_of(root, dir)) {
+                    installs.push(plan);
+                }
+                from_package_json(root, &path, &mut out)
+            }
             "Cargo.toml" => from_cargo(root, &path, &mut out),
             "Makefile" | "makefile" => from_makefile(root, &path, &mut out),
             "manage.py" => from_django(root, &path, &mut out),
@@ -636,6 +698,8 @@ pub fn scan(root: &Path) -> Vec<Service> {
         }
     }
 
+    installs.append(&mut out);
+    let mut out = installs;
     unique_ids(&mut out);
     port_locks(&mut out);
     out
@@ -730,8 +794,11 @@ mod tests {
 
     /// A small repository on disk, because the walk is half the job: what it
     /// refuses to enter matters as much as what it reads.
-    fn fixture() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("bv-scan-{}", std::process::id()));
+    /// `tag` parce que les tests d'un même binaire tournent **en parallèle** :
+    /// deux dépôts au même chemin, l'un effaçant l'autre en plein balayage, et
+    /// l'échec ne se voit qu'un jour sur trois.
+    fn fixture(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("bv-scan-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
 
         let write = |path: PathBuf, body: &str| {
@@ -764,7 +831,7 @@ mod tests {
 
     #[test]
     fn un_depot_rend_ce_qui_est_ecrit_dans_ses_fichiers() {
-        let root = fixture();
+        let root = fixture("scripts");
         let found = scan(&root);
         let by_id = |id: &str| found.iter().find(|s| s.id == id);
 
@@ -809,6 +876,39 @@ mod tests {
             "{:?}",
             found.iter().map(|s| &s.dir).collect::<Vec<_>>()
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn chaque_dossier_a_paquets_sait_s_installer() {
+        let root = fixture("installs");
+        let found = scan(&root);
+        let by_id = |id: &str| found.iter().find(|s| s.id == id);
+
+        let at_root = by_id("install--root").expect("l'installation de la racine");
+        assert_eq!(at_root.command, "pnpm install");
+        assert_eq!(at_root.kind, Kind::Install);
+        assert_eq!(at_root.dir, "");
+        // Le verrou porte le dossier : c'est lui qui ne supporte pas deux
+        // installations à la fois, pas le service qui l'a demandé.
+        assert_eq!(at_root.locks, vec!["node_modules:root".to_string()]);
+
+        // Le sous-projet n'a pas de lock à lui et hérite de celui du dessus :
+        // `npm install` dans un espace de travail pnpm, c'est un `node_modules`
+        // à jeter.
+        let web = by_id("install--apps-web").expect("l'installation de apps/web");
+        assert_eq!(web.command, "pnpm install");
+        assert_eq!(web.dir, "apps/web");
+
+        // Rien à installer là où il n'y a pas de `package.json` — on ne propose
+        // pas une commande qu'aucun fichier ne justifie.
+        assert!(install_of(&root, &root.join("src-tauri")).is_none());
+        // Et rien qui vienne d'une dépendance : le balayage n'y entre pas.
+        assert!(by_id("install--node-modules-vite").is_none());
+
+        // Ce qu'on prépare se lit avant ce qu'on lance.
+        assert_eq!(found[0].kind, Kind::Install);
 
         let _ = std::fs::remove_dir_all(&root);
     }

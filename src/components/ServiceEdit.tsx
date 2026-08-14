@@ -11,6 +11,7 @@ const KINDS: [Service["kind"], string, string][] = [
   ["service", "services.tabDev", "serviceEdit.kindService"],
   ["build", "services.tabBuild", "serviceEdit.kindBuild"],
   ["check", "services.tabCheck", "serviceEdit.kindCheck"],
+  ["install", "services.tabInstall", "serviceEdit.kindInstall"],
 ];
 
 /** `Build Rust` → `build-rust`. An identifier is derived, not typed. */

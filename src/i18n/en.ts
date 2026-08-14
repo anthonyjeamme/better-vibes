@@ -59,6 +59,7 @@ const en = {
     tabDev: "Dev",
     tabBuild: "Build",
     tabCheck: "Check",
+    tabInstall: "Deps",
     start: "Start",
     stop: "Stop",
     run: "Run",
@@ -104,6 +105,7 @@ const en = {
     kindService: "runs until stopped — ready when its port answers",
     kindBuild: "finishes, leaving an artefact you use next",
     kindCheck: "finishes, leaving only a verdict — tests, typecheck, lint",
+    kindInstall: "finishes, leaving the dependencies — read from the lock file",
     locksHint:
       "Free-form names. Two things sharing one never run at the same time — only add one for a real conflict.",
     runningHint: "A running service keeps its command until restarted.",

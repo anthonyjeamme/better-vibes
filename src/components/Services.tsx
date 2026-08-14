@@ -44,11 +44,11 @@ export interface Service {
   description: string;
   /**
    * `service` runs until stopped and succeeds when its port answers. The
-   * other two finish, and succeed with a zero exit code — but a `build`
+   * other three finish, and succeed with a zero exit code — but a `build`
    * **leaves something behind** that you use afterwards, where a `check`
-   * leaves only an answer.
+   * leaves only an answer, and an `install` leaves the dependencies.
    */
-  kind: "service" | "build" | "check";
+  kind: "service" | "build" | "check" | "install";
   /** Exclusive resources: two things sharing one serialise. */
   locks: string[];
 }
@@ -289,6 +289,10 @@ export default function Services({ projectId }: { projectId: string }) {
     ["service", "services.tabDev"],
     ["build", "services.tabBuild"],
     ["check", "services.tabCheck"],
+    // Last, and it says how often rather than in what order: you install on the
+    // day you clone and the day a lock moves, you start a server twenty times a
+    // day. Among the builds it was the line you scrolled past.
+    ["install", "services.tabInstall"],
   ] as const;
 
   const [tab, setTab] = useState<Service["kind"]>(

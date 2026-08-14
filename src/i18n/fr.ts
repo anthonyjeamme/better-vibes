@@ -58,6 +58,7 @@ const fr: Partial_<Catalogue> = {
     tabDev: "Dev",
     tabBuild: "Build",
     tabCheck: "Vérif",
+    tabInstall: "Deps",
     start: "Démarrer",
     stop: "Arrêter",
     run: "Lancer",
@@ -103,6 +104,7 @@ const fr: Partial_<Catalogue> = {
     kindService: "tourne jusqu'à ce qu'on l'arrête — prêt quand son port répond",
     kindBuild: "finit en laissant un artefact qu'on utilise ensuite",
     kindCheck: "finit en ne laissant qu'un verdict — tests, typecheck, lint",
+    kindInstall: "finit en laissant les dépendances — le gestionnaire se lit dans le lock",
     locksHint:
       "Des noms libres. Deux choses qui en partagent un ne tournent jamais en même temps — n'en mets un que pour un conflit réel.",
     runningHint: "Un service qui tourne garde sa commande jusqu'à la relance.",

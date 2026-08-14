@@ -53,10 +53,23 @@ pub enum Kind {
     #[default]
     Service,
     /// Finishes, and **leaves something behind**: an executable, a `dist`
-    /// folder, installed dependencies.
+    /// folder.
     Build,
     /// Finishes, and leaves **only an answer**: tests, typecheck, lint.
     Check,
+    /// Finishes, and leaves the **dependencies** behind.
+    ///
+    /// Mechanically a build — it ends, its exit code is its result — and it was
+    /// one for a long time. What separates it is what it costs and when you
+    /// reach for it: it takes the network, it takes minutes, it holds a folder
+    /// nothing else may touch meanwhile, and you run it on the day you clone or
+    /// the day a lock moves. Sitting among the builds, that one line was the one
+    /// you scrolled past looking for `build`.
+    ///
+    /// And it is the only nature we can **read** rather than name: the lock file
+    /// says which manager, the folder says where. `crate::scan::install_of` is
+    /// the single place that derives it.
+    Install,
 }
 
 impl Kind {
@@ -565,6 +578,12 @@ pub fn status_of(
 /// Preparing the environment is the **workshop's** job, not the agent's: it is
 /// mechanical, deterministic, and has no business in a conversation. But it
 /// touches the network and the disk, so we never trigger it on our own.
+///
+/// **Only the question is asked here; the answer is `crate::scan::install_of`.**
+/// The same install is now also proposed by the scan, as a declarable nature of
+/// its own, and two builders would have drifted the day one of them learned a
+/// new lock file — which is exactly how this one still said `npm install` inside
+/// a pnpm workspace while the scan next door read it correctly.
 #[tauri::command]
 pub fn service_install_plan(
     store: tauri::State<'_, SharedStore>,
@@ -573,51 +592,18 @@ pub fn service_install_plan(
 ) -> Result<Option<Service>, String> {
     let root = project_root(&store, &project_id)?;
     let cwd = if service.dir.trim().is_empty() {
-        root
+        root.clone()
     } else {
-        root.join(service.dir.trim())
+        root.join(service.dir.trim().trim_matches(['/', '\\']))
     };
 
-    if !cwd.join("package.json").is_file() || cwd.join("node_modules").is_dir() {
+    // The band answers “what is missing”, not “what could be run”: dependencies
+    // already installed have nothing to announce.
+    if cwd.join("node_modules").is_dir() {
         return Ok(None);
     }
 
-    // The package manager is derived from the lock file, not from a preference:
-    // it's the one the project was built with.
-    let command = if cwd.join("pnpm-lock.yaml").is_file() {
-        "pnpm install"
-    } else if cwd.join("yarn.lock").is_file() {
-        "yarn install"
-    } else if cwd.join("bun.lockb").is_file() || cwd.join("bun.lock").is_file() {
-        "bun install"
-    } else {
-        "npm install"
-    };
-
-    // **The install belongs to the folder, not to the service.** Three services
-    // in `app/` share a single `node_modules`: naming them after their caller
-    // made three, so three concurrent installs — and §10 says they corrupt one
-    // another. One identity per folder, and the lock for what identity doesn't
-    // cover.
-    let dir = service.dir.trim().trim_matches(['/', '\\']).to_string();
-    let slug: String = if dir.is_empty() {
-        "root".into()
-    } else {
-        dir.chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect()
-    };
-
-    Ok(Some(Service {
-        id: format!("install--{slug}"),
-        name: format!("Dependencies · {}", if dir.is_empty() { "root" } else { &dir }),
-        command: command.to_string(),
-        port: None,
-        description: String::new(),
-        kind: Kind::Build,
-        locks: vec![format!("node_modules:{slug}")],
-        dir,
-    }))
+    Ok(crate::scan::install_of(&root, &cwd))
 }
 
 /// **`async` is mandatory.** Starting a service creates a process and prepares
