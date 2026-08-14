@@ -49,6 +49,15 @@
   --danger: #b86b6b;
   --ok: #7fa383;
 
+  /* Le code dans la prose, teinté par ce qu'il nomme.
+     Deux hues et pas une de plus : un fichier, un appel. Le reste du code
+     reste gris, et c'est la condition pour que ces deux-là veuillent encore
+     dire quelque chose — une page où tout est coloré est une page où rien ne
+     l'est. Même désaturation que les états : elles doivent se distinguer du
+     gris sans sauter à la figure au milieu d'une phrase. */
+  --code-file: #8fb0d9;
+  --code-call: #b89dc9;
+
   /* Un fil dont le cache a expiré. Pas un état parmi les trois du dessus : il
      n'y a rien de cassé ni rien à réparer, c'est une propriété du monde, et
      elle a sa couleur d'évidence. Aussi désaturée que les autres — le bleu
@@ -168,6 +177,11 @@
   --danger: #a85454;
   --ok: #5a8760;
   --cold: #5b73a8;
+
+  // Assombries, pas mises en miroir : elles se posent sur `--surface-3`, qui
+  // est clair ici, et une teinte de thème sombre y disparaîtrait.
+  --code-file: #3d5c8a;
+  --code-call: #6d4f8a;
 
   // Terminal colours, deepened for the same reason as the three above: they
   // have to hold against white. The named three follow `--warn`, `--danger`

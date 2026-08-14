@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { invoke } from "@tauri-apps/api/core";
 import getClassName from "../lib/classname";
+import { codeKind } from "../lib/codekind";
 import { looksLikePath } from "../lib/docpath";
 import { openDoc } from "../store/openDoc";
 import CopyButton from "./CopyButton";
@@ -97,19 +98,37 @@ function MarkdownBase({
            * c'est là que les agents mettent les chemins, et ça évite d'aller
            * fouiller la prose au risque de rendre cliquable un `et/ou`. La
            * reconnaissance est dans `lib/docpath`, étroite exprès. */
+          /* Et une teinte selon ce que le morceau nomme — un fichier, un appel,
+           * ou rien de reconnaissable. Voir `lib/codekind` pour ce qu'on
+           * accepte de reconnaître. C'est du décor au sens strict : la couleur
+           * ne promet rien, ne clique pas, et une erreur de classement ne coûte
+           * qu'une nuance. La règle est ailleurs — ce qui s'ouvre, c'est
+           * `looksLikePath`, et lui seul. */
           code: ({ children, ...rest }) => {
             const text = String(children);
             if (projectId && TASK_ID.test(text)) {
               return <TaskChip projectId={projectId} id={text} />;
             }
+            const kind = codeKind(text);
             if (looksLikePath(text)) {
               return (
-                <code {...rest} {...cn("path")} onClick={() => openDoc(text)}>
+                <code
+                  {...rest}
+                  {...cn("path", kind).merge(rest.className)}
+                  onClick={() => openDoc(text)}
+                >
                   {children}
                 </code>
               );
             }
-            return <code {...rest}>{children}</code>;
+            // Sans teinte, on rend le `code` tel quel : la classe de langue que
+            // pose `react-markdown` sur un bloc clôturé est à lui, pas à nous.
+            if (!kind) return <code {...rest}>{children}</code>;
+            return (
+              <code {...rest} {...cn(kind).merge(rest.className)}>
+                {children}
+              </code>
+            );
           },
           a: ({ href, children }) => (
             <a

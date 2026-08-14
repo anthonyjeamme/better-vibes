@@ -149,6 +149,32 @@
     padding: 1px 5px;
   }
 
+  /* Ce que le morceau nomme, en couleur.
+   *
+   * Un paragraphe d'agent est constellé de guillemets obliques, et tous rendus
+   * gris ils forment une texture qu'il faut relire mot à mot pour retrouver le
+   * fichier dont il était question. La teinte fait le tri à la vitesse du
+   * regard : bleu pour ce qui est un fichier, violet pour ce qui s'appelle.
+   * Tout le reste garde le gris — c'est ce silence qui rend les deux autres
+   * audibles.
+   *
+   * Sur le fond de la puce, pas à la place : `--surface-3` continue de dire
+   * « ceci est littéral », la couleur dit seulement quoi. */
+  code.file {
+    color: var(--code-file);
+  }
+  code.call {
+    color: var(--code-call);
+  }
+
+  // Dans un bloc de code, la teinte n'a plus lieu d'être : là, *tout* est du
+  // code, et colorier la seule ligne qui ressemble à un chemin ferait croire à
+  // une coloration syntaxique qui n'existe pas.
+  pre code.file,
+  pre code.call {
+    color: var(--n-200);
+  }
+
   /* Un chemin qu'on peut ouvrir.
    *
    * **Rien au repos, tout au survol.** Un fil en est plein — chaque chemin cité
