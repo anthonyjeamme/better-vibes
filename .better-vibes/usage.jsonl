@@ -7,3 +7,8 @@
 {"at":"2026-08-08T17:07:59","label":"title","model":"claude-haiku-4-5-20251001","messages":4,"input":36,"write_5m":0,"write_1h":16800,"read":102294,"output":1182}
 {"at":"2026-08-10T11:37:25","label":"title","model":"claude-haiku-4-5-20251001","messages":4,"input":36,"write_5m":0,"write_1h":26374,"read":103276,"output":1404}
 {"at":"2026-08-10T19:45:28","label":"title","model":"claude-haiku-4-5-20251001","messages":2,"input":20,"write_5m":0,"write_1h":17318,"read":43138,"output":910}
+{"at":"2026-08-11T13:07:43","label":"title","model":"claude-haiku-4-5-20251001","messages":2,"input":20,"write_5m":0,"write_1h":17030,"read":43562,"output":632}
+{"at":"2026-08-11T18:20:32","label":"title","model":"claude-haiku-4-5-20251001","messages":2,"input":20,"write_5m":0,"write_1h":17024,"read":43562,"output":968}
+{"at":"2026-08-11T18:24:53","label":"title","model":"claude-haiku-4-5-20251001","messages":2,"input":20,"write_5m":0,"write_1h":8496,"read":52128,"output":1578}
+{"at":"2026-08-12T15:10:00","label":"title","model":"claude-haiku-4-5-20251001","messages":2,"input":20,"write_5m":0,"write_1h":17462,"read":43562,"output":712}
+{"at":"2026-08-14T14:21:49","label":"title","model":"claude-haiku-4-5-20251001","messages":2,"input":20,"write_5m":0,"write_1h":17596,"read":43562,"output":1156}
