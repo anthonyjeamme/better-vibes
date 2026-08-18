@@ -1,4 +1,4 @@
-import { FastForward, ListTodo } from "lucide-react";
+import { FastForward, ListTodo, Plus } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import ContextMenu from "./ContextMenu";
@@ -58,6 +58,7 @@ export default function TaskList({
   busy,
   queue = false,
   onQueue,
+  onCreate,
 }: {
   tasks: Task[];
   onOpen: (id: string) => void;
@@ -78,6 +79,15 @@ export default function TaskList({
   queue?: boolean;
   /** Absent quand la file ne se commande pas d'ici. */
   onQueue?: () => void;
+  /**
+   * Ouvrir la saisie d'une nouvelle tâche.
+   *
+   * **Le geste avait un bouton, et il était sur le tableau.** Le tableau parti,
+   * il ne restait que `Ctrl+K` — un raccourci qu'on ne trouve pas en regardant
+   * l'écran. Le titre du panneau est le seul endroit qui parle des tâches en
+   * général plutôt que d'une ligne, donc c'est là qu'il vit.
+   */
+  onCreate?: () => void;
 }) {
   const t = useT();
   const today = day(new Date().toISOString());
@@ -187,6 +197,16 @@ export default function TaskList({
             onClick={onQueue}
           >
             <FastForward size={12} strokeWidth={1.75} />
+          </button>
+        )}
+        {onCreate && (
+          <button
+            {...cn("add")}
+            aria-label={t("workspace.newTask")}
+            title={`${t("workspace.newTask")} · Ctrl+K`}
+            onClick={onCreate}
+          >
+            <Plus size={13} strokeWidth={2} />
           </button>
         )}
       </div>

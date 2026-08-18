@@ -39,6 +39,22 @@
   }
 }
 
+// À droite de la file, sans la marge automatique : c'est elle qui pousse les
+// deux vers le bord, et deux `margin-left: auto` les sépareraient.
+.add {
+  display: inline-flex;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+
+  &:hover {
+    color: var(--text);
+    background: var(--surface-3);
+  }
+}
+
 // C'est elle qui défile, pas le panneau : le titre reste en vue quand on
 // descend dans la liste.
 .lines {

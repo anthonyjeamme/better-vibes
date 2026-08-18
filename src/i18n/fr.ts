@@ -375,14 +375,22 @@ const fr: Partial_<Catalogue> = {
     newTab: "Nouvel onglet",
   },
 
-  modes: {
-    board: "Atelier — tâches et validations",
-    conversations: "Conversations — une colonne par sujet",
+  panels: {
+    title: "Colonne de droite",
+    hint: "Coche ce que tu veux voir, glisse pour mettre dans l'ordre.",
+    services: "Services",
+    git: "Git",
+    deploys: "Déploiements",
+    tasks: "Tâches",
+    threads: "Fils",
+    subjects: "Sujets",
+    quota: "Forfait",
+    captures: "Captures",
   },
 
   captures: {
     title: "Captures",
-    none: "Rien de capturé pour l'instant. Utilise le bouton ci-dessous, ou capture depuis un aperçu.",
+    none: "Rien de capturé pour l'instant. Les captures arrivent depuis un aperçu : maintiens Alt, clique ce qui ne va pas et parle.",
     create: "Créer {count} tâche(s)",
     pending: "{count} proposées",
     nothing: "Rien à découper",
@@ -569,17 +577,13 @@ const fr: Partial_<Catalogue> = {
 
   workspace: {
     permissionWaiting: "Une autorisation attend",
-    task: "Tâche",
-    capture: "Capture",
-    board: "Atelier",
-    noTasks: "Aucune tâche.",
-    nothingIn: "Rien dans {lens}.",
+    arbitrate: "Une autorisation attend",
+    arbitrateHint: "L'agent d'une tâche demande la permission de continuer.",
     createAndRun: "Créer et lancer",
     taskRunning: "Toutes les places sont prises.",
     newTask: "Nouvelle tâche",
     newTaskHint: "Décris ce qu'il y a à faire. Entrée pour lancer.",
     taskPlaceholder: "Corriger le clignotement de la barre de vie sous 20 %…",
-    capturePlaceholder: "Tout ce qui mérite d'être gardé. Ctrl+Entrée pour capturer.",
   },
 
   about: {

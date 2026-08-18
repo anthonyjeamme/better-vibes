@@ -50,7 +50,7 @@ docs/hermes.md          what we take from Hermes Agent, and what we don't
 src/
   windows/Launcher.tsx      the home screen: the project list
   windows/Conversations.tsx frames, tabs, and the agent's thread
-  windows/Workspace.tsx     the workshop: tasks and approvals
+  windows/Workspace.tsx     the columns, the side panels, and what runs tasks
   windows/Preview.tsx       the project browser and voice annotation
   store/acpStream.ts        one agent state per conversation
   i18n/                     English is the source, French mirrors it

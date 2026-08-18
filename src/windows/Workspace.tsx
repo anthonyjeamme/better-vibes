@@ -1,14 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import {
-  Crosshair,
-  FastForward,
-  MessageSquare,
-  PanelsTopLeft,
-  Plus,
-  TriangleAlert,
-} from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import { ipc } from "../ipc";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
@@ -20,26 +13,23 @@ import Deploys from "../components/Deploys";
 import Git from "../components/Git";
 import {
   parseTaskResult,
-  queueKey,
   taskPrompt,
   tasks as api,
   taskThread,
   type Task,
 } from "../tasks";
 import { framePrompt, parseFraming } from "../lib/framing";
-import type { Project } from "../types";
 import Conversation from "./Conversation";
 import Conversations from "./Conversations";
 import Captures from "../components/Captures";
 import Modal from "../components/Modal";
-import NotesDock from "../components/NotesDock";
 import Quota from "../components/Quota";
 import Services from "../components/Services";
 import Threads from "../components/Threads";
 import Subjects from "../components/Subjects";
 import { useAutoCompact } from "../store/compact";
+import { usePanels, type PanelId } from "../store/panels";
 import SplitPane from "../components/SplitPane";
-import TaskCard from "../components/TaskCard";
 import BottomBar from "../components/BottomBar";
 import TaskDetail from "../components/TaskDetail";
 import { useOpenTask } from "../store/openTask";
@@ -192,39 +182,32 @@ function Watch({
   return null;
 }
 
-/** Display order: what is waiting for the human first. */
-const ORDER: Record<Task["state"], number> = {
-  // “To discuss” comes first: it's the only state where someone is waiting for
-  // an answer from you to be able to carry on.
-  bloquee: 0,
-  // Puis le cadrage : il attend un regard, et il l'attend **avant** qu'une
-  // ligne soit écrite. Le laisser derrière ce qui est déjà fait, ce serait
-  // relire des diffs pendant qu'une intention attend d'être validée.
-  cadrage: 1,
-  a_valider: 2,
-  en_cours: 3,
-  en_attente: 4,
-  echouee: 4,
-  terminee: 5,
-};
-
 export default function Workspace({
   projectId,
-  mode,
   onLoaded,
   onWaiting,
 }: {
   projectId: string;
-  /** Workshop or columns. The right-hand panel stays the same in both. */
-  mode: "board" | "conversations";
   onLoaded: (name: string) => void;
   /** Reports what is awaiting arbitration, for the window title. */
   onWaiting: (n: number) => void;
 }) {
   const t = useT();
-  const [project, setProject] = useState<Project | null>(null);
   const [ready, setReady] = useState(false);
-  const [view, setView] = useState<"board" | "conversation">("board");
+  /**
+   * Le fil d'une tâche, ouvert pour trancher — et rien d'autre.
+   *
+   * **Ce qui reste du tableau qui vient de partir.** Une permission qui attend
+   * bloque une tâche en silence, sur un fil qui n'est la colonne de personne :
+   * les conversations ne montrent que celles qu'on a ouvertes, et un fil
+   * `task:…` n'en est pas une. Sans cette surface, la seule issue serait de
+   * tuer l'agent.
+   *
+   * Une modale, donc, et pas une vue : on vient répondre oui ou non, puis on
+   * repart. Ouvrir un écran entier pour deux boutons ferait perdre la colonne
+   * qu'on était en train de lire.
+   */
+  const [arbitrating, setArbitrating] = useState(false);
 
   const [list, setList] = useState<Task[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -334,10 +317,6 @@ export default function Workspace({
   const [prompting, setPrompting] = useState(false);
   const [draft, setDraft] = useState("");
 
-  const [capturing, setCapturing] = useState(false);
-  const [note, setNote] = useState("");
-  const [saved, setSaved] = useState(false);
-
   /**
    * The register for reports, set by **the project**.
    *
@@ -353,28 +332,15 @@ export default function Workspace({
   }, [projectId]);
 
   /**
-   * The lens: see everything, or see only one area (charter §3).
+   * L'arrangement de la colonne de droite : ce qu'elle porte, et dans quel
+   * ordre. Composé depuis le crayon de la barre de titre — voir `PanelPicker`.
    *
-   * The chips are **derived from the tasks**, not from `domains.json`: an area
-   * declared but empty has nothing to offer, and the list can't lie about what
-   * it holds. Same principle as everywhere else here — collections come from
-   * their members.
-   *
-   * **Here, and not further down.** This component has an early `return` while
-   * the project isn't read: a hook declared after it would be skipped on that
-   * render, and the order of hooks would change. No compiler says so.
+   * **Ici, et pas plus bas.** Ce composant a un `return` anticipé tant que le
+   * projet n'est pas lu : un crochet déclaré après lui n'existerait pas à ce
+   * rendu-là, et React compterait un nombre de crochets différent au suivant.
+   * Aucun compilateur ne le dit.
    */
-  const [lens, setLens] = useState<string | null>(null);
-  const zones = useMemo(() => {
-    const seen = new Map<string, number>();
-    for (const t of list) {
-      if (t.parent) continue;
-      for (const d of t.domain ?? []) seen.set(d, (seen.get(d) ?? 0) + 1);
-    }
-    return [...seen.entries()].sort((a, b) =>
-      a[0].localeCompare(b[0])
-    ) as [string, number][];
-  }, [list]);
+  const shown = usePanels();
 
   /* Une commande longue qui démarre **n'ouvre plus la barre du bas**.
    *
@@ -386,11 +352,6 @@ export default function Workspace({
    * lire.
    *
    * Le geste reste à un clic, et il appartient à celui qui veut lire. */
-
-  // An area that empties must not leave an empty screen with no explanation.
-  useEffect(() => {
-    if (lens && !zones.some(([id]) => id === lens)) setLens(null);
-  }, [zones, lens]);
 
   // Rend la liste qu'elle vient de lire : la file doit décider de la suite à
   // partir de l'état écrit, pas de celui qu'on avait avant le tour.
@@ -802,7 +763,6 @@ export default function Workspace({
 
   useEffect(() => {
     void ipc.getProject(projectId).then((p) => {
-      setProject(p);
       setReady(true);
       if (p) onLoaded(p.name);
     });
@@ -902,7 +862,7 @@ export default function Workspace({
 
   // A pending permission would block the task silently: a discreet signal,
   // arbitration in the conversation. The two-step rule.
-  const needsAnswer = asking.size > 0 && view !== "conversation";
+  const needsAnswer = asking.size > 0 && !arbitrating;
 
   /**
    * Une place est-elle libre pour cette tâche-ci ?
@@ -1008,50 +968,6 @@ export default function Workspace({
     void frame(task);
   };
 
-  const capture = async () => {
-    const text = note.trim();
-    if (!text) return;
-    await invoke("capture_create", {
-      projectId,
-      capture: { text, url: "", service: "" },
-      stamp: new Date().toLocaleString("fr-FR", {
-        dateStyle: "short",
-        timeStyle: "short",
-      }),
-    });
-    setNote("");
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 1800);
-  };
-
-  // Subtasks aren't cards: they are their parent's progress. Leaving them at
-  // the same level would turn a batch of six touch-ups into seven lines to
-  // follow — exactly the plan dump we forbid ourselves.
-  const sorted = [...list]
-    .filter((t) => !t.parent)
-    .filter((t) => !lens || (t.domain ?? []).includes(lens))
-    .sort(
-      (a, b) =>
-        ORDER[a.state] - ORDER[b.state] || b.updated.localeCompare(a.updated)
-    );
-
-  /* Ce que la file a devant elle. Volontairement **hors lentille** : la
-     lentille cadre ce qu'on regarde, pas ce qui s'exécute — et le même bouton
-     existe dans le panneau des conversations, qui n'en a pas. Un bouton qui
-     ferait deux choses selon la surface serait pire que pas de bouton. */
-  const waiting = list.filter(
-    (t) => !t.parent && t.state === "en_attente"
-  ).length;
-
-  const progress = (id: string) => {
-    const kids = list.filter((t) => t.parent === id);
-    if (kids.length === 0) return null;
-    const done = kids.filter(
-      (t) => t.state === "terminee" || t.state === "a_valider"
-    ).length;
-    return `${done} sur ${kids.length}`;
-  };
-
   /**
    * Corriger la nature. **L'écran d'abord** : corriger une étiquette ne peut
    * pas être refusé, et attendre le disque ferait clignoter le menu.
@@ -1072,6 +988,60 @@ export default function Workspace({
   };
 
   const open = list.find((t) => t.id === openId) ?? null;
+
+  /**
+   * Un identifiant de panneau, et ce qu'il dessine.
+   *
+   * **Le seul endroit qui traduit l'un en l'autre**, et c'est pour ça qu'il est
+   * une fonction et pas une table : chaque panneau a ses branchements — la clé
+   * de rafraîchissement de git, les gestes des tâches — et une table de
+   * composants les ferait tous passer par un jeu de propriétés commun qui
+   * n'existe pas.
+   *
+   * L'ordre, lui, n'est plus écrit ici : il est dans `store/panels`, composé
+   * par l'humain. Ce qui reste vrai des anciennes explications de mise en page
+   * — le forfait sous les fils, git au-dessus des déploiements — n'est plus une
+   * règle, c'est simplement l'arrangement livré par défaut.
+   */
+  const panel = (id: PanelId) => {
+    switch (id) {
+      case "services":
+        return <Services projectId={projectId} />;
+      case "git":
+        return <Git projectId={projectId} refreshKey={gitKey} />;
+      case "deploys":
+        return <Deploys projectId={projectId} refreshKey={gitKey} />;
+      case "tasks":
+        /* Les mêmes gestes que sur une carte : ce panneau est la seule vue des
+           tâches, et renvoyer ailleurs pour lancer ce qu'on vient de décider en
+           écrivant serait le détour qu'il existe pour éviter. */
+        return (
+          <TaskList
+            tasks={list}
+            busy={full}
+            queue={queue}
+            onQueue={toggleQueue}
+            onCreate={() => setPrompting(true)}
+            onOpen={setOpenId}
+            onRun={(k) => void run(k)}
+            onNature={setNature}
+            onDelete={removeTask}
+          />
+        );
+      case "threads":
+        return <Threads projectId={projectId} />;
+      case "subjects":
+        return <Subjects projectId={projectId} />;
+      case "quota":
+        return <Quota />;
+      case "captures":
+        /* Ce que l'aperçu a recueilli à la voix, et qui attend d'être découpé.
+           Le tableau était sa maison ; il n'y en a plus, donc c'est un panneau
+           comme un autre — éteint par défaut, parce que personne ne l'a
+           demandé. */
+        return <Captures projectId={projectId} onCreated={() => void reload()} />;
+    }
+  };
 
   return (
     <div {...cn("Workspace")}>
@@ -1097,150 +1067,28 @@ export default function Workspace({
           }
         />
       ))}
-      {mode === "conversations" ? (
-        // The right-hand panel doesn't move: git, services and notes hold for
-        // the project, not for a mode. Its width, though, is yours.
-        <SplitPane id="workspace-side" min={260} max={640} initial={340}>
-          <Conversations projectId={projectId} />
-          <div {...cn("sidePane")}>
-            <Services projectId={projectId} />
-            <Git projectId={projectId} refreshKey={gitKey} />
-            <Deploys projectId={projectId} refreshKey={gitKey} />
-            {/* Between the environment and the plan: in conversation mode,
-                knowing what is open saves going back to the workshop to ask. It
-                isn't in the workshop, where tasks are already the centre. */}
-            {/* Les mêmes gestes que sur une carte : en mode conversation, ce
-                panneau est la seule vue des tâches, et y renvoyer à l'atelier
-                pour lancer ce qu'on vient de décider en écrivant serait le
-                détour que ce panneau existe pour éviter. */}
-            <TaskList
-              tasks={list}
-              busy={full}
-              queue={queue}
-              onQueue={toggleQueue}
-              onOpen={setOpenId}
-              onRun={(t) => void run(t)}
-              onNature={setNature}
-              onDelete={removeTask}
-            />
-            {/* Au-dessus du forfait, et c'est la même question à deux échelles :
-                l'un dit ce qui reste pour la semaine, l'autre ce que va coûter
-                le prochain message selon le fil où on l'écrit. Sa place est ici
-                plus qu'à l'atelier — c'est en écrivant qu'on choisit un fil. */}
-            <Threads projectId={projectId} />
-            {/* Sous les fils, et pas au-dessus : les fils sont ce qui existe,
-                les sujets ce qu'on aimerait qu'ils suivent. On regarde d'abord
-                ce qui est ouvert. */}
-            <Subjects projectId={projectId} />
-            <Quota />
-          </div>
-        </SplitPane>
-      ) : view === "conversation" && project ? (
-        // Le fil suivi, pas `main` : venir « voir travailler l'agent » n'a de
-        // sens que sur celui qui travaille. Hors tâche, c'est bien `main`, qui
-        // reste le fil des questions posées à l'atelier.
-        <Conversation projectId={projectId} thread={thread} />
-      ) : (
-        <main {...cn("body")}>
-          {/* Left: what comes in. Centre: what is being done.
-              Right: the environment. The board reads as a flow. */}
-          <aside {...cn("inbox")}>
-            <Captures projectId={projectId} onCreated={() => void reload()} />
-          </aside>
-
-          <div {...cn("tasks")}>
-            {needsAnswer && (
-              <button
-                {...cn("pending")}
-                onClick={() => setView("conversation")}
-              >
-                <TriangleAlert size={13} strokeWidth={1.75} />
-                {t("workspace.permissionWaiting")}
-              </button>
-            )}
-
-            {zones.length > 0 && (
-              <div {...cn("lens")}>
-                <button
-                  {...cn("chip", { on: lens === null })}
-                  onClick={() => setLens(null)}
-                >
-                  All
-                </button>
-                {zones.map(([id, n]) => (
-                  <button
-                    key={id}
-                    {...cn("chip", { on: lens === id })}
-                    onClick={() => setLens(lens === id ? null : id)}
-                  >
-                    {id}
-                    <span {...cn("chipCount")}>{n}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Toujours là, même sans rien en attente : c'est un interrupteur,
-                pas une conséquence de la liste. Le faire apparaître avec la
-                première tâche obligeait à attendre pour pouvoir décider — et
-                cachait la position par défaut à qui n'a encore rien à faire. */}
-            <button
-              {...cn("queue", { on: queue })}
-              onClick={toggleQueue}
-              title={t("tasks.queueHow")}
-            >
-              <FastForward size={13} strokeWidth={1.75} />
-              {t(queueKey(queue, waiting), { n: String(waiting) })}
+      {/* Les colonnes, et ce qui les borde. Sa largeur est à toi ; ce qu'elle
+          porte aussi, depuis le crayon de la barre de titre. */}
+      <SplitPane id="workspace-side" min={260} max={640} initial={340}>
+        <Conversations projectId={projectId} />
+        <div {...cn("sidePane")}>
+          {/* Au-dessus de tout, et hors arrangement : une tâche bloquée sur une
+              autorisation ne se range pas derrière une préférence d'affichage.
+              Rien ne s'ouvre tout seul — c'est un signal, on décide d'aller
+              voir. */}
+          {needsAnswer && (
+            <button {...cn("pending")} onClick={() => setArbitrating(true)}>
+              <TriangleAlert size={13} strokeWidth={1.75} />
+              {t("workspace.permissionWaiting")}
             </button>
-
-            {sorted.length === 0 ? (
-              <div {...cn("empty")}>
-                <p>{lens ? t("workspace.nothingIn", { lens }) : t("workspace.noTasks")}</p>
-                <button {...cn(":btn")} onClick={() => setPrompting(true)}>
-                  <Plus size={14} strokeWidth={1.75} />
-                  {t("workspace.newTask")}
-                  <kbd>Ctrl+K</kbd>
-                </button>
-              </div>
-            ) : (
-              <div {...cn("grid")}>
-                {sorted.map((t) => (
-                  <TaskCard
-                    key={t.id}
-                    task={t}
-                    subtasks={list.filter((k) => k.parent === t.id)}
-                    busy={full}
-                    progress={progress(t.id)}
-                    onOpen={() => setOpenId(t.id)}
-                    onRun={() => void run(t)}
-                    onNature={(n) => setNature(t, n)}
-                    onDelete={
-                      // Not from under an agent writing into it.
-                      t.state === "en_cours" ? undefined : () => removeTask(t)
-                    }
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-
-          <aside {...cn("side")}>
-            <Services projectId={projectId} />
-            <Git projectId={projectId} refreshKey={gitKey} />
-            {/* Under git, deliberately: push above, what the push became just
-                below — the eye follows the delivery downwards. */}
-            <Deploys projectId={projectId} refreshKey={gitKey} />
-            {/* Au-dessus du forfait, et c'est la même question posée à deux
-                échelles : celui-ci dit ce qui reste pour la semaine, celui-là
-                ce que le prochain message va coûter là où on va l'écrire. */}
-            <Threads projectId={projectId} />
-            <Quota />
-            {/* The workshop has no tabs: notes are called up from the bottom of
-                the column. In conversations mode they have their own. */}
-            <NotesDock projectId={projectId} />
-          </aside>
-        </main>
-      )}
+          )}
+          {shown
+            .filter((p) => p.on)
+            .map((p) => (
+              <Fragment key={p.id}>{panel(p.id)}</Fragment>
+            ))}
+        </div>
+      </SplitPane>
 
       {prompting && (
         <Modal
@@ -1344,70 +1192,25 @@ Correction : ${fix}`), {
         />
       )}
 
-      {capturing && (
-        <div {...cn("capture")}>
-          <textarea
-            autoFocus
-            value={note}
-            placeholder={t("workspace.capturePlaceholder")}
-            onChange={(e) => setNote(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault();
-                void capture();
-              }
-              if (e.key === "Escape") setCapturing(false);
-            }}
-          />
-          {saved && <span {...cn("saved")}>captured</span>}
-          <button
-            {...cn(":btn", ":primary")}
-            disabled={!note.trim()}
-            onClick={() => void capture()}
-          >
-            {t("workspace.capture")}
-          </button>
-        </div>
+      {/* Le fil qui attend, le temps de répondre. `thread` met une permission
+          en attente devant tout le reste — c'est le seul cas où l'écran a
+          quelque chose à faire. */}
+      {arbitrating && (
+        <Modal
+          title={t("workspace.arbitrate")}
+          subtitle={t("workspace.arbitrateHint")}
+          wide
+          fill
+          onClose={() => setArbitrating(false)}
+        >
+          <Conversation projectId={projectId} thread={thread} />
+        </Modal>
       )}
 
       {/* Under everything, across the whole width — which is the only reason
           it exists. It takes an implicit row of the grid, so it pushes the
           content up rather than covering it. */}
       <BottomBar projectId={projectId} />
-
-      {/* None of this means anything in columns: the task and the capture
-          belong to the workshop, and “Conversation” already switches there. */}
-      <footer {...cn("foot", { hidden: mode === "conversations" })}>
-        <button {...cn(":btn", ":sm")} onClick={() => setPrompting(true)}>
-          <Plus size={13} strokeWidth={1.75} />
-          {t("workspace.task")}
-        </button>
-        <button
-          {...cn(":btn", ":sm", capturing ? undefined : ":ghost")}
-          onClick={() => setCapturing((v) => !v)}
-        >
-          <Crosshair size={13} strokeWidth={1.75} />
-          {t("workspace.capture")}
-        </button>
-        <button
-          {...cn(":btn", ":sm", ":ghost")}
-          onClick={() =>
-            setView((v) => (v === "conversation" ? "board" : "conversation"))
-          }
-        >
-          {view === "conversation" ? (
-            <>
-              <PanelsTopLeft size={13} strokeWidth={1.75} />
-              {t("workspace.board")}
-            </>
-          ) : (
-            <>
-              <MessageSquare size={13} strokeWidth={1.75} />
-              {t("prefs.conversation")}
-            </>
-          )}
-        </button>
-      </footer>
     </div>
   );
 }

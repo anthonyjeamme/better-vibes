@@ -1,0 +1,72 @@
+// Collé aux boutons système, à la place qu'occupait la bascule de mode : c'est
+// un réglage de la fenêtre qu'on regarde, pas une navigation.
+.open {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  margin-right: 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-0);
+  color: var(--text-faint);
+  transition:
+    background var(--t),
+    color var(--t);
+
+  &:hover {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--surface-2);
+  // Une ligne entière qui se saisit : le curseur doit le dire avant qu'on
+  // essaie, sinon la poignée passe pour une décoration.
+  cursor: grab;
+  user-select: none;
+
+  &:hover {
+    border-color: var(--border);
+  }
+
+  // Soulevée, elle passe au-dessus de ses voisines et prend une ombre : sans
+  // ça, deux lignes de même fond se traversent sans qu'on sache laquelle bouge.
+  &.dragging {
+    cursor: grabbing;
+    background: var(--surface-3);
+    border-color: var(--border);
+    box-shadow: 0 6px 18px rgb(0 0 0 / 28%);
+    position: relative;
+    z-index: 1;
+  }
+
+  // Décoché : la ligne reste lisible et reste déplaçable — on compose son ordre
+  // avant de tout rallumer — mais elle s'efface de ce qu'on lit en premier.
+  &.off .label {
+    color: var(--text-faint);
+  }
+}
+
+.grip {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+}
+
+.label {
+  font-size: 13px;
+  color: var(--text);
+}

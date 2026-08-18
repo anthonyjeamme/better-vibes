@@ -105,10 +105,11 @@
   --scrim: rgb(0 0 0 / 55%);
   --shadow: rgb(0 0 0 / 55%);
 
-  /* A domain's chip: hue comes from its name (see `TaskCard`), the rest from
-     here. Twelve labels have to stay recognisable without turning a card into
-     a deck, which is a question of saturation — and readable, which is a
-     question of lightness, and that one changes with the theme. */
+  /* A tint drawn from a name: the hue is computed inline from the word (see
+     `Avatar`), the rest comes from here. Twelve labels have to stay
+     recognisable without turning a panel into a deck, which is a question of
+     saturation — and readable, which is a question of lightness, and that one
+     changes with the theme. */
   --tint-s-fg: 42%;
   --tint-l-fg: 72%;
   --tint-s-bg: 30%;

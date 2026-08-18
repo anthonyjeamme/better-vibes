@@ -6,11 +6,13 @@ import type { Task } from "../tasks";
 /**
  * Ce qu'on fait à une tâche **sans ouvrir sa fiche**.
  *
- * Sorti de `TaskCard`, où il vivait seul, parce qu'il y a maintenant deux
- * surfaces qui portent des tâches — les cartes de l'atelier et les lignes du
- * panneau. **Un clic droit ne doit pas donner autre chose selon l'endroit** :
- * deux listes tenues en parallèle divergent, et elles divergent en silence, sur
- * l'entrée qu'on a ajoutée d'un côté un mardi.
+ * Sorti des cartes de l'atelier, où il vivait seul, quand une seconde surface
+ * s'est mise à porter des tâches. **Un clic droit ne doit pas donner autre
+ * chose selon l'endroit** : deux listes tenues en parallèle divergent, et elles
+ * divergent en silence, sur l'entrée qu'on a ajoutée d'un côté un mardi.
+ *
+ * Les cartes sont parties avec l'atelier ; le menu leur a survécu, et c'est
+ * bien ce qu'on voulait — il appartenait déjà aux tâches, pas à la surface.
  *
  * L'ordre se lit de haut en bas comme on décide : d'abord ce qu'on fait de la
  * tâche, puis ce qu'elle est, puis de quoi on parle, puis ce qui ne se rattrape

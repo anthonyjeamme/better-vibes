@@ -3,7 +3,7 @@ import { ipc, rememberRoute, routeFromWindowLabel, setWindowTitle } from "./ipc"
 import getClassName from "./lib/classname";
 import type { Project, WindowRoute } from "./types";
 import ErrorBoundary from "./components/ErrorBoundary";
-import ModeSwitch, { type Mode } from "./components/ModeSwitch";
+import PanelPicker from "./components/PanelPicker";
 import PreviewTabs from "./components/PreviewTabs";
 import ProjectSettings from "./components/ProjectSettings";
 import UpdateToast from "./components/UpdateToast";
@@ -20,6 +20,7 @@ import Workspace from "./windows/Workspace";
 import styles from "./App.module.scss";
 import { translate } from "./i18n";
 import { NAME, usePrefs, usePrefsReady } from "./store/prefs";
+import { panels } from "./store/panels";
 
 const cn = getClassName(styles);
 
@@ -45,33 +46,19 @@ export default function App() {
   const [tooling, setTooling] = useState(false);
   const [settings, setSettings] = useState(false);
   /**
-   * The mode is a point of view, not navigation: you find it as you left it,
-   * project by project.
+   * La colonne de droite est rattachée au projet dès qu'on en ouvre un.
    *
-   * **Conversations by default**, because that's where the work happens. So a
-   * project you've never opened opens where there is something to do, not on a
-   * board you have to leave first.
+   * Ici plutôt que dans l'atelier : le crayon qui la commande vit dans la barre
+   * de titre, donc au-dessus de lui, et il doit montrer l'arrangement du projet
+   * même à l'instant où l'atelier n'est pas encore monté.
    *
-   * **We only save on a human choice.** An effect writing on every render
-   * overwrote the saved value before the restore could read it — so we always
-   * came back to the workshop.
+   * **La bascule atelier / conversations vivait là.** Elle est partie avec
+   * l'atelier : il ne restait qu'un seul point de vue, et un interrupteur à une
+   * position n'en est pas un.
    */
-  const [mode, setMode] = useState<Mode>("conversations");
-
-  const chooseMode = useCallback(
-    (m: Mode) => {
-      setMode(m);
-      if (route.kind === "project") {
-        localStorage.setItem(`mode:${route.projectId}`, m);
-      }
-    },
-    [route]
-  );
-
   const projectKey = route.kind === "project" ? route.projectId : null;
   useEffect(() => {
-    if (!projectKey) return;
-    setMode((localStorage.getItem(`mode:${projectKey}`) as Mode) ?? "conversations");
+    if (projectKey) panels.adopt(projectKey);
   }, [projectKey]);
 
   const applyTitle = useCallback(
@@ -178,11 +165,7 @@ export default function App() {
             <PreviewTabs projectId={route.projectId} />
           ) : undefined
         }
-        right={
-          route.kind === "project" ? (
-            <ModeSwitch mode={mode} onChange={chooseMode} />
-          ) : undefined
-        }
+        right={route.kind === "project" ? <PanelPicker /> : undefined}
       />
 
       {/* Never in the preview window: it has no business carrying the main
@@ -230,7 +213,6 @@ export default function App() {
           ) : route.kind === "project" ? (
             <Workspace
               projectId={route.projectId}
-              mode={mode}
               onLoaded={applyTitle}
               onWaiting={setWaiting}
             />

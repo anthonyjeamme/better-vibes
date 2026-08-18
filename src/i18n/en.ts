@@ -369,14 +369,22 @@ const en = {
     newTab: "New tab",
   },
 
-  modes: {
-    board: "Workshop — tasks and approvals",
-    conversations: "Conversations — one column per topic",
+  panels: {
+    title: "Right-hand column",
+    hint: "Tick what you want to see, drag to put it in order.",
+    services: "Services",
+    git: "Git",
+    deploys: "Deploys",
+    tasks: "Tasks",
+    threads: "Threads",
+    subjects: "Subjects",
+    quota: "Plan",
+    captures: "Captures",
   },
 
   captures: {
     title: "Captures",
-    none: "Nothing captured yet. Use the button below, or capture from a preview.",
+    none: "Nothing captured yet. Captures come from a preview: hold Alt, click what's wrong and speak.",
     create: "Create {count} task(s)",
     pending: "{count} proposed",
     nothing: "Nothing to break down",
@@ -563,17 +571,13 @@ const en = {
 
   workspace: {
     permissionWaiting: "A permission is waiting",
-    task: "Task",
-    capture: "Capture",
-    board: "Workshop",
-    noTasks: "No tasks.",
-    nothingIn: "Nothing in {lens}.",
+    arbitrate: "A permission is waiting",
+    arbitrateHint: "A task's agent is asking for permission to carry on.",
     createAndRun: "Create and run",
     taskRunning: "Every slot is taken.",
     newTask: "New task",
     newTaskHint: "Describe what needs doing. Enter to run.",
     taskPlaceholder: "Fix the health bar flicker below 20%…",
-    capturePlaceholder: "Anything worth keeping. Ctrl+Enter to capture.",
   },
 
   about: {
