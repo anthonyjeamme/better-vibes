@@ -1,17 +1,59 @@
 // Ce qui se livre, sous ce qui s'exécute. Le panneau emprunte tout aux
 // primitives (`:panel`, `:panel-title`, `:fold`) : seules les lignes de
 // déploiement lui appartiennent.
-.Deploys {
-  // Le bouton de relecture se pose au coin, comme celui de git.
-  position: relative;
+// La ligne du titre : le nom à gauche, les actions à droite. Elle porte déjà
+// `:panel-title` — d'où ni police ni couleur ici, seulement ce que le titre
+// seul n'avait pas : de quoi ranger deux boutons.
+//
+// Posée en flux, et plus au coin en absolu : un bouton absolu se cale sur le
+// bord du panneau et pas sur la ligne qu'il accompagne — c'est ce qui le
+// laissait trois pixels trop bas et débordant du rembourrage à droite.
+.head {
+  // `:panel-title` ne donne que le repli. Replié, plus rien ne suit : la
+  // marge laisserait un vide sous le titre.
+  &.folded {
+    margin-bottom: 0;
+  }
 }
 
-.corner {
-  position: absolute;
-  top: 7px;
-  right: 8px;
-  width: 20px;
-  height: 20px;
+// Le nom, devenu poignée de repli — et c'est **lui** qui pousse les actions à
+// droite.
+//
+// `text-transform` et `letter-spacing` en `inherit` ne sont pas superflus : la
+// feuille du navigateur les repose sur les `button`, et `font: inherit` ne les
+// couvre pas. Sans eux le titre perd ses majuscules en devenant une poignée.
+.foldName {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-muted);
+  }
+}
+
+// Les actions de la tête. Plus petites que l'icône par défaut, et en marge
+// négative : à 26 px elles épaissiraient une ligne de titre haute de quinze.
+//
+// Deux classes dans le sélecteur, et ce n'est pas un ornement : `.icon` pose
+// ses 26 px depuis la feuille globale, chargée **après** ce module — une seule
+// classe perd l'arbitrage à égalité de spécificité.
+.head .tool {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin: -4px 0;
 }
 
 .spin {
@@ -158,27 +200,6 @@
   &:hover {
     border-color: var(--n-600);
     color: var(--text-muted);
-  }
-}
-
-// Ensuite, plus rien à vendre : une ligne discrète suffit.
-.linkMore {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 4px;
-  padding: 2px 4px;
-  border: 0;
-  border-radius: 5px;
-  background: none;
-  color: var(--text-faint);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-
-  &:hover {
-    color: var(--text-muted);
-    background: var(--surface-2);
   }
 }
 

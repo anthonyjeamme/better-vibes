@@ -1193,7 +1193,9 @@ function Thread({
        * **Sous la permission et le refus, au-dessus du fil.** Ces deux-là
        * bloquent quelque chose et ne durent qu'un instant ; le cap ne bloque
        * rien et ne bouge pas. L'urgent passe devant, le permanent s'installe. */}
-      {cap && <SubjectBar projectId={projectId} subject={cap} />}
+      {cap && (
+        <SubjectBar projectId={projectId} subject={cap} title={conv.title} />
+      )}
 
       <div {...cn("body")} ref={holdBox} onScroll={follow}>
         {/* Ce que tu as demandé pour obtenir ce que tu lis.
@@ -2695,6 +2697,10 @@ export default function Conversations({ projectId }: { projectId: string }) {
                   title: tipOf(t, subjects),
                   lead: leadOf(t, (color) => void recolor(t.id, color)),
                   cold: cold.has(t.id),
+                  // Un fil cadré n'est pas un fil de passage : son libellé se
+                  // lit avant les autres. La boussole le disait déjà, mais à
+                  // onze pixels et au milieu de pastilles rondes.
+                  strong: !!t.subject,
                 }))}
                 active={current.id}
                 closable={list.length > 1}
@@ -2816,6 +2822,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
               label: carried.title || "Untitled",
               lead: leadOf(carried, () => {}),
               cold: cold.has(carried.id),
+              strong: !!carried.subject,
             }}
           />
         )}

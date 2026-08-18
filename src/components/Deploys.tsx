@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Eye,
+  Pencil,
   Plus,
   RefreshCw,
   Rocket,
@@ -636,25 +637,50 @@ export default function Deploys({
 
   return (
     <div {...cn(":panel", "Deploys")}>
-      <button {...cn(":panel-title", ":fold", { ":folded": !open })} onClick={toggle}>
-        <ChevronRight size={11} strokeWidth={2.25} {...cn(":chevron", { open })} />
-        <Rocket size={12} strokeWidth={1.75} />
-        {t("deploys.title")}
-        {/* Un build en cours se voit depuis le titre, panneau plié compris :
-            c'est précisément l'information qu'on attend après un push. */}
-        {active && <StatusDot status="wait" />}
-      </button>
-
-      {targets.length > 0 && (
-        <button
-          {...cn(":icon", "corner")}
-          title={t("deploys.refresh")}
-          disabled={fetching}
-          onClick={() => void refresh()}
-        >
-          <RefreshCw size={12} strokeWidth={1.75} {...cn({ spin: fetching })} />
+      {/* Le nom porte le repli, les actions gardent leur cible : deux boutons
+          côte à côte dans la ligne du titre, comme la tête des services.
+          Posés en flux et non plus au coin — un bouton absolu ne se centre sur
+          rien et n'a pas de voisin où se ranger. */}
+      <div {...cn(":panel-title", "head", { folded: !open })}>
+        <button {...cn("foldName")} onClick={toggle}>
+          {/* `:open` et non `open` : la rotation est écrite dans `.chevron` de
+              la feuille globale, et un nom sans deux-points est cherché dans
+              ce module — introuvable, donc effacé. Le chevron restait couché
+              panneau ouvert. */}
+          <ChevronRight size={11} strokeWidth={2.25} {...cn(":chevron", { ":open": open })} />
+          <Rocket size={12} strokeWidth={1.75} />
+          {t("deploys.title")}
+          {/* Un build en cours se voit depuis le titre, panneau plié compris :
+              c'est précisément l'information qu'on attend après un push. */}
+          {active && <StatusDot status="wait" />}
         </button>
-      )}
+
+        {/* Choisir ce qu'on suit est un réglage, pas une ligne de la liste :
+            il vit dans la tête du panneau, et le panneau ne montre plus que
+            des déploiements. Sauf vide — là, le cadre en pointillés reste la
+            seule chose à faire. */}
+        {targets.length > 0 && (
+          <>
+            <button
+              {...cn(":icon", "tool")}
+              title={t("deploys.edit")}
+              aria-label={t("deploys.edit")}
+              onClick={() => setPicking(true)}
+            >
+              <Pencil size={12} strokeWidth={1.75} />
+            </button>
+            <button
+              {...cn(":icon", "tool")}
+              title={t("deploys.refresh")}
+              aria-label={t("deploys.refresh")}
+              disabled={fetching}
+              onClick={() => void refresh()}
+            >
+              <RefreshCw size={12} strokeWidth={1.75} {...cn({ spin: fetching })} />
+            </button>
+          </>
+        )}
+      </div>
 
       {/* La modale reste hors du pli : replier pendant qu'on choisit ne doit
           pas la faire disparaître sous les doigts. */}
@@ -737,13 +763,15 @@ export default function Deploys({
               );
             })}
 
-          <button
-            {...cn(targets.length === 0 ? "link" : "linkMore")}
-            onClick={() => setPicking(true)}
-          >
-            <Plus size={11} strokeWidth={1.75} />
-            {t("deploys.add")}
-          </button>
+          {/* Le cadre en pointillés ne sert qu'au vide : dès qu'une cible est
+              suivie, le crayon de la tête dit la même chose sans occuper une
+              ligne sous la liste. */}
+          {targets.length === 0 && (
+            <button {...cn("link")} onClick={() => setPicking(true)}>
+              <Plus size={11} strokeWidth={1.75} />
+              {t("deploys.add")}
+            </button>
+          )}
         </>
       )}
     </div>

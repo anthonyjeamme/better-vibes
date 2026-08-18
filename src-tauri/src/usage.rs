@@ -161,6 +161,67 @@ pub struct Usage {
     pub sidechains: u64,
     /// The models whose price we don't know. Named, never guessed.
     pub unpriced: Vec<String>,
+    /// What the agent reached for, and how much of it was spent finding rather
+    /// than doing.
+    pub tooling: Tooling,
+}
+
+/// What one tool was used for.
+///
+/// `kind` is data, not wording: Rust groups, the client names. A tool we don't
+/// know the family of comes out as `other` rather than disappearing — a new
+/// tool must show up on screen, not be silently dropped.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tool {
+    pub name: String,
+    /// `search`, `read`, `write`, `run`, `agent`, `other`.
+    pub kind: &'static str,
+    pub calls: u64,
+    /// Of those calls, the ones made **before the turn's first write**, and only
+    /// in turns that did end up writing. See `Tooling::turns`.
+    pub seeking: u64,
+}
+
+/// How the agent reached for its tools.
+///
+/// **This measures the machine, not the person** (§4): nobody's activity is in
+/// here — a human turn is a denominator, never a total to admire, and there is
+/// no series, no day, no comparison with last week.
+///
+/// It exists for one checkable claim: *knowing where things are is cheaper than
+/// looking for them*. Hence `seeking`, which isolates the searching done before
+/// the first write of a turn that did write. A turn that only answers a
+/// question searches legitimately and is not counted — otherwise a conversation
+/// would read as groping.
+///
+/// **What it cannot see, and it matters**: a search run through the shell
+/// (`grep`, `rg`, `findstr` under `Bash`) is counted as a run, not a search. The
+/// figure is therefore a floor, and the screen says so.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tooling {
+    /// Turns that ended in a write — the denominator of `seeking`, and the only
+    /// count of human turns kept: the ones where searching had a destination.
+    pub turns: u64,
+    /// Every tool, most used first.
+    pub tools: Vec<Tool>,
+}
+
+/// The family a tool belongs to.
+///
+/// Written by hand rather than guessed from the name: `Edit` and `NotebookEdit`
+/// write, `Bash` may do anything, and an MCP tool is named by its server. What
+/// isn't listed is `other` — visible, uncategorised, never dropped.
+fn kind_of(name: &str) -> &'static str {
+    match name {
+        "Grep" | "Glob" => "search",
+        "Read" | "NotebookRead" => "read",
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => "write",
+        "Bash" | "PowerShell" | "BashOutput" | "KillShell" | "KillBash" => "run",
+        "Task" | "Agent" => "agent",
+        _ => "other",
+    }
 }
 
 /// A file's running total, and how far we've read it.
@@ -175,6 +236,30 @@ struct Scan {
     offset: u64,
     rows: HashMap<Key, Raw>,
     sidechains: u64,
+    /// Every tool call of the file, by name. Committed as it goes: it needs no
+    /// turn to be true.
+    calls: HashMap<String, u64>,
+    /// The searching that had a destination, by tool name. Only committed once
+    /// the turn is known to have written — hence the buffer below.
+    seeking: HashMap<String, u64>,
+    /// Turns that ended in a write.
+    turns: u64,
+    /// The turn being read. `None` before the first human line: an adopted file
+    /// may open in the middle of an exchange, and attributing those calls to a
+    /// turn we never saw start would invent a denominator.
+    ///
+    /// It survives between two incremental reads, because a turn straddles the
+    /// end of the file: it is committed when the *next* human line arrives, so
+    /// the turn in progress is missing from the count until it is over. That is
+    /// the honest behaviour — it isn't finished, so we don't know yet whether it
+    /// was seeking.
+    turn: Option<Turn>,
+}
+
+#[derive(Default, Clone)]
+struct Turn {
+    wrote: bool,
+    before: HashMap<String, u64>,
 }
 
 #[derive(Hash, PartialEq, Eq, Clone)]
@@ -186,6 +271,78 @@ struct Key {
 fn cache() -> &'static Mutex<HashMap<PathBuf, Scan>> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, Scan>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
+}
+
+/// A human line, which closes the previous turn and opens the next.
+///
+/// **Tool results are `user` lines too**, and they are the overwhelming
+/// majority — one per call. Taking them for turns would cut a turn at every
+/// search and leave nothing to measure. A real turn is the one that carries no
+/// `tool_result`; `isMeta` lines, which the harness injects, are not turns
+/// either.
+fn human_turn(v: &serde_json::Value, scan: &mut Scan) {
+    if v.get("isMeta").and_then(serde_json::Value::as_bool) == Some(true) {
+        return;
+    }
+    if let Some(blocks) = v.pointer("/message/content").and_then(|c| c.as_array()) {
+        if blocks
+            .iter()
+            .any(|b| b.get("type").and_then(serde_json::Value::as_str) == Some("tool_result"))
+        {
+            return;
+        }
+    }
+    commit(scan);
+    scan.turn = Some(Turn::default());
+}
+
+/// Files the turn that just ended, and only if it wrote.
+///
+/// A turn that answers a question searches for a reason, and counting it would
+/// make an exchange read as groping. The claim under test is about the searching
+/// that precedes an edit — nothing else.
+fn commit(scan: &mut Scan) {
+    let Some(turn) = scan.turn.take() else {
+        return;
+    };
+    if !turn.wrote {
+        return;
+    }
+    scan.turns += 1;
+    for (name, n) in turn.before {
+        *scan.seeking.entry(name).or_default() += n;
+    }
+}
+
+/// The tool calls of one agent line.
+fn tools_of(v: &serde_json::Value, scan: &mut Scan) {
+    let Some(blocks) = v.pointer("/message/content").and_then(|c| c.as_array()) else {
+        return;
+    };
+    for b in blocks {
+        if b.get("type").and_then(serde_json::Value::as_str) != Some("tool_use") {
+            continue;
+        }
+        let Some(name) = b.get("name").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        *scan.calls.entry(name.to_string()).or_default() += 1;
+
+        let Some(turn) = scan.turn.as_mut() else {
+            continue;
+        };
+        if turn.wrote {
+            continue;
+        }
+        // The write itself isn't buffered: it's the boundary, not a reach for
+        // information. Everything before it is, whatever its family — reading a
+        // file you never touch is looking for something too.
+        if kind_of(name) == "write" {
+            turn.wrote = true;
+            continue;
+        }
+        *turn.before.entry(name.to_string()).or_default() += 1;
+    }
 }
 
 /// Extends a file's running total with what has been added since the last
@@ -214,19 +371,27 @@ fn extend(path: &Path, scan: &mut Scan) {
     let end = last + 1;
 
     for line in String::from_utf8_lossy(&raw[..end]).lines() {
-        // Only the agent's lines carry usage. The substring test avoids
-        // deserialising megabytes of messages and tool results for nothing: a
-        // false positive costs one useless parse, never a wrong number — the
-        // type is rechecked afterwards.
-        if !line.contains("\"assistant\"") {
+        // The agent's lines carry usage, the human's cut the turns. The
+        // substring test avoids deserialising megabytes of messages and tool
+        // results for nothing: a false positive costs one useless parse, never a
+        // wrong number — the type is rechecked afterwards.
+        //
+        // `"user"` with its quotes doesn't match `"userType"`, which every line
+        // carries: after `user` comes a `T`, not a quote.
+        if !line.contains("\"assistant\"") && !line.contains("\"user\"") {
             continue;
         }
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
+        if v.get("type").and_then(serde_json::Value::as_str) == Some("user") {
+            human_turn(&v, scan);
+            continue;
+        }
         if v.get("type").and_then(serde_json::Value::as_str) != Some("assistant") {
             continue;
         }
+        tools_of(&v, scan);
         if v.get("isSidechain").and_then(serde_json::Value::as_bool) == Some(true) {
             scan.sidechains += 1;
         }
@@ -465,6 +630,8 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
     let (mut models, mut sources, mut fils) =
         (Sliced::new(), Sliced::new(), Sliced::new());
     let mut unpriced: Vec<String> = Vec::new();
+    let mut calls: HashMap<String, u64> = HashMap::new();
+    let mut seeking: HashMap<String, u64> = HashMap::new();
 
     // The lock is held for the whole walk, which §10 normally forbids. It's
     // tenable here because **nothing else takes it**: this isn't a shared
@@ -485,6 +652,13 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
 
         out.sessions += 1;
         out.sidechains += scan.sidechains;
+        out.tooling.turns += scan.turns;
+        for (name, n) in &scan.calls {
+            *calls.entry(name.clone()).or_default() += n;
+        }
+        for (name, n) in &scan.seeking {
+            *seeking.entry(name.clone()).or_default() += n;
+        }
 
         // What **our** share of this thread was for. The registry only knows the
         // sessions we opened; by default it's an exchange, because the old entry
@@ -524,6 +698,21 @@ fn collect(root: &Path, kinds: &HashMap<String, String>) -> Usage {
             push(&mut sources, "tool", model, r);
         }
     }
+
+    // Most used first, like every other list here: sorted by name it would have
+    // to be deciphered, sorted by weight it reads itself.
+    out.tooling.tools = calls
+        .into_iter()
+        .map(|(name, calls)| Tool {
+            kind: kind_of(&name),
+            seeking: seeking.get(&name).copied().unwrap_or(0),
+            name,
+            calls,
+        })
+        .collect();
+    out.tooling
+        .tools
+        .sort_by(|a, b| b.calls.cmp(&a.calls).then_with(|| a.name.cmp(&b.name)));
 
     out.total = bucket(&total);
     out.by_model = slices(models);

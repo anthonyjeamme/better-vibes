@@ -21,16 +21,21 @@ const cn = getClassName(styles);
  * service itself says there is something to say. A panel that gets agitated
  * every day teaches you to ignore it.
  *
- * **If there is nothing certain to say, it doesn't show at all.** No empty
- * frame, no failure message: a permanent panel that complains is noise, and
- * the explanation is in the modal for whoever goes looking.
+ * **Le panneau ne disparaît jamais.** C'est une place qu'on prend l'habitude
+ * de regarder ; un bloc qui s'efface déplace tout ce qui est en dessous et
+ * apprend surtout à ne plus compter dessus. La règle d'avant — « rien de
+ * certain à dire, donc rien à l'écran » — protégeait de la mauvaise chose :
+ * ce qu'il ne faut pas montrer, c'est un **chiffre** dont on doute, pas le
+ * cadre qui le porte.
  *
- * Cette règle vaut **avant** d'avoir montré quelque chose, pas après. Une
- * lecture ratée ne fait plus disparaître le panneau : elle laisse les derniers
- * chiffres connus, en retrait, avec le bouton pour réessayer. Sinon le geste
- * faisait s'évanouir le bloc *et* emportait la façon de le rattraper — deux
- * cas très différents, « je n'ai jamais rien eu » et « cette lecture-ci a
- * échoué », traités par une seule condition.
+ * Sans chiffres, la place dit donc pourquoi — jeton expiré, Anthropic
+ * injoignable — et garde le bouton pour réessayer. Aucun zéro n'est inventé,
+ * et l'échec cesse d'emporter la façon de le rattraper.
+ *
+ * Les chiffres qu'on a déjà eus survivent à une lecture ratée : ils s'effacent
+ * d'un cran, le motif se lit dans la modale, mais ils restent — un quota bouge
+ * à l'échelle de l'heure, et celui d'il y a une minute répond encore à « je
+ * peux continuer ? ».
  *
  * **Re-reading is manual, and that's temporary.** Nothing refreshes on its
  * own: opening the window, changing mode, opening the modal — otherwise the
@@ -44,8 +49,6 @@ export default function Quota() {
   const plan = usePlan();
   const [busy, setBusy] = useState(false);
 
-  if (!plan || plan.limits.length === 0) return null;
-
   // A gesture that queries the network **can** fail in a way that concerns us:
   // its wait is shown, unlike gestures that only write a file (§7).
   const refresh = () => {
@@ -53,15 +56,19 @@ export default function Quota() {
     void readPlan(true).finally(() => setBusy(false));
   };
 
-  // Les chiffres sont d'avant : on le dit sur eux, sans les retirer.
-  const stale = !!plan.unavailable;
+  const limits = plan?.limits ?? [];
+
+  // Les chiffres sont d'avant : on le dit sur eux, sans les retirer. Sans
+  // chiffres il n'y a rien à dater — c'est la ligne du motif qui parle, et
+  // deux façons de dire la même chose en feraient une de trop.
+  const stale = !!plan?.unavailable && limits.length > 0;
 
   return (
     <div {...cn(":panel", "Quota", { stale })}>
       <div {...cn(":panel-title")}>
         <Gauge size={12} strokeWidth={1.75} />
         {t("plan.title")}
-        {plan.tier && <span {...cn("tier")}>{plan.tier}</span>}
+        {plan?.tier && <span {...cn("tier")}>{plan.tier}</span>}
         {stale && <span {...cn("stale")}>{t("plan.stale")}</span>}
         <button
           {...cn(":icon", "refresh")}
@@ -74,7 +81,15 @@ export default function Quota() {
         </button>
       </div>
 
-      {plan.limits.map((l) => {
+      {/* Rien à montrer : on dit pourquoi, à la place des barres. `null` est
+          la première lecture, pas un échec — elle a son mot à elle. */}
+      {limits.length === 0 && (
+        <p {...cn("why")}>
+          {plan ? t(`plan.${plan.unavailable ?? "noLimits"}`) : t("plan.reading")}
+        </p>
+      )}
+
+      {limits.map((l) => {
         const warn = l.severity !== "normal";
         return (
           <div

@@ -31,6 +31,7 @@ const fr: Partial_<Catalogue> = {
     prefs: "Préférences",
     technique: "Technique",
     usage: "Consommation",
+    tooling: "Le tâtonnement",
     settings: "Réglages du projet",
     projects: "Projets",
     newWindow: "Nouvelle fenêtre",
@@ -205,6 +206,30 @@ const fr: Partial_<Catalogue> = {
     hintTool: "agents jetables : découpe, titrage, analyses",
   },
 
+  tooling: {
+    title: "Le tâtonnement",
+    subtitle:
+      "Ce que l'agent est allé chercher avant de savoir où écrire. On mesure la machine, jamais la personne.",
+    empty:
+      "Aucun tour ne s'est encore terminé par une écriture. Rien à comparer : le chiffre a besoin d'un travail qui a atterri quelque part.",
+    beforeWriting: "appels avant la première écriture, par tour",
+    allCalls: "appels d'outils par tour, en tout",
+    turns:
+      "Sur {turns} tours qui se sont terminés par une écriture. Un tour qui ne fait que répondre n'est pas compté : il cherche pour une bonne raison.",
+    byKind: "Par famille",
+    byTool: "Outil par outil",
+    columns:
+      "À gauche, tous les appels. À droite, ceux passés avant la première écriture du tour — la part passée à trouver plutôt qu'à faire.",
+    blindSpot:
+      "Une recherche lancée par le shell (grep, rg, findstr) compte comme une exécution, pas comme une recherche. Le chiffre est un plancher.",
+    kindSearch: "chercher",
+    kindRead: "lire",
+    kindRun: "exécuter",
+    kindWrite: "écrire",
+    kindAgent: "déléguer",
+    kindOther: "le reste",
+  },
+
   status: {
     starting: "démarrage…",
     ready: "prêt",
@@ -282,6 +307,9 @@ const fr: Partial_<Catalogue> = {
     // La barre en tête du fil. L'infobulle dit ce qu'on gagne à déplier, parce
     // qu'une ligne repliée ne montre pas ce qu'elle cache.
     barHint: "Le cap de ce fil — déplier pour le cadrage et les tâches",
+    // Repliée, la barre montre la première ligne du cadrage. Sans cadrage, elle
+    // dit le manque plutôt que de répéter le nom qui est déjà sur l'onglet.
+    barBare: "Aucun cadrage écrit",
     openOne: "1 ouverte",
     open: "{n} ouvertes",
     doneOne: "1 faite",
@@ -638,6 +666,7 @@ const fr: Partial_<Catalogue> = {
     log: "Donner le journal du build à l'agent",
     watching: "Surveillée : le verdict du prochain déploiement sera annoncé à l'agent",
     add: "Ajouter…",
+    edit: "Choisir ce qu'on suit",
     pickTitle: "Suivre des déploiements",
     pickHint:
       "Coche des projets, puis ce que tu suis dans chacun — des branches chez Vercel, des services chez Railway. Le panneau ne montre que le dernier déploiement de chacun. Les clés s'ajoutent dans les préférences.",

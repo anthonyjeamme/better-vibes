@@ -44,6 +44,19 @@ export interface TabItem {
    * simplement pas le drapeau.
    */
   cold?: boolean;
+  /**
+   * Le libellé porte plus qu'un titre : c'est un sujet, pas un fil de passage.
+   *
+   * **Le gras plutôt qu'une couleur ou une seconde icône.** La couleur est déjà
+   * prise deux fois — la pastille du fil, le bleu clair du froid — et la
+   * boussole que porte un fil cadré ne se voit qu'à onze pixels, au milieu
+   * d'autres pastilles rondes. Le gras se lit sans être cherché, et il ne
+   * dépend d'aucune des deux.
+   *
+   * Comme `cold` : la rangée dessine, l'appelant décide. Ce qu'est « un
+   * libellé qui compte » ne se devine pas d'ici.
+   */
+  strong?: boolean;
 }
 
 /**
@@ -64,7 +77,7 @@ export interface TabItem {
  */
 export function TabGhost({ item }: { item: TabItem }) {
   return (
-    <div {...cn("tab", "ghost", { cold: item.cold })}>
+    <div {...cn("tab", "ghost", { cold: item.cold, strong: item.strong })}>
       {item.lead && <span {...cn("slotLead")}>{item.lead}</span>}
       <span {...cn("pick")}>{item.label}</span>
       {item.cold && <Snowflake {...cn("flake")} size={12} strokeWidth={1.75} />}
@@ -188,7 +201,7 @@ function Tab({
   return (
     <div
       ref={setNodeRef}
-      {...cn("tab", { on, cold: item.cold, dragging: isDragging })}
+      {...cn("tab", { on, cold: item.cold, strong: item.strong, dragging: isDragging })}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       title={item.title}
       onContextMenu={openMenu}

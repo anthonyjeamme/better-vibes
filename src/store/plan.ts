@@ -41,31 +41,45 @@ const listeners = new Set<(p: Plan) => void>();
  */
 const FRESH = 60_000;
 
+/**
+ * **Un échec de lecture n'efface pas ce qu'on savait.**
+ *
+ * Un forfait sans limites qui devient le cache et part à tous les abonnés,
+ * c'est un panneau qui disparaît — et voir le bloc s'évanouir en emportant le
+ * bouton qui aurait permis de réessayer est le pire des trois résultats
+ * possibles : pire que l'ancienne valeur, pire qu'un message d'erreur.
+ *
+ * Une lecture ratée est un **état**, pas une raison de jeter des données. On
+ * garde donc les derniers chiffres connus et on marque qu'ils n'ont pas pu
+ * être rafraîchis ; le vide n'est rendu que si l'on n'a jamais rien eu.
+ *
+ * **La règle porte sur la réponse, pas sur la promesse.** Elle ne vivait que
+ * dans le `catch`, or `plan_read` ne rejette jamais : jeton expiré, Anthropic
+ * injoignable, réponse inattendue — côté Rust tout cela **réussit** et rend un
+ * forfait vide avec son motif. Le repli ne s'appliquait donc à aucun des cas
+ * pour lesquels il avait été écrit, et comme un tour qui se termine force une
+ * relecture, le panneau sautait au moindre hoquet réseau.
+ *
+ * Le palier vient du disque et reste lisible même en échec : on prend le frais
+ * quand il dit quelque chose, l'ancien sinon.
+ */
+function keeping(fresh: Plan): Plan {
+  if (fresh.limits.length > 0 || !cached || cached.limits.length === 0) return fresh;
+  return {
+    tier: fresh.tier || cached.tier,
+    limits: cached.limits,
+    unavailable: fresh.unavailable ?? "unreadable",
+  };
+}
+
 export function readPlan(force = false): Promise<Plan> {
   if (!force && cached && Date.now() - at < FRESH) return Promise.resolve(cached);
   if (inflight) return inflight;
 
   inflight = invoke<Plan>("plan_read")
-    /**
-     * **Un échec de lecture n'efface pas ce qu'on savait.**
-     *
-     * Le repli était un forfait vide, qui devenait le cache et partait à tous
-     * les abonnés — et un forfait sans limites, c'est un panneau qui disparaît.
-     * Appuyer sur « relire » et voir le bloc s'évanouir, en emportant le bouton
-     * qui aurait permis de réessayer, est le pire des trois résultats
-     * possibles : pire que l'ancienne valeur, pire qu'un message d'erreur.
-     *
-     * Une lecture ratée est un **état**, pas une raison de jeter des données.
-     * On garde donc les derniers chiffres connus et on marque qu'ils n'ont pas
-     * pu être rafraîchis ; le vide n'est rendu que si l'on n'a jamais rien eu.
-     */
-    .catch(
-      (): Plan =>
-        cached && cached.limits.length > 0
-          ? { ...cached, unavailable: "unreadable" }
-          : { tier: "", limits: [], unavailable: "unreadable" }
-    )
-    .then((p) => {
+    .catch((): Plan => ({ tier: "", limits: [], unavailable: "unreadable" }))
+    .then((fresh) => {
+      const p = keeping(fresh);
       cached = p;
       at = Date.now();
       inflight = null;

@@ -99,6 +99,18 @@
   opacity: 0.55;
 }
 
+/* Le motif, à la place des barres — jamais en plus d'elles.
+ *
+ * Dans la voix des choses éteintes et pas dans celle des alertes : n'avoir pas
+ * pu lire n'est pas une panne, et le panneau qui s'agite tous les jours apprend
+ * à être ignoré. */
+.why {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-faint);
+}
+
 .stale {
   font-size: 9.5px;
   text-transform: uppercase;

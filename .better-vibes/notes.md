@@ -1,3 +1,7 @@
+- edit sur deploiements pour éditer
+- refresh est décentré ![](attachments/1787049778591-image.png) 
+
+
 - Une pseudo conversation qui envoie des taches ? et les taches peuvent poser des questions ?
 - Afficher le temps des taches !
 - Process de deploy dans les "services" ?

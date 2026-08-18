@@ -23,6 +23,13 @@ const isClosed = (t: Task) => t.state === "terminee" || t.state === "echouee";
  * tour. L'humain, lui, n'avait qu'une boussole de onze pixels sur l'onglet et
  * une infobulle. On regarde le même tableau ou on ne le regarde pas.
  *
+ * **Elle ne répète pas ce qui est déjà à l'écran.** Ouvrir un sujet ouvre son
+ * fil, et ce fil porte le nom du sujet sur son onglet : la barre écrivait donc
+ * ce nom une seconde fois, à deux centimètres du premier, pour ne rien
+ * apprendre. Elle montre à la place la première ligne du cadrage — le seul
+ * texte du sujet que rien d'autre ne donne — et ne redonne le nom que s'il
+ * diffère du titre de l'onglet, ce qui arrive dès qu'on renomme le fil.
+ *
  * **Une ligne, et on déplie.** La colonne d'un fil empile déjà la permission,
  * le refus de démarrage, le contexte froid, les commandes longues, le plan, les
  * sous-agents et la question de l'agent : quatre lignes de plus en permanence,
@@ -40,9 +47,12 @@ const isClosed = (t: Task) => t.state === "terminee" || t.state === "echouee";
 export default function SubjectBar({
   projectId,
   subject,
+  title,
 }: {
   projectId: string;
   subject: Subject;
+  /** Le titre de l'onglet, pour ne pas réécrire dessous ce qui est dessus. */
+  title: string;
 }) {
   const t = useT();
   const [list, setList] = useState<Task[]>([]);
@@ -95,6 +105,15 @@ export default function SubjectBar({
     .join(" · ");
 
   const scope = subject.scope.trim();
+  /* La première ligne qui dit quelque chose. Un cadrage s'écrit en prose et
+     commence par ce qu'il couvre : sa première ligne est donc son résumé, sans
+     qu'on ait à en fabriquer un. */
+  const lead = scope.split("\n").find((l) => l.trim())?.trim() ?? "";
+  /* Le nom est déjà sur l'onglet : on ne le redonne que s'il a cessé d'y être.
+     La casse ne compte pas — « Les sujets » et « les sujets » sont le même mot
+     écrit deux fois, et c'est la redite qu'on retire, pas la différence. */
+  const echoed =
+    title.trim().toLowerCase() === subject.name.trim().toLowerCase();
 
   return (
     <div {...cn("SubjectBar")}>
@@ -106,7 +125,13 @@ export default function SubjectBar({
         {/* La même boussole que sur l'onglet et dans le panneau : c'est elle qui
             relie les trois surfaces, et elle ne coûte rien à répéter. */}
         <Compass size={12} strokeWidth={1.75} {...cn("mark")} />
-        <span {...cn("name")}>{subject.name}</span>
+        {!echoed && <span {...cn("name")}>{subject.name}</span>}
+        {/* Le cadrage en une ligne, ou le fait qu'il n'y en ait pas — et ce
+            manque-là vaut d'être dit : c'est le texte qui part à l'agent à
+            chaque tour, et personne ne s'aperçoit qu'il est vide. */}
+        <span {...cn("lead", { bare: !lead })}>
+          {lead || t("subjects.barBare")}
+        </span>
         {tally && <span {...cn("tally")}>{tally}</span>}
         {unfolded ? (
           <ChevronDown size={12} strokeWidth={2} {...cn("chev")} />

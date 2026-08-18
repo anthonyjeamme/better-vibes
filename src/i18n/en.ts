@@ -32,6 +32,7 @@ const en = {
     prefs: "Preferences",
     technique: "Technique",
     usage: "Usage",
+    tooling: "Seeking",
     settings: "Project settings",
     projects: "Projects",
     newWindow: "New window",
@@ -206,6 +207,28 @@ const en = {
     hintTool: "throwaway agents: breakdown, titling, analyses",
   },
 
+  tooling: {
+    title: "Seeking",
+    subtitle:
+      "What the agent reached for before it knew where to write. We measure the machine, never the person.",
+    empty:
+      "No turn has ended in a write yet. Nothing to compare — the figure needs work that landed somewhere.",
+    beforeWriting: "calls before the first write, per turn",
+    allCalls: "tool calls per turn, all told",
+    turns: "Over {turns} turns that ended in a write. A turn that only answers a question isn't counted: it searches for a reason.",
+    byKind: "By family",
+    byTool: "Tool by tool",
+    columns: "Left, every call. Right, those made before the turn's first write — the part spent finding rather than doing.",
+    blindSpot:
+      "A search run through the shell (grep, rg, findstr) counts as a run, not a search. The figure is a floor.",
+    kindSearch: "look for",
+    kindRead: "read",
+    kindRun: "run",
+    kindWrite: "write",
+    kindAgent: "delegate",
+    kindOther: "the rest",
+  },
+
   status: {
     starting: "starting…",
     ready: "ready",
@@ -280,6 +303,7 @@ const en = {
     scopePlaceholder:
       "What this subject covers, and what it doesn't. This text goes out at the head of every turn in the thread that follows it — write it to be used, not to be read.",
     barHint: "This thread's heading — unfold for the framing and the tasks",
+    barBare: "No framing written",
     openOne: "1 open",
     open: "{n} open",
     doneOne: "1 done",
@@ -643,6 +667,7 @@ const en = {
     log: "Hand the build log to the agent",
     watching: "Watched: the next deployment's verdict will be announced to the agent",
     add: "Add…",
+    edit: "Choose what is followed",
     pickTitle: "Follow deployments",
     pickHint:
       "Tick projects, then what you follow in each — branches on Vercel, services on Railway. The panel only shows the latest deployment of each. Keys are added in the preferences.",

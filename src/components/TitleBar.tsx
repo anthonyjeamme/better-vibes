@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { AppWindow, ArrowLeft, Copy, Gauge, Info, LayoutTemplate, Menu as MenuIcon, Minus, Moon, Settings, SlidersHorizontal, Square, Sun, Wrench, X } from "lucide-react";
+import { AppWindow, ArrowLeft, Copy, Footprints, Gauge, Info, LayoutTemplate, Menu as MenuIcon, Minus, Moon, Settings, SlidersHorizontal, Square, Sun, Wrench, X } from "lucide-react";
 import { ipc } from "../ipc";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
@@ -19,6 +19,7 @@ export default function TitleBar({
   onHome,
   onTechnique,
   onUsage,
+  onTooling,
   onSettings,
   onAbout,
   onPrefs,
@@ -44,6 +45,14 @@ export default function TitleBar({
    * you want to know, not when it hails you.
    */
   onUsage?: () => void;
+  /**
+   * Opens seeking — what the agent reached for before it knew where to write.
+   *
+   * Next to usage and for the same reason: two ways of measuring the same tool,
+   * both consulted on purpose. Never on display — the §4 rule holds for a count
+   * of searches exactly as it does for a cost.
+   */
+  onTooling?: () => void;
   /** Opens the project settings — what doesn't live in the repository. */
   onSettings?: () => void;
   /** Version, update, prerequisites. Available everywhere, project or not. */
@@ -164,6 +173,22 @@ export default function TitleBar({
               </button>
             )}
 
+            {/* Right after the cost, because it answers the other half of the
+                same question: the tokens say *how much*, the searching says
+                *what for*. */}
+            {onTooling && (
+              <button
+                {...cn("item")}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onTooling();
+                }}
+              >
+                <Footprints size={14} strokeWidth={1.75} />
+                {t("menu.tooling")}
+              </button>
+            )}
+
             {onSettings && (
               <button
                 {...cn("item")}
@@ -213,7 +238,9 @@ export default function TitleBar({
                 stepping back one notch, where a grid only said “a list”.
                 No rule on the home screen: there is nothing above, and a
                 separator that separates nothing reads as something missing. */}
-            {(onTechnique || onUsage || onSettings) && <div {...cn("split")} />}
+            {(onTechnique || onUsage || onTooling || onSettings) && (
+              <div {...cn("split")} />
+            )}
 
             {onHome && (
               <button

@@ -10,6 +10,7 @@ import UpdateToast from "./components/UpdateToast";
 import Onboarding from "./components/Onboarding";
 import About from "./components/About";
 import Consumption from "./components/Consumption";
+import Tooling from "./components/Tooling";
 import Preferences from "./components/Preferences";
 import Technique from "./components/Technique";
 import TitleBar from "./components/TitleBar";
@@ -41,6 +42,7 @@ export default function App() {
   const [about, setAbout] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [usage, setUsage] = useState(false);
+  const [tooling, setTooling] = useState(false);
   const [settings, setSettings] = useState(false);
   /**
    * The mode is a point of view, not navigation: you find it as you left it,
@@ -160,6 +162,9 @@ export default function App() {
           route.kind === "project" ? () => setTechnique(true) : undefined
         }
         onUsage={route.kind === "project" ? () => setUsage(true) : undefined}
+        onTooling={
+          route.kind === "project" ? () => setTooling(true) : undefined
+        }
         onSettings={
           route.kind === "project" ? () => setSettings(true) : undefined
         }
@@ -197,6 +202,12 @@ export default function App() {
         <Consumption
           projectId={route.projectId}
           onClose={() => setUsage(false)}
+        />
+      )}
+      {tooling && route.kind === "project" && (
+        <Tooling
+          projectId={route.projectId}
+          onClose={() => setTooling(false)}
         />
       )}
       {settings && route.kind === "project" && (

@@ -58,6 +58,24 @@
   color: var(--text);
 }
 
+// Ce que le sujet couvre, en une ligne. Il cède avant le nom — un cadrage
+// tronqué reste une amorce, un nom tronqué ne désigne plus rien.
+.lead {
+  flex: 0 3 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+
+  // Rien d'écrit : un état, pas une phrase qu'on lit. Même traitement que dans
+  // le pli, où le cadrage vide s'efface de la même façon.
+  &.bare {
+    color: var(--text-faint);
+    font-style: italic;
+  }
+}
+
 // Où ça en est. Contre le chevron, pas contre le nom : c'est ce qu'on vient
 // vérifier d'un coup d'œil sans lire, et l'œil le retrouve toujours au même
 // endroit quelle que soit la longueur du nom.
