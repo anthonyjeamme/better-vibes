@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, Globe, KeyRound, Languages, Layers, TriangleAlert } from "lucide-react";
+import {
+  Check,
+  Globe,
+  KeyRound,
+  Languages,
+  Layers,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react";
 import getClassName from "../lib/classname";
 import { locale, useT } from "../i18n";
 import { IDLE_DEFAULT, SIZES } from "../store/compact";
 import Help, { code } from "./Help";
 import Modal from "./Modal";
+import { ASK, BYPASS } from "./Trust";
 import styles from "./ProjectSettings.module.scss";
 
 const cn = getClassName(styles);
@@ -76,8 +85,24 @@ export default function ProjectSettings({
   /** Ce que le résumé doit garder. Vide = on laisse le moteur décider. */
   const [notes, setNotes] = useState("");
   const [browser, setBrowser] = useState("internal");
+  /**
+   * Ce que l'agent fait sans demander — **et ce réglage-là n'est pas à nous**.
+   *
+   * Il vit dans `.claude/settings.json`, chez Claude Code, pas dans nos
+   * `settings.json` à nous : c'est lui qui le lit, et c'est le seul endroit où
+   * l'écrire veut dire quelque chose. D'où un chargement et une écriture à part
+   * du reste de cet écran. La question se pose d'abord à l'ouverture du projet
+   * (`Trust`) ; ici, c'est l'endroit où l'on en change d'avis.
+   */
+  const [trust, setTrust] = useState("");
   /** Le groupe montré. L'agent d'abord : c'est ce qu'on vient régler. */
   const [tab, setTab] = useState<(typeof TABS)[number]>("agent");
+
+  useEffect(() => {
+    void invoke<string>("claude_mode", { projectId })
+      .then(setTrust)
+      .catch(() => {});
+  }, [projectId]);
 
   useEffect(() => {
     void invoke<Record<string, string>>("settings_read", { projectId })
@@ -189,6 +214,51 @@ export default function ProjectSettings({
 
         {tab === "agent" && (
           <>
+        {/* En premier, parce que ça cadre tout le reste : avant de savoir si
+            l'agent classe les tâches, on veut savoir s'il s'arrête pour
+            demander. La réponse a déjà été prise une fois, à l'ouverture du
+            projet ; on est ici pour la reprendre. */}
+        <section>
+          <h3 {...cn(":settings-section")}>
+            <ShieldCheck size={12} strokeWidth={1.75} />
+            {t("trust.setting")}
+            <Help>{code(t("trust.settingHint"))}</Help>
+          </h3>
+          <div {...cn("choices")}>
+            {[
+              { id: ASK, label: t("trust.keepAsking") },
+              { id: BYPASS, label: t("trust.grant") },
+            ].map((o) => (
+              <button
+                key={o.id}
+                {...cn("choice", { on: trust === o.id })}
+                onClick={() => {
+                  const was = trust;
+                  setTrust(o.id);
+                  void invoke("claude_set_mode", { projectId, mode: o.id }).catch(
+                    (e) => {
+                      // Le fichier a refusé — voir `claude::with_mode`. Le cran
+                      // revient où il était : montrer le nouveau alors que rien
+                      // n'a été écrit, c'est mentir sur ce que fait l'agent.
+                      setTrust(was);
+                      setError(String(e));
+                    }
+                  );
+                }}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          {/* Claude Code connaît d'autres modes que nos deux boutons. Quand
+              c'est l'un d'eux qui s'applique, aucun cran n'est allumé, et sans
+              cette ligne l'écran dirait « rien n'est réglé » à quelqu'un qui a
+              réglé quelque chose. */}
+          {trust !== "" && trust !== ASK && trust !== BYPASS && (
+            <p {...cn("label")}>{t("trust.otherMode", { mode: trust })}</p>
+          )}
+        </section>
+
         {/* Off by default: a conversation stays a conversation. We open tasks
             to the agent when we want them, not before. */}
         <section>

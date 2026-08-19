@@ -4,6 +4,7 @@ mod attachments;
 mod avatar;
 mod bookmarks;
 mod captures;
+mod claude;
 mod conversations;
 mod deploys;
 mod documents;
@@ -204,6 +205,8 @@ pub fn run() {
             subjects::subject_remove,
             settings::settings_read,
             settings::settings_write,
+            claude::claude_mode,
+            claude::claude_set_mode,
             avatar::avatar_read,
             avatar::avatar_pick,
             avatar::avatar_clear,

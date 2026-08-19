@@ -21,9 +21,13 @@ import {
   createEditor,
   $createLineBreakNode,
   $createParagraphNode,
+  $createRangeSelection,
   $createTextNode,
   $getRoot,
+  $getSelection,
+  $isRangeSelection,
   $isTextNode,
+  $setSelection,
   COMMAND_PRIORITY_LOW,
   KEY_DOWN_COMMAND,
   type RootNode,
@@ -220,10 +224,18 @@ function stubClipboard(): { written: string[] } {
   return { written };
 }
 
-/** Une frappe, réduite à ce que `lineKeys` lui demande. */
+/**
+ * Une frappe, réduite à ce que `lineKeys` lui demande.
+ *
+ * `code` ne nous sert à rien et n'est là que pour Lexical : quand on rend la
+ * touche, son propre gestionnaire la reprend et lit `event.code` pour
+ * reconnaître les raccourcis à chiffre. Absent, il lève — et le banc échouerait
+ * sur le cas où tout va bien.
+ */
 const keyOf = (key: string, mods: Partial<KeyboardEvent> = {}) =>
   ({
     key,
+    code: "",
     ctrlKey: false,
     metaKey: false,
     shiftKey: false,
@@ -394,6 +406,219 @@ for (const [shapeName, shape] of shapes) {
       console.log(`      lignes obtenues  : ${JSON.stringify(got.lines)}`);
       console.log(`      presse-papiers   : ${JSON.stringify(got.written)} (${JSON.stringify(c.written)} attendu)`);
       console.log(`      touche prise     : ${got.taken} (${c.taken} attendu)`);
+    }
+  }
+}
+
+/*
+ * === L'indentation ===
+ *
+ * Ce qu'on vérifie ici est d'abord que **la touche est prise**. Tab non prise,
+ * c'est le navigateur qui l'attrape et le curseur qui quitte la note au milieu
+ * d'une phrase : le cas où le raccourci ne fait rien de visible — désindenter
+ * une ligne déjà au bord — est donc un cas à part entière, et il doit répondre
+ * « prise » quand même.
+ *
+ * Le reste tient au décalage lui-même : les lignes vides restent vides, et la
+ * sélection suit ce qu'on pousse sous elle. Ce dernier point ne se voit pas sur
+ * le texte, on lit donc aussi le rang du point de sélection après coup.
+ */
+console.log(`${NL}=== l'indentation ===`);
+
+const TAB = keyOf("Tab");
+const BACKTAB = keyOf("Tab", { shiftKey: true });
+
+/**
+ * Monte un document, y pose un curseur ou une sélection **de ligne à ligne**,
+ * et envoie une suite de touches par la commande.
+ *
+ * La sélection est posée sur des points de texte, pas d'élément : c'est ce que
+ * rend un vrai glissement à la souris, et c'est la seule forme où le recalage du
+ * curseur se voit.
+ */
+async function indent(
+  build: Build,
+  from: number,
+  to: number | "curseur",
+  keys: KeyboardEvent[]
+): Promise<{ lines: string[]; taken: number; focus: number }> {
+  const editor = createEditor({ onError: (e: Error) => { throw e; } });
+
+  editor.update(
+    () => {
+      const root = $getRoot();
+      root.clear();
+      build(root);
+      $flatten(root);
+      const kids = root.getChildren();
+      const a = kids[from];
+      if (!a) return;
+      if (to === "curseur") {
+        (a as unknown as { selectStart: () => void }).selectStart();
+        return;
+      }
+      const b = kids[to];
+      const head = (a as unknown as { getFirstChild: () => unknown }).getFirstChild();
+      const tail = (b as unknown as { getLastChild: () => unknown }).getLastChild();
+      if (!$isTextNode(head as never) || !$isTextNode(tail as never)) return;
+      const sel = $createRangeSelection();
+      sel.anchor.set((head as never as { getKey: () => string }).getKey(), 0, "text");
+      sel.focus.set(
+        (tail as never as { getKey: () => string }).getKey(),
+        (tail as never as { getTextContentSize: () => number }).getTextContentSize(),
+        "text"
+      );
+      $setSelection(sel);
+    },
+    { discrete: true }
+  );
+
+  let taken = 0;
+  const off = editor.registerCommand(
+    KEY_DOWN_COMMAND,
+    (e: KeyboardEvent) => {
+      if (!lineKeys(editor, e)) return false;
+      e.preventDefault();
+      taken++;
+      return true;
+    },
+    COMMAND_PRIORITY_LOW
+  );
+  for (const key of keys) editor.dispatchCommand(KEY_DOWN_COMMAND, key);
+  off();
+
+  // Une mise à jour partie d'une commande n'est pas validée sur place : elle
+  // l'est à la microtâche suivante. Lire tout de suite, c'est relire le
+  // document d'avant — et voir passer au vert un raccourci qui n'écrit rien.
+  await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 0));
+
+  let lines: string[] = [];
+  let focus = -1;
+  editor.getEditorState().read(() => {
+    lines = readLines($getRoot());
+    const sel = $getSelection();
+    if ($isRangeSelection(sel)) focus = sel.focus.offset;
+  });
+  return { lines, taken, focus };
+}
+
+type TabCase = {
+  name: string;
+  start: string[];
+  from: number;
+  to: number | "curseur";
+  keys: KeyboardEvent[];
+  lines: string[];
+  taken: number;
+  /** Le rang du point de sélection après coup, quand il est en jeu. */
+  focus?: number;
+};
+
+const tabCases: TabCase[] = [
+  {
+    name: "Tab au curseur insère deux espaces",
+    start: START,
+    from: 1,
+    to: "curseur",
+    keys: [TAB],
+    lines: ["un", "  deux", "trois", "quatre"],
+    taken: 1,
+    focus: 2,
+  },
+  {
+    name: "Tab décale les lignes sélectionnées",
+    start: START,
+    from: 0,
+    to: 2,
+    keys: [TAB],
+    lines: ["  un", "  deux", "  trois", "quatre"],
+    taken: 1,
+    // « trois » plus deux espaces : la sélection a suivi, elle tient toujours
+    // la ligne jusqu'au bout.
+    focus: 7,
+  },
+  {
+    name: "deux Tab décalent de deux crans",
+    start: START,
+    from: 0,
+    to: 2,
+    keys: [TAB, TAB],
+    lines: ["    un", "    deux", "    trois", "quatre"],
+    taken: 2,
+    focus: 9,
+  },
+  {
+    name: "Maj+Tab revient d'un cran",
+    start: START,
+    from: 0,
+    to: 2,
+    keys: [TAB, TAB, BACKTAB],
+    lines: ["  un", "  deux", "  trois", "quatre"],
+    taken: 3,
+    focus: 7,
+  },
+  {
+    // Rien à retirer, et pourtant la touche est à nous : la rendre, c'est
+    // rendre le focus au champ suivant.
+    name: "Maj+Tab au bord ne bouge rien mais prend la touche",
+    start: START,
+    from: 0,
+    to: 2,
+    keys: [BACKTAB],
+    lines: START,
+    taken: 1,
+  },
+  {
+    // Une vraie tabulation vaut un cran entier, un espace seul aussi : on
+    // revient au bord dans les deux cas.
+    name: "Maj+Tab avale une tabulation comme un espace isolé",
+    start: ["\tun", " deux", "    trois", "quatre"],
+    from: 0,
+    to: 2,
+    keys: [BACKTAB],
+    lines: ["un", "deux", "  trois", "quatre"],
+    taken: 1,
+  },
+  {
+    // Deux espaces seuls en fin de ligne sont un retour forcé en markdown :
+    // une ligne vide qu'on indente écrirait dans le fichier une balise que
+    // personne n'a tapée.
+    name: "une ligne vide prise dans la sélection reste vide",
+    start: ["un", "", "trois"],
+    from: 0,
+    to: 2,
+    keys: [TAB],
+    lines: ["  un", "", "  trois"],
+    taken: 1,
+  },
+  {
+    name: "Ctrl+Tab n'est pas à nous",
+    start: START,
+    from: 1,
+    to: "curseur",
+    keys: [keyOf("Tab", { ctrlKey: true })],
+    lines: START,
+    taken: 0,
+  },
+];
+
+for (const [shapeName, shape] of shapes) {
+  for (const c of tabCases) {
+    const got = await indent(shape(c.start), c.from, c.to, c.keys);
+    const ok =
+      JSON.stringify(got.lines) === JSON.stringify(c.lines) &&
+      got.taken === c.taken &&
+      (c.focus === undefined || got.focus === c.focus);
+    if (!ok) bad++;
+    console.log(`${ok ? "ok  " : "RATÉ"}  ${shapeName} — ${c.name}`);
+    if (!ok) {
+      console.log(`      lignes attendues : ${JSON.stringify(c.lines)}`);
+      console.log(`      lignes obtenues  : ${JSON.stringify(got.lines)}`);
+      console.log(`      touches prises   : ${got.taken} (${c.taken} attendu)`);
+      if (c.focus !== undefined) {
+        console.log(`      point de fin     : ${got.focus} (${c.focus} attendu)`);
+      }
     }
   }
 }

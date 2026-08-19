@@ -8,6 +8,7 @@ import PreviewTabs from "./components/PreviewTabs";
 import ProjectSettings from "./components/ProjectSettings";
 import UpdateToast from "./components/UpdateToast";
 import Onboarding from "./components/Onboarding";
+import Trust from "./components/Trust";
 import About from "./components/About";
 import Consumption from "./components/Consumption";
 import Tooling from "./components/Tooling";
@@ -174,6 +175,12 @@ export default function App() {
 
       {about && <About onClose={() => setAbout(false)} />}
       {prefsOpen && <Preferences onClose={() => setPrefsOpen(false)} />}
+
+      {/* Ce que l'agent a le droit de faire dans ce dossier — demandé une fois,
+          à l'ouverture. Ici et pas dans l'atelier : la question porte sur le
+          projet, pas sur l'écran qu'on regarde, et elle se pose avant que le
+          premier agent démarre. Le composant décide seul s'il a lieu d'être. */}
+      {route.kind === "project" && <Trust projectId={route.projectId} />}
 
       {technique && route.kind === "project" && (
         <Technique

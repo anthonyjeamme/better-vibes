@@ -1,0 +1,79 @@
+// Une colonne, dans une modale étroite : c'est une question, pas un tableau de
+// bord. Tout ce qu'il y a à lire tient au-dessus des deux boutons, et rien ne
+// défile.
+.Trust {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lead {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+// L'avertissement porte la couleur de ce qu'il annonce, mais pas le cadre plein
+// d'une erreur : rien n'est cassé, on décrit une portée. Le triangle suffit à le
+// distinguer du paragraphe au-dessus.
+.warn {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+
+  svg {
+    flex: 0 0 auto;
+    margin-top: 2px;
+    color: var(--danger);
+  }
+}
+
+// Le fichier qu'on va écrire, nommé. On ne pose pas quelque chose dans le dépôt
+// de quelqu'un sans dire où.
+.where {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+
+  code {
+    flex: 0 0 auto;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  span {
+    min-width: 0;
+    line-height: 1.45;
+  }
+}
+
+.error {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}

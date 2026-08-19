@@ -1,24 +1,28 @@
 import {
   $createParagraphNode,
+  $createTextNode,
   $getRoot,
   $getSelection,
   $isElementNode,
   $isLineBreakNode,
   $isRangeSelection,
   $isRootNode,
+  $isTextNode,
   $parseSerializedNode,
   type LexicalEditor,
   type LexicalNode,
   type RootNode,
+  type TextNode,
 } from "lexical";
 
 /**
- * Les deux gestes de l'éditeur de code, sur les lignes.
+ * Les gestes de l'éditeur de code, sur les lignes.
  *
- * Couper une ligne sans la sélectionner, la remonter d'un cran : ce sont des
- * réflexes, pas des fonctions qu'on va chercher. Quelqu'un qui range ses notes
- * les tape sans y penser, et un champ qui ne les connaît pas oblige à
- * sélectionner à la souris ce qu'on savait déjà faire au clavier.
+ * Couper une ligne sans la sélectionner, la remonter d'un cran, décaler ce
+ * qu'on vient de sélectionner : ce sont des réflexes, pas des fonctions qu'on
+ * va chercher. Quelqu'un qui range ses notes les tape sans y penser, et un
+ * champ qui ne les connaît pas oblige à sélectionner à la souris ce qu'on
+ * savait déjà faire au clavier.
  *
  * **Le problème, c'est que « une ligne » n'existe pas dans le document.** Une
  * note rouverte est faite de paragraphes — c'est ce que `setDoc` reconstruit
@@ -192,6 +196,86 @@ export function $dropLine(): void {
 }
 
 /**
+ * Une tabulation, ici, vaut **deux espaces**.
+ *
+ * Pas un vrai caractère de tabulation : la note part en markdown dans le dépôt
+ * (`notedoc`), et là-bas une tabulation en début de ligne ouvre un bloc de code
+ * — ce qu'on voulait dire était « ce point appartient à celui du dessus ».
+ * Deux, et pas quatre, pour la même raison : à quatre espaces markdown bascule
+ * aussi en bloc de code, alors que deux sont exactement ce qu'attend une puce
+ * imbriquée.
+ */
+const PAD = "  ";
+
+/**
+ * Le curseur suit le texte qu'on décale sous lui.
+ *
+ * `setTextContent` ne touche pas à la sélection — elle reste au même rang de
+ * caractère, donc deux crans à gauche de là où elle était. Sans ce recalage, une
+ * sélection de trois lignes rétrécissait à chaque Tab et le troisième appui ne
+ * décalait plus que deux lignes.
+ */
+function $slide(node: TextNode, by: number): void {
+  const sel = $getSelection();
+  if (!$isRangeSelection(sel)) return;
+  for (const point of [sel.anchor, sel.focus]) {
+    if (point.type !== "text" || point.key !== node.getKey()) continue;
+    point.set(point.key, Math.max(0, point.offset + by), "text");
+  }
+}
+
+/**
+ * Décaler une ligne d'un cran, dans un sens ou dans l'autre.
+ *
+ * **Une ligne vide reste vide.** Un éditeur de code y poserait l'indentation
+ * courante ; ici deux espaces seuls en fin de ligne sont un retour à la ligne
+ * forcé en markdown — on écrirait dans le fichier quelque chose que personne n'a
+ * tapé.
+ *
+ * En sortant, on retire ce qu'on trouve jusqu'à un cran : une vraie tabulation
+ * venue d'ailleurs compte pour un cran entier, et une ligne décalée d'un seul
+ * espace revient au bord plutôt que de ne pas bouger.
+ */
+function $slideLine(line: LexicalNode, dir: -1 | 1): void {
+  if (!$isElementNode(line)) return;
+  const first = line.getFirstChild();
+  if (dir > 0) {
+    if (!first) return;
+    if (!$isTextNode(first)) {
+      // Une ligne qui commence par une référence ou une image : l'indentation
+      // se pose devant, dans un nœud à elle.
+      first.insertBefore($createTextNode(PAD), false);
+      return;
+    }
+    first.setTextContent(PAD + first.getTextContent());
+    $slide(first, PAD.length);
+    return;
+  }
+  if (!$isTextNode(first)) return;
+  const text = first.getTextContent();
+  let cut = 0;
+  if (text.startsWith("\t")) cut = 1;
+  else while (cut < PAD.length && text[cut] === " ") cut++;
+  if (cut === 0) return;
+  // Un nœud de texte vidé n'a pas à être retiré à la main : Lexical normalise
+  // les nœuds de texte salis en fin de mise à jour et efface les vides.
+  first.setTextContent(text.slice(cut));
+  $slide(first, -cut);
+}
+
+/** Décaler toutes les lignes que couvre la sélection. */
+export function $slideLines(dir: -1 | 1): void {
+  const root = $getRoot();
+  $flatten(root);
+  const span = $span(root);
+  if (!span) return;
+  const kids = root.getChildren();
+  for (let i = span.from; i <= span.to; i++) {
+    if (kids[i]) $slideLine(kids[i], dir);
+  }
+}
+
+/**
  * Les raccourcis de ligne. Rend `true` si la touche a été consommée.
  *
  * Ctrl+X **sur une sélection vide** coupe la ligne entière : c'est la
@@ -214,6 +298,32 @@ export function $dropLine(): void {
  * il part d'une promesse, donc hors de toute mise à jour.
  */
 export function lineKeys(editor: LexicalEditor, e: KeyboardEvent): boolean {
+  /**
+   * Tab indente, Maj+Tab désindente.
+   *
+   * **La touche ne doit pas sortir du champ.** Par défaut le navigateur s'en
+   * sert pour passer au contrôle suivant : au milieu d'une note, taper Tab
+   * emportait le curseur ailleurs et laissait la phrase en plan. Personne ne
+   * demande à changer de champ en écrivant.
+   *
+   * Le curseur seul insère au curseur, comme partout : c'est le geste d'une
+   * personne qui veut aligner ce qu'elle est en train de taper. Dès qu'il y a
+   * une sélection, ce sont les **lignes** qu'elle couvre qui se décalent — y
+   * compris à l'intérieur d'une seule ligne, là où un éditeur de code
+   * remplacerait le texte sélectionné par une tabulation. Dans une note, ce
+   * remplacement efface une phrase pour un geste qui prétendait la ranger.
+   *
+   * Maj+Tab passe toujours par les lignes : sans sélection il n'y a rien à
+   * retirer au curseur, c'est le bord de la ligne qu'on vise.
+   */
+  if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const sel = $getSelection();
+    if (!$isRangeSelection(sel)) return false;
+    if (!e.shiftKey && sel.isCollapsed()) sel.insertText(PAD);
+    else $slideLines(e.shiftKey ? -1 : 1);
+    return true;
+  }
+
   if (
     e.altKey &&
     !e.ctrlKey &&

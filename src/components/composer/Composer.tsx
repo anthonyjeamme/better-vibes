@@ -541,12 +541,15 @@ function Wiring({
             return true;
           }
           /**
-           * Couper une ligne, en déplacer une : voir `lines`.
+           * Couper une ligne, en déplacer une, les indenter : voir `lines`.
            *
            * **En dernier**, après tout ce qui peut avoir une raison de vouloir
            * la touche avant — la liste de commandes, le menu de références,
            * l'envoi. Ces raccourcis-là ne réclament rien à personne : ils
-           * occupent des combinaisons qui, ici, ne faisaient rien.
+           * occupent des combinaisons qui, ici, ne faisaient rien. Tab est la
+           * seule à être disputée, et l'ordre tranche tout seul : dans le champ
+           * des conversations elle complète une commande slash, et cette
+           * complétion passe par `onKey` bien avant d'arriver ici.
            */
           if (lineKeys(editor, e)) {
             e.preventDefault();

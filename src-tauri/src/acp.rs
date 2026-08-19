@@ -78,6 +78,12 @@ fn entry_id(v: &Value) -> Option<String> {
     }
 }
 
+/// Ce qui est écrit pour cette conversation, tel quel.
+fn pointer(app: &AppHandle, key: &str) -> Option<Value> {
+    let raw = std::fs::read_to_string(sessions_file(app)?).ok()?;
+    Some(serde_json::from_str::<Value>(&raw).ok()?.get(key)?.clone())
+}
+
 /// The session a conversation should open, and **how**.
 ///
 /// `true` means the id is not ours: it is somebody else's session, and we are
@@ -87,14 +93,72 @@ fn entry_id(v: &Value) -> Option<String> {
 /// the work was promised, the tab exists, and there is nowhere else to keep
 /// that promise.
 fn remembered_session(app: &AppHandle, key: &str) -> Option<(String, bool)> {
-    let raw = std::fs::read_to_string(sessions_file(app)?).ok()?;
-    let entry = serde_json::from_str::<Value>(&raw).ok()?.get(key)?.clone();
+    let entry = pointer(app, key)?;
     let fork = entry.get("fork").and_then(Value::as_bool).unwrap_or(false);
     entry_id(&entry).map(|id| (id, fork))
 }
 
+/// L'entrée telle qu'elle doit ressortir après une ouverture.
+///
+/// **On réécrit, on ne remplace pas.** Ce pointeur est réécrit à chaque
+/// ouverture — c'est son travail, l'identifiant de session change. Mais il porte
+/// aussi ce que l'humain a réglé sur ce fil, et repartir d'un objet neuf
+/// l'effaçait à chaque démarrage : on choisissait un modèle, on relançait
+/// l'application, et on écrivait au modèle d'usine sans que rien ne le dise.
+fn kept(previous: Option<&Value>, session_id: &str, kind: &str) -> Value {
+    let mut entry = json!({ "id": session_id, "kind": kind });
+    if let Some(config) = previous.and_then(|e| e.get("config")) {
+        entry["config"] = config.clone();
+    }
+    entry
+}
+
 fn remember_session(app: &AppHandle, key: &str, session_id: &str, kind: &str) {
-    write_pointer(app, key, json!({ "id": session_id, "kind": kind }));
+    let entry = kept(pointer(app, key).as_ref(), session_id, kind);
+    write_pointer(app, key, entry);
+}
+
+/// Les réglages retenus, **dans l'ordre où il faut les reposer**.
+///
+/// Le modèle d'abord, et ce n'est pas cosmétique : c'est lui qui décide quels
+/// niveaux d'effort existent, et l'adaptateur rabat l'effort sur ce que le
+/// nouveau modèle propose (`acp-agent.js`, autour de `EFFORT_CONFIG_ID`). Posé
+/// dans l'autre sens, l'effort qu'on vient de rendre serait écrasé par le
+/// changement de modèle qui le suit.
+fn config_in(entry: Option<&Value>) -> Vec<(String, String)> {
+    let Some(map) = entry.and_then(|e| e.get("config")).and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = map
+        .iter()
+        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+        .collect();
+    out.sort_by_key(|(id, _)| if id == "model" { 0 } else { 1 });
+    out
+}
+
+fn remembered_config(app: &AppHandle, key: &str) -> Vec<(String, String)> {
+    config_in(pointer(app, key).as_ref())
+}
+
+/// Retient un réglage de session, pour la prochaine ouverture du fil.
+///
+/// À côté de l'identifiant de session, dans le même fichier : c'est déjà « ce
+/// qu'il faut savoir pour rouvrir cette conversation-là », et la durée de vie
+/// est exactement la même — l'entrée disparaît avec le fil.
+fn remember_config(app: &AppHandle, key: &str, config_id: &str, value: &str) {
+    let mut entry = pointer(app, key).unwrap_or_else(|| json!({}));
+    // Un pointeur de l'ancienne forme est une simple chaîne : on ne peut rien y
+    // ranger, et l'ouverture suivante le remettra en objet.
+    let Some(obj) = entry.as_object_mut() else {
+        return;
+    };
+    let config = obj.entry("config").or_insert_with(|| json!({}));
+    let Some(config) = config.as_object_mut() else {
+        return;
+    };
+    config.insert(config_id.to_string(), Value::String(value.to_string()));
+    write_pointer(app, key, entry);
 }
 
 /// « À l'ouverture, détache-toi de cette session-là. »
@@ -1310,9 +1374,42 @@ fn boot(
         .to_string();
 
     remember_session(&app, &key, &session_id, &kind);
+    agent.session_id = session_id;
+
+    /*
+     * **Le modèle choisi hier est encore le modèle choisi.**
+     *
+     * `session/load` rend la mémoire du fil, pas ses réglages : le moteur
+     * rouvre sur son modèle par défaut. On choisissait Fable, on relançait
+     * l'application, et on écrivait à Opus sans que rien ne l'ait dit — la
+     * seule façon de s'en apercevoir était de regarder la facture.
+     *
+     * On repose donc ici ce qui avait été posé. En cas d'échec on continue :
+     * un modèle qui n'existe plus dans la version installée ne doit pas
+     * empêcher le fil de s'ouvrir. Le journal le dit, l'écran montrera le
+     * modèle réellement en place — c'est la réponse de l'agent qu'on affiche,
+     * jamais notre souvenir.
+     */
+    for (id, value) in remembered_config(&app, &key) {
+        match agent.request(
+            "session/set_config_option",
+            json!({ "sessionId": agent.session_id, "configId": id, "value": value }),
+        ) {
+            Ok(v) => {
+                // La liste rendue est celle qui fait foi, et c'est là que
+                // l'interface va la lire. Sans cette ligne, la session change
+                // pour de bon mais le sélecteur montre encore le modèle d'usine.
+                if let (Some(fresh), Some(obj)) =
+                    (v.get("configOptions"), session.as_object_mut())
+                {
+                    obj.insert("configOptions".into(), fresh.clone());
+                }
+            }
+            Err(e) => log::warn!("[acp] réglage `{id}` = `{value}` refusé à la reprise : {e}"),
+        }
+    }
 
     let info = json!({ "initialize": init, "session": session, "resumed": resumed });
-    agent.session_id = session_id;
     agent.info = info.clone();
 
     // Nobody held the lock during the boot, so someone else may have booted the
@@ -1631,8 +1728,13 @@ pub async fn acp_steer(
 /// answer. It returns the up-to-date list — the agent decides what is
 /// available, not us. Changing model can make the effort levels disappear, for
 /// instance, and it alone knows that.
+///
+/// **Ce qui est choisi ici est retenu**, à côté de l'identifiant de session : le
+/// réglage vit dans le processus de l'agent, et ce processus meurt à chaque
+/// fermeture. Sans mémoire, le choix ne durait que le temps d'une soirée.
 #[tauri::command]
 pub async fn acp_set_config(
+    app: AppHandle,
     state: tauri::State<'_, AcpState>,
     project_id: String,
     conversation: String,
@@ -1671,7 +1773,13 @@ pub async fn acp_set_config(
     };
 
     match rx.recv_timeout(REQUEST_TIMEOUT) {
-        Ok(Ok(v)) => Ok(v),
+        Ok(Ok(v)) => {
+            // Après la réponse, jamais avant : un réglage que l'agent refuse
+            // n'est pas un réglage, et le retenir le ferait revenir à chaque
+            // ouverture pour être refusé à chaque fois.
+            remember_config(&app, &key, &config_id, &value);
+            Ok(v)
+        }
         Ok(Err(e)) => Err(e.to_string()),
         Err(_) => Err("the agent did not answer".into()),
     }
@@ -1892,6 +2000,54 @@ fn kill_tree(child: &mut Child) {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    /// Le bogue tel qu'on l'a vécu : on choisit un modèle, on ferme, on rouvre,
+    /// et on est revenu sur celui d'usine. L'ouverture réécrit le pointeur, et
+    /// c'est cette réécriture qui emportait le choix.
+    #[test]
+    fn rouvrir_un_fil_ne_perd_pas_le_modele_choisi() {
+        let before = json!({
+            "id": "sess-1",
+            "kind": "conversation",
+            "config": { "model": "fable", "effort": "high" }
+        });
+        let after = kept(Some(&before), "sess-2", "conversation");
+
+        // Le nouvel identifiant a bien pris la place de l'ancien…
+        assert_eq!(after["id"], "sess-2");
+        // …et le réglage a survécu au passage.
+        assert_eq!(after["config"]["model"], "fable");
+        assert_eq!(after["config"]["effort"], "high");
+    }
+
+    /// Un fil qui n'a jamais rien réglé n'invente pas de bloc vide, et une
+    /// entrée de l'ancienne forme — une simple chaîne — se relit sans casser.
+    #[test]
+    fn sans_reglage_le_pointeur_reste_nu() {
+        let neuf = kept(None, "sess-1", "work");
+        assert!(neuf.get("config").is_none(), "{neuf}");
+        assert_eq!(neuf["kind"], "work");
+
+        let vieux = json!("sess-0");
+        assert!(kept(Some(&vieux), "sess-1", "conversation").get("config").is_none());
+        assert!(config_in(Some(&vieux)).is_empty());
+    }
+
+    /// Le modèle passe devant : c'est lui qui décide quels efforts existent, et
+    /// reposé après, il écraserait l'effort qu'on vient de rendre.
+    #[test]
+    fn le_modele_se_repose_avant_l_effort() {
+        let entry = json!({
+            "id": "sess-1",
+            "config": { "effort": "high", "agent": "x", "model": "fable" }
+        });
+        let order: Vec<String> = config_in(Some(&entry))
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(order.first().map(String::as_str), Some("model"), "{order:?}");
+        assert_eq!(order.len(), 3);
+    }
 
     /// Un processus qui **ne lit jamais** son entrée, et qui vit assez longtemps
     /// pour qu'on essaie de lui parler. C'est la situation exacte dans laquelle

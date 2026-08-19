@@ -431,6 +431,20 @@ const en = {
     deployKey: "paste the key…",
   },
 
+  trust: {
+    title: "Should Claude ask?",
+    subtitle: "Once for this project, and never again.",
+    lead: "By default Claude Code stops before every command and every write to ask for a click. You can hand it this folder once and for all: it acts without asking, and you read what it did.",
+    warn: "This covers everything it does here — writing, deleting, running commands, publishing. No window will stop it.",
+    where: "is written in the repository: it travels with it, and will hold for whoever clones it.",
+    keepAsking: "Let it ask",
+    grant: "Let it work",
+    setting: "Permission prompts",
+    settingHint:
+      "Writes `permissions.defaultMode` into `.claude/settings.json`, Claude Code's own file. That's what decides whether it stops to ask before acting.",
+    otherMode: "Set to “{mode}” in .claude/settings.json.",
+  },
+
   projectSettings: {
     deepinfraHint:
       "Transcribes voice notes taken in the preview. Stored in the system vault, never in the repository.",
