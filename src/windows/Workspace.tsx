@@ -1,4 +1,11 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { TriangleAlert } from "lucide-react";
@@ -22,6 +29,8 @@ import { framePrompt, parseFraming } from "../lib/framing";
 import Conversation from "./Conversation";
 import Conversations from "./Conversations";
 import Captures from "../components/Captures";
+import FileFinder from "../components/FileFinder";
+import FileTree from "../components/FileTree";
 import Modal from "../components/Modal";
 import Quota from "../components/Quota";
 import Services from "../components/Services";
@@ -34,6 +43,7 @@ import BottomBar from "../components/BottomBar";
 import TaskDetail from "../components/TaskDetail";
 import { useOpenTask } from "../store/openTask";
 import { bottom } from "../store/bottom";
+import { sidebar, useSidebar } from "../store/sidebar";
 import TaskList from "../components/TaskList";
 import styles from "./Workspace.module.scss";
 
@@ -182,6 +192,32 @@ function Watch({
   return null;
 }
 
+/**
+ * L'arbre des fichiers à gauche de tout, ou rien du tout.
+ *
+ * **Rangée, la colonne n'est pas montée**, et ce n'est pas un détail de rendu :
+ * `FileTree` garde en mémoire le contenu des dossiers dépliés, et un arbre
+ * caché continuerait de les tenir pour personne. La rouvrir relit — c'est aussi
+ * la seule fraîcheur qu'on offre, faute de guetteur du système de fichiers.
+ */
+function Sided({
+  on,
+  tree,
+  children,
+}: {
+  on: boolean;
+  tree: ReactNode;
+  children: ReactNode;
+}) {
+  if (!on) return <>{children}</>;
+  return (
+    <SplitPane id="workspace-files" side="left" min={160} max={480} initial={230}>
+      <>{children}</>
+      {tree}
+    </SplitPane>
+  );
+}
+
 export default function Workspace({
   projectId,
   onLoaded,
@@ -316,6 +352,13 @@ export default function Workspace({
 
   const [prompting, setPrompting] = useState(false);
   const [draft, setDraft] = useState("");
+  /** La palette de fichiers, ouverte au clavier et par rien d'autre. */
+  const [finding, setFinding] = useState(false);
+  const filesOpen = useSidebar();
+
+  // La colonne retrouve l'état qu'elle avait **pour ce projet** — voir
+  // `store/sidebar`, même règle que la colonne de droite.
+  useEffect(() => sidebar.adopt(projectId), [projectId]);
 
   /**
    * The register for reports, set by **the project**.
@@ -806,6 +849,50 @@ export default function Workspace({
     return () => document.removeEventListener("keydown", onKey, true);
   }, []);
 
+  /* Ctrl+B : ranger ou sortir la colonne des fichiers.
+   *
+   * **La seule des trois qui laisse passer.** Ctrl+B met déjà en gras dans le
+   * composeur et dans le bloc-notes (`Composer`, `Pad`), et une capture qui
+   * mange la touche partout aurait supprimé le gras sans le dire. On ne prend
+   * donc la main que si la frappe ne vient pas d'un champ : c'est ce qui permet
+   * aux deux gestes de coexister — au prix, assumé, que le raccourci ne réponde
+   * pas quand le curseur est dans le champ de message. */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (e.code !== "KeyB" && e.key.toLowerCase() !== "b") return;
+      const from = e.target as HTMLElement | null;
+      if (
+        from?.isContentEditable ||
+        from?.tagName === "INPUT" ||
+        from?.tagName === "TEXTAREA"
+      ) {
+        return;
+      }
+      e.preventDefault();
+      sidebar.toggle();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  /* Ctrl+P : ouvrir un fichier par son nom.
+   *
+   * Même façon que Ctrl+K, à côté duquel il vit — et `preventDefault` compte
+   * ici plus qu'ailleurs : sans lui, la webview comprend « imprimer » et sort
+   * une boîte de dialogue système qu'on ne lui a pas demandée. */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (e.code !== "KeyP" && e.key.toLowerCase() !== "p") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setFinding(true);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, []);
+
   /* A chip clicked in a conversation opens the record here.
    *
    * The workshop is the only screen that can: running a task, ticking a check
@@ -1067,6 +1154,11 @@ export default function Workspace({
           }
         />
       ))}
+      {/* La colonne des fichiers borde tout le reste, y compris la colonne de
+          droite : c'est l'arborescence du dépôt, pas un panneau de l'atelier.
+          Rangée, elle n'est pas montée du tout — un arbre replié continuerait
+          de tenir ses dossiers lus en mémoire pour personne. */}
+      <Sided on={filesOpen} tree={<FileTree projectId={projectId} />}>
       {/* Les colonnes, et ce qui les borde. Sa largeur est à toi ; ce qu'elle
           porte aussi, depuis le crayon de la barre de titre. */}
       <SplitPane id="workspace-side" min={260} max={640} initial={340}>
@@ -1089,6 +1181,11 @@ export default function Workspace({
             ))}
         </div>
       </SplitPane>
+      </Sided>
+
+      {finding && (
+        <FileFinder projectId={projectId} onClose={() => setFinding(false)} />
+      )}
 
       {prompting && (
         <Modal

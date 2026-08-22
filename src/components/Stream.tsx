@@ -1,5 +1,5 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { Brain, ChevronRight, Copy, FileDiff, GitBranch, Hammer, Layers, RotateCw, Terminal, TriangleAlert } from "lucide-react";
+import { Brain, ChevronRight, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, Hammer, Layers, RotateCw, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { asked } from "../lib/commands";
@@ -7,6 +7,7 @@ import { baseName } from "../lib/path";
 import Avatar from "./Avatar";
 import CopyButton from "./CopyButton";
 import { useContextMenu } from "./ContextMenu";
+import { ipc } from "../ipc";
 import Said from "./Said";
 import type { Diff, Entry } from "../store/acpStream";
 import { Markdown } from "./Markdown";
@@ -597,7 +598,7 @@ function EntryViewBase({
     return (
       <>
         {(e.diffs ?? []).map((d, i) => (
-          <DiffView key={i} diff={d} />
+          <DiffView key={i} diff={d} projectId={projectId} />
         ))}
       </>
     );
@@ -924,8 +925,29 @@ const EntryView = memo(EntryViewBase);
  */
 const diffs = new Map<string, Row[]>();
 
-function DiffViewBase({ diff }: { diff: Diff }) {
+function DiffViewBase({ diff, projectId }: { diff: Diff; projectId: string }) {
   const [open, setOpen] = useState(false);
+  const t = useT();
+
+  /**
+   * Le fichier existe pour de vrai, et jusqu'ici le fil ne savait qu'en parler.
+   *
+   * Deux gestes, et aucun des deux n'est de notre ressort : le système choisit
+   * avec quoi ouvrir, l'Explorateur montre où c'est. Le clic gauche déplie
+   * déjà — c'est le clic droit qui n'avait rien.
+   */
+  const menu = useContextMenu([
+    {
+      label: t("stream.openFile"),
+      icon: <ExternalLink size={13} strokeWidth={1.75} />,
+      onSelect: () => void ipc.openFile(projectId, diff.path),
+    },
+    {
+      label: t("stream.revealFile"),
+      icon: <FolderOpen size={13} strokeWidth={1.75} />,
+      onSelect: () => void ipc.revealFile(projectId, diff.path),
+    },
+  ]);
 
   /**
    * **Computed when the browser is idle, never during the render.**
@@ -970,7 +992,11 @@ function DiffViewBase({ diff }: { diff: Diff }) {
 
   return (
     <div {...cn("diff")}>
-      <button {...cn("diffHead")} onClick={() => setOpen((v) => !v)}>
+      <button
+        {...cn("diffHead")}
+        onClick={() => setOpen((v) => !v)}
+        onContextMenu={menu.open}
+      >
         <ChevronRight size={12} strokeWidth={2} {...cn("chevron", { open })} />
         <FileDiff size={12} strokeWidth={1.75} />
         <span {...cn("diffName")} title={diff.path}>
@@ -990,6 +1016,7 @@ function DiffViewBase({ diff }: { diff: Diff }) {
           ))}
         </div>
       )}
+      {menu.portal}
     </div>
   );
 }
@@ -1006,5 +1033,8 @@ const DiffView = memo(
   (a, b) =>
     a.diff.path === b.diff.path &&
     a.diff.oldText === b.diff.oldText &&
+    // Le projet ne change pas de la vie d'une fenêtre, mais l'oublier ici
+    // serait un bloc qui garde pour toujours celui de son premier rendu.
+    a.projectId === b.projectId &&
     a.diff.newText === b.diff.newText
 );

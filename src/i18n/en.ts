@@ -674,6 +674,21 @@ const en = {
     asked: "{name} asked for {command}",
     /** The same, before you've given your name. */
     askedYou: "You asked for {command}",
+    openFile: "Open the file",
+    revealFile: "Show in folder",
+  },
+
+  files: {
+    tree: "Files",
+    refresh: "Re-read the open folders",
+    unreadable: "This folder can't be read.",
+    tooWide: "Folder too large: not everything is shown.",
+    find: "Open a file",
+    findHint: "Type a few letters of the name. Enter opens, Esc closes.",
+    placeholder: "File name…",
+    reading: "Reading the files…",
+    truncated:
+      "The repository is larger than one read: this list isn't all of it.",
   },
 
   deploys: {

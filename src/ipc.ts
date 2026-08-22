@@ -81,4 +81,16 @@ export const ipc = {
   /** A new empty window, on the home screen. */
   newWindow: () => invoke<void>("new_window"),
   revealInExplorer: (id: string) => invoke<void>("reveal_in_explorer", { id }),
+  /**
+   * Un fichier du projet, montré dans l'Explorateur — pas le dossier du projet.
+   *
+   * Le chemin peut venir d'un agent (le diff d'un tour), donc le Rust vérifie
+   * qu'il tombe dans le projet avant de le donner au système. Ici on ne fait
+   * que le passer.
+   */
+  revealFile: (project: string, path: string) =>
+    invoke<void>("reveal_file", { project, path }),
+  /** Le même fichier, ouvert par l'application que le système lui associe. */
+  openFile: (project: string, path: string) =>
+    invoke<void>("open_file", { project, path }),
 };

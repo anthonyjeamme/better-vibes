@@ -1,0 +1,80 @@
+.FileFinder {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.field {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-0);
+  color: var(--text);
+  font-size: 13px;
+
+  &:focus {
+    outline: none;
+    border-color: var(--n-500);
+  }
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+// La liste défile, la palette ne grandit pas : une fenêtre qui change de
+// hauteur à chaque lettre tapée est illisible.
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-align: left;
+
+  // Un seul rang marqué, et c'est celui qu'Entrée ouvrira. Le survol le déplace
+  // plutôt que d'en allumer un second : deux surbrillances, et on ne sait plus
+  // laquelle la touche désigne.
+  &.on {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+}
+
+.name {
+  color: var(--text);
+  white-space: nowrap;
+}
+
+// Le chemin entier derrière le nom : c'est lui qui départage deux `index.ts`,
+// et il s'efface dès qu'il manque de place plutôt que de pousser le nom dehors.
+.dir {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}

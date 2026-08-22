@@ -331,6 +331,64 @@ pub async fn reveal_in_explorer(
     .map_err(|e| format!("ouverture de l'Explorateur interrompue : {e}"))
 }
 
+/// Le fichier lui-même, montré dans l'Explorateur, sélectionné.
+///
+/// Le chemin arrive d'un diff du fil, donc **d'un agent** : il passe par la
+/// même frontière que les documents (`documents::inside`), racine du projet
+/// vérifiée après résolution des liens. Sans elle, un `path` inventé dans un
+/// `tool_call` ouvrait n'importe quel dossier de la machine sur un clic droit.
+///
+/// `async` et `spawn_blocking` pour la raison d'au-dessus : c'est le shell de
+/// Windows, et il prend son temps.
+#[tauri::command]
+pub async fn reveal_file(
+    app: AppHandle,
+    store: State<'_, SharedStore>,
+    project: String,
+    path: String,
+) -> Result<(), String> {
+    let root = crate::documents::root_of(&store, &project)?;
+    let real = crate::documents::inside(&root, &path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_opener::OpenerExt;
+        if let Err(e) = app.opener().reveal_item_in_dir(&real) {
+            log::error!("reveal impossible : {e}");
+        }
+    })
+    .await
+    .map_err(|e| format!("ouverture de l'Explorateur interrompue : {e}"))
+}
+
+/// Le fichier, ouvert par **l'application que le système a choisie**.
+///
+/// On ne décide pas avec quoi : un `.rs` va à l'éditeur qui l'a réclamé, un
+/// `.png` à la visionneuse. C'est le seul geste que l'atelier ne sait pas faire
+/// lui-même et qu'on allait chercher dehors.
+///
+/// Même frontière que `reveal_file`, et pour la même raison — celle-ci est la
+/// plus sensible des deux : ouvrir, c'est exécuter le programme associé.
+#[tauri::command]
+pub async fn open_file(
+    app: AppHandle,
+    store: State<'_, SharedStore>,
+    project: String,
+    path: String,
+) -> Result<(), String> {
+    let root = crate::documents::root_of(&store, &project)?;
+    let real = crate::documents::inside(&root, &path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_opener::OpenerExt;
+        if let Err(e) = app
+            .opener()
+            .open_path(real.to_string_lossy().to_string(), None::<&str>)
+        {
+            log::error!("ouverture du fichier impossible : {e}");
+        }
+    })
+    .await
+    .map_err(|e| format!("ouverture du fichier interrompue : {e}"))
+}
+
 /// Opens a URL in the system browser.
 /// Essential as soon as we render markdown: without it, clicking a link makes
 /// the webview navigate and the application disappears under the web page.

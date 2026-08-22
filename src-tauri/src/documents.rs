@@ -81,6 +81,14 @@ pub struct Document {
     /// Le nom du fichier, seul. C'est ce que porte l'onglet.
     pub name: String,
     pub text: String,
+    /// Ce fichier est une image : `text` est vide, et il n'y a rien à lire —
+    /// il y a à *voir*. L'onglet demande alors les pixels par `document_image`.
+    ///
+    /// Un drapeau plutôt que l'image elle-même : `document_read` est appelé une
+    /// fois pour ouvrir l'onglet **et** une fois par le cadre qui l'affiche, et
+    /// faire voyager trois mégaoctets de base64 pour la première n'aurait servi
+    /// à personne.
+    pub image: bool,
     /// La date de dernière écriture, en millisecondes.
     ///
     /// Elle voyage jusqu'à l'éditeur et revient avec l'enregistrement : c'est
@@ -99,7 +107,7 @@ pub struct Listed {
     pub size: u64,
 }
 
-fn root_of(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
+pub(crate) fn root_of(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
     held(store)
         .get(project_id)
         .map(|p| p.path)
@@ -111,7 +119,7 @@ fn root_of(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
 /// La vérification porte sur les chemins canoniques des deux côtés : sans ça un
 /// lien symbolique posé dans le dépôt sortirait du dépôt sans qu'aucun `..`
 /// n'apparaisse dans ce qu'on a lu.
-fn inside(root: &Path, asked: &str) -> Result<PathBuf, String> {
+pub(crate) fn inside(root: &Path, asked: &str) -> Result<PathBuf, String> {
     let asked = asked.trim();
     if asked.is_empty() {
         return Err("chemin vide".into());
@@ -187,6 +195,25 @@ pub fn document_read(
     if meta.is_dir() {
         return Err("c'est un dossier".into());
     }
+
+    // **Avant la taille et avant l'octet nul**, et les deux importent. Une photo
+    // de quatre mégaoctets n'est pas « trop grosse pour être affichée » : ce qui
+    // part à l'écran est un rendu borné, pas le fichier. Et un PNG est plein de
+    // zéros — la garde qui protège de l'affichage d'un binaire est exactement ce
+    // qui refusait l'image qu'on voulait voir.
+    if crate::attachments::showable(&real) {
+        return Ok(Document {
+            name: real
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.clone()),
+            path: relative(&root, &real),
+            text: String::new(),
+            image: true,
+            stamp: stamp_of(&meta),
+        });
+    }
+
     if meta.len() > MAX {
         return Err(format!(
             "fichier trop gros pour être affiché : {} Ko",
@@ -211,9 +238,39 @@ pub fn document_read(
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| path.clone()),
+        image: false,
         stamp: stamp_of(&meta),
         path: rel,
     })
+}
+
+/// Les pixels d'une image du projet, en `data:`.
+///
+/// **Confinée comme le reste** : le chemin passe par `inside` avant d'atteindre
+/// le décodeur. `file_thumb` fait la même chose sans frontière, et c'est
+/// justifié là-bas — il sert des pièces jointes qui vivent hors du dépôt, sur le
+/// bureau de quelqu'un. Ici on ouvre un fichier *du projet*, et le chemin arrive
+/// parfois d'un agent.
+///
+/// `max` borne le plus grand côté. C'est ce qui rend l'onglet payable : une
+/// photo d'appareil fait cinq mille pixels de large, et l'écran en montre mille.
+#[tauri::command]
+pub async fn document_image(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    path: String,
+    max: Option<u32>,
+) -> Result<String, String> {
+    let root = root_of(&store, &project_id)?;
+    let real = inside(&root, &path)?;
+    if !crate::attachments::showable(&real) {
+        return Err("ce fichier n'est pas une image".into());
+    }
+    // Décoder hors du fil de l'interface : c'est la raison d'être du `async` de
+    // `file_thumb`, et elle vaut mot pour mot ici.
+    tauri::async_runtime::spawn_blocking(move || crate::attachments::thumb(&real, max))
+        .await
+        .map_err(|e| format!("lecture de l'image interrompue : {e}"))?
 }
 
 /// Enregistrer un document, **sans écraser ce qu'on n'a pas vu**.
@@ -330,6 +387,9 @@ pub fn document_create(
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default(),
         text,
+        // Un document qu'on vient de créer est un markdown, jamais une image :
+        // il n'y a pas de porte ici pour en créer une.
+        image: false,
         stamp,
     })
 }

@@ -14,8 +14,20 @@ interface Doc {
   path: string;
   name: string;
   text: string;
+  /** Rien à lire, quelque chose à voir. Voir `documents::Document`. */
+  image: boolean;
   stamp: number;
 }
+
+/**
+ * Le plus grand côté qu'on demande au décodeur.
+ *
+ * Assez pour une capture d'écran lue sur un écran dense, et borné pour la même
+ * raison que la vignette : ce qui traverse jusqu'à la page est du base64, et
+ * une photo d'appareil non réduite en ferait sept mégaoctets pour un cadre qui
+ * en montre mille pixels de large.
+ */
+const SIDE = 1800;
 
 /** Rien à lire : un document vide, ou réduit au titre qui l'a créé. */
 const blank = (text: string) => /^(#[^\n]*)?$/.test(text.trim());
@@ -56,6 +68,8 @@ export default function Document({
   const [error, setError] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
   const [state, setState] = useState<SaveState>("idle");
+  /** Les pixels, quand le fichier en est. `null` tant qu'ils arrivent. */
+  const [pixels, setPixels] = useState<string | null>(null);
 
   /**
    * La date du fichier telle qu'on l'a vue.
@@ -70,11 +84,20 @@ export default function Document({
     let alive = true;
     setError(null);
     setDoc(null);
+    setPixels(null);
     invoke<Doc>("document_read", { projectId, path })
       .then((d) => {
         if (!alive) return;
         stamp.current = d.stamp;
         setDoc(d);
+        // En deux temps : l'entête paraît tout de suite avec le chemin, et
+        // l'image arrive quand elle est décodée. Un seul appel aurait laissé le
+        // cadre vide pendant tout le décodage, sans dire ce qu'on attendait.
+        if (d.image) {
+          void invoke<string>("document_image", { projectId, path, max: SIDE })
+            .then((src) => alive && setPixels(src))
+            .catch((e) => alive && setError(String(e)));
+        }
         // Décidé **à l'ouverture**, une fois. En le recalculant à chaque rendu,
         // le document vide qu'on est en train de remplir cesserait d'être vide
         // au premier enregistrement, et l'éditeur se refermerait sous les
@@ -118,7 +141,7 @@ export default function Document({
    */
   const asMarkdown = /\.(md|markdown|mdx)$/i.test(path);
 
-  const edit = asMarkdown && writing;
+  const edit = asMarkdown && writing && !doc?.image;
 
   const said =
     state === "dirty"
@@ -151,7 +174,9 @@ export default function Document({
             )}
           </button>
         )}
-        {doc && (
+        {/* Rien à copier d'une image : le bouton s'en va plutôt que de promettre
+            un presse-papiers vide. */}
+        {doc && !doc.image && (
           <CopyButton text={doc.text} className={cn("copy").className} />
         )}
       </div>
@@ -159,7 +184,18 @@ export default function Document({
       <div {...cn("body", { edit })}>
         {error && <p {...cn("failed")}>{error}</p>}
         {!error && !doc && <p {...cn("waiting")}>…</p>}
+        {doc?.image && !error && (
+          <div {...cn("picture")}>
+            {pixels ? (
+              <img src={pixels} alt={doc.name} />
+            ) : (
+              <p {...cn("waiting")}>…</p>
+            )}
+          </div>
+        )}
+
         {doc &&
+          !doc.image &&
           (edit ? (
             // Un pavé par fichier : voir `Pad`. Sans la clé, passer d'un
             // document à l'autre laisserait un enregistrement en vol écrire

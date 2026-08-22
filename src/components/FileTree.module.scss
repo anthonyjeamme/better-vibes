@@ -1,0 +1,103 @@
+.FileTree {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+// L'entête ne défile pas avec l'arbre : le nom de la colonne et son bouton de
+// relecture doivent rester atteignables à trois cents lignes de profondeur.
+.head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 6px;
+  flex: 0 0 auto;
+}
+
+.title {
+  flex: 1;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.act {
+  display: flex;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-faint);
+
+  &:hover {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 10px;
+}
+
+.hint {
+  margin: 2px 0;
+  padding-right: 8px;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-align: left;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  // Un dossier se distingue par le poids du trait, pas par une icône de plus :
+  // la colonne est étroite, et le chevron dit déjà que ça se déplie.
+  &.dir {
+    color: var(--text);
+  }
+}
+
+// Réservée même vide — voir le commentaire du composant : sans cette largeur
+// fixe, les fichiers et les dossiers d'un même étage ne s'alignent pas.
+.twist {
+  flex: 0 0 11px;
+  display: flex;
+  align-items: center;
+  color: var(--text-faint);
+}
+
+.chevron {
+  transition: transform 0.12s ease;
+
+  &.open {
+    transform: rotate(90deg);
+  }
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

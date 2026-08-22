@@ -78,7 +78,42 @@ fn pick(app: &AppHandle) -> Vec<String> {
 
 /// The extensions we know how to show. The rest stays a name chip: no thumbnail
 /// beats a thumbnail that lies.
-const SHOWABLE: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+pub(crate) const SHOWABLE: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+
+/// Est-ce une image, **au sens de ce qu'on sait décoder** ?
+///
+/// Un seul endroit répond à ça. `documents` s'en sert pour ne pas traiter un PNG
+/// en fichier binaire à refuser, et si la liste ci-dessus gagne un format un
+/// jour, l'onglet le montrera sans qu'on ait à s'en souvenir.
+pub(crate) fn showable(path: &std::path::Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    SHOWABLE.contains(&ext.as_str())
+}
+
+/// L'image en `data:`, redimensionnée pour tenir dans `max`.
+///
+/// Sortie de `file_thumb` le jour où un onglet a voulu montrer un fichier du
+/// dépôt : deux appelants, un décodeur. Les recopier aurait donné deux listes de
+/// formats qui divergent — et elles divergent en silence, sur le format qu'on
+/// n'a ajouté que d'un côté.
+pub(crate) fn thumb(path: &std::path::Path, max: Option<u32>) -> Result<String, String> {
+    let img = image::open(path).map_err(|e| format!("unreadable image: {e}"))?;
+    let side = max.unwrap_or(300).clamp(64, 2400);
+    // `thumbnail` keeps the aspect ratio inside the box: passing the same
+    // value twice bounds the longest side without ever stretching.
+    let thumb = img.thumbnail(side, side);
+    let mut buf = std::io::Cursor::new(Vec::new());
+    thumb
+        .write_to(&mut buf, image::ImageFormat::Png)
+        .map_err(|e| format!("cannot encode: {e}"))?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        crate::captures::base64(&buf.into_inner())
+    ))
+}
 
 /// A thumbnail of an attached file, to see it before sending it.
 ///
@@ -92,29 +127,11 @@ const SHOWABLE: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 /// second command: one decoder, one list of formats, one place to be wrong.
 #[tauri::command]
 pub async fn file_thumb(path: String, max: Option<u32>) -> Result<String, String> {
-    let ext = std::path::Path::new(&path)
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    if !SHOWABLE.contains(&ext.as_str()) {
+    if !showable(std::path::Path::new(&path)) {
         return Err("not an image".into());
     }
 
-    tauri::async_runtime::spawn_blocking(move || {
-        let img = image::open(&path).map_err(|e| format!("unreadable image: {e}"))?;
-        let side = max.unwrap_or(300).clamp(64, 2400);
-        // `thumbnail` keeps the aspect ratio inside the box: passing the same
-        // value twice bounds the longest side without ever stretching.
-        let thumb = img.thumbnail(side, side);
-        let mut buf = std::io::Cursor::new(Vec::new());
-        thumb
-            .write_to(&mut buf, image::ImageFormat::Png)
-            .map_err(|e| format!("cannot encode: {e}"))?;
-        Ok(format!(
-            "data:image/png;base64,{}",
-            crate::captures::base64(&buf.into_inner())
-        ))
-    })
-    .await
-    .map_err(|e| format!("thumbnail interrupted: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || thumb(std::path::Path::new(&path), max))
+        .await
+        .map_err(|e| format!("thumbnail interrupted: {e}"))?
 }

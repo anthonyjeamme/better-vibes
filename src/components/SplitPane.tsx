@@ -25,6 +25,7 @@ export default function SplitPane({
   min = 220,
   max = 720,
   initial = 320,
+  side = "right",
 }: {
   id: string;
   /** Two children: the first stretches, the second keeps its width. */
@@ -32,6 +33,17 @@ export default function SplitPane({
   min?: number;
   max?: number;
   initial?: number;
+  /**
+   * De quel côté se tient le panneau à largeur fixe.
+   *
+   * **L'ordre des enfants ne change pas** — le premier s'étire, le second garde
+   * sa largeur — seul le rendu s'inverse. C'était l'autre option : demander
+   * l'ordre visuel à l'appelant. Elle aurait fait dépendre le sens de « le
+   * premier enfant » d'une propriété écrite trois lignes plus haut, et un
+   * appelant qui change de côté aurait dû se souvenir d'échanger aussi ses
+   * enfants.
+   */
+  side?: "left" | "right";
 }) {
   const key = `split:${id}`;
   /**
@@ -63,9 +75,9 @@ export default function SplitPane({
     const move = (e: PointerEvent) => {
       if (!dragging.current || !host.current) return;
       const r = host.current.getBoundingClientRect();
-      // We measure from the right edge: that's the panel's width, not the
+      // We measure from the panel's own edge: that's its width, not the
       // cursor's position — the computation stays right whatever the window.
-      setWidth(clamp(r.right - e.clientX));
+      setWidth(clamp(side === "left" ? e.clientX - r.left : r.right - e.clientX));
     };
     const up = () => {
       if (!dragging.current) return;
@@ -79,7 +91,7 @@ export default function SplitPane({
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     };
-  }, [clamp]);
+  }, [clamp, side]);
 
   useEffect(() => {
     localStorage.setItem(key, String(width));
@@ -111,30 +123,48 @@ export default function SplitPane({
     return () => ro.disconnect();
   }, [min]);
 
+  const main = <div {...cn("main")}>{children[0]}</div>;
+
+  const handle = (
+    <div
+      {...cn("handle")}
+      role="separator"
+      aria-orientation="vertical"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        dragging.current = true;
+        // The cursor and the selection are set on the document: otherwise they
+        // jump the moment the pointer leaves the handle during the drag.
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+      }}
+      // Double-click: back to the original width. An adjustment must always
+      // know how to go back.
+      onDoubleClick={() => setWidth(initial)}
+    />
+  );
+
+  const aside = (
+    <div {...cn("aside")} style={{ width }}>
+      {children[1]}
+    </div>
+  );
+
   return (
     <div {...cn("SplitPane")} ref={host}>
-      <div {...cn("main")}>{children[0]}</div>
-
-      <div
-        {...cn("handle")}
-        role="separator"
-        aria-orientation="vertical"
-        onPointerDown={(e) => {
-          e.preventDefault();
-          dragging.current = true;
-          // The cursor and the selection are set on the document: otherwise they
-          // jump the moment the pointer leaves the handle during the drag.
-          document.body.style.cursor = "col-resize";
-          document.body.style.userSelect = "none";
-        }}
-        // Double-click: back to the original width. An adjustment must always
-        // know how to go back.
-        onDoubleClick={() => setWidth(initial)}
-      />
-
-      <div {...cn("aside")} style={{ width }}>
-        {children[1]}
-      </div>
+      {side === "left" ? (
+        <>
+          {aside}
+          {handle}
+          {main}
+        </>
+      ) : (
+        <>
+          {main}
+          {handle}
+          {aside}
+        </>
+      )}
     </div>
   );
 }

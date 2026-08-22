@@ -10,6 +10,7 @@ mod deploys;
 mod documents;
 mod domains;
 mod envfiles;
+mod files;
 mod fsx;
 mod icon;
 mod git;
@@ -180,6 +181,10 @@ pub fn run() {
             projects::rename_project_group,
             projects::forget_project,
             projects::reveal_in_explorer,
+            projects::reveal_file,
+            projects::open_file,
+            files::project_files,
+            files::project_dir,
             projects::open_external,
             attachments::attachment_write,
             attachments::pick_files,
@@ -241,6 +246,7 @@ pub fn run() {
             runs::run_start,
             runs::runs_list,
             documents::document_read,
+            documents::document_image,
             documents::document_write,
             documents::document_create,
             documents::document_list,

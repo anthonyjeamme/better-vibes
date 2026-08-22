@@ -40,7 +40,7 @@ const MAX_DEPTH: usize = 4;
 /// Not an optimisation: a `node_modules` contains thousands of `package.json`
 /// files, each with scripts, and every one of them would come back as a
 /// proposal.
-const SKIP: &[&str] = &[
+pub(crate) const SKIP: &[&str] = &[
     "node_modules",
     "target",
     "dist",

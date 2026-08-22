@@ -673,6 +673,21 @@ const fr: Partial_<Catalogue> = {
     youMidTurn: "toi, en cours de tour",
     asked: "{name} a demandé {command}",
     askedYou: "Tu as demandé {command}",
+    openFile: "Ouvrir le fichier",
+    revealFile: "Montrer dans le dossier",
+  },
+
+  files: {
+    tree: "Fichiers",
+    refresh: "Relire les dossiers ouverts",
+    unreadable: "Ce dossier ne se lit pas.",
+    tooWide: "Dossier trop grand : tout n'est pas affiché.",
+    find: "Ouvrir un fichier",
+    findHint: "Tape quelques lettres du nom. Entrée ouvre, Échap referme.",
+    placeholder: "Nom du fichier…",
+    reading: "Lecture des fichiers…",
+    truncated:
+      "Le dépôt dépasse ce qu'on lit d'un coup : tout n'est pas dans cette liste.",
   },
 
   deploys: {
