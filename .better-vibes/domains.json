@@ -58,7 +58,7 @@
         "src-tauri/src/domains.rs",
         "src-tauri/src/attachments.rs",
         "src/windows/Workspace.tsx",
-        "src/components/TaskCard.tsx",
+        "src/components/TaskChip.tsx",
         "src/components/TaskDetail.tsx",
         "src/components/Captures.tsx",
         "src/components/Notes.tsx",

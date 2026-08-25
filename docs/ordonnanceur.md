@@ -1,23 +1,30 @@
 # The scheduler
 
-**None of this is built.** A design note from 1 August 2026. It fixes the
-division of roles between the code and the model, because getting that wrong is
-expensive and doesn't show straight away.
+A design note from 1 August 2026. It fixes the division of roles between the
+code and the model, because getting that wrong is expensive and doesn't show
+straight away.
 
 ## Where things stand
 
-The domain is, in the charter (§3), “the pivot of the whole system”: it's the
-footprint that decides what can run in parallel. Today it only half exists:
-`domains.json` is read by `domains_read` and shown in the Technique modal. **A
-task has no domain field**, nothing routes, and the application never writes that
-file.
+**The allocation rule is built** — 25 August 2026, `src/lib/footprint.ts`, bench
+in `scripts/try-footprint.ts`. A task's domains are its locks; two tasks sharing
+one never start together; a blocked task is skipped rather than blocking the
+queue behind it; a task with no domain, or a project with none, takes the
+universal lock and therefore waits to be alone. `Workspace.fill` no longer fills
+a free slot just because it is free, and a task held back says which zone holds
+it, on its row.
 
-And above all, there is **no scheduler** — `jobs.rs` is about Windows Job
-Objects, not about allocation. Session mode runs tasks strictly one at a time.
-The “execution station” doesn't exist either.
+What the rest of this note describes is still ahead: the qualification of a task
+on its way out of the queue, the per-task checkout, the execution station, and
+closing the loop on the footprint once the commit says which files were really
+touched.
 
-In other words: building domains today would be cutting the key to a door that
-hasn't been hung.
+The two things this note said were missing have arrived in the meantime: a task
+**does** carry a `domain` field, written by `task_create`, and the workshop
+already runs two tasks at a time (`SLOTS`). What was missing was only the rule
+saying *which* two.
+
+`jobs.rs` is still about Windows Job Objects, not about allocation.
 
 ## What a scheduler is, and isn't
 
@@ -215,8 +222,11 @@ Two details that follow:
 That's the half of the domain that **needs no scheduler at all**: a field, a
 label, a filter. Doable well before the rest, and useful straight away.
 
-Current state: the task list is flat, sorted by state (`ORDER` in
-`Workspace.tsx`). No domain anywhere.
+Current state: the list is still flat, sorted by state. The only domain visible
+on a row is the one **holding it back** — a waiting task shows the zone a
+running task has taken. That is the scheduler explaining itself, not the lens
+described above: the stable colour, the label on every row and the filter are
+still to be written.
 
 ## What stays open
 

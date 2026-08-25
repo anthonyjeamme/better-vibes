@@ -1,5 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { Brain, ChevronRight, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, Hammer, Layers, RotateCw, Terminal, TriangleAlert } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { Brain, ChevronRight, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, Hammer, Layers, RotateCw, Sparkles, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { asked } from "../lib/commands";
@@ -887,9 +888,59 @@ function EntryViewBase({
     );
   }
 
+  return <Answer text={e.text} projectId={projectId} />;
+}
+
+/**
+ * La réponse du tour — la seule chose que l'agent t'adresse, et la seule qu'on
+ * puisse demander à relire autrement.
+ *
+ * **Une bascule, pas un remplacement.** La réécriture peut aplatir une nuance
+ * qui comptait ; l'original reste à un clic, et c'est ce qui rend le bouton
+ * utilisable sur un message qui porte une mauvaise nouvelle.
+ *
+ * **Rendue une fois, gardée.** Un second clic rebascule sans repayer : ce qui
+ * est écrit est écrit, et refaire tourner un agent pour retrouver un texte
+ * qu'on a déjà serait payer deux fois le même service.
+ *
+ * L'état vit ici et pas plus haut, donc il meurt avec le message : quand le
+ * tour suivant arrive, celui-ci se replie et la question ne se pose plus.
+ */
+function Answer({ text, projectId }: { text: string; projectId: string }) {
+  const [clear, setClear] = useState("");
+  const [shown, setShown] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const t = useT();
+
+  const ask = () => {
+    if (clear) return setShown((s) => !s);
+    setBusy(true);
+    void invoke<string>("conversation_clarify", { projectId, text })
+      .then((said) => {
+        setClear(said);
+        setShown(true);
+      })
+      // Un échec ne dit rien à l'écran : le message d'origine est là, entier,
+      // et une bannière d'erreur pour un confort de lecture coûterait plus
+      // d'attention qu'elle n'en rend.
+      .catch(() => undefined)
+      .finally(() => setBusy(false));
+  };
+
+  const body = shown && clear ? clear : text;
+
   return (
-    <Message className={cn("agent").className} text={e.text}>
-      <Markdown projectId={projectId}>{e.text}</Markdown>
+    <Message className={cn("agent").className} text={body}>
+      <Markdown projectId={projectId}>{body}</Markdown>
+      <button
+        {...cn("clarify", { clarifyOn: shown })}
+        onClick={ask}
+        disabled={busy}
+        title={t(shown ? "stream.clarifyBack" : "stream.clarifyHint")}
+      >
+        {busy ? <span {...cn("pulse")} /> : <Sparkles size={11} strokeWidth={2} />}
+        {t(shown ? "stream.clarifyBack" : "stream.clarify")}
+      </button>
     </Message>
   );
 }

@@ -203,6 +203,7 @@ pub fn run() {
             conversations::conversation_ready,
             conversations::conversation_delete,
             conversations::conversation_suggest_title,
+            conversations::conversation_clarify,
             conversations::conversation_subject,
             subjects::subjects_list,
             subjects::subject_create,

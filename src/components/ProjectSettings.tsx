@@ -266,19 +266,24 @@ export default function ProjectSettings({
             {t("tasks.title")}
             <Help>{t("projectSettings.tasksHint")}</Help>
           </h3>
-          {/* Trois crans, et l'ordre est celui de l'engagement : parler, puis
-              classer, puis lâcher un fil qui tourne sans toi. On compare à la
-              valeur, pas à un booléen — le troisième cran ne se laissait pas
-              distinguer du deuxième quand le test était `=== "on"`. */}
+          {/* Deux crans : parler, ou confier du travail.
+              **Il y en avait trois**, le dernier ouvrant en plus les
+              conversations parallèles. Pour choisir entre les deux derniers il
+              fallait savoir en quoi une tâche et un fil parallèle diffèrent —
+              rien à l'écran ne le disait, et l'outil concerné a servi quatre
+              fois en quatre mois. Un cran qu'on ne peut trancher qu'en lisant
+              le code n'est pas un choix, c'est une hésitation offerte.
+              L'ancienne valeur `fork` reste lue : elle vaut le second cran. */}
           <div {...cn("choices")}>
             {[
               { id: "", label: t("projectSettings.conversationsOnly") },
               { id: "on", label: t("projectSettings.agentTasks") },
-              { id: "fork", label: t("projectSettings.agentForks") },
             ].map((o) => (
               <button
                 key={o.id || "off"}
-                {...cn("choice", { on: tasks === o.id })}
+                {...cn("choice", {
+                  on: (tasks === "fork" ? "on" : tasks) === o.id,
+                })}
                 onClick={() => {
                   setTasks(o.id);
                   setSetting("tasks", o.id);

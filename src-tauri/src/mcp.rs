@@ -357,12 +357,22 @@ pub fn tasks_enabled(app: &AppHandle, project_id: &str) -> bool {
 
 /// May the agent open a conversation **beside** this one?
 ///
-/// The third notch, and it is deliberately the last: a fork spends a whole
-/// agent process and produces work nobody is watching. Turning it on says *I
-/// want threads that run without me*, which is a different thing from wanting
-/// tasks — and it is not the default for anyone.
+/// **Same answer as for tasks, since the third notch was removed.** It used to
+/// be its own step, on the grounds that a fork spends a whole agent process and
+/// produces work nobody is watching. Two things settled it.
+///
+/// The notch asked a question nobody could answer. To choose between “tasks”
+/// and “tasks and parallel conversations”, you had to already know how the two
+/// differ in cost — and nothing on the screen said. A choice that can only be
+/// made by someone who has read the source isn't a choice.
+///
+/// And it bought almost nothing: `fork` was called **4 times** across every
+/// project on this machine, over four months, against 44 for `task_create`.
+///
+/// The value `"fork"` is still honoured on the way in: projects already set to
+/// the third notch keep working, and nobody has to be migrated.
 pub fn forks_enabled(app: &AppHandle, project_id: &str) -> bool {
-    level(app, project_id) == "fork"
+    tasks_enabled(app, project_id)
 }
 
 /// How much of the workshop this project opens to its agent. Empty = nothing,
@@ -454,29 +464,16 @@ fn all_tools() -> Value {
                 "required": ["id"], "additionalProperties": false
             }
         },
-        {
-            "name": "ask",
-            "description": "Pose une question à l'humain et ATTEND sa réponse. À utiliser dès qu'un choix t'appartiendrait sans qu'il te revienne : une convention à trancher, deux approches possibles, un doute sur l'intention. Ne devine pas et n'enchaîne pas sur une hypothèse — demande. Rend { answer, picked, free } : `picked` est l'indice de l'option choisie, `free` vaut true quand la réponse a été écrite librement plutôt que choisie.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "question": { "type": "string", "description": "la question, courte et sans préambule" },
-                    "options": {
-                        "type": "array",
-                        "description": "les réponses proposées, 2 à 5. Facultatif : sans options, c'est une question ouverte.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "label": { "type": "string", "description": "la réponse, quelques mots" },
-                                "hint": { "type": "string", "description": "ce que ce choix implique, une ligne" }
-                            },
-                            "required": ["label"]
-                        }
-                    }
-                },
-                "required": ["question"], "additionalProperties": false
-            }
-        },
+        // **`ask` n'est plus annoncé.** Zéro appel sur 93 460 réponses d'agent,
+        // mesurées sur cinq projets et quatre mois. Un outil que personne
+        // n'appelle ne coûte pas rien : sa description part dans le préfixe de
+        // chaque requête, et il allonge une liste où le milieu est déjà moins
+        // vu que les bords.
+        //
+        // La plomberie reste — `dispatch`, `ask_answer`, `AskPanel` : un fil
+        // ouvert au moment du retrait pourrait encore appeler, et une erreur
+        // « outil inconnu » coûterait un tour. Le nettoyage est un travail à
+        // part, pas un effet de bord de celui-ci.
         {
             "name": "fork",
             "description": "Ouvre une conversation PARALLÈLE à partir de celle-ci et lui confie un travail. Elle hérite de tout ce qu'on vient de se dire — tu n'as rien à réexpliquer — puis part de son côté : elle travaille pendant que ce fil-ci continue. Deux usages, un seul outil : quand un travail va produire beaucoup de bruit (essais, lectures, allers-retours) et que ce fil doit rester lisible ; et quand tu veux lancer quelque chose sans bloquer la conversation. Rend la main TOUT DE SUITE, sans le résultat : un repère s'affiche ici, l'humain ira le lire quand il voudra. N'attends rien d'elle dans ce tour-ci. À ne pas utiliser pour ce qui tient en une réponse — un fil de plus a un coût.",
@@ -563,26 +560,24 @@ fn all_tools() -> Value {
             }
         },
         {
-            "name": "task_start",
-            "description": "Lance une tâche en attente : l'atelier ouvre l'exécution avec son cadrage. À n'appeler que si l'humain vient de le demander — on ne lance jamais parce qu'on a cru comprendre. Rend une erreur explicite si rien ne l'a prise en charge : dans ce cas elle n'est PAS partie, dis-le tel quel plutôt que d'annoncer un lancement.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string" }
-                },
-                "required": ["id"], "additionalProperties": false
-            }
-        },
-        {
+            // **`task_start` n'est plus annoncé.** Zéro appel, tous projets et
+            // toute l'histoire confondus. Sa propre description disait
+            // pourquoi : « à n'appeler que si l'humain vient de le demander »
+            // — or quand l'humain le demande, il a le tableau sous les yeux et
+            // le bouton dessus. L'outil attendait un cas qui ne se présente
+            // pas.
+            //
+            // La plomberie reste, comme pour `ask` : un fil ouvert au moment du
+            // retrait pourrait encore appeler.
             "name": "task_set_result",
-            "description": "Écrit ce que tu as fait et bascule la tâche en a_valider. Trois temps, et un seul est obligatoire : ce qui a été fait, ce que tu as vu sans le faire, ce qui reste à vérifier.",
+            "description": "Écrit ce que tu as fait et bascule la tâche en a_valider. Trois temps, et un seul est obligatoire : ce qui a été fait, ce que tu as vu sans le faire, ce qui reste à vérifier À LA MAIN — et ce dernier est presque toujours vide.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "result": { "type": "string", "description": "ce qui a été fait. Factuel, cite les fichiers touchés — pas de prose." },
+                    "result": { "type": "string", "description": "ce qui a été fait. Factuel, cite les fichiers touchés — pas de prose.\n\nET NOMME CE QUI LE PROUVE : la commande qui a tourné et ce qu'elle a rendu. « `pnpm test` passe, 16 cas dont 6 étaient rouges avant » est une preuve ; « j'ai bien vérifié » n'en est pas une. Une confiance que tu annonces n'est réfutable par rien ; un code de sortie, si. Si tu n'as rien fait tourner, dis-le aussi — c'est un fait, et il vaut mieux que son absence." },
                     "notes": { "type": "string", "description": "ce que tu as VU SANS LE FAIRE : un problème à côté, une piste, une dette aperçue en passant. Omets s'il n'y a rien — la plupart des tâches ne signalent rien, et une note inventée coûte plus qu'elle ne rapporte." },
-                    "checks": { "type": "array", "items": { "type": "string" }, "description": "ce que l'humain doit vérifier lui-même. Une action par ligne, avec le résultat attendu." }
+                    "checks": { "type": "array", "items": { "type": "string" }, "description": "CE QU'AUCUNE COMMANDE NE PEUT COUVRIR, et rien d'autre. Le plus souvent : rien. Omets le champ.\n\nDeux questions avant d'écrire une ligne, dans cet ordre. Est-ce qu'une commande déclarée le vérifie déjà ? Alors elle n'a rien à faire ici : la preuve est le verdict de cette commande, et il va dans `result`. Est-ce que ça pourrait s'automatiser ? Alors écris le test au lieu de la ligne — une machine qui vérifie à chaque fois vaut mieux qu'un humain qui vérifie une fois.\n\nCe qui survit à ces deux questions, c'est ce qu'il faut des yeux pour voir : un rendu, une animation, un enchaînement, « est-ce que c'est bien ce que je voulais ». Une action par ligne, avec le résultat attendu.\n\nMesuré sur ce dépôt : 146 cases écrites sur 30 tâches, zéro cochée. Une liste que personne ne coche n'est pas un filet, c'est un décor — et elle apprend à sauter la section, y compris le jour où elle contient la seule chose qui comptait." }
                 },
                 "required": ["id", "result"], "additionalProperties": false
             }

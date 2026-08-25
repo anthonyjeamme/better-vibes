@@ -590,3 +590,92 @@ pub async fn conversation_suggest_title(
     }
     Ok(title)
 }
+
+/// Réécrire une réponse en clair, sans rien lui enlever.
+///
+/// **La consigne de brièveté a deux façons d'être suivie**, et le modèle prend
+/// systématiquement la mauvaise : plutôt que d'enlever des idées, il en serre
+/// trois par phrase. Le message tient à l'écran et se relit trois fois. La
+/// consigne de forme dans la situation (voir `situation.rs`) attaque la cause ;
+/// ceci est le recours quand elle n'a pas suffi.
+///
+/// **Réécrire, pas résumer.** C'est la seule chose qui rende le geste sûr : si
+/// le bouton pouvait couper, on n'oserait plus s'en servir sur un message qui
+/// contient une mauvaise nouvelle — donc précisément là où on en a besoin. Le
+/// texte d'origine reste affichable, c'est une bascule et pas un remplacement.
+const CLEAR_PROMPT: &str = r#"Voici la réponse d'un agent de code à un développeur. Elle est juste, mais trop dense : plusieurs idées sont tassées dans les mêmes phrases, et il faut la relire pour la comprendre.
+
+Réécris-la en clair. Six règles :
+
+1. Ne perds RIEN. Ce n'est pas un résumé. Chaque fait, chiffre, nom de fichier, réserve, mauvaise nouvelle et question doit se retrouver dans ta version. Si tu hésites entre couper et rallonger, rallonge.
+2. Une idée par paragraphe. Une phrase qui a besoin d'un tiret cadratin ou d'une incise pour tenir devient deux phrases.
+3. La réponse à la question posée en premier, sur une ligne.
+4. Le fait avant l'interprétation.
+5. Aucune image, aucune métaphore, aucun terme inventé. Nomme les choses. Si l'original dit « l'étage 2 », écris ce que c'est.
+6. Garde la langue de l'original, son balisage Markdown, et à l'identique : les chiffres, les chemins de fichiers, les identifiants et les extraits de code.
+
+Ne commente pas ton travail, n'annonce rien, ne mets pas de titre au-dessus. Rends le texte réécrit, et rien d'autre.
+
+Le texte :
+"#;
+
+/// Le bouton « rendre plus clair », posé sur la dernière réponse.
+///
+/// **Par un agent jetable, pas par un tour du fil.** Rendre un texte clair ne
+/// demande pas la conversation, seulement le texte : un tour de l'agent
+/// relirait 200 000 jetons de contexte pour un travail qui n'en a pas besoin.
+/// Quelques centimes contre une vingtaine.
+///
+/// **Et chaque clic laisse une ligne dans `usage.jsonl`**, puisque c'est ce que
+/// `oneshot` fait de ses agents jetables (voir `usage.rs`). Rien à instrumenter :
+/// le compteur d'obscurité est un effet de bord du chemin le moins cher. C'est
+/// lui qui dira si la consigne de forme fait son travail — sans quoi ce bouton
+/// serait un pansement agréable qui empêche de soigner la cause.
+#[tauri::command]
+pub async fn conversation_clarify(
+    app: tauri::AppHandle,
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    text: String,
+) -> Result<String, String> {
+    if text.trim().is_empty() {
+        return Err("rien à réécrire".into());
+    }
+
+    let cwd = {
+        let guard = held(&store);
+        guard
+            .get(&project_id)
+            .ok_or_else(|| format!("unknown project: {project_id}"))?
+            .path
+            .to_string_lossy()
+            .to_string()
+    };
+
+    // **Pas de troncature.** Un message coupé au milieu serait réécrit comme
+    // s'il finissait là, et la règle « ne perds rien » deviendrait un mensonge.
+    // Une réponse d'agent tient de toute façon en quelques milliers de jetons.
+    let prompt = format!("{CLEAR_PROMPT}{text}");
+
+    let handle = app.clone();
+    // Sonnet et pas Haiku : c'est une tâche d'écriture, et le risque n'est pas
+    // la lenteur, c'est qu'une nuance soit aplatie par un modèle pressé.
+    let said = tauri::async_runtime::spawn_blocking(move || {
+        crate::acp::oneshot(
+            &handle,
+            &cwd,
+            "clarify",
+            &prompt,
+            Some("sonnet"),
+            std::time::Duration::from_secs(120),
+        )
+    })
+    .await
+    .map_err(|e| format!("réécriture interrompue : {e}"))??;
+
+    let out = said.trim().to_string();
+    if out.is_empty() {
+        return Err("réécriture vide".into());
+    }
+    Ok(out)
+}

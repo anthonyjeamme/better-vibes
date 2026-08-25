@@ -48,8 +48,9 @@ fn gap(state: &mut String) {
 /// et tenue en parité : TypeScript dans…” — one word before the payload. A
 /// short line written on purpose beats a long one cut.
 ///
-/// Takes the first line that isn't a heading: a memory opens with its title,
-/// and the paragraph underneath is the sentence written to introduce the thing.
+/// Takes the first line that isn't a heading, and skips front-matter: `note` is
+/// written by hand in `domains.json`, and nothing stops it from being pasted in
+/// with the shape of a document.
 fn lead(text: &str) -> String {
     // Front-matter is metadata, not prose, and skipping only its fences isn't
     // enough: the first “line that isn't a heading” came out as `titre: api`.
@@ -157,15 +158,10 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
                 "Zones de ce projet — le vocabulaire pour dire de quoi on parle :\n"
             });
             for d in &domains {
-                // **Three sources, in order of how deliberate they are.** `note`
-                // is written for this line. Failing that, the memory's opening
-                // paragraph — written to introduce the domain, so it does the
-                // job — and `domains_read` already holds it, no second read.
-                // Failing both, the name, which is never empty.
-                //
-                // Six domains out of eight came out blank here while their
-                // memories were full, because only `note` was ever consulted.
-                let says = [lead(&d.note), lead(&d.memory), d.name.clone()]
+                // `note` is written for this line. Failing that, the name,
+                // which is never empty — a zone always has something to say
+                // about itself, even if nobody has written the sentence yet.
+                let says = [lead(&d.note), d.name.clone()]
                     .into_iter()
                     .find(|s| !s.is_empty())
                     .unwrap_or_default();
@@ -215,23 +211,34 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
         // would know they exist and have no way to touch them.
         if crate::mcp::tasks_enabled(app, project_id) {
             gap(&mut state);
-            // **Deux systèmes de tâches se disputent le mot, et un seul compte
-            // ici.** Le moteur rappelle de lui-même, à intervalles réguliers,
-            // qu'il faudrait se servir de `TaskCreate` / `TaskUpdate` — les
-            // siennes, qui ne touchent pas ce projet. Un agent qui obéit à ce
-            // rappel écrit ses tâches dans un endroit que personne n'ouvrira :
-            // ni cet écran, ni le dépôt, ni l'humain. C'est le seul défaut
-            // rapporté du terrain qui produise une perte silencieuse, alors on
-            // tranche à l'endroit où ça se lit.
+            // **La mise en garde contre les tâches du moteur est partie, et le
+            // renommage qui devait la remplacer n'a pas eu lieu.**
             //
-            // Dit même sans tâche ouverte : c'est précisément quand la liste
-            // est vide qu'on en crée une, donc qu'on peut se tromper d'outil.
+            // On voulait rendre la confusion impossible plutôt que de la
+            // déconseiller : `task_create` ressemble à `TaskCreate`, donc on
+            // renomme les nôtres et le problème n'existe plus. Deux faits ont
+            // enterré le plan.
+            //
+            // D'abord, **les noms ne se ressemblent pas là où le modèle les
+            // lit** : le nôtre lui arrive comme `mcp__better-vibes__task_create`,
+            // déjà préfixé par le serveur. Il n'y a pas d'homonymie à casser.
+            //
+            // Ensuite, **la faute n'a jamais eu lieu** : zéro appel à
+            // `TaskCreate`, `TaskUpdate` ou `TodoWrite` sur tous les projets de
+            // cette machine et toute leur histoire. On payait cinq lignes à
+            // chaque tour contre un accident que rien n'atteste.
+            //
+            // Et renommer aurait coûté ce qu'on refuse ailleurs : l'écran dit
+            // « tâche », le dépôt dit `tasks/`, la charte dit « tâche ». Un
+            // outil appelé autrement obligerait à traduire entre ce qu'on voit
+            // et ce qu'on dit à l'agent — exactement ce que le vocabulaire du
+            // projet existe pour éviter.
+            //
+            // Reste la moitié qui portait un fait plutôt qu'une peur : les
+            // fichiers de tâche ne s'écrivent pas à la main.
             state.push_str(
                 "Les tâches de ce projet passent par les outils `task_*` — jamais par un\n\
-                 fichier écrit à la main, ils tiennent le format et le vocabulaire d'états.\n\
-                 Ton moteur propose aussi les siennes (TaskCreate, TaskUpdate…) : ce ne sont\n\
-                 pas celles-ci, rien de ce qu'on y écrit n'apparaît dans ce projet. Quand on\n\
-                 te rappelle de t'en servir, c'est `task_create` qu'il faut entendre.\n",
+                 fichier écrit à la main, ils tiennent le format et le vocabulaire d'états.\n",
             );
 
             /* --- une tâche n'est pas du travail pour maintenant
@@ -679,6 +686,21 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
     // où va son texte suffit à ce qu'il arrête, et ça vaut mieux que de lui
     // interdire d'écrire : ce qui doit être dit reste dit, à un seul endroit.
     //
+    // **« Court » sans dire comment, et l'agent tasse.** La consigne ne disait
+    // que la longueur visée. Il y a deux façons de l'atteindre — enlever des
+    // idées, ou en serrer plusieurs par phrase — et le modèle prend la seconde,
+    // parce qu'elle ne lui fait rien perdre. Le message tient à l'écran et il
+    // se relit trois fois. Rapporté tel quel : « je relis plusieurs fois et je
+    // comprends pas trop, des choses semblent mélangées, on passe du coq à
+    // l'âne » — avec la verbosité jugée correcte, ce qui désigne la densité et
+    // pas la longueur.
+    //
+    // D'où les quatre règles de forme : elles disent comment raccourcir, et
+    // elles ferment la porte au tassement. La plus utile est la dernière —
+    // ajouter à la fin ce qu'on a trouvé à côté, sous son propre titre. C'est
+    // là que naissait le coq-à-l'âne : une question posée, une réponse, puis un
+    // second sujet collé dans le même paragraphe sans rien qui le signale.
+    //
     // Le dernier paragraphe est le contrepoids, et il n'est pas décoratif : une
     // consigne de brièveté seule s'obtient en cachant les ennuis. On demande
     // court, pas lisse.
@@ -690,9 +712,15 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
          viens de faire, ne récapitule pas ce qui est déjà à l'écran — les commandes\n\
          lancées, les fichiers touchés et les tests passés sont déjà dans le fil, les\n\
          redire ne les rend pas plus vrais.\n\n\
-         Ce dernier message est court. Ce qu'on voulait savoir, et ce qu'il faut\n\
-         savoir en plus : souvent deux phrases. Pas de préambule, pas de plan, pas de\n\
-         récapitulatif de ce qu'on vient de vivre ensemble.\n\n\
+         Ce dernier message est court, et court s'obtient en ENLEVANT des idées,\n\
+         jamais en les tassant. Trois idées serrées dans un paragraphe se relisent\n\
+         trois fois ; deux idées dans deux paragraphes se lisent une fois.\n\n\
+         Réponds d'abord à la question posée, sur une ligne. Une idée par paragraphe.\n\
+         Le fait avant l'interprétation. Aucun mot ni aucune image que l'humain ne\n\
+         t'ait vu employer — s'il te faut une comparaison, nomme aussi la chose. Ce\n\
+         que tu as trouvé à côté va à la fin, sous un titre qui le dit.\n\n\
+         Pas de préambule, pas de plan, pas de récapitulatif de ce qu'on vient de\n\
+         vivre ensemble.\n\n\
          Court ne veut pas dire lisse. Un test rouge, une hypothèse que tu n'as pas\n\
          vérifiée, une partie du travail que tu n'as pas faite, un choix qui engage la\n\
          suite : ça se dit, même si ça rallonge. Ce qu'on coupe, c'est le bruit, pas\n\

@@ -58,6 +58,7 @@ export default function TaskList({
   busy,
   queue = false,
   onQueue,
+  held,
   onCreate,
 }: {
   tasks: Task[];
@@ -79,6 +80,19 @@ export default function TaskList({
   queue?: boolean;
   /** Absent quand la file ne se commande pas d'ici. */
   onQueue?: () => void;
+  /**
+   * La zone qui retient cette tâche, ou `null` si rien ne la retient.
+   *
+   * **L'ordonnanceur ne réordonne jamais en silence.** Une tâche en attente
+   * sautée parce que sa zone est occupée ressemble trait pour trait à une
+   * tâche que la file a oubliée — et on va chercher pourquoi la file est
+   * cassée alors qu'elle fait exactement son travail. Le nom de la zone
+   * répond avant qu'on ait eu le temps de se poser la question.
+   *
+   * Passée depuis `Workspace`, qui seul sait ce qui tourne. Absente quand la
+   * vue n'a pas cette connaissance — le panneau en mode conversation.
+   */
+  held?: (task: Task) => string | null;
   /**
    * Ouvrir la saisie d'une nouvelle tâche.
    *
@@ -173,6 +187,13 @@ export default function TaskList({
           </span>
           <span {...cn("title")}>{task.title}</span>
           {n && <span {...cn("progress")}>{n}</span>}
+          {/* Seulement sur ce qui attend : sur une tâche qui tourne, la zone
+              qu'elle tient n'apprend rien — elle est déjà partie. */}
+          {task.state === "en_attente" && held?.(task) && (
+            <span {...cn("held")} title={t("tasks.heldBy", { zone: held(task)! })}>
+              {held(task)}
+            </span>
+          )}
         </button>
       </ContextMenu>
     );

@@ -145,6 +145,7 @@ const en = {
     waiting: "waiting",
     failed: "failed",
     done: "done",
+    heldBy: "Waiting: the “{zone}” zone is taken by a task that is running.",
   },
 
   plan: {
@@ -190,6 +191,15 @@ const en = {
     sidechains: "Including {count} answers from subagents.",
     unpriced: "* Unknown price, tokens counted but cost missing: {models}.",
     plan: "Claude plan",
+    kpi: "Is it worth it",
+    kpiHint:
+      "Three ratios, all derived — nothing is collected for them. Cost per task uses execution spend only, so talking doesn't inflate it. Thread length is the one that warns before the bill does: a thread's cost grows as the square of its length. Checks ticked says whether the section is a safety net or scenery.",
+    perTask: "Cost per finished task",
+    perTaskOf: "over {n} closed",
+    threadLength: "Answers per thread",
+    p90: "{n} at the 90th",
+    checksDone: "Checks ticked",
+    checksNone: "none written",
     threads: "Threads",
     readingThread: "Reading the thread…",
     threadEmpty: "Nothing readable in this thread.",
@@ -461,10 +471,9 @@ const en = {
     spokenHint:
       "Two-letter code — `fr`, `en`, `pt`… Empty to auto-detect. Setting it stops transcription from switching language mid-sentence.",
     tasksHint:
-      "What the agent may undertake on its own, by notches. Running a task from the board works either way. At the last notch it can open a conversation beside its own: it inherits the context, works in parallel, and a clickable mark stays in the thread that ordered it.",
+      "What the agent may undertake on its own. Running a task from the board works either way. At the second notch it can also write tasks, report their result, and open a conversation beside its own — it inherits the context, works in parallel, and a clickable mark stays in the thread that ordered it.",
     conversationsOnly: "Conversations only",
     agentTasks: "Agent can use tasks",
-    agentForks: "… and open parallel conversations",
     compact: "Automatic compaction",
     compactHint:
       "The prompt cache holds an hour, and every call restarts it. Past that, the next message rewrites the whole thread at twenty times the warm price. Compacting a thread that has fallen silent — while it is still warm — costs a tenth of that, and restarts the hour. Only threads with a live engine and nothing under way; a compaction never interrupts a turn.",
@@ -497,11 +506,10 @@ const en = {
   technique: {
     situation: "Situation",
     situationHint: "Derived just now, never stored. This is the text that will be injected at the head of a turn.",
-    memories: "Memories",
+    domains: "Domains",
     reading: "Reading…",
     noDomains:
       "No domain declared. That isn't a gap: a domain is earned, when several tasks crowd the same place.",
-    noMemory: "No memory written for this domain.",
     agent: "Agent",
     title: "Technique",
     subtitle: "What the tool knows, and what it would tell an agent right now.",
@@ -645,6 +653,10 @@ const en = {
     tools: "Tools",
     copy: "Copy the message",
     copied: "Copied",
+    clarify: "Make it clearer",
+    clarifyHint:
+      "Rewrite this answer plainly — one idea per paragraph, nothing left out. The original stays one click away.",
+    clarifyBack: "Original",
     compactTitle: "Conversation compaction",
     compactAuto: "auto",
     compactAutoIdle:

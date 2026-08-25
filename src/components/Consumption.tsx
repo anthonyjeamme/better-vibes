@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import getClassName from "../lib/classname";
 import { locale, useT } from "../i18n";
+import { thermometer } from "../lib/thermometer";
+import { tasks as taskApi, type Task } from "../tasks";
 import { limitName, until, usePlan, type Plan } from "../store/plan";
 import Modal from "./Modal";
 import SessionList, { type Cost } from "./SessionList";
@@ -211,10 +213,21 @@ export default function Consumption({
    */
   const plan = usePlan();
 
+  /**
+   * Les tâches, pour le thermomètre et pour lui seul.
+   *
+   * Lues à part de la consommation : ce sont deux sources sans rapport — le
+   * stockage de Claude d'un côté, les fichiers du dépôt de l'autre — et la
+   * seconde ne doit pas emporter la première si elle échoue. Un projet sans
+   * tâche rend une liste vide, et le rapport se dit absent plutôt que faux.
+   */
+  const [list, setList] = useState<Task[]>([]);
+
   useEffect(() => {
     void invoke<Usage>("usage_read", { projectId })
       .then(setUsage)
       .catch((e) => setError(String(e)));
+    void taskApi.list(projectId).then(setList).catch(() => setList([]));
   }, [projectId]);
 
   const total = u?.total;
@@ -222,6 +235,16 @@ export default function Consumption({
     ? total.input + total.cacheWrite + total.cacheRead
     : 0;
   const saved = total ? total.costUncached - total.cost : 0;
+
+  /**
+   * Les trois rapports, dérivés de ce qui est déjà là.
+   *
+   * Le coût pris est celui de l'**exécution** seule : c'est ce qu'une tâche
+   * consomme. Y mêler les conversations ferait monter le chiffre chaque fois
+   * qu'on discute, c'est-à-dire précisément quand on ne produit pas de tâche.
+   */
+  const work = (u?.bySource ?? []).find((s) => s.name === "execution");
+  const kpi = thermometer(u?.bySession ?? [], work?.cost ?? 0, list);
 
   // Cost per thread, indexed so the right-hand column only has to join on the
   // identifier. It describes the threads, we price them: two reads, neither
@@ -282,6 +305,43 @@ export default function Consumption({
                   {t("usage.withoutCache", { saved: money(saved) })}
                 </span>
               </div>
+            </section>
+
+            {/* **Trois rapports, sous le total qu'ils qualifient.** Un total
+                qui monte ne dit pas s'il monte parce qu'on travaille plus ou
+                parce qu'on travaille mal ; ces trois-là répondent. Un chiffre
+                qu'on ne peut pas encore calculer s'affiche absent — « — » et
+                pas zéro, qui se lirait comme une bonne nouvelle. */}
+            <section>
+              <h3 {...cn("section")}>{t("usage.kpi")}</h3>
+              <div {...cn("rows")}>
+                <div {...cn("row")}>
+                  <span {...cn("label")}>{t("usage.perTask")}</span>
+                  <span {...cn("num")}>
+                    {kpi.perTask === null ? "—" : money(kpi.perTask)}
+                  </span>
+                  <span {...cn("num", "faint")}>
+                    {t("usage.perTaskOf", { n: String(kpi.closed) })}
+                  </span>
+                </div>
+                <div {...cn("row")}>
+                  <span {...cn("label")}>{t("usage.threadLength")}</span>
+                  <span {...cn("num")}>{kpi.median ?? "—"}</span>
+                  <span {...cn("num", "faint")}>
+                    {kpi.p90 === null ? "" : t("usage.p90", { n: String(kpi.p90) })}
+                  </span>
+                </div>
+                <div {...cn("row")}>
+                  <span {...cn("label")}>{t("usage.checksDone")}</span>
+                  <span {...cn("num")}>
+                    {kpi.written === 0 ? "—" : `${kpi.done}/${kpi.written}`}
+                  </span>
+                  <span {...cn("num", "faint")}>
+                    {kpi.written === 0 ? t("usage.checksNone") : pct(kpi.done, kpi.written)}
+                  </span>
+                </div>
+              </div>
+              <p {...cn("hint")}>{t("usage.kpiHint")}</p>
             </section>
 
             <section>

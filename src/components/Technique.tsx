@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Activity, Brain, ChevronRight } from "lucide-react";
+import { Activity, Boxes, ChevronRight } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import Modal from "./Modal";
@@ -14,22 +14,19 @@ interface Domain {
   name: string;
   paths: string[];
   note: string;
-  budget: number;
-  memory: string;
-  size: number;
 }
 
 /**
  * What the tool knows, made visible.
  *
- * Two very different things, and the distinction is the heart of the model:
- *
- *   - **memory**: what stays true, written by hand, bounded, injected;
- *   - the **situation**: what is true now, derived, never stored.
- *
  * The situation block shown here is **exactly** the one that will go out at
  * the head of a turn. So this panel is as much a tool for tuning the briefing
  * as it is a dashboard.
+ *
+ * **There is no memory column any more, and that is the point.** A domain used
+ * to carry a memory file with a fill gauge; not one was ever written, in any
+ * project. What is left is what the code cannot say about itself — the paths
+ * that make up the zone, and the line that names it.
  */
 export default function Technique({
   projectId,
@@ -75,8 +72,8 @@ export default function Technique({
 
         <section>
           <h3 {...cn("section")}>
-            <Brain size={12} strokeWidth={1.75} />
-            {t("technique.memories")}
+            <Boxes size={12} strokeWidth={1.75} />
+            {t("technique.domains")}
           </h3>
 
           {domains === null && <p {...cn("hint")}>{t("technique.reading")}</p>}
@@ -85,49 +82,39 @@ export default function Technique({
             <p {...cn("hint")}>{t("technique.noDomains")}</p>
           )}
 
-          {domains?.map((d) => {
-            const pct = Math.round((d.size / d.budget) * 100);
-            return (
-              <div key={d.id} {...cn("domain")}>
-                <button
-                  {...cn("head")}
-                  onClick={() => setOpen(open === d.id ? null : d.id)}
-                >
-                  <ChevronRight
-                    size={12}
-                    strokeWidth={2}
-                    {...cn("chevron", { open: open === d.id })}
-                  />
-                  <span {...cn("name")}>{d.name}</span>
-                  <span {...cn("usage", { over: pct > 90 })}>
-                    {d.size} / {d.budget}
-                  </span>
-                </button>
+          {domains?.map((d) => (
+            <div key={d.id} {...cn("domain")}>
+              <button
+                {...cn("head")}
+                onClick={() => setOpen(open === d.id ? null : d.id)}
+              >
+                <ChevronRight
+                  size={12}
+                  strokeWidth={2}
+                  {...cn("chevron", { open: open === d.id })}
+                />
+                <span {...cn("name")}>{d.name}</span>
+                {/* Le nombre de chemins, parce que c'est ce qu'on vient
+                    vérifier : une zone qui n'en tient qu'un n'est pas une
+                    zone, et une qui en tient quarante n'en est plus une non
+                    plus. */}
+                <span {...cn("usage")}>{d.paths.length}</span>
+              </button>
 
-                <div {...cn("gauge")}>
-                  <span
-                    {...cn("fill", { over: pct > 90 })}
-                    style={{ width: `${Math.min(100, pct)}%` }}
-                  />
-                </div>
-
-                {open === d.id && (
-                  <>
-                    <div {...cn("paths")}>
-                      {d.paths.map((p) => (
-                        <span key={p} {...cn(":pill")}>
-                          {p}
-                        </span>
-                      ))}
-                    </div>
-                    <pre {...cn("memory")}>
-                      {d.memory || t("technique.noMemory")}
-                    </pre>
-                  </>
-                )}
-              </div>
-            );
-          })}
+              {open === d.id && (
+                <>
+                  <p {...cn("hint")}>{d.note}</p>
+                  <div {...cn("paths")}>
+                    {d.paths.map((p) => (
+                      <span key={p} {...cn(":pill")}>
+                        {p}
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          ))}
         </section>
 
         <section>

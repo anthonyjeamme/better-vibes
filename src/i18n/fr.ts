@@ -143,6 +143,7 @@ const fr: Partial_<Catalogue> = {
     waiting: "en attente",
     failed: "échouée",
     done: "terminée",
+    heldBy: "En attente : la zone « {zone} » est tenue par une tâche qui tourne.",
   },
 
   plan: {
@@ -189,6 +190,15 @@ const fr: Partial_<Catalogue> = {
     sidechains: "Dont {count} réponses de sous-agents.",
     unpriced: "* Tarif inconnu, tokens comptés mais coût absent : {models}.",
     plan: "Forfait Claude",
+    kpi: "Est-ce que ça vaut le coup",
+    kpiHint:
+      "Trois rapports, tous dérivés — rien n'est collecté pour eux. Le coût par tâche ne prend que l'exécution : discuter ne le fait pas monter. La longueur des fils est celui qui prévient avant la facture — le coût d'un fil monte comme le carré de sa longueur. Les cases cochées disent si la section est un filet ou un décor.",
+    perTask: "Coût par tâche terminée",
+    perTaskOf: "sur {n} closes",
+    threadLength: "Réponses par fil",
+    p90: "{n} au neuvième décile",
+    checksDone: "Vérifications cochées",
+    checksNone: "aucune écrite",
     threads: "Fils",
     readingThread: "Lecture du fil…",
     threadEmpty: "Rien de lisible dans ce fil.",
@@ -467,10 +477,9 @@ const fr: Partial_<Catalogue> = {
     spokenHint:
       "Code à deux lettres — `fr`, `en`, `pt`… Vide pour détecter automatiquement. Le fixer empêche la transcription de changer de langue en cours de phrase.",
     tasksHint:
-      "Ce que l'agent peut entreprendre de lui-même, par crans. Lancer une tâche depuis l'atelier marche dans tous les cas. Au dernier cran, il peut ouvrir une conversation à côté de la sienne : elle hérite du contexte, travaille en parallèle, et un repère cliquable reste dans le fil d'origine.",
+      "Ce que l'agent peut entreprendre de lui-même. Lancer une tâche depuis l'atelier marche dans tous les cas. Au second cran, il peut aussi écrire des tâches, rendre leur résultat, et ouvrir une conversation à côté de la sienne — elle hérite du contexte, travaille en parallèle, et un repère cliquable reste dans le fil d'origine.",
     conversationsOnly: "Conversations seulement",
     agentTasks: "L'agent peut utiliser les tâches",
-    agentForks: "… et ouvrir des conversations parallèles",
     compact: "Compactage automatique",
     compactHint:
       "Le cache tient une heure, et chaque appel relance le compteur. Passé ce délai, le prochain message réécrit tout le fil à vingt fois le prix chaud. Compacter un fil qui s'est tu — tant qu'il est encore chaud — coûte un dixième de ça, et relance l'heure au passage. Seulement les fils dont le moteur est vivant et qui n'ont rien en cours ; un compactage n'interrompt jamais un tour.",
@@ -503,11 +512,10 @@ const fr: Partial_<Catalogue> = {
   technique: {
     situation: "Situation",
     situationHint: "Dérivée à l'instant, jamais stockée. C'est le texte qui sera injecté en tête de tour.",
-    memories: "Mémoires",
+    domains: "Domaines",
     reading: "Lecture…",
     noDomains:
       "Aucun domaine déclaré. Ce n'est pas un manque : un domaine se gagne, quand plusieurs tâches se pressent au même endroit.",
-    noMemory: "Aucune mémoire écrite pour ce domaine.",
     agent: "Agent",
     title: "Technique",
     subtitle: "Ce que l'outil sait, et ce qu'il dirait à un agent maintenant.",
@@ -648,6 +656,10 @@ const fr: Partial_<Catalogue> = {
       "Ton message est bien arrivé, mais aucun tour ne l’a repris — la relance non plus. Ne le réécris pas : l’agent l’a déjà.",
     resend: "Renvoyer",
     tools: "Outils",
+    clarify: "Rendre plus clair",
+    clarifyHint:
+      "Réécrire cette réponse en clair — une idée par paragraphe, sans rien perdre. L’original reste à un clic.",
+    clarifyBack: "L’original",
     copy: "Copier le message",
     copied: "Copié",
     compactTitle: "Compactage de la conversation",

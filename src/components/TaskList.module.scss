@@ -148,6 +148,21 @@
   color: var(--text-faint);
 }
 
+/* La zone qui retient une tâche en attente.
+ *
+ * Une pastille et pas une phrase : la ligne appartient au titre, et ce qu'on
+ * vient lire ici est un nom qu'on reconnaît sans le lire. La phrase entière est
+ * au survol, pour la fois où le nom ne suffit pas. */
+.held {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  font-size: 9.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
 .sep {
   height: 1px;
   margin: 6px 6px 5px;

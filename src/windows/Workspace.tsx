@@ -13,6 +13,7 @@ import { ipc } from "../ipc";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { subscribe } from "../lib/subscribe";
+import { blockedBy, schedulable } from "../lib/footprint";
 import { MAIN } from "../acp";
 import { streamOf, useAcpTurn, written } from "../store/acpStream";
 import CommitConfirm, { type Repo } from "../components/CommitConfirm";
@@ -297,6 +298,30 @@ export default function Workspace({
   queued.current = queue;
 
   /**
+   * Les zones déclarées du projet, pour l'allocation.
+   *
+   * En `ref` et pas en état : personne ne les affiche ici, elles ne servent
+   * qu'à `fill`, qui est appelé depuis des clôtures. Un état forcerait un rendu
+   * pour une liste que l'écran ignore.
+   *
+   * **Relues à chaque ouverture, jamais écrites.** `domains.json` se modifie à
+   * la main ; on ne surveille pas le fichier, parce qu'une zone ajoutée en
+   * cours de séance vaudra au prochain démarrage et que l'inverse — remanier le
+   * découpage pendant que des tâches tournent dessus — n'est pas un moment
+   * qu'on veut rendre confortable.
+   */
+  const zones = useRef<string[]>([]);
+  useEffect(() => {
+    void invoke<{ id: string }[]>("domains_read", { projectId })
+      .then((list) => {
+        zones.current = list.map((d) => d.id);
+      })
+      // Illisible ou absent : on reste sur la liste vide, donc tout se
+      // sérialise. Se tromper vers la prudence est le bon sens de l'erreur ici.
+      .catch(() => undefined);
+  }, [projectId]);
+
+  /**
    * Le fil qu'on montre quand on demande « la conversation ».
    *
    * **Un fil affiché, N fils surveillés** : la surveillance appartient aux
@@ -525,9 +550,25 @@ export default function Workspace({
    * relit la liste, et deux départs simultanés se marcheraient dessus sur ce
    * fichier-là. Ce qui tourne ensemble, c'est ce qui suit — les agents, pas les
    * lancements.
+   *
+   * **Une place libre ne suffit plus.** `schedulable` retire d'abord celles
+   * dont la zone est déjà tenue : c'est l'invariant 3 de la charte, deux
+   * empreintes qui se recouvrent ne tournent jamais ensemble. Il saute les
+   * bloquées au lieu de s'arrêter dessus, donc une grosse tâche en tête ne
+   * sérialise pas ce qui la suit.
+   *
+   * La liste des zones connues vient de `domains.json`. Vide — le projet n'en
+   * déclare aucune, ou le fichier n'a pas encore été lu — tout se sérialise :
+   * c'est le cas nul, et c'est le comportement qu'on avait avant celui-ci.
    */
   const fill = async (all: Task[]) => {
-    for (const task of upNext(all)) {
+    const byId = new Map(all.map((k) => [k.id, k]));
+    // Une tâche qui tient un créneau sans être dans la liste qu'on a en main
+    // vient d'être écrite : sans domaine connu, elle prend le verrou universel,
+    // ce qui est le choix prudent.
+    const running = held.current.map((s) => byId.get(s.id) ?? { id: s.id, domain: [] });
+
+    for (const task of schedulable(upNext(all), running, zones.current, SLOTS)) {
       if (held.current.length >= SLOTS) return;
       await launch.current.run?.(task);
     }
@@ -947,6 +988,22 @@ export default function Workspace({
   /** Plus une place : le geste « lancer » n'a plus rien à proposer. */
   const full = slots.length >= SLOTS;
 
+  /**
+   * La zone qui retient une tâche en attente, pour l'écran.
+   *
+   * Même règle que celle qui décide (`fill`), lue depuis le même module : deux
+   * arithmétiques séparées finiraient par diverger, et l'écran dirait « bloquée
+   * par l'agent » d'une tâche que la file vient de lancer.
+   *
+   * On lit `slots` et non `held.current` : ici on affiche, donc on veut ce que
+   * le rendu connaît. La `ref` sert à décider, pas à peindre.
+   */
+  const heldZone = (task: Task) => {
+    const byId = new Map(list.map((k) => [k.id, k]));
+    const running = slots.map((s) => byId.get(s.id) ?? { id: s.id, domain: [] });
+    return blockedBy(task, running, zones.current);
+  };
+
   // A pending permission would block the task silently: a discreet signal,
   // arbitration in the conversation. The two-step rule.
   const needsAnswer = asking.size > 0 && !arbitrating;
@@ -1113,6 +1170,7 @@ export default function Workspace({
             onRun={(k) => void run(k)}
             onNature={setNature}
             onDelete={removeTask}
+            held={heldZone}
           />
         );
       case "threads":
