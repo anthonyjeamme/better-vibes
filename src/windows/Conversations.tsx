@@ -590,6 +590,23 @@ function Thread({
   }, [conv.id, pin]);
 
   /**
+   * Rouvrir un tour sur un message que l'agent a déjà.
+   *
+   * **Rien n'est envoyé**, et c'est tout l'écart avec `resend` : `echo: false`
+   * n'affiche pas de bulle et le texte vide n'ajoute rien à la mémoire de
+   * l'agent — seul le préambule de situation part, ce qui suffit à le remettre
+   * en route. Retaper « Continue » faisait le même travail en laissant dans le
+   * fil une phrase qui ne veut rien dire une fois relue.
+   */
+  const relaunch = useCallback(() => {
+    stick.current = true;
+    pin();
+    void streamOf(conv.id)
+      .prompt("", { echo: false })
+      .catch(() => {});
+  }, [conv.id, pin]);
+
+  /**
    * Quel tour tu lis, et donc ce que tu as demandé pour l'obtenir.
    *
    * **Lu dans la mise en page, pas dans l'état.** Chaque tour est une vraie
@@ -1241,6 +1258,7 @@ function Thread({
             /* Le fil affiche, la conversation agit. `prompt` met en file si un
                tour tourne encore — renvoyer ne double jamais un tour. */
             onResend={resend}
+            onRelaunch={relaunch}
             quiet={quiet}
             live={s.inFlight > 0}
             since={s.busySince}

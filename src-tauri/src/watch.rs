@@ -193,7 +193,14 @@ pub fn start(app: AppHandle) {
                 continue;
             }
             said = Some(Instant::now());
-            log::error!("[watch] {}", diagnose(frozen));
+            /* **Le numéro de processus, et il a coûté une enquête.**
+             *
+             * Deux better-vibes ouverts écrivent dans le même journal, et rien
+             * ne disait lequel parlait. Deux gels simultanés s'y lisaient comme
+             * un seul, et la seule chose qui a fini par trahir la présence de
+             * deux processus était trois cents millisecondes d'écart entre deux
+             * durées censées être la même. */
+            log::error!("[watch] (pid {}) {}", std::process::id(), diagnose(frozen));
         }
     });
 }
@@ -206,6 +213,18 @@ pub fn start(app: AppHandle) {
 /// tout dit que ça n'a jamais commencé, donc le démarrage.
 fn diagnose(frozen: Duration) -> String {
     let mut out = format!("l'interface ne répond plus depuis {} s", frozen.as_secs());
+
+    /* **La mémoire, avant tout le reste, et c'est du vécu.**
+     *
+     * Un gel de dix-sept minutes n'a laissé ici que « aucune commande en
+     * cours » — vrai, et parfaitement inutile. Windows, lui, savait : « mémoire
+     * virtuelle minimale insuffisante », dans son propre journal, à la seconde
+     * près. Un fil d'interface qui attend une page ne tient aucune commande, et
+     * c'est exactement le cas que la phrase d'en dessous décrit le plus mal.
+     *
+     * Le chiffre passe donc devant : quand la charge validée est au plancher,
+     * on a la cause, et ce qui suit n'est plus qu'un détail. */
+    out.push_str(&crate::mem::describe());
 
     let running = stack()
         .try_lock()

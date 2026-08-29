@@ -17,6 +17,7 @@ mod git;
 mod held;
 mod jobs;
 mod mcp;
+mod mem;
 mod notes;
 mod plan;
 mod prefs;
@@ -77,7 +78,45 @@ pub fn run() {
     // en hérite sans avoir à le savoir. Voir `shellpath.rs`.
     shellpath::repair();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    /* **Un seul better-vibes, et le deuxième lancement ouvre une fenêtre.**
+     *
+     * Rien n'empêchait de lancer l'application deux fois, et le 28 août ça a
+     * coûté une session : deux processus, deux plafonds d'agents au lieu d'un,
+     * la mémoire de la machine demandée deux fois, et deux guetteurs écrivant
+     * dans le même fichier de journal sans qu'on puisse les distinguer. La
+     * réunion en un seul processus est ce qui rend le plafond de `acp::reclaim`
+     * vrai — sinon il compte pour la moitié de ce qui tourne.
+     *
+     * On ne se contente pas de remonter la fenêtre existante : quelqu'un qui
+     * relance l'application veut une fenêtre, et il l'obtient. Elle est
+     * seulement dans le processus qui existe déjà.
+     *
+     * **En publié seulement.** Le verrou porte l'identifiant de l'application,
+     * et il est le même en développement : branché partout, lancer
+     * `tauri dev` sur better-vibes réveillerait la fenêtre de la version
+     * installée et rendrait le projet impossible à travailler sur lui-même.
+     * C'est le seul endroit du code où la version de développement se comporte
+     * exprès autrement, et ça se paie : ce chemin-ci n'est jamais éprouvé
+     * pendant qu'on développe.
+     *
+     * Premier greffon posé, comme la documentation l'exige : ce qui s'enregistre
+     * avant lui tournerait dans le processus qu'on est en train de renvoyer. */
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        // Sur son propre fil : construire une webview depuis le fil qui appelle
+        // est ce qui a donné des fenêtres blanches et figées ailleurs dans ce
+        // fichier, et personne n'attend le retour de celui-ci.
+        let app = app.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = windows::another_launcher(&app) {
+                log::error!("[coquille] second lancement, fenêtre refusée : {e}");
+            }
+        });
+    }));
+
+    builder
         // Position and size remembered per window label — so per project.
         // Above all NOT the VISIBLE flag: if the process is killed while the
         // window is closing, the “hidden” state gets saved and the window comes
@@ -167,6 +206,15 @@ pub fn run() {
              * qu'une ouverture qui gèle est un gel comme un autre — et celui-là
              * n'a jamais eu de témoin. */
             watch::start(app.handle().clone());
+
+            /* Le recyclage des agents oubliés.
+             *
+             * Un agent est un cache, et il le disait depuis toujours — mais rien
+             * ne les fermait jamais. Douze fils ouverts dans la journée, c'était
+             * douze processus Node vivants jusqu'au soir, et deux better-vibes
+             * ouverts ont fini par épuiser la mémoire de la machine : les deux
+             * interfaces figées ensemble, dix-sept minutes. Voir `acp::reclaim`. */
+            acp::sweep(app.handle().clone());
 
             windows::open_launcher_window(app.handle(), windows::LAUNCHER)?;
             Ok(())

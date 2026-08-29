@@ -201,10 +201,18 @@ pub fn project_window_label(id: &str) -> String {
 /// A new empty window, on the home screen.
 #[tauri::command]
 pub async fn new_window(app: AppHandle) -> Result<(), String> {
+    another_launcher(&app).map_err(|e| e.to_string())
+}
+
+/// Une fenêtre d'accueil de plus, sous un nom que personne n'a déjà.
+///
+/// Sortie de `new_window` parce qu'un second lancement de l'application en
+/// demande exactement une, et qu'il n'arrive pas par une commande : le verrou
+/// d'instance unique l'appelle depuis son propre fil. Voir `lib.rs`.
+pub fn another_launcher(app: &AppHandle) -> tauri::Result<()> {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let label = format!("{LAUNCHER}-{n}");
-    open_launcher_window(&app, &label).map_err(|e| e.to_string())
+    open_launcher_window(app, &format!("{LAUNCHER}-{n}"))
 }

@@ -294,6 +294,7 @@ export default function Stream({
   live = false,
   since = 0,
   onResend,
+  onRelaunch,
 }: {
   entries: Entry[];
   projectId: string;
@@ -321,6 +322,14 @@ export default function Stream({
   since?: number;
   /** Absent : un tour raté se lit, il ne se rejoue pas. */
   onResend?: (text: string) => void;
+  /**
+   * Rouvrir un tour sur un message déjà parvenu — sans rien renvoyer.
+   *
+   * Le jumeau de `onResend`, pour le cas opposé : là-bas le message manque et
+   * on le retape, ici il est dans la mémoire de l'agent et c'est le tour qui
+   * manque. Absent pour les mêmes raisons.
+   */
+  onRelaunch?: () => void;
 }) {
   const groups = group(entries, from);
 
@@ -350,6 +359,7 @@ export default function Stream({
                     e={g.e}
                     projectId={projectId}
                     onResend={onResend}
+                    onRelaunch={onRelaunch}
                     folded={g.e.kind === "agent" && g.at !== finalAt}
                   />
                 ) : null
@@ -383,6 +393,7 @@ export default function Stream({
                   e={g.e}
                   projectId={projectId}
                   onResend={onResend}
+                  onRelaunch={onRelaunch}
                   folded={g.e.kind === "agent" && g.at !== finalAt}
                 />
               )
@@ -574,6 +585,7 @@ function EntryViewBase({
   e,
   projectId,
   onResend,
+  onRelaunch,
   folded,
 }: {
   e: Entry;
@@ -594,6 +606,8 @@ function EntryViewBase({
    * relu ailleurs (une tâche, une fiche) n'a personne à qui renvoyer.
    */
   onResend?: (text: string) => void;
+  /** Rouvrir le tour manquant sur un message déjà parvenu. Voir `Stream`. */
+  onRelaunch?: () => void;
 }) {
   if (e.kind === "tool") {
     return (
@@ -775,8 +789,19 @@ function EntryViewBase({
    */
   if (e.kind === "error") {
     const again = e.resend && onResend;
+    /**
+     * **Le message est arrivé, le tour manque, et la relance a renoncé.**
+     *
+     * Deux boutons pour deux gestes qui n'ont que l'icône en commun :
+     * « renvoyer » redit ce qui s'est perdu, « reprendre » n'ajoute rien du
+     * tout et rouvre simplement un tour sur ce que l'agent a déjà. Ce
+     * bandeau-ci ne s'affiche qu'une fois les relances automatiques épuisées :
+     * le geste qui restait à l'humain était de taper « Continue » à la main,
+     * ce qui glisse une phrase de plus dans le fil pour ne rien dire.
+     */
+    const resume = e.delivered && onRelaunch;
     return (
-      <div {...cn("error", { actionable: !!again })}>
+      <div {...cn("error", { actionable: !!again || !!resume })}>
         <TriangleAlert size={14} strokeWidth={1.75} />
         <div {...cn("errorBody")}>
           {/* Deux phrases pour deux faits opposés, et surtout pas la même :
@@ -799,6 +824,12 @@ function EntryViewBase({
           >
             <RotateCw size={11} strokeWidth={2} />
             {translate("stream.resend")}
+          </button>
+        )}
+        {resume && (
+          <button {...cn("resend")} onClick={() => onRelaunch()}>
+            <RotateCw size={11} strokeWidth={2} />
+            {translate("stream.relaunch")}
           </button>
         )}
       </div>

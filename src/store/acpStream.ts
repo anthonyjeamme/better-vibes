@@ -542,14 +542,58 @@ const rebuilds = new Map<string, Promise<void>>();
  */
 const DELIVERED_UNANSWERED = /result_type=user/;
 /**
- * Les fils qu'on a déjà relancés une fois sans qu'un tour aboutisse depuis.
+ * Les fils où on a glissé un message sans avoir rien entendu depuis.
+ *
+ * **Le deuxième message d'affilée est celui qui casse tout.** Glisser dans un
+ * tour qui vient de finir referme un tour vide sur lui — l'adaptateur croit
+ * encore le tenir, le moteur non — et le tour meurt. Le premier message tue
+ * ainsi le tour en cours ; le deuxième, envoyé quelques secondes plus tard,
+ * part dans un fil déjà mort parce que la fin du tour ne nous est pas encore
+ * parvenue. Deux messages, deux tours vides, et la relance elle-même se fait
+ * tuer par le second.
+ *
+ * Le signe qu'un tour est vivant, c'est qu'il parle : une pensée, un outil, un
+ * mot. Tant qu'on n'a rien entendu depuis le message précédent, on ne glisse
+ * pas le suivant — il part en file, et la file repart toute seule à la fin du
+ * tour, avec son texte. Rien n'est perdu, et dans le cas où le tour était bien
+ * mort, ce départ de file **est** la reprise : plus de bandeau rouge du tout.
+ *
+ * Vidé dès que l'agent redonne signe de vie, et à chaque bord de tour.
+ */
+const steeredMute = new Set<string>();
+/**
+ * Combien de relances de suite un fil a déjà consommées, sans qu'un tour
+ * aboutisse depuis.
  *
  * La relance est automatique, donc elle doit être **bornée** : si elle retombe
  * sur le même mur, on s'arrête et on laisse la main. Un fil qui se relance en
  * boucle brûlerait des tours en silence, ce qui est pire que le défaut qu'on
- * répare. Vidé dès qu'un tour se termine normalement.
+ * répare. Remis à zéro dès qu'un tour se termine normalement.
  */
-const relaunched = new Set<string>();
+const relaunches = new Map<string, number>();
+/**
+ * Combien d'essais, et pourquoi pas un seul.
+ *
+ * Un message glissé en cours de tour peut tomber sur un tour qui vient de
+ * finir : l'adaptateur croit encore le tenir, le pousse quand même, et le
+ * moteur referme un tour vide dessus — c'est le `result_type=user` du
+ * diagnostic. **Chaque message glissé peut produire un de ces tours vides**, et
+ * celui qui arrive en retard ne tue pas le tour qui l'a provoqué mais le
+ * suivant : notre propre relance. Un seul essai mourait donc systématiquement
+ * dès qu'on écrivait deux fois d'affilée, et l'humain se retrouvait devant un
+ * bandeau rouge à taper « Continue » à la main.
+ *
+ * Trois : de quoi absorber deux messages coup sur coup, pas de quoi boucler.
+ */
+const RELAUNCH_TRIES = 3;
+/**
+ * L'attente avant de relancer, allongée à chaque essai.
+ *
+ * Relancer dans la milliseconde, c'est offrir un tour tout neuf au prochain
+ * tour vide encore en vol : il le tue au lieu de tomber dans le vide. On laisse
+ * la file de l'adaptateur se vider d'abord.
+ */
+const RELAUNCH_WAIT = 700;
 /** Resolved once every listener is registered. See `wire`. */
 let ready: Promise<unknown> | null = null;
 
@@ -1108,6 +1152,8 @@ function wire(): Promise<unknown> {
   on(
     acp.onNotification((key, n) => {
       if (n.method !== "session/update" || !n.params.update) return;
+      // L'agent parle : le tour est vivant, le message suivant peut y entrer.
+      steeredMute.delete(key);
       const u = n.params.update as Record<string, never> & {
         sessionUpdate: string;
       };
@@ -1246,6 +1292,7 @@ function wire(): Promise<unknown> {
 
   subscribe(
     acp.onTurnEnd((key, t) => {
+      steeredMute.delete(key);
       const before = stateOf(key);
       const inFlight = Math.max(0, before.inFlight - 1);
       // What this turn actually cost, added to what the conversation had. The
@@ -1253,6 +1300,8 @@ function wire(): Promise<unknown> {
       // ours to keep.
       /** On rouvre un tour nous-mêmes : décidé plus bas, agi tout à la fin. */
       let relaunching = false;
+      /** Combien de relances ce fil avait déjà consommées avant celle-ci. */
+      let tries = 0;
       const u = t.result?.usage as Record<string, number> | undefined;
       // The stamp goes on even when the turn carried no tally: a turn that ends
       // is a call that was made, so the cache was refreshed whether or not
@@ -1313,10 +1362,20 @@ function wire(): Promise<unknown> {
         // sans risquer de faire deux fois ce qui a déjà été fait.
         const raw = errorText(t.error);
         const empty = !(t.text ?? "").trim();
-        /** Le tour n'a rien produit mais le message, lui, est bien parvenu. */
+        /** Le tour a échoué mais le message, lui, est bien parvenu. */
         // **Sauf quand le message est arrivé.** Alors renvoyer le dirait deux
         // fois, et c'est le tour qu'il faut refaire, pas le message.
-        const delivered = empty && DELIVERED_UNANSWERED.test(raw);
+        //
+        // **Et on ne demande plus que le tour soit vide.** Un message glissé en
+        // cours de tour tue le tour où il tombe : l'agent avait déjà écrit trois
+        // paragraphes, le diagnostic dit quand même `result_type=user`, et rien
+        // ne reprenait — l'humain lisait une demi-réponse suivie d'une alerte
+        // rouge, avec sa question restée sans réponse dans la mémoire de
+        // l'agent. Ce que le diagnostic nomme est indépendant de ce que le tour
+        // a produit : la dernière chose dans le fil est ce qu'on a écrit. La
+        // relance n'ajoute aucun texte, donc elle ne refait rien deux fois —
+        // elle rouvre un tour, ce qui est exactement ce qui manque.
+        const delivered = DELIVERED_UNANSWERED.test(raw);
         // **Un tour va rouvrir tout seul.** Un autre est encore en vol, ou la
         // file part maintenant, ou le fil se reconstruit et repartira avec ce
         // qui attend : dans les trois cas le message sera repris sans que
@@ -1327,7 +1386,8 @@ function wire(): Promise<unknown> {
         // ils répondaient toujours « rien n'attend ».
         const covered =
           inFlight > 0 || stateOf(key).queued.length > 0 || restale.has(key);
-        relaunching = delivered && !covered && !relaunched.has(key);
+        tries = relaunches.get(key) ?? 0;
+        relaunching = delivered && !covered && tries < RELAUNCH_TRIES;
         const asked = empty && !delivered ? lastAsk(before.entries) : "";
         // **Une panne qu'on répare n'est pas une panne.** Le tour manquant se
         // rouvre dans la seconde, sans rien demander et sans rien perdre :
@@ -1345,8 +1405,8 @@ function wire(): Promise<unknown> {
         }
       } else {
         // Un tour qui aboutit remet le compteur à zéro : la relance suivante,
-        // s'il y en a une, aura de nouveau droit à son essai.
-        relaunched.delete(key);
+        // s'il y en a une, aura de nouveau droit à ses essais.
+        relaunches.delete(key);
       }
 
       // Un fork qui se tait, c'est un fork qui a fini.
@@ -1386,13 +1446,27 @@ function wire(): Promise<unknown> {
       // ajouter — pas d'écho, donc aucune phrase sous l'avatar de personne — et
       // le préambule de situation suffit à le mettre en route.
       //
-      // Une seule fois, et jamais par-dessus une file : ce qui attend fera le
-      // même travail et portera en plus ce que l'humain a écrit entre-temps.
-      // La décision a été prise plus haut, quand la file et la reconstruction
-      // étaient encore lisibles ; il ne reste ici qu'à l'appliquer.
+      // Jamais par-dessus une file : ce qui attend fera le même travail et
+      // portera en plus ce que l'humain a écrit entre-temps. La décision a été
+      // prise plus haut, quand la file et la reconstruction étaient encore
+      // lisibles ; il ne reste ici qu'à l'appliquer.
+      //
+      // **Mais pas tout de suite.** Un deuxième tour vide peut encore être en
+      // vol — un message glissé en produit un chacun — et relancer dans la
+      // milliseconde lui offre notre tour tout neuf à tuer. On attend qu'ils
+      // retombent dans le vide, un peu plus longtemps à chaque essai.
       if (relaunching) {
-        relaunched.add(key);
-        void streamOf(key).prompt("", { echo: false });
+        relaunches.set(key, tries + 1);
+        window.setTimeout(() => {
+          // Relu au moment de tirer, pas au moment de décider : l'humain a pu
+          // écrire pendant l'attente, et son message fait le travail à notre
+          // place — avec son texte en plus.
+          const now = stateOf(key);
+          if (now.inFlight > 0 || now.queued.length > 0 || restale.has(key)) {
+            return;
+          }
+          void streamOf(key).prompt("", { echo: false }).catch(() => {});
+        }, RELAUNCH_WAIT * (tries + 1));
       }
 
       // A turn is what spends the plan, so it is the moment the figure in the
@@ -1425,6 +1499,9 @@ function wire(): Promise<unknown> {
 
   on(
     acp.onTurnStart((key) => {
+      // Un tour neuf est vivant par définition : ce qu'on y glissera aura sa
+      // chance, quel que soit le silence du tour d'avant.
+      steeredMute.delete(key);
       // Our own send comes back to us too: `prompt()` already counted it.
       const mine = localStarts.get(key) ?? 0;
       if (mine > 0) {
@@ -1611,7 +1688,8 @@ export function streamOf(key: string) {
       const projectId = projects.get(key);
       if (!projectId) return;
       const st = stateOf(key);
-      if (!st.canSteer || st.inFlight === 0) return;
+      if (!st.canSteer || st.inFlight === 0 || steeredMute.has(key)) return;
+      steeredMute.add(key);
       await invoke("acp_steer", { projectId, conversation: key, text }).catch(
         () => {}
       );
@@ -1794,9 +1872,13 @@ export function streamOf(key: string) {
       if (
         stateOf(key).canSteer &&
         stateOf(key).inFlight > 0 &&
-        !stateOf(key).commandTurn
+        !stateOf(key).commandTurn &&
+        // Silence depuis le message précédent : voir `steeredMute`. On ne
+        // glisse pas dans un tour dont on n'a plus la preuve qu'il vit.
+        !steeredMute.has(key)
       ) {
         try {
+          steeredMute.add(key);
           const res = await invoke<{ outcome?: string }>("acp_steer", {
             projectId,
             conversation: key,
@@ -1806,8 +1888,12 @@ export function streamOf(key: string) {
             said(key, { text, steering: true });
             return;
           }
+          // Refusé : rien n'est parti, donc rien à attendre — le repli ci-dessous
+          // ouvre un tour ordinaire, qui parlera de lui-même.
+          steeredMute.delete(key);
         } catch {
           // Unknown method, dead session: we fall back on the normal send.
+          steeredMute.delete(key);
         }
       }
 

@@ -650,6 +650,7 @@ const en = {
     turnDelivered:
       "Your message did arrive, but no turn picked it up — nor did the relaunch. Don’t retype it: the agent already has it.",
     resend: "Resend",
+    relaunch: "Pick it up",
     tools: "Tools",
     copy: "Copy the message",
     copied: "Copied",

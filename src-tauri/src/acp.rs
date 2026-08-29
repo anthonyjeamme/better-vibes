@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
@@ -47,6 +47,11 @@ pub struct Agent {
     pub project_id: String,
     /// Opening replies, returned as they came if the session is asked for again.
     pub info: Value,
+    /// La dernière fois que quelque chose est passé par ce tuyau, dans un sens
+    /// ou dans l'autre. C'est ce qui décide qui part quand on est à l'étroit —
+    /// voir `reclaim`. Partagé avec le fil de lecture : une notification
+    /// pendant un long tour est une preuve de vie autant qu'un envoi.
+    touched: Arc<AtomicI64>,
 }
 
 /// One agent **per conversation**.
@@ -58,6 +63,176 @@ pub struct Agent {
 /// anything.
 #[derive(Default)]
 pub struct AcpState(pub Mutex<HashMap<String, Agent>>);
+
+// ------------------------------------------------------------- le recyclage
+
+/* **Un agent ouvert et oublié est une facture, pas un service.**
+ *
+ * Le commentaire au-dessus dit depuis toujours qu'un agent est un cache et
+ * qu'il peut « mourir sans qu'on perde rien ». C'était vrai, et personne ne
+ * l'avait jamais fait mourir : le seul moyen de tuer un agent était de fermer
+ * son onglet, sa fenêtre, ou l'application. Ouvrir douze conversations dans la
+ * journée, c'était donc douze processus Node — et douze `claude` derrière eux —
+ * vivants jusqu'au soir.
+ *
+ * Mesuré sur la machine où ça a cassé : douze agents pour **une** instance,
+ * huit gigaoctets de `claude` plus six de `node`. Avec deux better-vibes
+ * ouverts, la charge validée de la machine était dépassée, Windows a dû agrandir
+ * son fichier d'échange, et les deux interfaces se sont figées ensemble. Tuer
+ * l'une a rendu l'autre à la vie : ce n'était pas un verrou partagé, c'était de
+ * la mémoire rendue.
+ *
+ * D'où ce qui suit : un plafond, une péremption, et un balayage régulier. Ce
+ * qu'on recycle est reconstruit au message suivant par `session/load`, avec
+ * tout son contexte — c'est la promesse que le cache tenait déjà. */
+
+/// Combien d'agents vivants en même temps, quand la machine est à l'aise.
+///
+/// Six, parce que c'est plus que ce que quiconque suit des yeux et bien moins
+/// que ce qu'on accumulait. Un agent coûte environ un gigaoctet, tout compris.
+const MAX_LIVE: usize = 6;
+
+/// Et quand elle ne l'est plus. Deux : le fil qu'on regarde, et celui qui
+/// travaille pendant ce temps.
+const MAX_TIGHT: usize = 2;
+
+/// Au bout de combien de silence un agent n'est plus qu'une facture.
+///
+/// Vingt minutes : assez pour qu'aller déjeuner ne coûte pas un rechargement de
+/// session, assez peu pour qu'une journée n'en empile pas douze.
+const IDLE: Duration = Duration::from_secs(20 * 60);
+
+/// À l'étroit, on ne garde pas ce qui ne sert pas.
+const IDLE_TIGHT: Duration = Duration::from_secs(2 * 60);
+
+/// Tous les combien on repasse. Le balayage est ce qui compte vraiment : sans
+/// lui, rien ne serait jamais recyclé dans le cas réel — ouvrir douze onglets
+/// le matin, puis travailler dans deux.
+const SWEEP: Duration = Duration::from_secs(60);
+
+/// Une horloge monotone commune, en millisecondes depuis le premier appel.
+///
+/// `Instant` ne se range pas dans un atomique, et c'est un atomique qu'il faut :
+/// le fil de lecture marque l'activité à chaque ligne reçue, sans jamais prendre
+/// un verrou que quelqu'un d'autre pourrait tenir.
+fn ticks() -> i64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as i64
+}
+
+/// Ferme les agents dont plus personne n'a besoin.
+///
+/// `keep` est celui qu'on vient d'ouvrir ou dont on va se servir : il ne part
+/// jamais, quel que soit le compte.
+///
+/// **Ce qui ne part jamais non plus : un agent occupé.** « Occupé » se lit dans
+/// `pending`, qui porte l'identifiant du tour tant que le tour dure. Aucun
+/// nouveau registre à tenir, donc aucun registre à oublier de mettre à jour.
+fn reclaim(app: &AppHandle, keep: Option<&str>) {
+    let state = app.state::<AcpState>();
+    let tight = crate::mem::tight();
+    let (max, idle) = if tight {
+        (MAX_TIGHT, IDLE_TIGHT)
+    } else {
+        (MAX_LIVE, IDLE)
+    };
+    let now = ticks();
+
+    // Les condamnés sortent de la carte sous le verrou et meurent dehors :
+    // `taskkill` prend une demi-seconde, et ce verrou est celui de *toutes* les
+    // conversations.
+    let mut doomed: Vec<(String, Child)> = Vec::new();
+    {
+        let mut guard = held(&state.0);
+
+        // D'abord les morts : un agent tombé tout seul occupait sa place dans
+        // le compte, et on aurait recyclé un vivant pour lui faire de la place.
+        let mut gone: Vec<String> = Vec::new();
+        for (key, agent) in guard.iter_mut() {
+            if !matches!(agent.child.try_wait(), Ok(None)) {
+                gone.push(key.clone());
+            }
+        }
+        for key in gone {
+            if let Some(agent) = guard.remove(&key) {
+                doomed.push((key, agent.child));
+            }
+        }
+
+        // Puis les inactifs. « Occupé » se lit dans `pending` : le verrou de
+        // l'agent se prend sous celui de la carte, comme partout ailleurs ici —
+        // jamais l'inverse, sans quoi on écrirait le gel qu'on cherche à
+        // supprimer.
+        let idlers: Vec<(String, i64)> = guard
+            .iter()
+            .filter(|(k, a)| Some(k.as_str()) != keep && held(&a.pending).is_empty())
+            .map(|(k, a)| (k.clone(), a.touched.load(Ordering::Relaxed)))
+            .collect();
+
+        for key in choose(idlers, guard.len(), max, idle.as_millis() as i64, now) {
+            if let Some(agent) = guard.remove(&key) {
+                doomed.push((key, agent.child));
+            }
+        }
+    }
+
+    for (key, child) in doomed {
+        log::info!(
+            "[acp] `{key}` recyclé{} : sa session est sur le disque, elle repart au message suivant.",
+            if tight { ", la machine est à l'étroit" } else { "" }
+        );
+        kill_tree_detached(child);
+    }
+}
+
+/// Qui part, parmi ceux qui peuvent partir.
+///
+/// Séparé de `reclaim` parce que c'est la seule partie qui décide, et qu'elle
+/// se vérifie sans processus ni carte : on lui donne des candidats et une
+/// heure, elle rend des noms. `live` est le nombre total d'agents, occupés
+/// compris — c'est lui qu'on ramène sous le plafond, pas le nombre de
+/// candidats.
+///
+/// Deux raisons de partir, et la seconde ne se voit qu'après le tri :
+///   - **périmé** : rien n'est passé par ce tuyau depuis `idle_ms` ;
+///   - **de trop** : on dépasse le plafond, et c'est le plus ancien qui cède.
+fn choose(
+    mut idlers: Vec<(String, i64)>,
+    live: usize,
+    max: usize,
+    idle_ms: i64,
+    now: i64,
+) -> Vec<String> {
+    // Du plus ancien au plus récent. Le tri est ce qui rend l'arrêt correct :
+    // dès qu'on tombe sur un agent trop frais pour être périmé, ceux d'après le
+    // sont encore moins, et si le plafond est tenu il n'y a plus rien à faire.
+    idlers.sort_by_key(|(_, t)| *t);
+
+    let mut live = live;
+    let mut out = Vec::new();
+    for (key, touched) in idlers {
+        let stale = now.saturating_sub(touched) >= idle_ms;
+        if !stale && live <= max {
+            break;
+        }
+        out.push(key);
+        live -= 1;
+    }
+    out
+}
+
+/// Le balayage, sur son propre fil.
+///
+/// **Il ne suffit pas de recycler à l'ouverture.** Le cas qui a coûté une
+/// session n'est pas « on ouvre sans fin » — c'est « on ouvre douze fils le
+/// matin, puis on travaille dans deux ». Sans passage régulier, les dix autres
+/// ne sont jamais rappelés à personne et vivent jusqu'au soir.
+pub fn sweep(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(SWEEP);
+        reclaim(&app, None);
+    });
+}
 
 /// Session ids, **per conversation**. Lives in the app's config: this isn't
 /// work state, it's a pointer to an agent session. It's what removes `--resume`:
@@ -587,10 +762,16 @@ fn spawn_reader(
     pending: Pending,
     stdin: Sender<Value>,
     turn_text: Arc<Mutex<String>>,
+    touched: Arc<AtomicI64>,
 ) {
     std::thread::spawn(move || {
         for line in reader.lines() {
             let Ok(line) = line else { break };
+            // Une ligne reçue est une preuve de vie, et la seule qui vaille
+            // pendant un long tour : l'agent peut travailler dix minutes sans
+            // qu'on lui écrive quoi que ce soit. Sans cette marque, `reclaim`
+            // le prendrait pour un oublié.
+            touched.store(ticks(), Ordering::Relaxed);
             let line = line.trim().to_string();
             if line.is_empty() {
                 continue;
@@ -1184,6 +1365,31 @@ pub async fn acp_start(
         .map_err(|e| format!("start interrupted: {e}"))?
 }
 
+/// Rallume un agent recyclé, sans que personne n'ait rien à redire.
+///
+/// Tout ce que `acp_start` reçoit de l'interface, on sait le retrouver : le
+/// dossier est dans le magasin des projets, et la nature du fil est écrite dans
+/// son pointeur de session, à côté de l'identifiant — c'est déjà « ce qu'il
+/// faut savoir pour rouvrir cette conversation-là ».
+fn reboot(app: &AppHandle, project_id: &str, conversation: &str) -> Result<Value, String> {
+    let key = format!("{project_id}/{conversation}");
+    let cwd = {
+        let store = app.state::<crate::projects::SharedStore>();
+        let guard = held(&store);
+        guard
+            .get(project_id)
+            .ok_or_else(|| format!("unknown project: {project_id}"))?
+            .path
+            .to_string_lossy()
+            .to_string()
+    };
+    let kind = pointer(app, &key)
+        .and_then(|e| e.get("kind").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "conversation".into());
+    log::info!("[acp] `{key}` rallumé : on lui écrit après l'avoir recyclé.");
+    boot(app, project_id, conversation, &kind, cwd)
+}
+
 fn boot(
     app: &AppHandle,
     project_id: &str,
@@ -1210,6 +1416,10 @@ fn boot(
         if let Some(agent) = guard.get_mut(&key) {
             let alive = matches!(agent.child.try_wait(), Ok(None));
             if alive && agent.cwd == cwd {
+                // Rouvrir l'onglet est se servir de l'agent, même sans lui
+                // écrire : sans cette marque, le fil qu'on vient d'afficher
+                // serait le plus ancien de la liste et le premier recyclé.
+                agent.touched.store(ticks(), Ordering::Relaxed);
                 return Ok(agent.info.clone());
             }
             // Remove first, kill after: killing takes half a second and the
@@ -1271,6 +1481,7 @@ fn boot(
     let stderr = child.stderr.take().ok_or("pas de stderr")?;
     let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
     let turn_text = Arc::new(Mutex::new(String::new()));
+    let touched = Arc::new(AtomicI64::new(ticks()));
 
     spawn_reader(
         app.clone(),
@@ -1284,6 +1495,7 @@ fn boot(
         pending.clone(),
         stdin.clone(),
         turn_text.clone(),
+        touched.clone(),
     );
 
     std::thread::spawn(move || {
@@ -1302,6 +1514,7 @@ fn boot(
         cwd: cwd.clone(),
         project_id: project_id.to_string(),
         info: Value::Null,
+        touched,
     };
 
     let init = agent.request(
@@ -1420,6 +1633,7 @@ fn boot(
         let mut guard = held(&state.0);
         if let Some(other) = guard.get_mut(&key) {
             if matches!(other.child.try_wait(), Ok(None)) && other.cwd == cwd {
+                other.touched.store(ticks(), Ordering::Relaxed);
                 let theirs = other.info.clone();
                 kill_tree_detached(agent.child);
                 return Ok(theirs);
@@ -1427,8 +1641,13 @@ fn boot(
             let stale = guard.remove(&key).unwrap();
             kill_tree_detached(stale.child);
         }
-        guard.insert(key, agent);
+        guard.insert(key.clone(), agent);
     }
+
+    // Un de plus : c'est le moment de regarder combien il y en a. Après
+    // l'insertion et hors du verrou, parce que celui qu'on vient d'ouvrir est
+    // justement celui qu'il ne faut pas fermer.
+    reclaim(app, Some(&key));
 
     Ok(info)
 }
@@ -1535,10 +1754,32 @@ pub async fn acp_prompt(
             .map_err(|e| format!("situation interrompue : {e}"))?
     };
 
+    /* **Le cache peut avoir été vidé, et c'est normal.**
+     *
+     * Depuis que `reclaim` recycle les agents oubliés, « aucune session
+     * ouverte » n'est plus le signe qu'on a raté quelque chose : c'est l'état
+     * ordinaire d'un fil auquel on n'a pas parlé depuis vingt minutes. Le
+     * rendre en erreur à quelqu'un qui vient d'appuyer sur Entrée transformerait
+     * une économie de mémoire en panne visible. On rallume, ici, et le message
+     * part ensuite comme si de rien n'était — c'est exactement ce que le
+     * « cache, pas la vérité » promettait.
+     *
+     * Dans `spawn_blocking` : rallumer, c'est lancer node et recharger la
+     * session, plusieurs secondes. */
+    if !held(&state.0).contains_key(&key) {
+        let app = app.clone();
+        let pid = project_id.clone();
+        let conv = conversation.clone();
+        tauri::async_runtime::spawn_blocking(move || reboot(&app, &pid, &conv))
+            .await
+            .map_err(|e| format!("réouverture interrompue : {e}"))??;
+    }
+
     let guard = held(&state.0);
     let agent = guard
         .get(&key)
         .ok_or("aucune session ouverte pour cette conversation")?;
+    agent.touched.store(ticks(), Ordering::Relaxed);
 
     let id = agent.next_id.fetch_add(1, Ordering::SeqCst);
     let (tx, rx) = sync_channel(1);
@@ -1742,6 +1983,19 @@ pub async fn acp_set_config(
     value: String,
 ) -> Result<Value, String> {
     let key = format!("{project_id}/{conversation}");
+
+    // Choisir un modèle sur un fil auquel on n'a pas parlé depuis une heure est
+    // exactement le geste qu'on fait avant d'écrire : l'agent a pu être recyclé
+    // entre-temps, et il faut quelqu'un à qui poser la question — le réglage
+    // n'est retenu qu'une fois accepté, plus bas.
+    if !held(&state.0).contains_key(&key) {
+        let app = app.clone();
+        let pid = project_id.clone();
+        let conv = conversation.clone();
+        tauri::async_runtime::spawn_blocking(move || reboot(&app, &pid, &conv))
+            .await
+            .map_err(|e| format!("réouverture interrompue : {e}"))??;
+    }
 
     // We write under the lock, we wait outside it. Holding it while waiting
     // would make **every** conversation wait for one — the same pattern as
@@ -2000,6 +2254,71 @@ fn kill_tree(child: &mut Child) {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    /// Des candidats nommés par leur âge, en minutes de silence.
+    fn silencieux(minutes: &[(&str, i64)], now: i64) -> Vec<(String, i64)> {
+        minutes
+            .iter()
+            .map(|(k, m)| (k.to_string(), now - m * 60_000))
+            .collect()
+    }
+
+    /// Le cas qui a coûté la session : douze fils ouverts le matin, deux dont
+    /// on se sert. Les dix autres n'ont plus rien à faire en mémoire.
+    #[test]
+    fn les_fils_oublies_partent_meme_sous_le_plafond() {
+        let now = 10_000_000;
+        let partants = choose(
+            silencieux(&[("a", 40), ("b", 35), ("c", 1)], now),
+            3,
+            6, // le plafond n'est pas atteint : c'est la péremption qui tranche
+            20 * 60_000,
+            now,
+        );
+        assert_eq!(partants, vec!["a", "b"]);
+    }
+
+    /// Au-dessus du plafond, c'est le plus ancien qui cède — même s'il est
+    /// frais. L'un des deux doit partir, et ce n'est pas celui qu'on vient de
+    /// toucher.
+    #[test]
+    fn au_dessus_du_plafond_le_plus_ancien_cede() {
+        let now = 10_000_000;
+        let partants = choose(
+            silencieux(&[("vieux", 3), ("recent", 1)], now),
+            2,
+            1,
+            20 * 60_000,
+            now,
+        );
+        assert_eq!(partants, vec!["vieux"]);
+    }
+
+    /// Le compte à ramener sous le plafond est celui de **tous** les agents.
+    /// Un occupé n'est pas candidat, mais il occupe une place : l'oublier
+    /// laisserait vivre un agent de trop à chaque fois qu'un tour tourne.
+    #[test]
+    fn les_occupes_comptent_dans_le_plafond_sans_etre_candidats() {
+        let now = 10_000_000;
+        let partants = choose(
+            silencieux(&[("libre", 1)],
+            now),
+            2, // deux agents vivants, dont un occupé qui n'est pas dans la liste
+            1,
+            20 * 60_000,
+            now,
+        );
+        assert_eq!(partants, vec!["libre"]);
+    }
+
+    /// Rien à faire quand tout va bien : personne ne part, et surtout pas le
+    /// fil qu'on est en train de lire.
+    #[test]
+    fn sous_le_plafond_et_frais_personne_ne_part() {
+        let now = 10_000_000;
+        let partants = choose(silencieux(&[("a", 2), ("b", 1)], now), 2, 6, 20 * 60_000, now);
+        assert!(partants.is_empty());
+    }
 
     /// Le bogue tel qu'on l'a vécu : on choisit un modèle, on ferme, on rouvre,
     /// et on est revenu sur celui d'usine. L'ouverture réécrit le pointeur, et

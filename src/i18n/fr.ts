@@ -655,6 +655,7 @@ const fr: Partial_<Catalogue> = {
     turnDelivered:
       "Ton message est bien arrivé, mais aucun tour ne l’a repris — la relance non plus. Ne le réécris pas : l’agent l’a déjà.",
     resend: "Renvoyer",
+    relaunch: "Reprendre",
     tools: "Outils",
     clarify: "Rendre plus clair",
     clarifyHint:

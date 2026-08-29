@@ -56,6 +56,10 @@ image = { version = "0.25.6", default-features = false, features = [
 ] }
 tauri-plugin-updater = "2.10.1"
 tauri-plugin-process = "2.3.1"
+# Un seul better-vibes par machine. Deux processus, c'est deux plafonds
+# d'agents, deux journaux dans le meme fichier, et la memoire de la machine
+# demandee deux fois. Voir `lib.rs`, ou il est branche en publie seulement.
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
@@ -63,5 +67,8 @@ windows = { version = "0.62", features = [
   "Win32_Globalization",
   "Win32_Security",
   "Win32_System_JobObjects",
+  # `GlobalMemoryStatusEx` : la charge validée, seul chiffre qui explique un
+  # gel par épuisement mémoire. Voir `mem.rs`.
+  "Win32_System_SystemInformation",
   "Win32_System_Threading",
 ] }
