@@ -115,13 +115,14 @@ export default function Services({ projectId }: { projectId: string }) {
       setStatus(Object.fromEntries(res.map((s) => [s.id, s])));
 
       // A `node_modules` can appear (install finished) or disappear.
-      const next: Record<string, Service | null> = {};
-      for (const s of list) {
-        next[s.id] = await invoke<Service | null>("service_install_plan", {
-          projectId,
-          service: s,
-        });
-      }
+      //
+      // One call for the whole list, and not one per service: this runs every
+      // 2.5 s, and the loop multiplied the round trips by the number of
+      // services for an answer that is a single table.
+      const next = await invoke<Record<string, Service | null>>(
+        "service_install_plans",
+        { projectId, services: list }
+      );
       installsRef.current = next;
       setInstalls(next);
     },

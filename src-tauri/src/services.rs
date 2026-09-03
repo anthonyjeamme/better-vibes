@@ -584,26 +584,54 @@ pub fn status_of(
 /// its own, and two builders would have drifted the day one of them learned a
 /// new lock file — which is exactly how this one still said `npm install` inside
 /// a pnpm workspace while the scan next door read it correctly.
+///
+/// **`async` is mandatory, and it was paid for.** Synchronous, this ran on the
+/// main thread — and the interface calls it in the same 2.5 s loop as
+/// `services_status`, once per service. Every pass therefore stopped the
+/// interface for as long as the disk took to answer about `node_modules`, a
+/// directory an antivirus is happy to spend seconds walking. The journal has
+/// it in clear: 2429 ms on 2026-09-03, then a freeze that ended with the
+/// process killed by hand. What reads a disk does not run here.
+///
+/// **All the services at once, and not one call each.** The loop asked
+/// service by service, so a project with six services took six trips through
+/// the main thread every 2.5 seconds. The answer is the whole table, in one
+/// go: the caller has nothing left to sequence.
 #[tauri::command]
-pub fn service_install_plan(
-    store: tauri::State<'_, SharedStore>,
+pub async fn service_install_plans(
+    app: AppHandle,
     project_id: String,
-    service: Service,
-) -> Result<Option<Service>, String> {
-    let root = project_root(&store, &project_id)?;
-    let cwd = if service.dir.trim().is_empty() {
-        root.clone()
-    } else {
-        root.join(service.dir.trim().trim_matches(['/', '\\']))
-    };
+    services: Vec<Service>,
+) -> Result<HashMap<String, Option<Service>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<SharedStore>();
+        let root = project_root(&store, &project_id)?;
+        // Le verrou des projets est rendu ici : ce qui suit ne touche que le
+        // disque, et le garder pendant qu'on interroge `node_modules`
+        // bloquerait toutes les fenêtres sur la lenteur d'un seul projet.
+        drop(store);
 
-    // The band answers “what is missing”, not “what could be run”: dependencies
-    // already installed have nothing to announce.
-    if cwd.join("node_modules").is_dir() {
-        return Ok(None);
-    }
-
-    Ok(crate::scan::install_of(&root, &cwd))
+        Ok(services
+            .into_iter()
+            .map(|service| {
+                let cwd = if service.dir.trim().is_empty() {
+                    root.clone()
+                } else {
+                    root.join(service.dir.trim().trim_matches(['/', '\\']))
+                };
+                // The band answers “what is missing”, not “what could be run”:
+                // dependencies already installed have nothing to announce.
+                let plan = if cwd.join("node_modules").is_dir() {
+                    None
+                } else {
+                    crate::scan::install_of(&root, &cwd)
+                };
+                (service.id, plan)
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| format!("reading installs was interrupted: {e}"))?
 }
 
 /// **`async` is mandatory.** Starting a service creates a process and prepares

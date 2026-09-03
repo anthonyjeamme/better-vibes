@@ -149,9 +149,9 @@ really listens on.
 
 ## 5. An install belongs to the folder, not to the service
 
-`service_install_plan` named the install after its caller. Three services in
-`app/` produced three installs for a single `node_modules` — and §10 says they
-corrupt one another.
+`service_install_plans` — `service_install_plan` at the time — named the
+install after its caller. Three services in `app/` produced three installs for
+a single `node_modules` — and §10 says they corrupt one another.
 
 The identity now comes from the folder (`install--app`), and a lock
 `node_modules:app` covers what the identity doesn't.

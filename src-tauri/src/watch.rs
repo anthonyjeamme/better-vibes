@@ -40,6 +40,8 @@ use std::time::{Duration, Instant};
 
 use tauri::AppHandle;
 
+use crate::held::held;
+
 /// Une question par seconde. Assez fin pour dater un gel à la seconde près,
 /// assez rare pour ne rien coûter : la réponse est un `store` atomique.
 const BEAT: Duration = Duration::from_secs(1);
@@ -75,6 +77,19 @@ struct Call {
 /// La pile, et pas une seule case : rien n'interdit qu'une commande en déclenche
 /// une autre, et écraser la case rendrait alors le guetteur menteur au pire
 /// moment. Une pile ne se trompe pas, et son sommet est la réponse.
+///
+/// **On la prend en bloquant, et c'est le correctif du 3 septembre.** L'entrée
+/// empilait par `try_lock` alors que la sortie dépilait toujours : verrou pris
+/// ailleurs au mauvais moment, et la commande n'était jamais empilée pendant
+/// que sa sortie retirait celle du voisin. Deux fenêtres qui appellent en même
+/// temps suffisaient à désaligner la pile, et le guetteur annonçait alors
+/// « aucune commande en cours » pendant qu'une commande tenait le fil. C'est
+/// exactement ce qu'on a lu le jour du gel de trois minutes, et c'est ce qui a
+/// rendu le journal inutilisable.
+///
+/// Bloquer ici ne coûte rien et ne risque rien : personne ne garde ce verrou
+/// plus longtemps qu'un `push` ou un `pop`. Un fil d'interface bloqué dans une
+/// commande ne le tient pas — il l'a rendu à l'entrée.
 fn stack() -> &'static Mutex<Vec<Call>> {
     static S: OnceLock<Mutex<Vec<Call>>> = OnceLock::new();
     S.get_or_init(Default::default)
@@ -114,9 +129,7 @@ impl Drop for Frame {
                 took.as_millis()
             );
         }
-        if let Ok(mut slot) = last().try_lock() {
-            *slot = Some((call.name, Instant::now()));
-        }
+        *held(last()) = Some((call.name, Instant::now()));
     }
 }
 
@@ -128,17 +141,15 @@ impl Drop for Frame {
 /// microsecondes, et c'est la vérité qu'on cherche. Celles qui pèsent sont
 /// exactement celles qui restent.
 pub fn enter(name: &str) -> Frame {
-    if let Ok(mut stack) = stack().try_lock() {
-        stack.push(Call {
-            name: name.to_string(),
-            since: Instant::now(),
-        });
-    }
+    held(stack()).push(Call {
+        name: name.to_string(),
+        since: Instant::now(),
+    });
     Frame(())
 }
 
 fn pop() -> Option<Call> {
-    stack().try_lock().ok()?.pop()
+    held(stack()).pop()
 }
 
 /// Le guetteur, sur son propre fil.
@@ -207,10 +218,12 @@ pub fn start(app: AppHandle) {
 
 /// Ce qu'on peut dire honnêtement du gel en cours.
 ///
-/// Trois cas, et chacun oriente ailleurs : une commande nommée envoie droit sur
-/// une fonction ; une pile vide avec une dernière commande connue dit que le
-/// blocage est **entre** nos commandes, du côté fenêtre ou webview ; rien du
-/// tout dit que ça n'a jamais commencé, donc le démarrage.
+/// Quatre cas, et chacun oriente ailleurs : une commande nommée envoie droit
+/// sur une fonction ; une pile vide avec une dernière commande connue dit que
+/// le blocage est **entre** nos commandes, du côté fenêtre ou webview ; rien du
+/// tout dit que ça n'a jamais commencé, donc le démarrage ; et une pile qu'on
+/// n'a pas pu lire ne dit rien du tout — ce qui est encore une réponse, à
+/// condition de ne pas la déguiser en « aucune commande ».
 fn diagnose(frozen: Duration) -> String {
     let mut out = format!("l'interface ne répond plus depuis {} s", frozen.as_secs());
 
@@ -229,14 +242,18 @@ fn diagnose(frozen: Duration) -> String {
     let running = stack()
         .try_lock()
         .ok()
-        .and_then(|s| s.last().map(|c| (c.name.clone(), c.since.elapsed())));
+        .map(|s| s.last().map(|c| (c.name.clone(), c.since.elapsed())));
 
     match running {
-        Some((name, since)) => out.push_str(&format!(
+        Some(Some((name, since))) => out.push_str(&format!(
             " — bloquée dans `{name}`, entrée il y a {} s",
             since.as_secs()
         )),
-        None => {
+        // Le verrou refusé n'est pas une pile vide, et les confondre est
+        // précisément le mensonge qu'on vient de corriger : on dit qu'on n'a
+        // pas pu lire plutôt que d'affirmer qu'il n'y avait rien.
+        None => out.push_str(" — pile des commandes illisible (verrou pris)"),
+        Some(None) => {
             let previous = last()
                 .try_lock()
                 .ok()

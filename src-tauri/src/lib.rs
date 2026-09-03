@@ -288,7 +288,7 @@ pub fn run() {
             services::services_write,
             services::services_analyze,
             services::services_status,
-            services::service_install_plan,
+            services::service_install_plans,
             services::service_start,
             services::service_stop,
             services::service_logs,
