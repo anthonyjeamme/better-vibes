@@ -144,8 +144,7 @@ by, since they have no interlocutor.
 
 So `oneshot` takes a `label` — the one piece of information the caller has and
 we can't guess — and harvests the usage just before erasing, into
-`.better-vibes/usage.jsonl`. A file in the repository, like the rest of the work
-state (§6), append-only, one line per model and per agent:
+`.better-vibes/usage.jsonl`, append-only, one line per model and per agent:
 
 ```json
 {"at":"…","label":"breakdown","model":"claude-sonnet-5","messages":3,
@@ -154,6 +153,14 @@ state (§6), append-only, one line per model and per agent:
 
 Labels in place: `breakdown` (tasks.rs), `captures` (tasks.rs), `title`
 (conversations.rs), `services` (services.rs), `commits` (git.rs).
+
+**That file is git-ignored**, and it is the exception in `.better-vibes/`, where
+everything else is work and goes with the project (§6). The three other origins
+are read from Claude Code's storage, which stays on the machine; versioned, the
+ledger would be the only one to travel, and after a clone the note would show
+everyone's throwaway agents and nothing else — a partial total that reads as a
+total. The price is that a fresh clone starts its history at zero: the ledger is
+a machine's spend, not the project's.
 
 > **When you add a call to `oneshot`, give it its label.** Without one the spend
 > exists, goes out unnoticed, and nobody will ever know where it came from.

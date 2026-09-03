@@ -417,7 +417,7 @@ pub async fn open_external(app: AppHandle, url: String) {
 /// That's the whole point of §6 — whoever clones finds the state, and the
 /// agent reads exactly what the human reads.
 ///
-/// These three aren't, each for a different reason, and the reason is written
+/// These four aren't, each for a different reason, and the reason is written
 /// in the file: it's there to settle the next cases without replaying the
 /// debate.
 const IGNORE: &[(&str, &str)] = &[
@@ -439,6 +439,17 @@ const IGNORE: &[(&str, &str)] = &[
         "Les images collées dans une conversation. Une conversation est\n\
          # éphémère ; une tâche ne l'est pas, et ses photos à elle sont dans\n\
          # captures/.",
+    ),
+    (
+        "usage.jsonl",
+        "Ce que ce poste a dépensé en agents jetables. Les trois autres\n\
+         # origines — terminal, conversation, exécution — se lisent dans le\n\
+         # stockage de Claude Code, qui ne part pas avec le dépôt. Versionné,\n\
+         # ce registre serait le seul à voyager : après un clone, la note de\n\
+         # consommation afficherait les agents jetables de tout le monde et\n\
+         # rien d'autre — un total partiel qui se lit comme un total. Il\n\
+         # s'allonge en plus à chaque titre calculé, et deux branches qui\n\
+         # travaillent se heurtent sur sa dernière ligne.",
     ),
 ];
 

@@ -38,9 +38,15 @@
 //! evidence. Yet those are precisely the spends nobody ever watches go by,
 //! since they have no interlocutor.
 //!
-//! So we harvest **before** erasing, into `.better-vibes/usage.jsonl` — a file
-//! in the repository, like all the rest of the work state (§6). Append-only,
-//! one line per throwaway agent, with what it was for.
+//! So we harvest **before** erasing, into `.better-vibes/usage.jsonl` —
+//! append-only, one line per throwaway agent, with what it was for.
+//!
+//! **That file is git-ignored**, unlike the rest of `.better-vibes/`. The three
+//! other origins are read from Claude Code's storage, which doesn't travel with
+//! the repository; versioned, the ledger would be the only one that does, and
+//! after a clone the note would show everyone's throwaway agents and nothing
+//! else — a partial total that reads as a total. It is a machine's spend, like
+//! `conversations.json` is a machine's open tabs.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
