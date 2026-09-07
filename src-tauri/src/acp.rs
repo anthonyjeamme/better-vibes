@@ -1903,9 +1903,21 @@ pub async fn acp_respond_permission(
 ///
 /// Not to be confused with a second `session/prompt`, which stacks one turn
 /// behind the other — which is what we were doing while believing we were doing
-/// this. The real mechanism is `_session/steering`: the message is delivered at
-/// priority `now`, so it slips in **between two tool calls** of the current
-/// turn instead of waiting for the end.
+/// this. The real mechanism is `_session/steering`: the message slips in
+/// **between two tool calls** of the current turn instead of waiting for the
+/// end.
+///
+/// **At priority `next`, not `now` — and that is a patch of ours.** The
+/// adapter ships with `now`, and `now` means *pre-empt*: the engine aborts the
+/// tool call in progress (`Command was aborted before completion`), closes the
+/// cycle with a result of its own — an error-shaped `result_type=user`
+/// diagnostic when the abort lands between the echo and the next API call — and
+/// runs the message as a detached second cycle. That was every "I wrote while
+/// it worked and the thread died". Measured against Claude Code 2.1.263 with a
+/// bare `stream-json` session: `now` kills the running tool, `next` lands
+/// between two tool calls with nothing lost, and when no tool call is left the
+/// engine runs it right after the turn. The patch lives in `patches/`, applied
+/// by pnpm in development and by `scripts/vendor-agent.mjs` for the bundle.
 ///
 /// We ask for `idleBehavior: promptRequired`, and that's the point that makes
 /// this safe: if the turn has just ended between our decision and the message

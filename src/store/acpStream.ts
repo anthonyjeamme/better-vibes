@@ -536,9 +536,20 @@ const rebuilds = new Map<string, Promise<void>>();
 /**
  * Un tour qui se termine sur le message de l'humain sans y répondre.
  *
- * Le diagnostic de l'adaptateur le nomme : `result_type=user` — la dernière
- * chose dans la conversation est ce qu'on vient d'écrire. Le message est donc
+ * Le diagnostic du moteur le nomme : `result_type=user` — la dernière chose
+ * dans la conversation est ce qu'on vient d'écrire. Le message est donc
  * arrivé ; c'est le tour qui manque.
+ *
+ * **La cause est connue et réparée à la source, ceci est le filet.** Ce
+ * diagnostic est celui d'un tour *avorté* : l'adaptateur glissait nos messages
+ * à la priorité `now`, qui interrompt le cycle en cours — l'outil qui tournait
+ * est tué, le cycle se referme sur ce diagnostic, et le message repart dans un
+ * cycle détaché. Mesuré sur le moteur nu : chaque message glissé tuait le
+ * travail en cours, souvent le tour entier. On rapièce l'adaptateur pour glisser
+ * à `next`, qui attend la fin de l'outil en cours et n'avorte rien — voir
+ * `acp_steer` côté Rust et `patches/`. Tout ce qui suit (relance, sourdine)
+ * reste en place au cas où un tour mourrait quand même : ça ne coûte rien tant
+ * que ça ne sert pas.
  */
 const DELIVERED_UNANSWERED = /result_type=user/;
 /**
@@ -1848,6 +1859,14 @@ export function streamOf(key: string) {
      * The real `_session/steering`, and not a second `session/prompt`: that one
      * stacked one turn behind the other, which is not at all the same thing —
      * and it's what we were doing while believing we were doing this.
+     *
+     * **À la priorité `next`, par un patch de l'adaptateur.** Livré tel quel il
+     * glisse à `now`, qui interrompt l'outil en cours et tue souvent le tour
+     * (`result_type=user`) ; `next` attend la fin de l'outil et s'insère avant
+     * le suivant, sans rien perdre. S'il ne reste plus d'outil à venir, le
+     * moteur traite le message juste après le tour, de lui-même : dans ce cas
+     * la fin de tour arrive avant la réponse, qui continue de s'afficher avec le
+     * fil marqué prêt. Rien n'est perdu, seule la jauge est en avance.
      *
      * Two fallbacks, and they matter as much as the nominal path. If the agent
      * doesn't announce it, or if it answers `promptRequired` — the turn ended

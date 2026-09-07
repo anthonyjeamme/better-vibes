@@ -20,7 +20,7 @@
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -29,14 +29,28 @@ const pkgName = "@agentclientprotocol/claude-agent-acp";
 
 // La version installée ici fait foi : on embarque ce avec quoi on a testé, pas
 // ce que le registre publiera demain.
-const version = JSON.parse(
-  readFileSync(join(root, "package.json"), "utf8")
-).dependencies[pkgName];
+const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const version = pkg.dependencies[pkgName];
+
+// **Le patch aussi.** pnpm rapièce l'adaptateur à l'installation (`patches/`,
+// déclaré dans `pnpm.patchedDependencies`) ; npm, lui, ne sait rien de ce
+// mécanisme et installerait l'adaptateur d'origine. C'est le cas exact où la
+// version de développement et la version publiée divergent sans que rien ne le
+// dise : ici, on l'a vu avec un message glissé en cours de tour qui tuait le
+// tour en publié seulement. Le même fichier de patch s'applique donc aux deux.
+const patchRel = pkg.pnpm?.patchedDependencies?.[`${pkgName}@${version}`] ?? null;
+const patch = patchRel ? join(root, patchRel) : null;
+if (patchRel && !existsSync(patch)) {
+  console.error(`[vendor] patch déclaré mais introuvable : ${patchRel}`);
+  process.exit(1);
+}
 
 const target = join(vendor, "node_modules", pkgName, "dist", "index.js");
 const stamp = join(vendor, ".version");
+// Le tampon porte le patch : une copie faite avant lui n'est plus « en place ».
+const wanted = patch ? `${version}+${readFileSync(patch, "utf8").length}` : version;
 
-if (existsSync(target) && existsSync(stamp) && readFileSync(stamp, "utf8") === version) {
+if (existsSync(target) && existsSync(stamp) && readFileSync(stamp, "utf8") === wanted) {
   console.log(`[vendor] ${pkgName}@${version} déjà en place`);
   process.exit(0);
 }
@@ -72,5 +86,19 @@ if (!existsSync(target)) {
   console.error(`[vendor] échec : ${target} absent après installation`);
   process.exit(1);
 }
-writeFileSync(stamp, version);
+
+// `git apply` avec `--directory` : les chemins du patch sont relatifs à la
+// racine du paquet, comme pnpm les écrit. `--verbose` pour lire dans le journal
+// de publication quel fichier a été touché ; et un échec ici arrête tout, parce
+// qu'un adaptateur non rapiécé est précisément la panne qu'on embarquerait.
+if (patch) {
+  const pkgDir = join(vendor, "node_modules", pkgName);
+  console.log(`[vendor] application de ${patchRel}…`);
+  execFileSync(
+    "git",
+    ["apply", "--verbose", `--directory=${relative(root, pkgDir).split("\\").join("/")}`, patch],
+    { cwd: root, stdio: "inherit" }
+  );
+}
+writeFileSync(stamp, wanted);
 console.log("[vendor] prêt");

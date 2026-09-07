@@ -1,0 +1,28 @@
+diff --git a/dist/acp-agent.js b/dist/acp-agent.js
+index a8a1e197ea80e040b834ff257a978bc28a4b495c..670de9de19859c3b1c672a86e7db6c93e820d1fa 100644
+--- a/dist/acp-agent.js
++++ b/dist/acp-agent.js
+@@ -56,11 +56,18 @@ const TURN_NO_RESULT_MESSAGE = "The turn ended without a result: the agent went
+ const STEER_METHOD = "_session/steering";
+ /** How urgently the SDK delivers a steered message relative to the running
+  *  turn — an internal Claude implementation detail, not part of the wire
+- *  contract. `now` pre-empts the current generation and handles the message
+- *  immediately (interrupting a single-shot response, or slotting in between a
+- *  multi-step turn's tool calls). Maps to `SDKUserMessage.priority`; injected
+- *  steering always uses `now` so the running turn adapts as soon as possible. */
+-const STEER_PRIORITY = "now";
++ *  contract. Maps to `SDKUserMessage.priority`.
++ *
++ *  [better-vibes patch] Upstream uses `now`, which pre-empts the current
++ *  generation: the running tool call is ABORTED ("Command was aborted before
++ *  completion"), the interrupted cycle emits a `result` of its own — an
++ *  error-shaped `[ede_diagnostic] result_type=user …` when it lands between an
++ *  echo and the next API call — and the steered message runs as a detached
++ *  second cycle. Observed against Claude Code 2.1.263: every steer killed the
++ *  work in flight, and often the whole turn. `next` slots the message in
++ *  between two tool calls of the running turn without aborting anything; when
++ *  no tool call is left, the SDK runs it after the turn instead. */
++const STEER_PRIORITY = "next";
+ /** Validate raw JSON-RPC params into a {@link SteerRequest}. Kept minimal — the
+  *  content blocks are handed to `promptToClaude`, which tolerates unknown block
+  *  types — but `sessionId` and a non-empty `prompt` array are required. */
