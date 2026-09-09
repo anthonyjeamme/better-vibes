@@ -168,6 +168,27 @@ pub fn run() {
                      * était devant l'écran, ne sert qu'à moitié — et la
                      * moitié qui manque est celle du jour où ça casse. */
                     .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
+                    /* **Le journal s'effaçait lui-même, et il l'a fait le
+                     * 9 septembre pendant le gel qu'on cherchait à lire.**
+                     *
+                     * Le greffon coupe à quarante kilo-octets et sa stratégie
+                     * par défaut, `KeepOne`, ne renomme rien : elle **supprime**
+                     * le fichier plein. Or un gel écrit tout seul : le guetteur
+                     * répète toutes les quinze secondes, trente-quatre minutes
+                     * de gel font vingt-cinq kilo-octets de la même phrase, et
+                     * ça suffit à passer le seuil. Le fichier qu'on a ouvert
+                     * commençait à 16 h 21, en plein gel commencé à 15 h 57 :
+                     * les lignes d'avant — les seules qui pouvaient nommer la
+                     * cause — avaient été détruites par le symptôme.
+                     *
+                     * `KeepSome(3)` renomme au lieu d'effacer, et deux cents
+                     * kilo-octets laissent la place à un gel entier sans même
+                     * couper. Le guetteur, de son côté, espace maintenant ses
+                     * répétitions : voir `watch::AGAIN_MAX`. Les deux ensemble,
+                     * parce qu'un seul des deux se ferait battre par un gel un
+                     * peu plus long. */
+                    .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(3))
+                    .max_file_size(200_000)
                     .build(),
             )?;
 

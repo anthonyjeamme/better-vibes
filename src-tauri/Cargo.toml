@@ -67,6 +67,15 @@ windows = { version = "0.62", features = [
   "Win32_Globalization",
   "Win32_Security",
   "Win32_System_JobObjects",
+  # `MiniDumpWriteDump` : le vidage que le guetteur écrit quand l'interface est
+  # gelée. Windows sait le faire seul, mais seulement s'il tue le processus —
+  # or c'est l'humain qui le tue. Voir `watch::DUMP_AFTER`.
+  # Les trois dernières ne servent qu'à ouvrir la porte : `MiniDumpWriteDump`
+  # est déclarée derrière elles dans le crate, on ne s'en sert pas directement.
+  "Win32_System_Diagnostics_Debug",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Kernel",
+  "Win32_System_Memory",
   # `GlobalMemoryStatusEx` : la charge validée, seul chiffre qui explique un
   # gel par épuisement mémoire. Voir `mem.rs`.
   "Win32_System_SystemInformation",

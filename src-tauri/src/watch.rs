@@ -56,6 +56,38 @@ const STUCK: Duration = Duration::from_secs(5);
 /// secondes ou jamais.
 const AGAIN: Duration = Duration::from_secs(15);
 
+/// **Et l'espacement double, jusqu'à cinq minutes.**
+///
+/// Quinze secondes pour toujours, c'était quatre lignes par minute d'une phrase
+/// identique. Un gel de trente-quatre minutes en a écrit cent trente-sept,
+/// vingt-cinq kilo-octets — assez pour faire tourner le journal et **supprimer**
+/// le fichier où se lisait le début du gel. Le guetteur détruisait la seule
+/// chose qu'il était là pour produire.
+///
+/// La répétition sert à dater la durée, pas à la chronométrer : au bout d'une
+/// demi-heure, savoir que c'est toujours gelé à cinq minutes près suffit.
+const AGAIN_MAX: Duration = Duration::from_secs(300);
+
+/// Au bout de combien de temps on écrit un vidage du processus.
+///
+/// **Deux gels de vingt et trente-quatre minutes, et toujours pas de cause.**
+/// Le guetteur sait dire « ça ne répond plus » et, depuis peu, nommer nos
+/// rappels — mais quand le fil est pris dans du code qui n'est pas le nôtre
+/// (webview, boucle d'événements, verrou du système), il n'a plus rien à dire.
+/// La pile du fil bloqué, elle, le dit toujours.
+///
+/// Windows sait déjà écrire ce vidage, mais **seulement s'il tue lui-même le
+/// processus** — et il ne le tue pas : c'est l'humain qui finit par le faire,
+/// depuis le gestionnaire des tâches, et alors rien n'est écrit.
+/// `scripts/enable-crash-dumps.ps1` existe depuis le 7 août pour ça et n'a
+/// jamais été appliqué : la clé de registre est absente. On ne dépend donc plus
+/// de Windows ni d'un réglage que personne n'a lancé.
+///
+/// Une minute : au-delà du seuil de Windows (cinq secondes) d'un ordre de
+/// grandeur, donc jamais sur une lenteur ; assez tôt pour que le vidage décrive
+/// le blocage et pas ce qui l'a suivi.
+const DUMP_AFTER: Duration = Duration::from_secs(60);
+
 /// Une commande qui occupe le fil de l'interface plus longtemps que ça est
 /// déjà une gêne visible — trois images perdues à soixante hertz.
 const SLOW: Duration = Duration::from_millis(300);
@@ -171,6 +203,8 @@ pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
         let mut answered = Instant::now();
         let mut said: Option<Instant> = None;
+        let mut gap = AGAIN;
+        let mut dumped = false;
         let mut failures = 0u32;
 
         loop {
@@ -199,6 +233,10 @@ pub fn start(app: AppHandle) {
                         answered.elapsed().as_secs()
                     );
                 }
+                // Le gel est fini : l'espacement et le vidage repartent à zéro,
+                // sinon le prochain serait décrit par les réglages du précédent.
+                gap = AGAIN;
+                dumped = false;
                 answered = Instant::now();
                 continue;
             }
@@ -209,10 +247,11 @@ pub fn start(app: AppHandle) {
             }
             // Une fois, puis toutes les `AGAIN` : c'est la répétition qui donne
             // la durée, et l'espacement qui garde le journal lisible.
-            if said.is_some_and(|when| when.elapsed() < AGAIN) {
+            if said.is_some_and(|when| when.elapsed() < gap) {
                 continue;
             }
             said = Some(Instant::now());
+            gap = (gap * 2).min(AGAIN_MAX);
             /* **Le numéro de processus, et il a coûté une enquête.**
              *
              * Deux better-vibes ouverts écrivent dans le même journal, et rien
@@ -221,9 +260,96 @@ pub fn start(app: AppHandle) {
              * deux processus était trois cents millisecondes d'écart entre deux
              * durées censées être la même. */
             log::error!("[watch] (pid {}) {}", std::process::id(), diagnose(frozen));
+
+            // Une fois par gel, et après la ligne : si l'écriture du vidage
+            // devait mal tourner, on veut au moins avoir dit qu'on gelait.
+            if !dumped && frozen >= DUMP_AFTER {
+                dumped = true;
+                snapshot_process(&app, frozen);
+            }
         }
     });
 }
+
+/// Le vidage du processus pendant qu'il est bloqué.
+///
+/// **`MiniDumpNormal`, pas un vidage complet.** Le complet fait deux à six cents
+/// mégaoctets et emporte tout le tas ; le normal donne la liste des modules et
+/// **la pile de chaque fil**, ce qui est exactement la question posée : qui
+/// attend quoi. Quelques mégaoctets, écrits une fois par gel.
+///
+/// À côté du journal, parce que c'est là qu'on ira le chercher : la phrase du
+/// guetteur et le fichier qu'elle annonce doivent tenir dans le même geste.
+///
+/// Se vider soi-même est moins sûr que de le faire depuis l'extérieur — c'est
+/// notre propre processus qui écrit. Ça ne gêne pas ici : le fil bloqué n'est
+/// pas celui qui écrit, et un vidage imparfait vaut mieux que les deux gels
+/// qu'on vient de perdre faute d'en avoir un.
+#[cfg(windows)]
+fn snapshot_process(app: &AppHandle, frozen: Duration) {
+    use tauri::Manager;
+
+    let Ok(dir) = app.path().app_log_dir() else {
+        return;
+    };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    // L'heure locale, comme les lignes du journal : un vidage qu'on ne peut pas
+    // aligner sur la phrase qui l'annonce se cherche deux heures plus loin.
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let path = dir.join(format!("gel-{stamp}-{}.dmp", std::process::id()));
+
+    match write_dump(&path) {
+        Ok(()) => log::error!(
+            "[watch] gel de {} s : vidage écrit dans {} — la pile du fil de \
+             l'interface y est, ouvrir avec WinDbg ou Visual Studio",
+            frozen.as_secs(),
+            path.display()
+        ),
+        Err(e) => log::error!("[watch] vidage impossible : {e}"),
+    }
+}
+
+/// L'appel système, isolé pour être éprouvé.
+///
+/// Un vidage qui échoue en silence est pire que pas de vidage : on croit avoir
+/// une pile le jour où l'on en a besoin, et on n'a rien. Séparé du reste, il se
+/// teste sur le processus de test lui-même — voir plus bas.
+#[cfg(windows)]
+fn write_dump(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Diagnostics::Debug::{MiniDumpNormal, MiniDumpWriteDump};
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
+
+    let file = std::fs::File::create(path).map_err(|e| format!("{} : {e}", path.display()))?;
+
+    let done = unsafe {
+        MiniDumpWriteDump(
+            GetCurrentProcess(),
+            GetCurrentProcessId(),
+            HANDLE(file.as_raw_handle()),
+            MiniDumpNormal,
+            None,
+            None,
+            None,
+        )
+    };
+
+    done.map_err(|e| {
+        // Le fichier vide ne dirait rien et ferait croire à un vidage.
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        format!("refusé par le système : {e}")
+    })
+}
+
+/// Ailleurs, rien : `MiniDumpWriteDump` est une fonction Windows, et les
+/// équivalents (`gcore`, `lldb`) demandent un outil extérieur qu'on ne peut pas
+/// supposer installé. Les deux gels qu'on cherche à lire sont sur Windows.
+#[cfg(not(windows))]
+fn snapshot_process(_app: &AppHandle, _frozen: Duration) {}
 
 /// Ce qu'on peut dire honnêtement du gel en cours.
 ///
@@ -277,4 +403,30 @@ fn diagnose(frozen: Duration) -> String {
         }
     }
     out
+}
+
+#[cfg(all(test, windows))]
+mod test {
+    /// Le vidage s'écrit vraiment, et c'en est un.
+    ///
+    /// **Le seul test qui compte ici.** Le reste du guetteur se lit ; celui-ci
+    /// dépend d'un appel système, de quatre drapeaux de compilation et d'un
+    /// descripteur de fichier passé en brut — quatre façons de rendre un fichier
+    /// vide le jour du gel, et aucune ne se voit à la lecture.
+    ///
+    /// `MDMP` est la signature d'un minidump : la présence du fichier ne prouve
+    /// rien, `File::create` l'aurait créé même si l'appel avait échoué.
+    #[test]
+    fn le_vidage_s_ecrit() {
+        let path = std::env::temp_dir().join(format!("bv-test-{}.dmp", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+
+        super::write_dump(&path).expect("le vidage doit s'écrire");
+
+        let raw = std::fs::read(&path).expect("le vidage doit être relisible");
+        assert!(raw.len() > 4096, "vidage trop court : {} octets", raw.len());
+        assert_eq!(&raw[..4], b"MDMP", "ce n'est pas un minidump");
+
+        let _ = std::fs::remove_file(&path);
+    }
 }
