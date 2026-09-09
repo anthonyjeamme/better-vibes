@@ -207,6 +207,14 @@ pub fn run() {
              * n'a jamais eu de témoin. */
             watch::start(app.handle().clone());
 
+            /* Les enfants que la session d'avant n'a pas pu tuer.
+             *
+             * Sous Windows le Job Object l'a déjà fait, avant même qu'on arrive
+             * ici. Ailleurs il n'existe rien de tel, et un arrêt forcé laisse
+             * derrière lui des agents et des serveurs que plus personne ne
+             * réclame. Voir `jobs`. */
+            jobs::reap();
+
             /* Le recyclage des agents oubliés.
              *
              * Un agent est un cache, et il le disait depuis toujours — mais rien
@@ -390,6 +398,10 @@ pub fn run() {
                 // rangé. Retirée trop tôt, une mort pendant l'arrêt passerait
                 // pour un départ propre.
                 vigil::disarm(handle);
+                // Le registre des enfants, après eux : il ne décrit plus rien,
+                // et laissé là il ferait lire au prochain démarrage une liste
+                // de numéros que le système a pu rendre à quelqu'un d'autre.
+                jobs::disarm();
             }
         });
 }

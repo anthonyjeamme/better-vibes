@@ -713,6 +713,7 @@ pub fn start_of(
         // qu'une demande — `strip_ansi` est la garantie.
         .env("NO_COLOR", "1")
         .env("FORCE_COLOR", "0");
+    crate::jobs::isolate(&mut cmd);
 
     let mut child = cmd
         .spawn()
@@ -1127,6 +1128,14 @@ fn kill_tree(child: &mut Child) {
             .stderr(Stdio::null())
             .creation_flags(0x0800_0000);
         let _ = kill.status();
+    }
+    // Elsewhere, the process group — which is exactly the tree this comment is
+    // about: `sh` starts pnpm, pnpm starts vite, vite starts node. Alive only,
+    // for the reason spelled out in `acp::kill_tree`: a reaped pid is a number
+    // the system has taken back. See `jobs::isolate`.
+    #[cfg(not(windows))]
+    if matches!(child.try_wait(), Ok(None)) {
+        crate::jobs::kill_group(child.id());
     }
     let _ = child.kill();
     let _ = child.wait();

@@ -231,6 +231,11 @@ pub fn sweep(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(SWEEP);
         reclaim(&app, None);
+        // Et ce que le recyclage n'a pas pu tuer : l'agent mort tout seul a
+        // rendu son numéro avant qu'on ne le lise, et le moteur qu'il tenait
+        // n'est plus rattaché à personne. Rien d'autre ne repasse le chercher.
+        // Sans effet sous Windows, où le Job Object ne laisse rien traîner.
+        crate::jobs::reap();
     });
 }
 
@@ -1123,6 +1128,7 @@ pub fn oneshot(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
+    crate::jobs::isolate(&mut cmd);
 
     let mut child = cmd
         .spawn()
@@ -1467,6 +1473,7 @@ fn boot(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
+    crate::jobs::isolate(&mut cmd);
 
     let mut child = cmd
         .spawn()
@@ -2257,6 +2264,19 @@ fn kill_tree(child: &mut Child) {
             .stderr(Stdio::null())
             .creation_flags(0x0800_0000);
         let _ = kill.status();
+    }
+    // The group, not the child: killing the Node adapter alone leaves the engine
+    // it started, and that is what filled a mac with forty `claude` processes.
+    // `jobs::isolate` made the child its own group leader, so its pid names the
+    // group.
+    //
+    // Alive only. A child already reaped — `reclaim` does that, by `try_wait`,
+    // to find the ones that died on their own — has given its number back to the
+    // system, and the group we would name might be a stranger's by now.
+    // `jobs::reap` comes back for those, having read the process table.
+    #[cfg(not(windows))]
+    if matches!(child.try_wait(), Ok(None)) {
+        crate::jobs::kill_group(child.id());
     }
     let _ = child.kill();
     let _ = child.wait();
