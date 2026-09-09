@@ -378,12 +378,29 @@ pub fn read(store: &SharedStore, project_id: &str) -> Result<Vec<Service>, Strin
     }
 }
 
+/// **`async` est obligatoire, et c'est le journal du 9 septembre qui l'impose.**
+///
+/// Elle ne fait qu'ouvrir un fichier, ce qui passe pour instantané — tant que le
+/// disque l'est. Pendant l'installation d'une mise à jour Windows, le guetteur
+/// l'a nommée deux fois en cinq minutes : `services_read` a tenu le fil de
+/// l'interface 2211 ms, puis 3597 ms. Trois secondes et demie de fenêtre morte
+/// pour lire quatre cents octets, sur un chemin que l'écran emprunte à chaque
+/// ouverture de projet.
+///
+/// Synchrone, une commande de lecture met donc le gel de l'interface à la merci
+/// de ce que fait le disque, que personne ne contrôle. Le voisin
+/// `services_status` avait déjà fait ce chemin pour la même raison.
 #[tauri::command]
-pub fn services_read(
-    store: tauri::State<'_, SharedStore>,
+pub async fn services_read(
+    app: tauri::AppHandle,
     project_id: String,
 ) -> Result<Vec<Service>, String> {
-    read(&store, &project_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<SharedStore>();
+        read(&store, &project_id)
+    })
+    .await
+    .map_err(|e| format!("reading the services was interrupted: {e}"))?
 }
 
 #[tauri::command]

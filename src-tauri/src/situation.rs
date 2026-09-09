@@ -360,7 +360,7 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
     }
 
     // --- services
-    if let Ok(services) = crate::services::services_read(store.clone(), project_id.to_string()) {
+    if let Ok(services) = crate::services::read(&store, project_id) {
         if !services.is_empty() {
             let sup = app.state::<Supervisor>();
             let status = crate::services::status_of(&sup, project_id, services.clone());

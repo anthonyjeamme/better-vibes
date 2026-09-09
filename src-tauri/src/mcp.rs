@@ -768,7 +768,7 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
     let store = app.state::<SharedStore>();
     let sup = app.state::<Supervisor>();
 
-    let declared = services::services_read(store.clone(), project_id.to_string())?;
+    let declared = services::read(&store, project_id)?;
     let id_arg = || -> Result<String, String> {
         args.get("id")
             .and_then(Value::as_str)

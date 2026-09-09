@@ -871,7 +871,7 @@ fn declared_service_in(
     let cmd = squash(cmd);
 
     let store = app.state::<crate::projects::SharedStore>();
-    let declared = crate::services::services_read(store, project_id.to_string()).ok()?;
+    let declared = crate::services::read(&store, project_id).ok()?;
     declared.into_iter().find(|s| {
         let want = squash(&s.command);
         if want.is_empty() {

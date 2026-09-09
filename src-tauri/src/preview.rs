@@ -294,6 +294,10 @@ fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -
     let mut builder = WebviewBuilder::new(id, WebviewUrl::External(target))
                 .initialization_script(&script)
                 .on_navigation(move |u| {
+                    // Sur le fil de l'interface, et prend le registre en
+                    // bloquant : nommé, sinon le guetteur dirait « aucune
+                    // commande en cours » pendant qu'il le tient.
+                    let _frame = crate::watch::enter("preview:on_navigation");
                     let mut reg = held(&registry());
                     if let Some(tabs) = reg.get_mut(&win) {
                         if let Some(t) = tabs.list.iter_mut().find(|t| t.id == me) {
@@ -435,6 +439,9 @@ pub fn open_from_page(app: &AppHandle, v: &Value) {
 
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
+        // Créer une webview, sur le fil de l'interface, hors de toute commande :
+        // exactement le trou que le guetteur ne savait pas nommer.
+        let _frame = crate::watch::enter("preview:open_from_page");
         let after = (!tab.is_empty()).then_some(tab.as_str());
         if let Err(e) = spawn_tab_at(&app, &label, &url, &project, after, focus) {
             log::warn!("[preview] onglet refusé : {e}");
@@ -499,9 +506,19 @@ pub async fn open_preview(
             event,
             tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
         ) {
+            // Replace toutes les webviews de la rangée, une par une, sur le fil
+            // de l'interface. Aucune commande n'est en cours pendant ce
+            // temps-là — d'où le nom, qui est tout ce qui manquait.
+            //
+            // Ici et pas en tête du rappel : `Moved` part à chaque pixel d'un
+            // déplacement à la souris, et nommer un rappel qui ne fait rien
+            // ferait dire au guetteur « la dernière était
+            // `preview:relayout` » pour le reste de la session.
+            let _frame = crate::watch::enter("preview:relayout");
             relayout(&watcher, &watched);
         }
         if let tauri::WindowEvent::Destroyed = event {
+            let _frame = crate::watch::enter("preview:destroyed");
             held(&insets()).remove(&watched);
             held(&registry()).remove(&watched);
         }

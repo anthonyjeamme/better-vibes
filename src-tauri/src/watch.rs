@@ -135,6 +135,15 @@ impl Drop for Frame {
 
 /// Nomme la commande qui prend le fil, et rend de quoi la dépiler.
 ///
+/// **Pas seulement des commandes, et c'est le gel du 9 septembre qui l'a
+/// imposé.** Vingt et une minutes de fenêtre morte, mémoire à moitié libre, et
+/// pour tout diagnostic : « aucune commande en cours ». Vrai, et inutile — le
+/// fil était pris ailleurs. Or ce qui tourne sur le fil de l'interface **hors**
+/// des commandes est court et connu : les rappels du navigateur — navigation,
+/// redimensionnement, onglet demandé par une page. Ils s'annoncent donc ici
+/// comme le reste, avec un nom en `module:rappel`. Une adresse plutôt qu'un
+/// silence : le module ne sert qu'à ça.
+///
 /// **Ce qu'on mesure ici est l'occupation du fil de l'interface, pas la durée
 /// de la commande** — et c'est voulu. Une commande `async` rend la main dès
 /// qu'elle est confiée à l'exécuteur : son passage ici dure quelques
