@@ -235,9 +235,18 @@ export const acp = {
       cb(e.payload.conversation, e.payload.turn)
     ),
 
-  onClosed: (cb: (conversation: string) => void): Promise<UnlistenFn> =>
-    listen<{ conversation: string }>("acp://closed", (e) =>
-      cb(e.payload.conversation)
+  /**
+   * Un processus d'agent vient de fermer sa sortie.
+   *
+   * `epoch` le nomme, lui, et pas la conversation : voir `Agent::epoch` côté
+   * Rust. Un fil en voit plusieurs, et celui qui meurt n'est pas toujours celui
+   * qui parle — l'appelant compare avec le numéro que `start` lui a rendu.
+   */
+  onClosed: (
+    cb: (conversation: string, epoch: number) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ conversation: string; epoch?: number }>("acp://closed", (e) =>
+      cb(e.payload.conversation, e.payload.epoch ?? 0)
     ),
 
   /**

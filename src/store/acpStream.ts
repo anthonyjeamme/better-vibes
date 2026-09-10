@@ -523,6 +523,21 @@ const restale = new Set<string>();
  */
 const rebuilding = new Set<string>();
 /**
+ * Le processus qui compte, pour chaque fil.
+ *
+ * Un fil en use plusieurs sans le dire : deux fenêtres qui l'ouvrent en même
+ * temps démarrent chacune le sien, et le perdant de la course est tué aussitôt.
+ * Or `acp://closed` ne portait que l'identifiant du fil — la mort du perdant se
+ * lisait donc comme la mort du fil, une seconde après l'envoi du message. Le
+ * bandeau rouge « l'agent s'est arrêté en plein tour » s'affichait par-dessus un
+ * agent qui travaillait, et restait là toute la réponse.
+ *
+ * `start` rend le numéro du processus retenu — le même pour les deux fenêtres,
+ * puisque le perdant rend l'information du gagnant. On garde ce numéro, et
+ * `onClosed` n'écoute que lui.
+ */
+const epochs = new Map<string, number>();
+/**
  * La reconstruction en cours, pour pouvoir **l'attendre**.
  *
  * Un message envoyé pendant qu'on change le processus part dans celui qui
@@ -1533,7 +1548,14 @@ function wire(): Promise<unknown> {
   );
 
   on(
-    acp.onClosed((key) => {
+    acp.onClosed((key, epoch) => {
+      // **Un processus qu'on a déjà remplacé n'a plus le droit de parler pour
+      // le fil.** Deux fenêtres qui ouvrent la même conversation démarrent
+      // chacune un agent ; le second à finir se voit tué sur place, et sa
+      // sortie se referme pendant que le premier répond. Sans ce filtre, sa
+      // fin de tuyau tuait un fil vivant — voir `epochs`.
+      const mine = epochs.get(key);
+      if (mine !== undefined && epoch !== 0 && epoch !== mine) return;
       const before = stateOf(key);
       // Une mort qu'on a demandée n'est pas une panne : `rebuild` tient l'état
       // de bout en bout, et laisser passer ça ici afficherait « morte » au
@@ -1603,6 +1625,10 @@ export function streamOf(key: string) {
       set(key, { status: "starting", error: null });
       try {
         const info = await acp.start(projectId, key);
+        // Avant tout le reste : c'est ce numéro qui décide, jusqu'au prochain
+        // démarrage, quelle mort concerne ce fil.
+        const epoch = (info as { epoch?: number } | null)?.epoch;
+        if (typeof epoch === "number") epochs.set(key, epoch);
 
         // The agent finds its memory again through `session/load`, but doesn't
         // replay the history: we reload our own copy of the transcript, or the

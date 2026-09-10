@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -52,7 +52,22 @@ pub struct Agent {
     /// voir `reclaim`. Partagé avec le fil de lecture : une notification
     /// pendant un long tour est une preuve de vie autant qu'un envoi.
     touched: Arc<AtomicI64>,
+    /// **Quel processus, et pas seulement quelle conversation.**
+    ///
+    /// Une conversation en voit plusieurs au fil de sa vie : celui qui perd la
+    /// course de démarrage, celui qu'on remplace parce que son dossier a
+    /// changé, celui que le recyclage ferme. Tous parlent sur le même canal,
+    /// qui ne porte que l'identifiant du fil — alors la mort de l'un se lisait
+    /// comme la mort du fil, y compris quand le fil était vivant et en train de
+    /// répondre. Ce numéro dit de qui vient l'annonce ; l'interface garde celui
+    /// de l'agent qu'on lui a rendu et ignore les autres.
+    epoch: u64,
 }
+
+/// Le numéro du prochain processus. Monotone pour toute l'application : deux
+/// conversations n'ont jamais le même, donc un événement mal aiguillé ne peut
+/// pas se faire passer pour le bon.
+static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 /// One agent **per conversation**.
 ///
@@ -768,6 +783,7 @@ fn spawn_reader(
     stdin: Sender<Value>,
     turn_text: Arc<Mutex<String>>,
     touched: Arc<AtomicI64>,
+    epoch: u64,
 ) {
     std::thread::spawn(move || {
         for line in reader.lines() {
@@ -834,7 +850,9 @@ fn spawn_reader(
                 _ => {}
             }
         }
-        let _ = app.emit("acp://closed", json!({ "conversation": key }));
+        // Avec son numéro : la fin de *ce* tuyau-là, pas la fin de la
+        // conversation. Voir `Agent::epoch`.
+        let _ = app.emit("acp://closed", json!({ "conversation": key, "epoch": epoch }));
     });
 }
 
@@ -1489,6 +1507,7 @@ fn boot(
     let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
     let turn_text = Arc::new(Mutex::new(String::new()));
     let touched = Arc::new(AtomicI64::new(ticks()));
+    let epoch = NEXT_EPOCH.fetch_add(1, Ordering::SeqCst);
 
     spawn_reader(
         app.clone(),
@@ -1503,6 +1522,7 @@ fn boot(
         stdin.clone(),
         turn_text.clone(),
         touched.clone(),
+        epoch,
     );
 
     std::thread::spawn(move || {
@@ -1522,6 +1542,7 @@ fn boot(
         project_id: project_id.to_string(),
         info: Value::Null,
         touched,
+        epoch,
     };
 
     let init = agent.request(
@@ -1629,7 +1650,11 @@ fn boot(
         }
     }
 
-    let info = json!({ "initialize": init, "session": session, "resumed": resumed });
+    // `epoch` voyage avec le reste : c'est par là que l'interface apprend quel
+    // processus est le sien, et le perdant de la course lui rend celui du
+    // gagnant — donc les deux fenêtres retiennent le même.
+    let info =
+        json!({ "initialize": init, "session": session, "resumed": resumed, "epoch": epoch });
     agent.info = info.clone();
 
     // Nobody held the lock during the boot, so someone else may have booted the
