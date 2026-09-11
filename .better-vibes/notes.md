@@ -58,3 +58,23 @@ Appli better vibes pour remote control ?
 ctrl + p !
 
 
+
+"""
+Ce qui reste ouvert de la session du 10 — le tour sans fin
+Le plafond de trente minutes par tour est parti : on abandonne maintenant sur
+  trente minutes de silence (`MUTE`, `acp.rs`), et une attente `run_start` compte
+  comme signe de vie puisque la sortie d'une commande ne passe pas par le tuyau
+  ACP.
+- Si l'abandon tombe quand même, la réponse tardive est toujours jetée : le
+  lecteur ne trouve plus d'attente pour cet identifiant, et aucun `turn-end`
+  n'arrive jamais pour ce tour. Le fil reste sur « prêt » pour de bon. Il
+  faudrait émettre la fin à l'arrivée de la réponse, même sans personne qui
+  l'attende.
+- `reclaim` lit « occupé » dans `pending`. Après un abandon, un agent qui
+  travaille encore n'y figure plus : il redevient candidat au recyclage, et à
+  l'étroit il peut être fermé en pleine course.
+- Non vérifié : si l'adaptateur ou le moteur imposent, de leur côté, une durée
+  maximale de tour. Si oui, c'est elle qu'il faudrait recopier plutôt que de
+  choisir un chiffre — l'ancien trente minutes était arrivé avec le fichier au
+  premier commit, sans un mot pour le justifier.
+"""

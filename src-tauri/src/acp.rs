@@ -15,7 +15,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,22 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::held::held;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Au bout de combien de **silence** un tour est considéré comme perdu.
+///
+/// Ce n'est pas une durée maximale de tour, et c'est tout le point. Il y en
+/// avait une — trente minutes en dur, arrivée avec le fichier au premier
+/// commit, sans un mot pour la justifier. Un tour d'une heure et demie qui
+/// avance la franchissait, l'interface affichait « tour sans réponse » sous un
+/// agent qui travaillait toujours, et comme l'entrée d'attente était retirée
+/// juste après, la vraie fin ne trouvait plus personne : ce tour ne se
+/// terminait jamais.
+///
+/// Trente minutes de mutisme, donc, à la place. Un tour de trois heures qui
+/// parle n'est pas une panne ; une demi-heure sans une ligne en est une. Et le
+/// seuil ne perd rien de ce que l'ancien plafond attrapait : tout tour qu'il
+/// coupait était déjà muet depuis au moins aussi longtemps.
+const MUTE: Duration = Duration::from_secs(30 * 60);
 
 type Pending = Arc<Mutex<HashMap<i64, SyncSender<Result<Value, Value>>>>>;
 
@@ -1746,6 +1762,53 @@ pub fn transcript_write(
     }
 }
 
+/// Attend la fin du tour, aussi longtemps qu'il donne signe de vie.
+///
+/// Deux signes valent preuve, et il faut les deux :
+///
+/// - **une ligne reçue** — `touched`, que le fil de lecture marque à chaque
+///   message de l'agent, notifications comprises ;
+/// - **une de nos attentes en cours** — un `run_start` avec `wait`. Là l'agent
+///   est muet *parce qu'il nous attend* : la sortie de la commande passe par le
+///   serveur MCP, pas par ce tuyau, et une publication de quarante minutes ne
+///   fait pas bouger `touched` d'un pouce. Sans cette seconde lecture, on
+///   déclarerait perdu le tour le plus vivant qui soit.
+///
+/// Le silence se mesure donc à partir du plus récent des deux. `Disconnected`
+/// ressort tel quel : l'émetteur disparu, plus rien n'arrivera jamais, et
+/// attendre une demi-heure de plus pour le dire ne l'apprendrait à personne.
+/// Le seuil est un argument et non `MUTE` en dur : une demi-heure ne se teste
+/// pas, et c'est justement la reprise du compte qui demandait un test.
+fn wait_turn(
+    rx: &Receiver<Result<Value, Value>>,
+    touched: &Arc<AtomicI64>,
+    project_id: &str,
+    conversation: &str,
+    limit: Duration,
+) -> Result<Result<Value, Value>, RecvTimeoutError> {
+    let mute = limit.as_millis() as i64;
+    let mut wait = limit;
+    loop {
+        match rx.recv_timeout(wait) {
+            Err(RecvTimeoutError::Timeout) => {
+                let heard = if crate::runs::still_waiting(project_id, conversation) {
+                    ticks()
+                } else {
+                    touched.load(Ordering::Relaxed)
+                };
+                let quiet = ticks().saturating_sub(heard);
+                if quiet >= mute {
+                    return Err(RecvTimeoutError::Timeout);
+                }
+                // Il a donné signe pendant qu'on attendait : on se rendort le
+                // temps qui reste à son silence, pas une durée pleine de plus.
+                wait = Duration::from_millis((mute - quiet) as u64);
+            }
+            other => return other,
+        }
+    }
+}
+
 /// **`async` is mandatory.** The situation we put at the head of a turn queries
 /// the real state of the services, so it opens one connection per port. Built
 /// on the main thread, every message sent froze the interface.
@@ -1855,6 +1918,9 @@ pub async fn acp_prompt(
         }),
     )?;
     let pending = agent.pending.clone();
+    // La preuve de vie du tour : le fil de lecture la marque à chaque ligne
+    // reçue. C'est elle qui décide de l'abandon, plus bas.
+    let touched = agent.touched.clone();
     drop(guard);
 
     // Le départ du tour, diffusé à toutes les fenêtres comme sa fin l'est
@@ -1865,8 +1931,9 @@ pub async fn acp_prompt(
 
     // A turn can last minutes: we don't block the command.
     let convo = conversation.clone();
+    let pid = project_id.clone();
     std::thread::spawn(move || {
-        let outcome = rx.recv_timeout(Duration::from_secs(60 * 30));
+        let outcome = wait_turn(&rx, &touched, &pid, &convo, MUTE);
         let said = held(&turn_text).clone();
         let payload = match outcome {
             Ok(Ok(v)) => json!({ "ok": true, "result": v, "text": said }),
@@ -1878,7 +1945,10 @@ pub async fn acp_prompt(
                 held(&pending).remove(&id);
                 json!({
                     "ok": false,
-                    "error": "turn with no answer (timed out)",
+                    "error": format!(
+                        "tour sans réponse — plus un mot de l'agent depuis {} minutes",
+                        MUTE.as_secs() / 60
+                    ),
                     "text": said
                 })
             }
@@ -2318,6 +2388,42 @@ mod tests {
             .iter()
             .map(|(k, m)| (k.to_string(), now - m * 60_000))
             .collect()
+    }
+
+    /// Le tour qu'on tuait : il travaille bien au-delà du seuil, mais il parle.
+    /// Le compte du silence doit repartir à chaque ligne, sans plafond de durée.
+    #[test]
+    fn un_tour_qui_parle_n_expire_pas() {
+        let (tx, rx) = sync_channel::<Result<Value, Value>>(1);
+        let touched = Arc::new(AtomicI64::new(ticks()));
+        // Il donne signe toutes les 20 ms pendant 300 ms, soit trois fois le
+        // seuil, puis répond. Le battement est bien plus court que le seuil :
+        // un système chargé peut retarder un signe sans rendre le test faux.
+        let vivant = touched.clone();
+        std::thread::spawn(move || {
+            for _ in 0..15 {
+                std::thread::sleep(Duration::from_millis(20));
+                vivant.store(ticks(), Ordering::Relaxed);
+            }
+            let _ = tx.send(Ok(json!("fini")));
+        });
+
+        let start = Instant::now();
+        let out = wait_turn(&rx, &touched, "p", "c", Duration::from_millis(100));
+        assert_eq!(out.unwrap().unwrap(), json!("fini"));
+        assert!(start.elapsed() >= Duration::from_millis(250), "il a été coupé");
+    }
+
+    /// Et celui qui se tait vraiment est bien rendu, sans attendre le double du
+    /// seuil : c'est le silence qu'on mesure, pas les tours de boucle.
+    #[test]
+    fn un_tour_muet_est_rendu() {
+        let (_tx, rx) = sync_channel::<Result<Value, Value>>(1);
+        let touched = Arc::new(AtomicI64::new(ticks()));
+        let start = Instant::now();
+        let out = wait_turn(&rx, &touched, "p", "c", Duration::from_millis(50));
+        assert!(matches!(out, Err(RecvTimeoutError::Timeout)));
+        assert!(start.elapsed() < Duration::from_millis(500));
     }
 
     /// Le cas qui a coûté la session : douze fils ouverts le matin, deux dont
