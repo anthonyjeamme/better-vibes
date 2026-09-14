@@ -201,9 +201,27 @@ Copy-Item $Setup $Out -Force
 #
 # On repart de ce qui est **en ligne**, pas d'une copie locale : c'est le seau
 # qui fait foi, et publier depuis une autre machine ne doit pas amputer le fil.
+#
+# **Et on le relit en UTF-8, explicitement.** Sans `charset` dans le
+# `Content-Type`, PowerShell 5.1 décode le corps de la réponse en ISO-8859-1 :
+# chaque « é » revenait en « Ã© », repartait en UTF-8 à la publication
+# suivante, et revenait « ÃÂ© » à celle d'après. Un octet accentué doublait à
+# chaque version — le fil pesait 168 Mo à la 0.4.43, et wrangler a fini par
+# refuser d'envoyer un fichier de plus de 300 Mo. On lit donc les octets bruts
+# et on les décode nous-mêmes.
+#
+# `WebClient.DownloadData` et non `Invoke-WebRequest` : ce dernier rend déjà
+# une **chaîne** pour un `application/json`, donc déjà décodée de travers — il
+# n'y a plus d'octets à sauver à ce moment-là.
+function Read-Json($url) {
+    $client = New-Object Net.WebClient
+    try { $bytes = $client.DownloadData($url) } finally { $client.Dispose() }
+    [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+}
+
 $History = @()
 try {
-    $existing = Invoke-RestMethod "$BaseUrl/releases/history.json" -ErrorAction Stop
+    $existing = Read-Json "$BaseUrl/releases/history.json"
     if ($existing) { $History = @($existing) }
 } catch {
     # Premier passage : on amorce avec ce que le manifeste en ligne annonce
@@ -212,7 +230,7 @@ try {
     # tout le monde a installée.
     Write-Host "Pas d'historique en ligne — amorçage depuis le manifeste." -ForegroundColor Yellow
     try {
-        $prev = Invoke-RestMethod "$BaseUrl/releases/latest.json" -ErrorAction Stop
+        $prev = Read-Json "$BaseUrl/releases/latest.json"
         if ($prev.version) {
             $History = @(@{ version = $prev.version; date = $prev.pub_date; notes = $prev.notes })
         }
