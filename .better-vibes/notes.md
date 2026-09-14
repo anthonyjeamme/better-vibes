@@ -78,3 +78,30 @@ Le plafond de trente minutes par tour est parti : on abandonne maintenant sur
   choisir un chiffre — l'ancien trente minutes était arrivé avec le fichier au
   premier commit, sans un mot pour le justifier.
 """
+
+
+"""
+Le gel de la fenêtre — la cause, session du 14 septembre
+Trois des quatre vidages écrits par `watch` ont la même pile, et elle nomme la
+cause : le fil de l'interface attend `tao::platform_impl::platform::keyboard::
+KEY_EVENT_BUILDERS`, un `parking_lot::Mutex` que **lui-même** tient déjà.
+
+Le chemin : tao prend ce verrou global pour tout message clavier, puis appelle
+`process_message`, qui appelle `PeekMessageW`. `PeekMessageW` délivre les
+messages *envoyés* en attente — ici depuis `msctf` / `textinputframework`, par
+COM — et la fenêtre est rappelée d'un cran plus bas, sur le même fil. Le verrou
+n'est pas réentrant : l'attente ne finit jamais. Il faut tuer l'application.
+
+Réparé en amont : `tao` 0.36 a supprimé le global, le constructeur d'événement
+clavier vit maintenant dans les données de la fenêtre, sans verrou. Mais
+`tauri-runtime-wry` 2.11.4 demande toujours `tao ^0.35` — la correction n'est
+pas atteignable par une montée de version. Il faudrait un fork de tao 0.35.3
+avec un `try_lock` à la place du `lock`, et un `[patch.crates-io]`. Décision non
+prise.
+
+Le quatrième vidage (12 sept, 21:03) est un autre animal : bloqué dans
+`win32u`, dans la boucle d'événements, et il s'est **débloqué** au bout de
+1551 s. Rien ne dit encore de quoi.
+
+Pour relire tout ça : `node scripts/lire-gel.mjs`.
+"""

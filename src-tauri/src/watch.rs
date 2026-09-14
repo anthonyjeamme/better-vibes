@@ -281,6 +281,10 @@ pub fn start(app: AppHandle) {
 /// À côté du journal, parce que c'est là qu'on ira le chercher : la phrase du
 /// guetteur et le fichier qu'elle annonce doivent tenir dans le même geste.
 ///
+/// **Et il se lit sans rien installer** : `scripts/lire-gel.mjs`. Le vidage
+/// seul ne suffisait pas — quatre ont été écrits et aucun ouvert, faute d'un
+/// débogueur sur le poste. Le premier qu'on a lu nommait la cause en une ligne.
+///
 /// Se vider soi-même est moins sûr que de le faire depuis l'extérieur — c'est
 /// notre propre processus qui écrit. Ça ne gêne pas ici : le fil bloqué n'est
 /// pas celui qui écrit, et un vidage imparfait vaut mieux que les deux gels
@@ -301,9 +305,14 @@ fn snapshot_process(app: &AppHandle, frozen: Duration) {
     let path = dir.join(format!("gel-{stamp}-{}.dmp", std::process::id()));
 
     match write_dump(&path) {
+        // **Le nom d'un outil qu'on a.** La phrase disait « ouvrir avec WinDbg
+        // ou Visual Studio » ; ni l'un ni l'autre n'est installé, et les quatre
+        // premiers vidages sont restés fermés pour cette seule raison. Elle
+        // nomme maintenant `scripts/lire-gel.mjs`, qui lit le dernier vidage
+        // sans rien installer.
         Ok(()) => log::error!(
             "[watch] gel de {} s : vidage écrit dans {} — la pile du fil de \
-             l'interface y est, ouvrir avec WinDbg ou Visual Studio",
+             l'interface y est, la lire avec `node scripts/lire-gel.mjs`",
             frozen.as_secs(),
             path.display()
         ),
