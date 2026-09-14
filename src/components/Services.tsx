@@ -528,38 +528,12 @@ export default function Services({ projectId }: { projectId: string }) {
                   </span>
                 )}
 
-                {/* The port observed in the output is worth the declared one. */}
-                {(s.dir || port || s.locks.length > 0) && (
-                  <span {...cn("meta")}>
-                    {s.dir && (
-                      <span {...cn(":pill")}>
-                        {s.dir.replace(/[\\/]+$/, "")}/
-                      </span>
-                    )}
-                    {/* Locks are visible: they're what explains why two things
-                        don't start together. Without them, serialising looks
-                        like a failure. */}
-                    {s.locks.map((l) => (
-                      <span
-                        key={l}
-                        {...cn(":pill")}
-                        title={t("services.lockHint")}
-                      >
-                        ⛓ {l}
-                      </span>
-                    ))}
-                    {port && (
-                      <span
-                        {...cn(":pill", ":port")}
-                        title={
-                          t(s.port ? "services.portDeclared" : "services.portSeen")
-                        }
-                      >
-                        :{port}
-                      </span>
-                    )}
-                  </span>
-                )}
+                {/* Ni dossier, ni verrou, ni port sous le nom. Trois puces
+                    pour une ligne qu'on cherche par son nom : elles
+                    doublaient la hauteur de chaque carte pour redire ce que
+                    la fiche du service et le menu contextuel disent déjà.
+                    Le port n'est pas perdu — il tient encore le bouton
+                    d'ouverture et son infobulle. */}
 
                 {/* We detect, we propose, you trigger. */}
                 {installs[s.id] && (

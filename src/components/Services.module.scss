@@ -239,23 +239,12 @@
 
 // Le double-clic ouvre le service : sélectionner un mot au passage n'aurait
 // aucun sens. La sortie, elle, reste sélectionnable — c'est du texte à copier.
-.name,
-.meta {
-  user-select: none;
-}
-
 .name {
+  user-select: none;
   min-width: 0;
   display: flex;
   align-items: baseline;
   font-size: 12.5px;
-}
-
-.meta {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
 }
 
 // Le jaune de « ton tour » : quelque chose attend une décision. Ce n'est pas

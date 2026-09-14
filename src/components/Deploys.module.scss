@@ -90,6 +90,9 @@
   align-items: center;
   gap: 7px;
   padding: 3px 4px;
+  // Le garde-fou : ce qui ne tient toujours pas se coupe au bord de la ligne
+  // au lieu de sortir du panneau.
+  overflow: hidden;
   border: 0;
   border-radius: 5px;
   background: none;
@@ -128,8 +131,14 @@
 //
 // Plus large qu'une branche seule : le nom porte désormais le projet **et** le
 // flux (« boutique · main »), et neuf caractères le coupaient au premier mot.
+// `0 1 auto` et non `0 0 auto` : à 18 ch, le nom plus la pastille d'
+// environnement plus l'heure dépassaient la largeur du panneau, et un nom qui
+// ne cède pas pousse le reste de la ligne hors du cadre. Il cède maintenant
+// avant de déborder — jusqu'à `min-width`, en dessous de quoi il ne dirait
+// plus rien.
 .name {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 6ch;
   max-width: 18ch;
   overflow: hidden;
   text-overflow: ellipsis;

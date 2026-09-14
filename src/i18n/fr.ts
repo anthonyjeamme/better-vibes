@@ -41,8 +41,6 @@ const fr: Partial_<Catalogue> = {
 
   services: {
     add: "Ajouter",
-    portDeclared: "port déclaré",
-    portSeen: "port vu au démarrage",
     notAnswered: "Le serveur n'a pas encore répondu",
     installing: "installation…",
     missingDeps: "dépendances manquantes",
@@ -78,8 +76,6 @@ const fr: Partial_<Catalogue> = {
     blocked: "En attente : « {name} » retient {lock}.",
     passed: "Réussie",
     failed: "Échouée · code {code}",
-    lockHint:
-      "Ressource exclusive : rien d'autre qui la retient ne tournera en même temps",
     noOutput: "aucune sortie",
     askOutput: "Poser une question sur cette sortie",
     toSort: "{count} à trier",

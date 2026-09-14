@@ -42,8 +42,6 @@ const en = {
 
   services: {
     add: "Add",
-    portDeclared: "declared port",
-    portSeen: "port seen at startup",
     notAnswered: "The server hasn't answered yet",
     installing: "installing…",
     missingDeps: "missing dependencies",
@@ -79,8 +77,6 @@ const en = {
     blocked: "Waiting: “{name}” holds {lock}.",
     passed: "Passed",
     failed: "Failed · code {code}",
-    lockHint:
-      "Exclusive resource: nothing else holding it runs at the same time",
     noOutput: "no output",
     askOutput: "Ask about this output",
     toSort: "{count} to sort",
