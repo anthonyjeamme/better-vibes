@@ -105,3 +105,18 @@ Le quatrième vidage (12 sept, 21:03) est un autre animal : bloqué dans
 
 Pour relire tout ça : `node scripts/lire-gel.mjs`.
 """
+
+
+"""
+Déclarer un service — ce qui manque, session du 15 septembre
+Le panneau relit maintenant `services.json` à chaque tour (2,5 s), donc un
+service ajouté par l'agent finit par apparaître. Mais l'agent n'a aucun outil
+pour le déclarer : `services_list`, `service_start/stop/restart/logs`, et c'est
+tout. Il écrit le fichier à la main — sans validation, sans identifiant garanti
+unique, et sans que personne prévienne l'interface.
+
+Ce qu'il faudrait : un `service_add` côté Rust, qui écrive et émette un
+`services://changed` comme `tasks.rs` le fait déjà pour `tasks://changed`.
+L'apparition serait immédiate, et la déclaration passerait par un chemin qui
+peut refuser. Non fait.
+"""

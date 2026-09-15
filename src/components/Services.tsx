@@ -129,35 +129,48 @@ export default function Services({ projectId }: { projectId: string }) {
     [projectId]
   );
 
-  useEffect(() => {
-    let alive = true;
-    invoke<Service[]>("services_read", { projectId })
-      .then((list) => {
-        if (!alive) return;
-        setServices(list);
-        void refreshStatus(list);
-      })
-      .catch((e) => setError(String(e)));
-    return () => {
-      alive = false;
-    };
+  /**
+   * La liste elle-même, relue à chaque tour.
+   *
+   * **`services.json` change sous nos pieds.** L'agent n'a pas d'outil pour
+   * déclarer un service : il écrit le fichier, et personne ne prévient
+   * l'interface. Lue une seule fois à l'ouverture du projet, la liste
+   * continuait d'afficher ce qui était déclaré ce jour-là — un service ajouté
+   * pendant la session n'apparaissait qu'au projet suivant. La barre du bas et
+   * la vignette relisaient déjà à chaque tour ; c'est le panneau qui mentait.
+   *
+   * On ne remplace l'état que si le texte a bougé : sinon chaque tour donnerait
+   * un tableau d'identité neuve, et l'effet qui pose l'intervalle se
+   * relancerait en boucle.
+   */
+  const refresh = useCallback(async () => {
+    const list = await invoke<Service[]>("services_read", { projectId });
+    setServices((prev) =>
+      JSON.stringify(prev) === JSON.stringify(list) ? prev : list
+    );
+    await refreshStatus(list);
   }, [projectId, refreshStatus]);
+
+  useEffect(() => {
+    refresh().catch((e) => setError(String(e)));
+  }, [refresh]);
 
   // A service can die on its own: we observe rather than assume.
   useEffect(() => {
-    poll.current = window.setInterval(() => void refreshStatus(services), 2500);
-    const stop = subscribe(
-      listen("service://ended", () => void refreshStatus(services))
-    );
+    poll.current = window.setInterval(() => void refresh(), 2500);
+    const stop = subscribe(listen("service://ended", () => void refresh()));
     return () => {
       window.clearInterval(poll.current);
       stop();
     };
-  }, [services, refreshStatus]);
+  }, [refresh]);
 
+  // Écrire **avant** d'afficher : depuis que le panneau relit le fichier toutes
+  // les 2,5 s, poser l'état en premier laissait une fenêtre où la relecture
+  // tombait sur l'ancien contenu et faisait reculer la liste sous les yeux.
   const persist = async (list: Service[]) => {
-    setServices(list);
     await invoke("services_write", { projectId, services: list });
+    setServices(list);
     void refreshStatus(list);
   };
 
