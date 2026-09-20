@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { COMPACT, peek, streamOf, type Auto } from "./acpStream";
+import { whyCompact } from "../lib/compactRule";
 
 /**
  * Compacter un fil resté silencieux, **avant qu'il ne refroidisse**.
@@ -13,6 +14,11 @@ import { COMPACT, peek, streamOf, type Auto } from "./acpStream";
  * soit un dixième ; reprendre à froid coûte sa réécriture, soit le double.
  * Six fois moins, et le compactage réarme l'heure au passage — sur une pause
  * courte, le fil ne refroidit alors même plus.
+ *
+ * **Et plus du tout une fois qu'il a refroidi.** Vivant ne veut pas dire chaud :
+ * le processus survit à une nuit de veille, le cache serveur non. Passé l'heure,
+ * compacter coûte la réécriture entière qu'on cherchait à éviter — voir
+ * `lib/compactRule`, qui tient les deux bords.
  *
  * **Seulement les fils dont le moteur est vivant.** Un fil sans processus n'a
  * plus de cache à sauver côté serveur qu'on puisse atteindre à bas prix : le
@@ -113,18 +119,18 @@ async function sweep(projectId: string) {
      * La taille ne regarde pas l'inactivité — un fil qui travaille et qui
      * grossit est précisément celui qu'il faut couper, et l'attendre au repos
      * reviendrait à ne jamais le couper.
+     *
+     * Le partage des bornes est dans `lib/compactRule` : c'est la seule partie
+     * décidable sans processus ni réglages, donc la seule qu'un banc tienne.
      */
-    const big = ceiling > 0 && used >= ceiling;
-    const cooling =
-      idle > 0 && used >= floor && !!at && now - at >= idle * 60_000;
-    if (!big && !cooling) continue;
+    const why = whyCompact({ used, at }, { idle, ceiling, floor }, now);
+    if (!why) continue;
 
     running.add(c.id);
     // La règle qui a tranché part avec la commande : c'est ce que la ligne
     // « auto » aura à expliquer au survol, et personne d'autre ne le sait.
-    // La taille passe en premier quand les deux sont vraies — c'est elle qui
-    // pèse cinq fois l'autre, donc celle qu'on a voulu couper.
-    const auto: Auto = big ? { why: "size", n: ceiling } : { why: "idle", n: idle };
+    const auto: Auto =
+      why === "size" ? { why, n: ceiling } : { why, n: idle };
     void streamOf(c.id)
       .prompt(notes ? `${COMPACT} ${notes}` : COMPACT, { command: COMPACT, auto })
       .catch(() => {})

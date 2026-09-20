@@ -11,6 +11,7 @@ import {
 } from "../acp";
 import { translate } from "../i18n";
 import { subscribe } from "../lib/subscribe";
+import { COLD_TTL } from "../lib/compactRule";
 import { planSpent } from "./plan";
 
 /**
@@ -2145,13 +2146,15 @@ export function useAcpTurn(key: string = MAIN): TurnState {
 }
 
 /**
- * Le cache de prompt tient une heure, et **chaque appel la relance**.
+ * L'heure du cache, tenue en un seul endroit — `lib/compactRule`.
  *
- * Un fil ne refroidit donc pas parce qu'il est vieux, mais parce que personne
- * ne lui a parlé. Voir `Usage.at` : c'est l'âge de cet horodatage qui **est**
- * la température.
+ * Elle était écrite ici, et une deuxième fois dans le panneau des fils, et la
+ * règle de compactage n'en tenait aucune des deux : elle compactait des fils
+ * que le panneau affichait déjà comme froids. Deux copies d'un chiffre, c'est
+ * deux moitiés d'application qui peuvent se contredire sans que rien ne le
+ * signale.
  */
-export const COLD_TTL = 60 * 60 * 1000;
+export { COLD_TTL };
 
 /** A-t-il dépassé l'heure, à cet instant ? */
 function isCold(key: string, now: number): boolean {

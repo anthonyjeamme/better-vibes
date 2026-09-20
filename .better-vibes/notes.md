@@ -120,3 +120,38 @@ Ce qu'il faudrait : un `service_add` côté Rust, qui écrive et émette un
 L'apparition serait immédiate, et la déclaration passerait par un chemin qui
 peut refuser. Non fait.
 """
+
+
+"""
+Le compactage automatique sur un cache mort — session du 20 septembre
+La règle du silence n'avait qu'un bord. « Au moins cinquante minutes sans
+parler » restait vrai six heures plus tard, alors que le cache de prompt est
+mort au bout d'une heure : passé ce délai, compacter relit le fil entier au prix
+plein pour produire un résumé que personne n'a demandé. Trois conversations de
+335 000 à 895 000 jetons y sont passées, à 2 h du matin, après qu'un Mac en
+veille s'est réveillé seul pour sa maintenance.
+
+La décision vit maintenant dans `src/lib/compactRule.ts`, avec ses deux bords,
+et `scripts/try-compactrule.ts` tient les cas — dont la moitié sont des cas où
+il ne faut rien faire. `COLD_TTL` y est écrit une seule fois : il l'était trois
+fois, et le panneau des fils affichait « froid » pendant que le balayage
+compactait les mêmes fils.
+
+La taille, elle, ne regarde toujours pas l'heure : un fil trop gros sera réécrit
+au prochain message de toute façon, le couper ne fait qu'avancer une dépense due.
+
+Le cas de la réouverture, trouvé en vérifiant : l'horodatage du dernier tour est
+relu depuis le stockage local (`usage:<clé>`), donc il vaut hier et non zéro. Dès
+que le moteur d'un fil repasse à « prêt », l'ancienne règle voyait un silence
+d'un jour et coupait dans la minute. C'est le bord du haut qui l'arrête.
+
+Non vérifié : rien de tout ça n'a été observé dans l'application, seulement lu
+dans le code et exercé par le banc.
+
+`compactIdle` a été retiré de `.better-vibes/settings.json` pendant la session :
+la règle de silence est éteinte sur ce projet. À rallumer par les réglages.
+
+Lié, toujours ouvert : la note « auto compacter QUE les fils qui ont encore un
+onglet ouvert ». C'est déjà à peu près le cas sans l'avoir décidé — le balayage
+exige un moteur vivant, et un moteur ne démarre que sur un fil affiché.
+"""

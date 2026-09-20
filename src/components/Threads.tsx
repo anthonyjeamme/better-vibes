@@ -5,18 +5,19 @@ import getClassName from "../lib/classname";
 import { locale, useT } from "../i18n";
 import { useAcpStream, usageOf } from "../store/acpStream";
 import { FLOOR_DEFAULT } from "../store/compact";
+import { COLD_TTL } from "../lib/compactRule";
 import styles from "./Threads.module.scss";
 
 const cn = getClassName(styles);
 
 /**
- * The prompt cache holds an hour, and **every call restarts it**.
+ * The very hour the compaction rule obeys — same constant, not a second copy.
  *
- * So a thread doesn't cool because the session is old; it cools because nobody
- * spoke to it. Sixty minutes is the extended TTL Claude Code asks for, and it
- * isn't ours to change.
+ * The panel said “cold” while the sweep was still compacting those same
+ * threads, because each side held its own sixty minutes. A number that decides
+ * spending belongs in one place.
  */
-const TTL = 60 * 60 * 1000;
+const TTL = COLD_TTL;
 
 /**
  * À partir d'où la barre passe au jaune : les quinze dernières minutes.
