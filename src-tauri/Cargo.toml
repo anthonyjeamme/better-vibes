@@ -81,3 +81,11 @@ windows = { version = "0.62", features = [
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
 ] }
+
+# Un `tao` à nous, le temps que la correction d'amont devienne atteignable.
+# Une seule ligne change : le verrou clavier global se prend en `try_lock` et
+# non en `lock`, sinon le fil de l'interface s'attend lui-même et la fenêtre
+# gèle pour de bon. Le pourquoi en entier est au-dessus de cette ligne, dans
+# `patches/tao-0.35.3/src/platform_impl/windows/event_loop.rs`.
+[patch.crates-io]
+tao = { path = "../patches/tao-0.35.3" }

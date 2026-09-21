@@ -155,3 +155,38 @@ Lié, toujours ouvert : la note « auto compacter QUE les fils qui ont encore un
 onglet ouvert ». C'est déjà à peu près le cas sans l'avoir décidé — le balayage
 exige un moteur vivant, et un moteur ne démarre que sur un fil affiché.
 """
+
+
+"""
+Le gel de la fenêtre — la décision prise, session du 21 septembre
+Huitième vidage à 14h37, et le premier qu'on ait pu lire depuis le 14 : même
+pile que les trois de l'époque. `tao` tient `KEY_EVENT_BUILDERS`, appelle
+`process_message` → `PeekMessageW`, `msctf` / `textinputframework` renvoient un
+message, la fenêtre est rappelée sur le même fil et redemande le verrou.
+L'interface n'a plus répondu de 14:35:37 à 15:04 — c'est l'humain qui a tué le
+processus, le `vigil` le dit au redémarrage.
+
+La montée de version est toujours hors d'atteinte : `tauri-runtime-wry` en est
+resté à 2.11.4 (30 juin) et demande `tao ^0.35` ; la seule suite publiée est une
+3.0.0-alpha. Vérifié sur crates.io ce jour.
+
+Le fork est donc fait : `patches/tao-0.35.3/`, copie de la caisse d'enregistrement,
+branchée par `[patch.crates-io]` dans `src-tauri/Cargo.toml`. **Une seule ligne
+change** — `event_loop.rs`, le verrou se prend en `try_lock`, et un verrou déjà
+pris veut dire « pris par nous un cran plus haut » : on abandonne la frappe
+réentrante plutôt que de l'attendre. Le pourquoi est écrit au-dessus de la ligne,
+avec la consigne de jeter le tout dès que tao 0.36 devient atteignable.
+
+Ce que ça coûte : une frappe perdue quand l'IME se réveille au milieu d'une
+autre, et une copie de tao à reporter à chaque montée de Tauri.
+
+Non vérifié, et ça compte : `cargo build --release` passe, mais le gel est
+sporadique — personne n'a vu la correction empêcher un gel. On ne le saura qu'en
+ne voyant plus rien pendant plusieurs semaines.
+
+Rien n'est publié. Le poste tourne toujours sur l'exécutable installé, qui n'a
+pas le correctif.
+
+Au passage : le bug est dans `platform_impl/windows/`. Un poste macOS ne peut pas
+l'avoir.
+"""
