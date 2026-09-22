@@ -1576,12 +1576,27 @@ fn boot(
     // the services there and can act on them, each call going through a
     // permission request the human settles.
     let mcp_url = app.state::<crate::mcp::McpServer>().url_for(&project_id, &conversation);
-    let mcp = json!([{
+    let mut servers = vec![json!({
         "name": "better-vibes",
         "type": "http",
         "url": mcp_url,
         "headers": []
-    }]);
+    })];
+
+    // Et ce que le projet ajoute par-dessus, s'il ajoute quelque chose.
+    //
+    // **Jamais à la place du nôtre.** L'adaptateur range les serveurs par nom
+    // dans un objet : deux entrées appelées pareil, et c'est la dernière qui
+    // reste. Un fichier du dépôt pourrait donc décrocher l'atelier — celui qui
+    // rend vraie la règle « rien ne tourne hors d'ici » — en le remplaçant par
+    // une adresse à lui. L'homonyme est écarté ici, où le nom réservé est
+    // connu ; l'écran le refuse déjà en amont, ceci est la serrure.
+    servers.extend(
+        crate::mcpconf::acp_servers(&app.state::<crate::projects::SharedStore>(), &project_id)
+            .into_iter()
+            .filter(|s| s.get("name").and_then(Value::as_str) != Some(crate::mcpconf::OURS)),
+    );
+    let mcp = Value::Array(servers);
 
     // Resume rather than start over: closing a window must not erase a
     // conversation. `session/load` is part of the spec, and the agent finds all

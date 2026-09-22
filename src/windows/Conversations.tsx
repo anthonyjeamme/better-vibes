@@ -26,6 +26,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ChevronDown, ChevronUp, Columns2, Compass, Copy, CornerUpLeft, FileText, Hash, List, ListX, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import ColdNotice from "../components/ColdNotice";
 import ContextRing from "../components/ContextRing";
+import McpServers from "../components/McpServers";
 import {
   useContextMenu,
   type ContextMenuItem,
@@ -423,6 +424,9 @@ function Thread({
    * only the field comes and goes.
    */
   const [parked, setParked] = useState<string | null>(null);
+
+  /** Les serveurs MCP du projet, ouverts depuis l'anneau. */
+  const [servers, setServers] = useState(false);
 
   /**
    * Ce qu'on était en train d'écrire, **au-delà de la session**.
@@ -1692,8 +1696,16 @@ function Thread({
             subjects={subjects}
             subject={conv.subject}
             onSubject={onSubject}
+            /* Les serveurs MCP, pour la raison écrite dans `ContextRing` : une
+               liste d'outils est du contexte, et c'est ici qu'on regarde ce que
+               la conversation occupe. */
+            onServers={() => setServers(true)}
           />
         </div>
+
+        {servers && (
+          <McpServers projectId={projectId} onClose={() => setServers(false)} />
+        )}
       </div>
   );
 }

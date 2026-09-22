@@ -1,0 +1,217 @@
+.McpServers {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+// Le titre d'un des deux groupes. Ils ne se ressemblent pas par hasard : ce
+// sont deux listes du même objet, et ce qui les sépare est qui les tient.
+.section {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 -2px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+
+  &:first-child {
+    margin-top: 0;
+  }
+}
+
+// Redemander : au bout du titre, discret. La question coûte quelques secondes
+// et quelques processus — elle ne se repose que si on la pose.
+.recheck {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  letter-spacing: 0;
+  text-transform: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+
+  &:hover {
+    color: var(--text);
+  }
+}
+
+// Ce que le serveur a répondu au moteur. Un mot, pas une pastille : « répond »
+// se lit, un point vert se devine.
+.state {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--ok);
+
+  &.ko {
+    color: var(--danger);
+  }
+}
+
+// Une ligne par serveur : ce qu'il est à gauche, ce qu'on en fait à droite.
+.row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-muted);
+
+  // Éteint : il reste lisible, il ne compte simplement plus. Le faire
+  // disparaître aurait rendu introuvable le geste qui le rallume.
+  &.off {
+    opacity: 0.55;
+  }
+
+  // L'atelier : le même meuble, sans les boutons — c'est un fait, pas un
+  // réglage.
+  &.ours {
+    background: var(--surface-0);
+    border-style: dashed;
+  }
+}
+
+.what {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+// La commande ou l'adresse, sous le nom : c'est ce qui distingue deux serveurs
+// qu'on aurait nommés pareil à un caractère près.
+.detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-faint);
+
+  &.mono {
+    font-family: var(--mono);
+    font-size: 10.5px;
+  }
+}
+
+// Le même champ que dans l'édition d'un service : deux écrans qui font écrire
+// une commande doivent se ressembler.
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  > span {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-faint);
+  }
+
+  input,
+  textarea {
+    width: 100%;
+    padding: 7px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--surface-0);
+    color: var(--text);
+    font-size: 12px;
+    font-family: var(--mono);
+    resize: vertical;
+
+    &::placeholder {
+      color: var(--text-faint);
+      font-family: inherit;
+    }
+    &:focus {
+      outline: none;
+      border-color: var(--border-strong);
+    }
+  }
+}
+
+.kinds {
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+}
+
+.kind {
+  flex: 1;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 11px;
+  transition:
+    background var(--t),
+    color var(--t);
+
+  &:hover {
+    color: var(--text-muted);
+  }
+  &.on {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+}
+
+// L'explication suit le champ qu'elle explique, et s'y rattache par une marge
+// négative : c'est une note, pas une ligne de plus.
+.hint {
+  margin: -6px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-faint);
+}
+
+.error {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+// La suppression armée : le mot remplace l'icône, à la place de l'icône.
+.danger {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  color: var(--danger);
+
+  &:hover {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    border-color: var(--danger);
+  }
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}

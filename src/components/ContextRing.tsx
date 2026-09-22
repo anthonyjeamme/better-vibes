@@ -1,4 +1,4 @@
-import { Check, Compass, Layers, Lock, LockOpen } from "lucide-react";
+import { Blocks, Check, Compass, Layers, Lock, LockOpen } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
@@ -136,6 +136,7 @@ export default function ContextRing({
   onCompact,
   keep,
   onKeep,
+  onServers,
   subjects,
   subject,
   onSubject,
@@ -151,6 +152,8 @@ export default function ContextRing({
   keep?: boolean;
   /** Absent quand la protection ne se règle pas d'ici. */
   onKeep?: () => void;
+  /** Ouvrir les serveurs MCP du projet. Absent quand ça ne se règle pas d'ici. */
+  onServers?: () => void;
   /** Les sujets déclarés du projet. Vide tant qu'on n'en a créé aucun. */
   subjects?: { id: string; name: string }[];
   /** Le sujet que ce fil suit, ou vide. */
@@ -184,6 +187,24 @@ export default function ContextRing({
         <Lock size={12} strokeWidth={1.75} />
       ),
       onSelect: onKeep,
+    });
+  }
+
+  /**
+   * Les serveurs MCP, dans le même groupe que les deux au-dessus.
+   *
+   * Ce n'est pas un réglage de fil — il vaut pour le projet — et pourtant il
+   * est ici. **Une liste d'outils est du contexte** : chaque serveur branché
+   * écrit ses outils en tête de chaque tour, et c'est relu à chaque appel.
+   * Brancher un serveur de plus est l'une des rares choses qui changent d'un
+   * coup ce que l'anneau montre ; la question se pose donc exactement là où
+   * l'on regarde ce que la conversation occupe.
+   */
+  if (onServers) {
+    items.push({
+      label: t("context.servers"),
+      icon: <Blocks size={12} strokeWidth={1.75} />,
+      onSelect: onServers,
     });
   }
 

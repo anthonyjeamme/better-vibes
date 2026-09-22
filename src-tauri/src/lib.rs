@@ -17,6 +17,7 @@ mod git;
 mod held;
 mod jobs;
 mod mcp;
+mod mcpconf;
 mod mem;
 mod notes;
 mod plan;
@@ -288,6 +289,12 @@ pub fn run() {
             subjects::subject_remove,
             settings::settings_read,
             settings::settings_write,
+            mcpconf::mcp_servers_read,
+            mcpconf::mcp_engine_files,
+            mcpconf::mcp_engine_list,
+            mcpconf::mcp_engine_do,
+            mcpconf::mcp_engine_add,
+            mcpconf::mcp_servers_write,
             claude::claude_mode,
             claude::claude_set_mode,
             avatar::avatar_read,
