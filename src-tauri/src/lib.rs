@@ -24,6 +24,7 @@ mod plan;
 mod prefs;
 mod preview;
 mod projects;
+mod purge;
 mod runs;
 mod scan;
 mod secrets;
@@ -245,6 +246,11 @@ pub fn run() {
              * ouverts ont fini par épuiser la mémoire de la machine : les deux
              * interfaces figées ensemble, dix-sept minutes. Voir `acp::reclaim`. */
             acp::sweep(app.handle().clone());
+
+            /* Le ménage de `.better-vibes/` : journaux d'exécution, fils fermés,
+             * images que plus rien ne cite. Au démarrage parce que rien ne
+             * tourne encore — voir `purge`. */
+            purge::sweep(app.handle());
 
             windows::open_launcher_window(app.handle(), windows::LAUNCHER)?;
             Ok(())

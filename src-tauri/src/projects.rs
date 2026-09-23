@@ -98,7 +98,7 @@ impl Store {
         }
     }
 
-    fn sorted(&self) -> Vec<Project> {
+    pub(crate) fn sorted(&self) -> Vec<Project> {
         let mut out: Vec<Project> = self
             .registry
             .projects
