@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { Check, RotateCcw, Send, X } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
@@ -8,6 +7,7 @@ import { openTask } from "../store/openTask";
 import type { Task, TaskState } from "../tasks";
 import StateIcon from "./TaskStateIcon";
 import Composer, { type ComposerHandle } from "./composer/Composer";
+import { NEVER_BLOB, writeAttachments } from "../lib/attachments";
 import styles from "./Chain.module.scss";
 
 const cn = getClassName(styles);
@@ -33,9 +33,6 @@ const stoppable = (s: TaskState) =>
  *  d'ici : ils attendent d'être lus. */
 const retriable = (s: TaskState) =>
   s === "annulee" || s === "interrompue" || s === "echouee";
-
-/** Un pavé collé reste dans le texte : la demande est ce qu'on a collé. */
-const NEVER = { lines: Number.MAX_SAFE_INTEGER, chars: Number.MAX_SAFE_INTEGER };
 
 /** Un horodatage `2026-09-23T14:32:05`, lu en heure locale — celle qu'on écrit. */
 const at = (stamp: string) => new Date(stamp).getTime();
@@ -109,18 +106,7 @@ export default function Chain({ id, projectId }: { id: string; projectId: string
    * chemin, et l'agent lit le disque.
    */
   const onFiles = useCallback(
-    async (files: File[]) => {
-      const paths: string[] = [];
-      for (const f of files) {
-        const p = await invoke<string>("attachment_write", {
-          projectId,
-          name: f.name || "collage.png",
-          bytes: Array.from(new Uint8Array(await f.arrayBuffer())),
-        }).catch(() => "");
-        if (p) paths.push(p);
-      }
-      return paths;
-    },
+    (files: File[]) => writeAttachments(projectId, files),
     [projectId]
   );
 
@@ -151,7 +137,7 @@ export default function Chain({ id, projectId }: { id: string; projectId: string
             onFiles={onFiles}
             onBlob={async () => ""}
             onLeave={() => {}}
-            blobAt={NEVER}
+            blobAt={NEVER_BLOB}
           />
         </div>
         <div {...cn("bar")}>

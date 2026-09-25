@@ -25,6 +25,8 @@ import { Markdown } from "./Markdown";
 import Modal from "./Modal";
 import Said from "./Said";
 import Stream from "./Stream";
+import Composer, { type ComposerHandle } from "./composer/Composer";
+import { NEVER_BLOB, writeAttachments } from "../lib/attachments";
 import { tasks as api, taskThread, type Task, type TaskState } from "../tasks";
 import type { Entry } from "../store/acpStream";
 
@@ -178,7 +180,14 @@ export default function TaskDetail({
    */
   const thread = taskThread(task.id);
   const s = useAcpStream(thread);
+  /** Le texte du champ, pour savoir s'il y a quelque chose à envoyer. Ce qui
+   *  part est relu dans l'éditeur : c'est lui qui sait où sont les images. */
   const [steer, setSteer] = useState("");
+  const composer = useRef<ComposerHandle>(null);
+  const onFiles = useCallback(
+    (files: File[]) => writeAttachments(projectId, files),
+    [projectId]
+  );
   /** La correction qu'on renvoie à un cadrage qui tombe à côté. */
   const [fix, setFix] = useState("");
   /** Ce qu'on est en train de jeter dans la frontière. */
@@ -270,14 +279,16 @@ export default function TaskDetail({
   };
 
   const intervene = () => {
-    const text = steer.trim();
+    const text = composer.current?.read().text.trim() ?? "";
     if (!text) return;
     if (!running) {
       if (!canFollow || busy) return;
+      composer.current?.clear();
       setSteer("");
       onFollow(text);
       return;
     }
+    composer.current?.clear();
     setSteer("");
     // `steer`, not `prompt`: the field promised to join the running turn, and
     // it actually queued a second turn behind it. See `acp_steer`.
@@ -562,17 +573,22 @@ export default function TaskDetail({
 
             {(running || canFollow) && (
               <div {...cn("steer")}>
-                <textarea
-                  value={steer}
-                  placeholder={t(running ? "taskDetail.steer" : "taskDetail.follow")}
-                  onChange={(e) => setSteer(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      intervene();
-                    }
-                  }}
-                />
+                {/* L'éditeur des conversations, pour qu'une image collée s'y
+                    pose — un `textarea` ne reçoit que du texte. */}
+                <div {...cn("field")}>
+                  <Composer
+                    handle={composer}
+                    initial={null}
+                    placeholder={t(running ? "taskDetail.steer" : "taskDetail.follow")}
+                    onText={setSteer}
+                    onSend={intervene}
+                    onKey={() => false}
+                    onFiles={onFiles}
+                    onBlob={async () => ""}
+                    onLeave={() => {}}
+                    blobAt={NEVER_BLOB}
+                  />
+                </div>
                 <button
                   {...cn(":btn", ":sm", ":primary")}
                   disabled={!steer.trim() || (!running && busy)}
