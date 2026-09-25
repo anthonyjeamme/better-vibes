@@ -25,7 +25,8 @@ import { Markdown } from "./Markdown";
 import Modal from "./Modal";
 import Said from "./Said";
 import Stream from "./Stream";
-import { tasks as api, taskThread, type Task } from "../tasks";
+import { tasks as api, taskThread, type Task, type TaskState } from "../tasks";
+import type { Entry } from "../store/acpStream";
 
 /** Une remarque posée sur un but. Le reste de la capture ne nous sert pas ici. */
 interface Capture {
@@ -36,6 +37,10 @@ interface Capture {
 import styles from "./TaskDetail.module.scss";
 
 const cn = getClassName(styles);
+
+/** Ce dans quoi on peut écrire pour affiner : une tâche rendue, ou coupée. */
+const followable = (s: TaskState) =>
+  s === "a_valider" || s === "terminee" || s === "interrompue" || s === "echouee";
 
 /**
  * Un bloc de la colonne de droite : un bandeau, un chevron, et ce qu'il replie.
@@ -127,6 +132,7 @@ export default function TaskDetail({
   onOpen,
   onApprove,
   onReframe,
+  onFollow,
 }: {
   task: Task;
   /** Ses sous-tâches. Vide pour une tâche ordinaire, et c'est le cas courant. */
@@ -152,6 +158,8 @@ export default function TaskDetail({
   onApprove: () => void;
   /** Le cadrage tombe à côté : on le renvoie avec une phrase. */
   onReframe: (fix: string) => void;
+  /** Une retouche sur une tâche rendue : l'agent repart sur le même fil. */
+  onFollow: (text: string) => void;
 }) {
   const t = useT();
   /**
@@ -177,8 +185,30 @@ export default function TaskDetail({
   const [jot, setJot] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const running = task.state === "en_cours";
-  const live = running ? s.entries.slice(s.turnStart) : [];
   const remaining = task.checks.filter((c) => !c.done).length;
+
+  /**
+   * **Le fil entier, pas le seul tour en cours.** Une tâche se reprend : ce
+   * qu'on a dit la fois d'avant est le contexte de ce qu'on écrit maintenant.
+   *
+   * En mémoire tant que l'application ne s'est pas relancée ; sinon relu sur
+   * le disque — la session est coupée à la fin de chaque exécution, mais son
+   * transcrit reste, et c'est lui qu'on montre.
+   */
+  const [saved, setSaved] = useState<Entry[]>([]);
+  const inMemory = s.entries.length > 0;
+  useEffect(() => {
+    if (inMemory) return;
+    void invoke<Entry[]>("transcript_read", { projectId, conversation: thread })
+      .then(setSaved)
+      .catch(() => {});
+  }, [inMemory, projectId, thread]);
+  const entries = inMemory ? s.entries : saved;
+  /** Une conversation à montrer : à gauche, et le compte rendu passe à droite. */
+  const talking = running || entries.length > 0;
+  const canFollow = followable(task.state);
+  const report = !!task.result || !!task.notes || task.checks.length > 0 ||
+    (task.state === "a_valider" && !task.result) || !!task.commit;
 
   /**
    * Ce qu'un **but** porte en plus d'une tâche.
@@ -189,9 +219,10 @@ export default function TaskDetail({
    */
   const aside = !!task.goal || !!task.decisions || task.frontier.length > 0;
 
+  // En bas à l'ouverture et à chaque entrée : ce qu'on vient lire est la fin.
   useEffect(() => {
-    if (running) scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
-  }, [live.length, running]);
+    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+  }, [entries.length, talking]);
 
   /**
    * La frontière part **telle qu'on la veut**, en entier.
@@ -241,6 +272,12 @@ export default function TaskDetail({
   const intervene = () => {
     const text = steer.trim();
     if (!text) return;
+    if (!running) {
+      if (!canFollow || busy) return;
+      setSteer("");
+      onFollow(text);
+      return;
+    }
     setSteer("");
     // `steer`, not `prompt`: the field promised to join the running turn, and
     // it actually queued a second turn behind it. See `acp_steer`.
@@ -252,12 +289,102 @@ export default function TaskDetail({
     void streamOf(thread).steer(text).catch(() => {});
   };
 
+  const reportParts = (
+    <>
+    {/* The three movements of the report, and they don't resemble each
+        other: one says what happened, another warns, the third asks for a
+        gesture. Three natures of information, three treatments — a stack of
+        identical paragraphs forces you to read everything to know which is
+        which. */}
+    {task.result && (
+      <section {...cn("part", "done")}>
+        <h3 {...cn("partHead")}>
+          <Check size={12} strokeWidth={2.5} />
+          {t("taskDetail.done")}
+        </h3>
+        {/* Markdown: the agent writes lists, paths, `code`. Rendered as
+            plain text, all of that became a slab. */}
+        <div {...cn("prose")}>
+          <Markdown projectId={projectId}>{task.result}</Markdown>
+        </div>
+      </section>
+    )}
+
+    {/* **Une validation sans compte rendu, et on dit pourquoi.**
+
+        `a_valider` s'écrit normalement avec le rapport de l'agent, d'un
+        seul geste. Sans rapport, la tâche a été amenée là autrement — le
+        plus souvent par la réconciliation d'ouverture, qui ramasse ce qui
+        était resté `en_cours` sans que rien ne tourne. La section vide
+        laissait l'humain devant un écran qui ne disait rien de ce qu'il
+        devait faire ; §7 veut qu'un état changé annonce ce qu'il attend.
+
+        Dérivé, jamais stocké : l'absence de compte rendu est le fait
+        lui-même, et une phrase écrite dans le fichier aurait vieilli à la
+        première fois qu'on le remplit. */}
+    {task.state === "a_valider" && !task.result && (
+      <section {...cn("part", "flag")}>
+        <h3 {...cn("partHead")}>
+          <CircleDashed size={12} strokeWidth={2.25} />
+          {t("taskDetail.noReport")}
+        </h3>
+        <div {...cn("prose")}>{t("taskDetail.noReportWhy")}</div>
+      </section>
+    )}
+
+    {task.notes && (
+      <section {...cn("part", "flag")}>
+        <h3 {...cn("partHead")}>
+          <Flag size={12} strokeWidth={2.25} />
+          {t("taskDetail.seen")}
+        </h3>
+        <div {...cn("prose")}>
+          <Markdown projectId={projectId}>{task.notes}</Markdown>
+        </div>
+      </section>
+    )}
+
+    {task.checks.length > 0 && (
+      <section {...cn("part", "todo")}>
+        <h3 {...cn("partHead")}>
+          <ListChecks size={12} strokeWidth={2} />
+          {t("taskDetail.toCheck")}
+          {remaining > 0 && (
+            <span {...cn("left")}>{t("taskDetail.left", { count: remaining })}</span>
+          )}
+        </h3>
+        <ul {...cn("checks")}>
+          {task.checks.map((c, i) => (
+            <li key={i}>
+              <label {...cn("check", { done: c.done })}>
+                <input
+                  type="checkbox"
+                  checked={c.done}
+                  onChange={(e) => onToggle(i, e.target.checked)}
+                />
+                <span>{c.text}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+
+        {task.commit && (
+          <div {...cn("commit")}>
+            <GitCommitHorizontal size={13} strokeWidth={1.75} />
+            {t("taskDetail.closedBy")} <code>{task.commit}</code>
+          </div>
+        )}
+    </>
+  );
+
   return (
     <Modal
       title={task.title}
       subtitle={t("taskDetail.updated", { when: task.updated })}
       onClose={onClose}
-      wide={aside}
+      wide={aside || (talking && report)}
       fill
     >
       {/* Deux colonnes, et la coupure n'est pas décorative : **à gauche le
@@ -291,7 +418,9 @@ export default function TaskDetail({
               </button>
             )}
 
-            {task.request !== task.title && (
+            {/* Dans la conversation, la demande est son premier message : la
+                redire au-dessus la ferait lire deux fois. */}
+            {!talking && task.request !== task.title && (
               <section>
                 <h3 {...cn("section")}>{t("taskDetail.request")}</h3>
                 {/* La demande est du texte que tu as tapé, pas du markdown —
@@ -408,141 +537,65 @@ export default function TaskDetail({
           </section>
         )}
 
-        {running && (
-          <section>
-            <h3 {...cn("section")}>{t("taskDetail.transcript")}</h3>
+        {/* **La conversation de la tâche, et on peut y écrire.** Toute
+            l'idée d'une tâche est un fil qu'on affine : pendant qu'elle
+            tourne, le message rejoint le tour ; rendue, il la relance sur le
+            même fil — l'agent se souvient, le compte rendu à droite est
+            remplacé par le suivant. */}
+        {talking && (
+          <section {...cn("talk")}>
             <div {...cn("live")} ref={scroller}>
-              {live.length === 0 ? (
+              {entries.length === 0 ? (
                 <p {...cn("waiting")}>{t("taskDetail.starting")}</p>
               ) : (
                 <Stream
-                  entries={live}
+                  entries={entries}
                   projectId={projectId}
-                  /* La tranche commence au tour en cours, et le fil a déjà pu
-                     perdre des entrées par le haut : les deux décalages
-                     s'additionnent pour donner le rang absolu du premier. */
-                  from={s.dropped + s.turnStart}
-                  live
+                  // Le fil entier : seul ce que le flux a perdu par le haut
+                  // décale les rangs. Relu du disque, rien n'a été perdu.
+                  from={inMemory ? s.dropped : 0}
+                  live={running}
                   since={s.busySince}
                 />
               )}
             </div>
 
-            <div {...cn("steer")}>
-              <textarea
-                value={steer}
-                placeholder={t("taskDetail.steer")}
-                onChange={(e) => setSteer(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    intervene();
-                  }
-                }}
-              />
-              <button
-                {...cn(":btn", ":sm", ":primary")}
-                disabled={!steer.trim()}
-                onClick={intervene}
-              >
-                <Send size={13} strokeWidth={1.75} />
-              </button>
-            </div>
-          </section>
-        )}
-
-        {/* The three movements of the report, and they don't resemble each
-            other: one says what happened, another warns, the third asks for a
-            gesture. Three natures of information, three treatments — a stack of
-            identical paragraphs forces you to read everything to know which is
-            which. */}
-        {task.result && (
-          <section {...cn("part", "done")}>
-            <h3 {...cn("partHead")}>
-              <Check size={12} strokeWidth={2.5} />
-              {t("taskDetail.done")}
-            </h3>
-            {/* Markdown: the agent writes lists, paths, `code`. Rendered as
-                plain text, all of that became a slab. */}
-            <div {...cn("prose")}>
-              <Markdown projectId={projectId}>{task.result}</Markdown>
-            </div>
-          </section>
-        )}
-
-        {/* **Une validation sans compte rendu, et on dit pourquoi.**
-
-            `a_valider` s'écrit normalement avec le rapport de l'agent, d'un
-            seul geste. Sans rapport, la tâche a été amenée là autrement — le
-            plus souvent par la réconciliation d'ouverture, qui ramasse ce qui
-            était resté `en_cours` sans que rien ne tourne. La section vide
-            laissait l'humain devant un écran qui ne disait rien de ce qu'il
-            devait faire ; §7 veut qu'un état changé annonce ce qu'il attend.
-
-            Dérivé, jamais stocké : l'absence de compte rendu est le fait
-            lui-même, et une phrase écrite dans le fichier aurait vieilli à la
-            première fois qu'on le remplit. */}
-        {task.state === "a_valider" && !task.result && (
-          <section {...cn("part", "flag")}>
-            <h3 {...cn("partHead")}>
-              <CircleDashed size={12} strokeWidth={2.25} />
-              {t("taskDetail.noReport")}
-            </h3>
-            <div {...cn("prose")}>{t("taskDetail.noReportWhy")}</div>
-          </section>
-        )}
-
-        {task.notes && (
-          <section {...cn("part", "flag")}>
-            <h3 {...cn("partHead")}>
-              <Flag size={12} strokeWidth={2.25} />
-              {t("taskDetail.seen")}
-            </h3>
-            <div {...cn("prose")}>
-              <Markdown projectId={projectId}>{task.notes}</Markdown>
-            </div>
-          </section>
-        )}
-
-        {task.checks.length > 0 && (
-          <section {...cn("part", "todo")}>
-            <h3 {...cn("partHead")}>
-              <ListChecks size={12} strokeWidth={2} />
-              {t("taskDetail.toCheck")}
-              {remaining > 0 && (
-                <span {...cn("left")}>{t("taskDetail.left", { count: remaining })}</span>
-              )}
-            </h3>
-            <ul {...cn("checks")}>
-              {task.checks.map((c, i) => (
-                <li key={i}>
-                  <label {...cn("check", { done: c.done })}>
-                    <input
-                      type="checkbox"
-                      checked={c.done}
-                      onChange={(e) => onToggle(i, e.target.checked)}
-                    />
-                    <span>{c.text}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-            {task.commit && (
-              <div {...cn("commit")}>
-                <GitCommitHorizontal size={13} strokeWidth={1.75} />
-                {t("taskDetail.closedBy")} <code>{task.commit}</code>
+            {(running || canFollow) && (
+              <div {...cn("steer")}>
+                <textarea
+                  value={steer}
+                  placeholder={t(running ? "taskDetail.steer" : "taskDetail.follow")}
+                  onChange={(e) => setSteer(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      intervene();
+                    }
+                  }}
+                />
+                <button
+                  {...cn(":btn", ":sm", ":primary")}
+                  disabled={!steer.trim() || (!running && busy)}
+                  title={!running && busy ? t("workspace.taskRunning") : undefined}
+                  onClick={intervene}
+                >
+                  <Send size={13} strokeWidth={1.75} />
+                </button>
               </div>
             )}
+          </section>
+        )}
+
+        {!talking && reportParts}
+
           </div>
 
           {/* Pas de bouton pour la replier. Elle n'apparaît que quand il y a
               quelque chose dedans — la cacher demanderait de savoir qu'elle
               existe, et ce qu'on cache est ce qu'on oublie. */}
-          {aside && (
+          {(aside || (talking && report)) && (
             <div {...cn("aside")}>
+              {talking && reportParts}
               {/* Trois panneaux de même forme, ouverts par défaut.
                   `<details>` plutôt qu'un état à nous : le repli est une chose
                   que le navigateur sait faire, au clavier comme à la souris, et
@@ -680,7 +733,7 @@ export default function TaskDetail({
               }
             >
               <Check size={13} strokeWidth={2} />
-              {t("commit.title")}
+              {t("commit.closeOut")}
             </button>
           )}
         </div>

@@ -23,7 +23,8 @@ export interface ChainView {
 }
 
 export interface ChainActions {
-  send: (chain: string, text: string, confirm: boolean) => Promise<void>;
+  /** `title` : absent, c'est la première ligne de `text`. */
+  send: (chain: string, text: string, confirm: boolean, title?: string) => Promise<void>;
   cancel: (id: string) => Promise<void>;
   retry: (id: string) => Promise<void>;
   approve: (id: string) => void;

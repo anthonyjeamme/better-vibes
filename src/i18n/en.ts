@@ -600,6 +600,8 @@ const en = {
     closedBy: "closed by",
     notTicked: "{count} check(s) not ticked",
     steer: "Steer the agent — your message joins the running turn.",
+    follow: "Refine — your message restarts the agent on this thread. Enter to send.",
+    conversation: "Conversation",
   },
 
   launcher: {

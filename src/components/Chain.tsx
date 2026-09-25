@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Check, RotateCcw, Send, X } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
@@ -6,6 +7,7 @@ import { act, stakeOf, useChain } from "../store/chain";
 import { openTask } from "../store/openTask";
 import type { Task, TaskState } from "../tasks";
 import StateIcon from "./TaskStateIcon";
+import Composer, { type ComposerHandle } from "./composer/Composer";
 import styles from "./Chain.module.scss";
 
 const cn = getClassName(styles);
@@ -31,6 +33,9 @@ const stoppable = (s: TaskState) =>
  *  d'ici : ils attendent d'être lus. */
 const retriable = (s: TaskState) =>
   s === "annulee" || s === "interrompue" || s === "echouee";
+
+/** Un pavé collé reste dans le texte : la demande est ce qu'on a collé. */
+const NEVER = { lines: Number.MAX_SAFE_INTEGER, chars: Number.MAX_SAFE_INTEGER };
 
 /** Un horodatage `2026-09-23T14:32:05`, lu en heure locale — celle qu'on écrit. */
 const at = (stamp: string) => new Date(stamp).getTime();
@@ -70,15 +75,20 @@ function duration(task: Task, now: number) {
  * tout ça est à l'atelier, qui l'a déjà — l'onglet ne fait que demander. Voir
  * `store/chain`.
  */
-export default function Chain({ id }: { id: string }) {
+export default function Chain({ id, projectId }: { id: string; projectId: string }) {
   const t = useT();
   const view = useChain();
+  /** Le texte, pour savoir s'il y a quelque chose à envoyer. Ce qui part est
+   *  relu dans l'éditeur : c'est lui qui sait où sont les images. */
   const [draft, setDraft] = useState("");
+  const composer = useRef<ComposerHandle>(null);
   const [confirm, setConfirm] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   const mine = view.tasks
-    .filter((k) => k.chain === id)
+    // Une tâche close a quitté l'onglet : on l'a lue, validée, c'est fini. Elle
+    // reste au journal du jour, en bas de la liste des tâches.
+    .filter((k) => k.chain === id && k.state !== "terminee")
     .sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id));
   const stake = stakeOf(view, id);
   const ticking = mine.some((k) => k.state === "en_cours");
@@ -91,29 +101,59 @@ export default function Chain({ id }: { id: string }) {
     return () => clearInterval(h);
   }, [ticking]);
 
+  useEffect(() => composer.current?.focus(), []);
+
+  /**
+   * **Une image collée devient un fichier du projet**, nommée à l'endroit du
+   * curseur — la même route que dans une conversation. La demande garde son
+   * chemin, et l'agent lit le disque.
+   */
+  const onFiles = useCallback(
+    async (files: File[]) => {
+      const paths: string[] = [];
+      for (const f of files) {
+        const p = await invoke<string>("attachment_write", {
+          projectId,
+          name: f.name || "collage.png",
+          bytes: Array.from(new Uint8Array(await f.arrayBuffer())),
+        }).catch(() => "");
+        if (p) paths.push(p);
+      }
+      return paths;
+    },
+    [projectId]
+  );
+
   const send = () => {
-    const text = draft.trim();
+    const said = composer.current?.read() ?? { text: "", used: [] };
+    const text = said.text.trim();
     if (!text || !act) return;
+    // Le titre est la première ligne qui dit quelque chose **sans les images** :
+    // une capture collée en tête ferait d'un chemin le nom de la tâche.
+    const bare = said.used.reduce((acc, p) => acc.split(p).join(""), text);
+    const title = bare.split("\n").map((l) => l.trim()).find(Boolean);
+    composer.current?.clear();
     setDraft("");
-    void act.send(id, text, confirm);
+    void act.send(id, text, confirm, title && title !== text ? title : undefined);
   };
 
   return (
     <div {...cn("Chain")}>
       <div {...cn("compose")}>
-        <textarea
-          {...cn("draft")}
-          autoFocus
-          value={draft}
-          placeholder={t("chain.placeholder")}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
+        <div {...cn("draft")}>
+          <Composer
+            handle={composer}
+            initial={null}
+            placeholder={t("chain.placeholder")}
+            onText={setDraft}
+            onSend={send}
+            onKey={() => false}
+            onFiles={onFiles}
+            onBlob={async () => ""}
+            onLeave={() => {}}
+            blobAt={NEVER}
+          />
+        </div>
         <div {...cn("bar")}>
           {/* Choisi à l'envoi, tâche par tâche : une même file mélange ce qu'on
               sait déjà faire et ce qu'on veut voir cadré avant. */}

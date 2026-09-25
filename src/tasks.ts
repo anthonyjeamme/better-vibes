@@ -288,4 +288,22 @@ Quand tu as terminé, termine ta réponse par un bloc \`\`\`json contenant exact
 - \`checks\` : **ce qu'il reste à vérifier** par l'humain. Une action par ligne, avec le résultat attendu. Liste vide si rien ne se vérifie à la main.${register}`;
 }
 
+/**
+ * **Une retouche : on reprend une tâche rendue, sur le même fil.**
+ *
+ * L'agent retrouve sa mémoire par `session/load` — il sait ce qu'il a fait,
+ * il n'y a rien à lui rappeler. Ce qui change, c'est le compte rendu : il
+ * **remplace** le précédent, donc il doit dire l'état de toute la tâche et pas
+ * seulement de la retouche. Sinon une vérification encore à faire disparaît de
+ * l'écran parce que le dernier message parlait d'autre chose.
+ */
+export function followPrompt(text: string, style = ""): string {
+  return taskPrompt(
+    `${text}
+
+(Retouche de la tâche que tu viens de rendre. Ton compte rendu remplace le précédent : il décrit la tâche entière après cette retouche, et reprend les vérifications d'avant qui tiennent toujours.)`,
+    style
+  );
+}
+
 export { parseReport as parseTaskResult } from "./lib/report";

@@ -362,13 +362,25 @@
   }
 }
 
-// Le déroulé en direct, dans la tâche : la conversation n'est pas un passage
-// obligé pour savoir ce qui se passe.
+/* La conversation de la tâche : elle prend toute la hauteur qui reste à
+ * gauche, et c'est elle qui défile — le champ reste en bas, toujours visible.
+ * Déclarée après `.main > *`, à spécificité égale : c'est l'ordre qui fait
+ * gagner son `flex` sur le `0 0 auto`. */
+.talk {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 240px;
+}
+
+// Le déroulé, dans la tâche : la conversation n'est pas un passage obligé pour
+// savoir ce qui se passe.
 .live {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 300px;
+  flex: 1 1 0;
+  min-height: 0;
   overflow-y: auto;
   padding: 10px;
   background: var(--surface-0);

@@ -1154,7 +1154,7 @@ function Thread({
   if (conv.kind === "chain") {
     return (
       <div {...cn("thread", "notesTab", { hidden: !visible })} ref={root}>
-        <Chain id={conv.id} />
+        <Chain id={conv.id} projectId={projectId} />
       </div>
     );
   }

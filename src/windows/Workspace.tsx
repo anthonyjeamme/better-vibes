@@ -24,6 +24,7 @@ import Git from "../components/Git";
 import {
   parseTaskResult,
   taskPrompt,
+  followPrompt,
   tasks as api,
   taskThread,
   type Task,
@@ -80,6 +81,17 @@ const SLOTS = 2;
  * places, il fallait penser aux deux, et un seul oubli rouvrait la porte.
  */
 type Slot = { id: string; mode: "frame" | "run" };
+
+/**
+ * **Le commit est coupé, le temps de le reprendre.**
+ *
+ * Il emportait des centaines de fichiers qui n'étaient pas à la tâche — ce
+ * qui traînait dans l'arbre avant elle. Faux dans un endroit permanent, c'est
+ * pire que rien : pour l'instant une tâche se **clôt** et quitte la liste, et
+ * ce qu'elle a écrit reste sale, visible dans le panneau Git. Le rangement
+ * (`commitTask`, `CommitConfirm`) est gardé tel quel pour y revenir.
+ */
+const COMMIT = false;
 
 /**
  * Ce qu'on retient d'une exécution, le temps qu'elle dure.
@@ -619,9 +631,11 @@ export default function Workspace({
     }
 
     try {
-      const refs = await commitTask(done);
+      // Rien n'est commité pour l'instant : voir `COMMIT`.
+      const refs = COMMIT ? await commitTask(done) : "";
       if (refs) {
-        await api.setCommit(projectId, doneId, refs);
+        // Une retouche commite par-dessus : on garde la trace des deux.
+        await api.setCommit(projectId, doneId, done.commit ? `${done.commit}, ${refs}` : refs);
         setGitKey((k) => k + 1);
       }
     } catch (e) {
@@ -1109,7 +1123,12 @@ export default function Workspace({
     }
   };
 
-  const run = async (task: Task) => {
+  /**
+   * `follow` : une retouche écrite dans une tâche déjà rendue. Même course
+   * qu'une exécution — la place, la photo de l'arbre, le compte rendu, le
+   * commit — seul le message change.
+   */
+  const run = async (task: Task, follow?: string) => {
     if (!free(task)) return;
     take(task.id, "run");
     await api.setState(projectId, task.id, "en_cours");
@@ -1131,9 +1150,10 @@ export default function Workspace({
       const th = streamOf(taskThread(task.id));
       await th.start(projectId);
       // We send the technical prompt, but we show the human request.
-      await th.prompt(taskPrompt(task.request, style), {
-        echoText: task.request,
-      });
+      await th.prompt(
+        follow ? followPrompt(follow, style) : taskPrompt(task.request, style),
+        { echoText: follow ?? task.request }
+      );
     } catch (e) {
       release(task.id);
       runs.current.delete(task.id);
@@ -1221,8 +1241,11 @@ export default function Workspace({
   };
 
   chain.bind({
-    send: async (chainId, text, confirm) => {
-      await api.create(projectId, text, undefined, { chain: chainId, confirm });
+    send: async (chainId, text, confirm, title) => {
+      await api.create(projectId, title ?? text, title ? text : undefined, {
+        chain: chainId,
+        confirm,
+      });
       setQueue(true);
       await fill(await reload());
     },
@@ -1482,15 +1505,18 @@ Correction : ${fix}`), {
             setOpenId(null);
             void run(open);
           }}
+          // On reste sur la tâche : c'est là qu'on regarde la retouche tourner.
+          onFollow={(text) => void run(open, text)}
           onToggle={async (i, done) => {
             await api.toggleCheck(projectId, open.id, i, done);
             await reload();
           }}
-          // Approval opens the commit surface: integration is a human act, and
-          // it leaves a consultable trace.
-          onDone={() => {
+          // Clore, sans commit : voir `COMMIT`. La tâche quitte la liste.
+          onDone={async () => {
             setOpenId(null);
-            setCommitting(open);
+            if (COMMIT) return setCommitting(open);
+            await api.setState(projectId, open.id, "terminee");
+            await reload();
           }}
         />
       )}
@@ -1501,7 +1527,11 @@ Correction : ${fix}`), {
           projectId={projectId}
           onClose={() => setCommitting(null)}
           onCommitted={async (hash) => {
-            await api.setCommit(projectId, committing.id, hash);
+            await api.setCommit(
+              projectId,
+              committing.id,
+              committing.commit ? `${committing.commit}, ${hash}` : hash
+            );
             setCommitting(null);
             setGitKey((k) => k + 1);
             await reload();

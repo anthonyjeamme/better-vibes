@@ -606,6 +606,8 @@ const fr: Partial_<Catalogue> = {
     closedBy: "close par",
     notTicked: "{count} vérification(s) non cochée(s)",
     steer: "Oriente l'agent — ton message rejoint le tour en cours.",
+    follow: "Affine — ton message relance l'agent sur ce fil, Entrée pour envoyer.",
+    conversation: "Conversation",
   },
 
   launcher: {
