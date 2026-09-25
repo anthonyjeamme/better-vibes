@@ -137,9 +137,39 @@ const fr: Partial_<Catalogue> = {
     toCheck: "à valider",
     running: "en cours",
     waiting: "en attente",
+    interrupted: "interrompue",
     failed: "échouée",
     done: "terminée",
+    cancelled: "annulée",
     heldBy: "En attente : la zone « {zone} » est tenue par une tâche qui tourne.",
+  },
+
+  chain: {
+    title: "Enchaînement",
+    placeholder:
+      "Qu'est-ce qu'il faut faire ? Entrée l'envoie dans la file, Maj+Entrée ajoute une ligne.",
+    direct: "Direct",
+    directHint: "L'agent le fait sans rien demander.",
+    confirm: "Avec confirmation",
+    confirmHint:
+      "L'agent lit d'abord, dit ce qu'il a compris et ce qu'il va toucher, puis attend ton accord.",
+    send: "Mettre en file",
+    empty: "Rien d'envoyé pour l'instant. Chaque demande devient une tâche, lancées l'une après l'autre.",
+    framing: "en lecture",
+    approve: "Valider et lancer",
+    cancel: "Annuler",
+    retry: "Remettre en file",
+    stopped: "La file s'est arrêtée après un échec. La suite attend.",
+    restart: "Relancer la file",
+    stake: "{running} en cours · {waiting} en attente",
+    closeTitle: "Fermer cet enchaînement ?",
+    closeHint:
+      "La tâche en cours est coupée — ce qu'elle avait écrit reste dans l'arbre, à vérifier. Celles en attente ne partiront pas.",
+    quitTitle: "Fermer la fenêtre ?",
+    quitHint:
+      "Les tâches en cours sont coupées — ce qu'elles avaient écrit reste dans l'arbre, à vérifier. Celles en attente ne partiront pas.",
+    keepOpen: "Garder ouvert",
+    stopAndClose: "Arrêter et fermer",
   },
 
   plan: {
@@ -839,6 +869,7 @@ const fr: Partial_<Catalogue> = {
     stopDictate: "Arrêter et transcrire",
     fresh: "Nouvelle conversation",
     notes: "Notes du projet",
+    chain: "Enchaîner des tâches",
     resume: "Reprendre",
     unknownCommand: "{name} n'existe pas ici. Connues : {list}",
     opening: "Ouverture de la session…",

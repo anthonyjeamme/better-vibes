@@ -11,7 +11,11 @@ export type TaskState =
   | "echouee"
   /** The agent stopped on its own: too big, or more complicated than expected.
    *  That isn't a failure, it's a question waiting for a conversation. */
-  | "bloquee";
+  | "bloquee"
+  /** Retirée avant d'avoir rien touché. */
+  | "annulee"
+  /** Coupée en plein travail par l'humain : des fichiers ont pu rester à moitié. */
+  | "interrompue";
 
 export interface Check {
   text: string;
@@ -105,6 +109,12 @@ export interface Task {
    * says *what*.
    */
   nature: string;
+  /** L'onglet d'enchaînement qui l'a envoyée. Vide pour toutes les autres. */
+  chain: string;
+  /** Cadrer d'abord, et attendre qu'on valide, plutôt que partir droit. */
+  confirm: boolean;
+  /** Son dernier passage en `en_cours`. Vide si elle n'est jamais partie. */
+  started: string;
 }
 
 /**
@@ -153,8 +163,15 @@ export const tasks = {
     projectId: string,
     title: string,
     request?: string,
-    /** Attachment: a subtask, the capture it resolves, its shot. */
-    link?: { parent?: string; capture?: string; shot?: string }
+    /** Attachment: a subtask, the capture it resolves, its shot — or the
+     *  chain tab that sent it, and how. */
+    link?: {
+      parent?: string;
+      capture?: string;
+      shot?: string;
+      chain?: string;
+      confirm?: boolean;
+    }
   ) =>
     invoke<Task>("task_create", {
       projectId,
@@ -163,6 +180,8 @@ export const tasks = {
       parent: link?.parent ?? null,
       capture: link?.capture ?? null,
       shot: link?.shot ?? null,
+      chain: link?.chain ?? null,
+      confirm: link?.confirm ?? null,
       stamp: stamp(),
       id: newId(),
     }),

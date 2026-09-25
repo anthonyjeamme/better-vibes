@@ -139,9 +139,39 @@ const en = {
     toCheck: "to check",
     running: "running",
     waiting: "waiting",
+    interrupted: "interrupted",
     failed: "failed",
     done: "done",
+    cancelled: "cancelled",
     heldBy: "Waiting: the “{zone}” zone is taken by a task that is running.",
+  },
+
+  chain: {
+    title: "Chain",
+    placeholder:
+      "What should be done? Enter sends it to the queue, Shift+Enter adds a line.",
+    direct: "Straight away",
+    directHint: "The agent does it without asking.",
+    confirm: "With confirmation",
+    confirmHint:
+      "The agent reads first, says what it understood and what it will touch, then waits for you.",
+    send: "Queue it",
+    empty: "Nothing sent yet. Each request becomes a task, run one after the other.",
+    framing: "reading",
+    approve: "Approve and run",
+    cancel: "Cancel",
+    retry: "Queue again",
+    stopped: "The queue stopped after a failure. What follows is waiting.",
+    restart: "Restart the queue",
+    stake: "{running} running · {waiting} waiting",
+    closeTitle: "Close this chain?",
+    closeHint:
+      "The running task is cut off — what it had written stays in the tree, unchecked. The waiting ones will not leave.",
+    quitTitle: "Close the window?",
+    quitHint:
+      "Running tasks are cut off — what they had written stays in the tree, unchecked. The waiting ones will not leave.",
+    keepOpen: "Keep open",
+    stopAndClose: "Stop and close",
   },
 
   plan: {
@@ -840,6 +870,7 @@ const en = {
     stopDictate: "Stop and transcribe",
     fresh: "New conversation",
     notes: "Project notes",
+    chain: "Chain tasks",
     resume: "Resume",
     unknownCommand: "{name} doesn't exist here. Known: {list}",
     opening: "Opening the session…",

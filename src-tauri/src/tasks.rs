@@ -55,6 +55,13 @@ pub enum TaskState {
     /// expected. That is **not** a failure — it's a question put to the human,
     /// and it's waiting for a conversation, not a retry.
     Bloquee,
+    /// Retirée avant d'avoir touché à quoi que ce soit : en attente, ou arrêtée
+    /// sur son cadrage. Rien à vérifier derrière.
+    Annulee,
+    /// **Coupée en plein travail**, par l'humain. Distincte d'`echouee` : ce
+    /// n'est pas l'agent qui a buté, c'est quelqu'un qui l'a arrêté — et ce
+    /// qu'il avait écrit est peut-être encore là, à moitié.
+    Interrompue,
 }
 
 /// The timestamp of work, in the only format we write.
@@ -82,6 +89,8 @@ impl TaskState {
             TaskState::Terminee => "terminee",
             TaskState::Echouee => "echouee",
             TaskState::Bloquee => "bloquee",
+            TaskState::Annulee => "annulee",
+            TaskState::Interrompue => "interrompue",
         }
     }
 
@@ -93,6 +102,8 @@ impl TaskState {
             "terminee" => TaskState::Terminee,
             "echouee" => TaskState::Echouee,
             "bloquee" => TaskState::Bloquee,
+            "annulee" => TaskState::Annulee,
+            "interrompue" => TaskState::Interrompue,
             _ => TaskState::EnAttente,
         }
     }
@@ -311,6 +322,22 @@ pub struct Task {
     /// fills up with everything.
     #[serde(default)]
     pub nature: String,
+    /// **L'onglet d'enchaînement qui l'a envoyée.** Vide pour toutes les autres.
+    ///
+    /// L'onglet ne montre que les siennes, et c'est ce champ qui le permet —
+    /// la tâche reste une tâche ordinaire, visible dans l'atelier comme les
+    /// autres. Rien ne vérifie que l'onglet existe encore : fermé, il laisse
+    /// des tâches qui ne sont plus montrées que là.
+    #[serde(default)]
+    pub chain: String,
+    /// Lire et proposer un cadrage avant d'écrire, plutôt que partir droit.
+    /// Choisi à l'envoi, tâche par tâche.
+    #[serde(default)]
+    pub confirm: bool,
+    /// Le moment où elle est passée `en_cours`, la dernière fois. Ce qui donne
+    /// sa durée : `updated` bouge encore après, au commit.
+    #[serde(default)]
+    pub started: String,
 }
 
 /// The only accepted natures. Everything else is dropped on write.
@@ -360,6 +387,15 @@ fn render(task: &Task) -> String {
     }
     if !task.nature.is_empty() {
         out.push_str(&format!("nature: {}\n", task.nature));
+    }
+    if !task.chain.is_empty() {
+        out.push_str(&format!("chain: {}\n", task.chain));
+    }
+    if task.confirm {
+        out.push_str("confirm: true\n");
+    }
+    if !task.started.is_empty() {
+        out.push_str(&format!("started: {}\n", task.started));
     }
     out.push_str("---\n\n");
 
@@ -475,6 +511,9 @@ fn parse(raw: &str) -> Option<Task> {
     let mut shot = String::new();
     let mut domain: Vec<String> = Vec::new();
     let mut nature = String::new();
+    let mut chain = String::new();
+    let mut confirm = false;
+    let mut started = String::new();
 
     for line in head.lines() {
         let Some((k, v)) = line.split_once(": ") else {
@@ -494,6 +533,9 @@ fn parse(raw: &str) -> Option<Task> {
             "capture" => capture = v,
             "shot" => shot = v,
             "nature" => nature = v,
+            "chain" => chain = v,
+            "confirm" => confirm = v == "true",
+            "started" => started = v,
             "domain" => {
                 domain = v
                     .split(',')
@@ -565,6 +607,9 @@ fn parse(raw: &str) -> Option<Task> {
         capture,
         domain,
         nature,
+        chain,
+        confirm,
+        started,
     })
 }
 
@@ -730,6 +775,8 @@ pub fn task_create(
     parent: Option<String>,
     capture: Option<String>,
     shot: Option<String>,
+    chain: Option<String>,
+    confirm: Option<bool>,
 ) -> Result<Task, String> {
     let title = title.trim();
     if title.is_empty() {
@@ -774,6 +821,9 @@ pub fn task_create(
         // be qualified. See `docs/ordonnanceur.md`.
         domain: Vec::new(),
         nature: String::new(),
+        chain: chain.unwrap_or_default(),
+        confirm: confirm.unwrap_or(false),
+        started: String::new(),
     };
     save(&store, &project_id, &task)?;
     notify(&app);
@@ -916,6 +966,9 @@ pub async fn captures_resolve(
         shot: String::new(),
         domain: Vec::new(),
         nature: String::new(),
+        chain: String::new(),
+        confirm: false,
+        started: String::new(),
     };
     save(&store, &project_id, &parent)?;
 
@@ -955,6 +1008,9 @@ pub async fn captures_resolve(
             // is said: it waits. See `docs/ordonnanceur.md`.
             domain: Vec::new(),
             nature: String::new(),
+            chain: String::new(),
+            confirm: false,
+            started: String::new(),
         };
         save(&store, &project_id, &child)?;
         out.push(child);
@@ -1058,6 +1114,9 @@ pub fn task_set_state(
     stamp: String,
 ) -> Result<Task, String> {
     let mut task = load(&store, &project_id, &id)?;
+    if state == TaskState::EnCours {
+        task.started = stamp.clone();
+    }
     task.state = state;
     task.updated = stamp;
     save(&store, &project_id, &task)?;
@@ -1191,6 +1250,9 @@ pub fn create_of(
         shot: String::new(),
         domain,
         nature,
+        chain: String::new(),
+        confirm: false,
+        started: String::new(),
     };
     save(store, project_id, &task)?;
     notify(app);
@@ -1212,15 +1274,20 @@ pub fn set_state_of(
         "terminee" => TaskState::Terminee,
         "echouee" => TaskState::Echouee,
         "bloquee" => TaskState::Bloquee,
+        "annulee" => TaskState::Annulee,
+        "interrompue" => TaskState::Interrompue,
         other => {
             return Err(format!(
-                "état inconnu : « {other} ». Les seuls valides sont en_attente,                  en_cours, a_valider, terminee, echouee, bloquee."
+                "état inconnu : « {other} ». Les seuls valides sont en_attente,                  en_cours, a_valider, terminee, echouee, bloquee, annulee, interrompue."
             ))
         }
     };
     let mut task = load(store, project_id, id)?;
-    task.state = state;
     task.updated = now_stamp();
+    if state == TaskState::EnCours {
+        task.started = task.updated.clone();
+    }
+    task.state = state;
     save(store, project_id, &task)?;
     notify(app);
     Ok(task)
@@ -1421,12 +1488,18 @@ mod tests {
             unsure: String::new(),
             domain: vec!["atelier".into(), "agent".into()],
             nature: "feature".into(),
+            chain: "cmudtmaio1".into(),
+            confirm: true,
+            started: "2026-08-05T20:01:00".into(),
         };
 
         let back = parse(&render(&task)).expect("une tâche rendue se relit");
 
         assert_eq!(back.born, task.born, "l'origine latérale");
         assert_eq!(back.subject, task.subject, "le sujet");
+        assert_eq!(back.chain, task.chain, "l'onglet d'enchaînement");
+        assert!(back.confirm, "le mode confirmation");
+        assert_eq!(back.started, task.started, "le départ");
         assert_eq!(back.parent, task.parent, "la filiation");
         assert_eq!(back.decisions, task.decisions, "les décisions");
         assert_eq!(back.capture, task.capture, "la capture");

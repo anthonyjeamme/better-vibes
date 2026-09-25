@@ -84,7 +84,8 @@ export async function refables(projectId: string): Promise<Refable[]> {
     // A notes tab isn't a conversation: nobody answers in it, and pointing a
     // note at a note would be pointing at itself.
     ...conversations
-      .filter((c) => c.kind !== "notes")
+      // Un enchaînement non plus : il n'a pas de transcrit à lui.
+      .filter((c) => c.kind !== "notes" && c.kind !== "chain")
       .map((c) => ({
         path: `.better-vibes/logs/transcript-${c.id}.json`,
         label: c.title || c.id,

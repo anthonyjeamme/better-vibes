@@ -4,6 +4,7 @@ import {
   FilePlus2,
   FileText,
   MessageSquarePlus,
+  ListOrdered,
   NotebookPen,
   RotateCcw,
   Trash2,
@@ -91,6 +92,7 @@ export default function SessionPicker({
   projectId,
   onFresh,
   onNotes,
+  onChain,
   onResume,
   onDoc,
 }: {
@@ -98,6 +100,8 @@ export default function SessionPicker({
   onFresh: () => void;
   /** This tab will carry the project's scratch pad, not an agent. */
   onNotes: () => void;
+  /** Cet onglet enverra des tâches, à la suite. */
+  onChain: () => void;
   onResume: (session: PastSession) => void;
   /** Cet onglet portera un fichier du dépôt, à ce chemin. */
   onDoc: (path: string, name: string) => void;
@@ -179,6 +183,13 @@ export default function SessionPicker({
         <button {...cn("fresh", "notes")} onClick={onNotes}>
           <NotebookPen size={15} strokeWidth={1.75} />
           {t("conversation.notes")}
+        </button>
+
+        {/* Entre les deux par le poids : ce n'est pas un dialogue, et ce n'est
+            pas un fichier — on écrit des demandes, et elles partent. */}
+        <button {...cn("fresh", "notes")} onClick={onChain}>
+          <ListOrdered size={15} strokeWidth={1.75} />
+          {t("conversation.chain")}
         </button>
       </div>
 

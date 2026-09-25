@@ -12,7 +12,8 @@ import styles from "./SubjectBar.module.scss";
 
 const cn = getClassName(styles);
 
-const isClosed = (t: Task) => t.state === "terminee" || t.state === "echouee";
+const isClosed = (t: Task) =>
+  t.state === "terminee" || t.state === "echouee" || t.state === "annulee";
 
 /**
  * Le cap de ce fil, au-dessus du fil.

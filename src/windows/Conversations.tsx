@@ -23,7 +23,7 @@ import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ChevronDown, ChevronUp, Columns2, Compass, Copy, CornerUpLeft, FileText, Hash, List, ListX, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Columns2, Compass, Copy, CornerUpLeft, FileText, Hash, List, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import ColdNotice from "../components/ColdNotice";
 import ContextRing from "../components/ContextRing";
 import McpServers from "../components/McpServers";
@@ -35,6 +35,9 @@ import Select from "../components/Select";
 import SubjectBar from "../components/SubjectBar";
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
+import Chain from "../components/Chain";
+import Modal from "../components/Modal";
+import { act as chainAct, peekChain, stakeOf } from "../store/chain";
 import Stream, { asksOf } from "../components/Stream";
 import TabStrip, { TabGhost } from "../components/TabStrip";
 import getClassName from "../lib/classname";
@@ -319,6 +322,8 @@ function leadOf(c: Conversation, onColor: (color: string) => void) {
   // Même raison pour un document : une pastille de couleur sur un fichier du
   // dépôt ne colorerait rien et ne se choisirait nulle part.
   if (c.kind === "doc") return <FileText size={11} strokeWidth={1.75} />;
+  // Un enchaînement non plus : il ne parle à personne, il envoie des tâches.
+  if (c.kind === "chain") return <ListOrdered size={11} strokeWidth={1.75} />;
   return <ColorDot conv={c} onColor={onColor} />;
 }
 
@@ -470,7 +475,8 @@ function Thread({
   // started there would spend a whole context on nobody. Un document non plus,
   // et pour exactement la même raison.
   useEffect(() => {
-    if (pending || conv.kind === "notes" || conv.kind === "doc") return;
+    if (pending || conv.kind === "notes" || conv.kind === "doc" || conv.kind === "chain")
+      return;
     void api.start(projectId).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, conv.id, pending]);
@@ -1124,6 +1130,7 @@ function Thread({
           projectId={projectId}
           onFresh={() => onChoose()}
           onNotes={() => onChoose(undefined, "notes")}
+          onChain={() => onChoose(undefined, "chain")}
           onResume={(session) => onChoose(session)}
           onDoc={(path, name) => onChoose(undefined, "doc", { path, name })}
         />
@@ -1137,6 +1144,17 @@ function Thread({
     return (
       <div {...cn("thread", "notesTab", { hidden: !visible })} ref={root}>
         <Notes projectId={projectId} bare />
+      </div>
+    );
+  }
+
+  // Un enchaînement n'a pas d'agent à lui : chaque tâche part dans son propre
+  // fil, lancé par l'atelier. L'onglet écrit les demandes et montre où elles en
+  // sont.
+  if (conv.kind === "chain") {
+    return (
+      <div {...cn("thread", "notesTab", { hidden: !visible })} ref={root}>
+        <Chain id={conv.id} />
       </div>
     );
   }
@@ -1908,6 +1926,31 @@ export default function Conversations({ projectId }: { projectId: string }) {
   useEffect(() => releaseMic, []);
 
   const [list, setList] = useState<Conversation[]>([]);
+
+  /**
+   * **Fermer un enchaînement arrête ce qu'il a envoyé**, et on le dit avant.
+   *
+   * Seulement s'il reste quelque chose en jeu : un onglet dont tout est fini se
+   * ferme sans rien demander — c'est ce qu'on veut encourager.
+   */
+  const [closing, setClosing] = useState<{
+    chains: string[];
+    running: number;
+    waiting: number;
+    go: () => void;
+  } | null>(null);
+  const guard = (tabs: Conversation[], go: () => void) => {
+    const chains = tabs.filter((c) => c.kind === "chain").map((c) => c.id);
+    let running = 0;
+    let waiting = 0;
+    for (const id of chains) {
+      const s = stakeOf(peekChain(), id);
+      running += s.running;
+      waiting += s.waiting;
+    }
+    if (running + waiting === 0) return go();
+    setClosing({ chains, running, waiting, go });
+  };
   const [active, setActive] = useState<Record<string, string>>(() => {
     try {
       return JSON.parse(localStorage.getItem("conv:active") ?? "{}");
@@ -2080,14 +2123,14 @@ export default function Conversations({ projectId }: { projectId: string }) {
       }
 
       // Notes have neither a session to resume nor a title to guess: the tab's
-      // name says what it carries, and it says it straight away.
-      if (kind === "notes") {
+      // name says what it carries, and it says it straight away. Un
+      // enchaînement non plus.
+      if (kind === "notes" || kind === "chain") {
+        const title = kind === "notes" ? "Notes" : translate("chain.title");
         setList((l) =>
-          l.map((c) =>
-            c.id === id ? { ...c, pending: false, kind, title: "Notes" } : c
-          )
+          l.map((c) => (c.id === id ? { ...c, pending: false, kind, title } : c))
         );
-        void invoke("conversation_rename", { projectId, id, title: "Notes" });
+        void invoke("conversation_rename", { projectId, id, title });
         void invoke("conversation_ready", { projectId, id, kind }).catch(
           () => {}
         );
@@ -2691,7 +2734,9 @@ export default function Conversations({ projectId }: { projectId: string }) {
           void invoke("conversation_move", { projectId, id, to }).catch(() => {});
         };
 
-        const closePane = (tabs: Conversation[]) => {
+        const closePane = (tabs: Conversation[]) =>
+          guard(tabs, () => dropPane(tabs));
+        const dropPane = (tabs: Conversation[]) => {
           const ids = new Set(tabs.map((t) => t.id));
           setList((l) => l.filter((c) => !ids.has(c.id)));
           for (const t of tabs) {
@@ -2702,7 +2747,12 @@ export default function Conversations({ projectId }: { projectId: string }) {
           }
         };
 
-        const remove = (id: string) => {
+        const remove = (id: string) =>
+          guard(
+            list.filter((c) => c.id === id),
+            () => drop(id)
+          );
+        const drop = (id: string) => {
           setList((l) => l.filter((c) => c.id !== id));
           // The process has no reason to exist any more, and there's
           // nothing to lose in it.
@@ -2842,6 +2892,41 @@ export default function Conversations({ projectId }: { projectId: string }) {
       {/* Et le bord droit, qui est le rang après le dernier cadre. */}
       <Gap at={panes.length} live={!!carried} edge />
     </div>
+
+      {closing && (
+        <Modal
+          title={t("chain.closeTitle")}
+          subtitle={t("chain.stake", {
+            running: String(closing.running),
+            waiting: String(closing.waiting),
+          })}
+          onClose={() => setClosing(null)}
+        >
+          <p {...cn("closeHint")}>{t("chain.closeHint")}</p>
+          <div {...cn("closeActions")}>
+            <button
+              {...cn(":btn", ":primary")}
+              data-autofocus
+              onClick={() => setClosing(null)}
+            >
+              {t("chain.keepOpen")}
+            </button>
+            <button
+              {...cn(":btn")}
+              onClick={() => {
+                const { chains, go } = closing;
+                setClosing(null);
+                void (async () => {
+                  for (const id of chains) await chainAct?.halt(id);
+                  go();
+                })();
+              }}
+            >
+              {t("chain.stopAndClose")}
+            </button>
+          </div>
+        </Modal>
+      )}
 
       {/* Ce qu'on porte, dessiné hors de tout découpage. */}
       <DragOverlay dropAnimation={null}>

@@ -28,11 +28,14 @@ const STATES: Record<Task["state"], [rank: number, key: string]> = {
   a_valider: [2, "tasks.toCheck"],
   en_cours: [3, "tasks.running"],
   en_attente: [4, "tasks.waiting"],
-  echouee: [5, "tasks.failed"],
-  terminee: [6, "tasks.done"],
+  interrompue: [5, "tasks.interrupted"],
+  echouee: [6, "tasks.failed"],
+  terminee: [7, "tasks.done"],
+  annulee: [8, "tasks.cancelled"],
 };
 
-const isClosed = (t: Task) => t.state === "terminee" || t.state === "echouee";
+const isClosed = (t: Task) =>
+  t.state === "terminee" || t.state === "echouee" || t.state === "annulee";
 
 /** The day of a `2026-08-01T14:32:05` timestamp. */
 const day = (stamp: string) => stamp.slice(0, 10);

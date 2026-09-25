@@ -8,6 +8,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TriangleAlert } from "lucide-react";
 import { ipc } from "../ipc";
 import getClassName from "../lib/classname";
@@ -15,7 +16,8 @@ import { useT } from "../i18n";
 import { subscribe } from "../lib/subscribe";
 import { blockedBy, schedulable } from "../lib/footprint";
 import { MAIN } from "../acp";
-import { streamOf, useAcpTurn, written } from "../store/acpStream";
+import { peek, streamOf, useAcpTurn, written } from "../store/acpStream";
+import { chain, peekChain, stakeOf } from "../store/chain";
 import CommitConfirm, { type Repo } from "../components/CommitConfirm";
 import Deploys from "../components/Deploys";
 import Git from "../components/Git";
@@ -348,6 +350,8 @@ export default function Workspace({
    * compte rendu d'avant, sans que rien n'ait tourné.
    */
   const consumed = useRef<Set<string>>(new Set());
+  /** Le dernier numéro de tour d'un fil au moment où une course le prend. */
+  const floor = useRef<Map<string, number>>(new Map());
 
   /**
    * Prendre une place, et la rendre.
@@ -357,6 +361,10 @@ export default function Workspace({
    * croirait — celle qui décide.
    */
   const take = (id: string, mode: Slot["mode"]) => {
+    // Les tours d'avant ne sont pas ceux de cette course. Un fil coupé en plein
+    // tour — une tâche annulée — laisse un numéro que personne n'a rangé, et le
+    // guetteur qui renaît pour la relance le prendrait pour une fin.
+    floor.current.set(taskThread(id), peek(taskThread(id)).turnSeq);
     const next = [...held.current, { id, mode }];
     held.current = next;
     setSlots(next);
@@ -541,7 +549,18 @@ export default function Workspace({
     all
       .filter((k) => !k.parent && k.state === "en_attente")
       .filter((k) => !held.current.some((s) => s.id === k.id))
-      .sort((a, b) => b.updated.localeCompare(a.updated));
+      // **Celles d'un onglet d'enchaînement d'abord, dans l'ordre d'envoi.**
+      // On les a tapées l'une après l'autre pour qu'elles partent dans cet
+      // ordre-là ; le reste garde celui du tableau.
+      .sort((a, b) =>
+        a.chain && b.chain
+          ? a.created.localeCompare(b.created) || a.id.localeCompare(b.id)
+          : a.chain
+            ? -1
+            : b.chain
+              ? 1
+              : b.updated.localeCompare(a.updated)
+      );
 
   /**
    * Remplir ce qui est libre.
@@ -570,7 +589,7 @@ export default function Workspace({
 
     for (const task of schedulable(upNext(all), running, zones.current, SLOTS)) {
       if (held.current.length >= SLOTS) return;
-      await launch.current.run?.(task);
+      await launch.current.go?.(task);
     }
   };
 
@@ -637,6 +656,7 @@ export default function Workspace({
   const ended = (thread: string, seq: number, text: string) => {
     const key = `${thread}#${seq}`;
     if (consumed.current.has(key)) return;
+    if (seq <= (floor.current.get(thread) ?? 0)) return;
     consumed.current.add(key);
     file(thread, text);
   };
@@ -693,10 +713,19 @@ export default function Workspace({
   const framed = async (id: string, text: string) => {
     const f = parseFraming(text);
     if (f) await api.setFraming(projectId, id, f);
+    // Une tâche en mode confirmation qui retombe en attente serait reprise
+    // par la file, recadrée, et ainsi de suite sans fin. On la pose devant
+    // l'humain à la place : « à discuter », le cadrage n'a pas pu se lire.
+    else if (launch.current.list.find((k) => k.id === id)?.confirm) {
+      await api.setState(projectId, id, "bloquee");
+    }
     // Le fil n'est pas coupé ici, contrairement à la fin d'une exécution :
     // cadrer, c'est lire le code, et l'exécution qui suit part du même fil. La
     // rouvrir à neuf ferait relire ce qu'on vient de payer.
-    await reload();
+    const all = await reload();
+    // La place qu'il rend sert à la suivante : un cadrage n'attend pas qu'on
+    // le valide pour libérer son créneau.
+    if (queued.current) await fill(all);
   };
 
   /** Fin d'une exécution : le compte rendu, le fil qu'on ferme, la suite. */
@@ -968,7 +997,12 @@ export default function Workspace({
    * Au-dessus du retour anticipé, comme tous les hooks ici — et `run` n'existe
    * que plus bas, d'où la boîte qu'on renseigne après lui.
    */
-  const launch = useRef<{ run?: (t: Task) => Promise<void>; list: Task[] }>({
+  const launch = useRef<{
+    run?: (t: Task) => Promise<void>;
+    /** Ce que la file appelle : cadrer d'abord si la tâche le demande. */
+    go?: (t: Task) => Promise<void>;
+    list: Task[];
+  }>({
     list: [],
   });
   useEffect(
@@ -982,6 +1016,42 @@ export default function Workspace({
       ),
     [projectId]
   );
+
+  /**
+   * **Ce que l'onglet d'enchaînement lit.** Publié ici parce que c'est ici que
+   * vivent la liste et les créneaux — voir `store/chain`.
+   */
+  useEffect(() => {
+    chain.publish({
+      tasks: list,
+      framing: new Set(slots.filter((s) => s.mode === "frame").map((s) => s.id)),
+      queue,
+    });
+  }, [list, slots, queue]);
+  useEffect(() => () => chain.bind(null), []);
+
+  /**
+   * **Fermer la fenêtre arrête tout ce qui tourne**, et on le dit avant.
+   *
+   * Les agents meurent avec elle ; ce qui attendait dans un onglet
+   * d'enchaînement ne partira pas. Sans rien en jeu, la fenêtre se ferme sans
+   * rien demander : l'alerte ne vaut que si elle est rare.
+   */
+  const [leaving, setLeaving] = useState<{ running: number; waiting: number } | null>(
+    null
+  );
+  const leave = useRef(false);
+  useEffect(() => {
+    const un = getCurrentWindow().onCloseRequested((e) => {
+      if (leave.current) return;
+      const running = held.current.length;
+      const { waiting } = stakeOf(peekChain());
+      if (running + waiting === 0) return;
+      e.preventDefault();
+      setLeaving({ running, waiting });
+    });
+    return () => void un.then((f) => f());
+  }, []);
 
   if (!ready) return <div {...cn("booting")} />;
 
@@ -1100,7 +1170,104 @@ export default function Workspace({
   // Ce que l'écouteur ci-dessus appellera. Renseigné ici parce que `run` et
   // `list` n'existent qu'à partir d'ici ; tant qu'il ne l'est pas, un
   // lancement demandé ne trouve personne, ce qui est exactement vrai.
-  launch.current = { run, list };
+  /**
+   * Ce que la file lance : cadrer d'abord si la tâche le demande.
+   *
+   * Seulement depuis `en_attente` — une tâche cadrée est en `cadrage`, et c'est
+   * l'humain qui la fait partir (`onApprove`), pas la file.
+   */
+  const go = (task: Task) =>
+    task.confirm && task.state === "en_attente" ? frame(task) : run(task);
+
+  launch.current = { run, go, list };
+
+  /**
+   * **Arrêter une tâche, où qu'elle en soit.**
+   *
+   * Pas encore partie, ou arrêtée sur son cadrage : rien n'a été écrit, elle
+   * est `annulee`. En plein travail : on coupe l'agent, et elle est
+   * `interrompue` — ce qu'il avait écrit reste sale dans l'arbre, et la
+   * suivante ne l'emportera pas dans son commit (`before` le lui interdit).
+   *
+   * La place est rendue **avant** de tuer l'agent : le guetteur disparaît avec
+   * elle, et la mort du fil ne trouvera plus rien à ranger.
+   */
+  const cancel = async (id: string) => {
+    const slot = held.current.find((s) => s.id === id);
+    const task = launch.current.list.find((k) => k.id === id);
+    if (slot) {
+      release(id);
+      runs.current.delete(id);
+    }
+    // Un cadrage fini garde son fil ouvert pour l'exécution qui devait suivre.
+    if (slot || task?.state === "cadrage" || task?.state === "bloquee") {
+      await streamOf(taskThread(id)).stop().catch(() => {});
+    }
+    await api.setState(
+      projectId,
+      id,
+      slot?.mode === "run" ? "interrompue" : "annulee"
+    );
+    const all = await reload();
+    if (queued.current) await fill(all);
+  };
+
+  /** Remettre en file, à la fin — une tâche annulée, interrompue ou échouée. */
+  const retry = async (id: string) => {
+    await api.setState(projectId, id, "en_attente");
+    // Relancer, c'est demander : la file repart si elle s'était arrêtée.
+    setQueue(true);
+    await fill(await reload());
+  };
+
+  chain.bind({
+    send: async (chainId, text, confirm) => {
+      await api.create(projectId, text, undefined, { chain: chainId, confirm });
+      setQueue(true);
+      await fill(await reload());
+    },
+    cancel,
+    retry,
+    approve: (id) => {
+      const task = list.find((k) => k.id === id);
+      if (task) void run(task);
+    },
+    resume: () => {
+      setQueue(true);
+      void fill(list);
+    },
+    halt: async (chainId) => {
+      const doomed = launch.current.list.filter(
+        (k) =>
+          k.chain === chainId &&
+          (k.state === "en_cours" ||
+            k.state === "en_attente" ||
+            k.state === "cadrage" ||
+            held.current.some((s) => s.id === k.id))
+      );
+      for (const k of doomed) await cancel(k.id);
+    },
+  });
+
+  /** On quitte pour de bon : tout ce qui tourne est arrêté, et noté. */
+  const quit = async () => {
+    setLeaving(null);
+    leave.current = true;
+    // La file s'éteint d'abord : chaque annulation remplit ce qui se libère,
+    // et on ne veut pas lancer une tâche pour la tuer dans la foulée.
+    queued.current = false;
+    setQueue(false);
+    const doomed = [
+      ...held.current.map((s) => s.id),
+      ...launch.current.list
+        .filter(
+          (k) => k.chain && (k.state === "en_attente" || k.state === "cadrage")
+        )
+        .map((k) => k.id),
+    ];
+    for (const id of new Set(doomed)) await cancel(id).catch(() => {});
+    await getCurrentWindow().destroy();
+  };
 
   const create = async () => {
     const text = draft.trim();
@@ -1345,6 +1512,27 @@ Correction : ${fix}`), {
             await reload();
           }}
         />
+      )}
+
+      {leaving && (
+        <Modal
+          title={t("chain.quitTitle")}
+          subtitle={t("chain.stake", {
+            running: String(leaving.running),
+            waiting: String(leaving.waiting),
+          })}
+          onClose={() => setLeaving(null)}
+        >
+          <p {...cn("hint")}>{t("chain.quitHint")}</p>
+          <div {...cn("draftActions")}>
+            <button {...cn(":btn", ":primary")} data-autofocus onClick={() => setLeaving(null)}>
+              {t("chain.keepOpen")}
+            </button>
+            <button {...cn(":btn")} onClick={() => void quit()}>
+              {t("chain.stopAndClose")}
+            </button>
+          </div>
+        </Modal>
       )}
 
       {/* Le fil qui attend, le temps de répondre. `thread` met une permission

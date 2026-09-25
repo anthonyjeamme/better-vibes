@@ -1,5 +1,7 @@
 import {
+  Ban,
   CircleCheck,
+  CircleStop,
   Clock,
   Glasses,
   ListChecks,
@@ -67,6 +69,13 @@ export default function TaskStateIcon({
       return <CircleCheck {...p} />;
     case "echouee":
       return <TriangleAlert {...p} />;
+    // Retirée avant d'avoir rien fait : un refus, sans alarme.
+    case "annulee":
+      return <Ban {...p} />;
+    // Arrêtée en route. Pas le triangle de l'échec : l'agent n'a pas buté,
+    // quelqu'un l'a coupé — mais il reste à voir ce qu'il a laissé.
+    case "interrompue":
+      return <CircleStop {...p} />;
     // `en_attente` : rien ne s'y passe, et l'horloge est maintenant à elle
     // seule.
     default:

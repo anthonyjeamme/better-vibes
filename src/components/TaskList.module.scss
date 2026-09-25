@@ -119,7 +119,8 @@
   // est ce qu'ils attendent, pas leur urgence.
   &.state-cadrage,
   &.state-a_valider,
-  &.state-bloquee {
+  &.state-bloquee,
+  &.state-interrompue {
     color: var(--warn);
   }
 

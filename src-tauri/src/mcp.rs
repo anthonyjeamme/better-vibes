@@ -1302,7 +1302,9 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                     !only_open
                         || !matches!(
                             t.state,
-                            crate::tasks::TaskState::Terminee | crate::tasks::TaskState::Echouee
+                            crate::tasks::TaskState::Terminee
+                                | crate::tasks::TaskState::Echouee
+                                | crate::tasks::TaskState::Annulee
                         )
                 })
                 .map(|t| {

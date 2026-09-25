@@ -1,0 +1,176 @@
+.Chain {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 10px;
+}
+
+// Le champ en haut, la liste en dessous : on écrit, et ce qu'on vient
+// d'envoyer apparaît à la suite de ce qui attend déjà.
+.compose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-0);
+}
+
+.draft {
+  min-height: 64px;
+  max-height: 240px;
+  resize: vertical;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.modes {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  gap: 2px;
+}
+
+.mode {
+  padding: 2px 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 11.5px;
+
+  &:hover {
+    color: var(--text);
+  }
+
+  &.on {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+}
+
+.stake {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.send {
+  margin-left: auto;
+}
+
+.stopped {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: 12px;
+
+  > span {
+    flex: 1;
+  }
+}
+
+.lines {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+}
+
+.empty {
+  margin: 8px 2px;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.task {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-0);
+    color: var(--text);
+  }
+
+  &.closed {
+    opacity: 0.45;
+
+    .title {
+      text-decoration: line-through;
+      text-decoration-thickness: 1px;
+    }
+  }
+}
+
+// Même vocabulaire que la liste des tâches : la couleur dit si c'est ton tour,
+// la forme dit quoi.
+.state {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  color: var(--text-faint);
+
+  &.state-en_cours {
+    color: var(--text-muted);
+  }
+  &.state-cadrage,
+  &.state-a_valider,
+  &.state-bloquee,
+  &.state-interrompue {
+    color: var(--warn);
+  }
+  &.state-echouee {
+    color: var(--danger);
+  }
+  &.state-terminee {
+    color: var(--ok);
+  }
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 2px;
+}

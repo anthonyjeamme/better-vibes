@@ -201,7 +201,10 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
             Cadrage => 2,
             AValider => 3,
             EnAttente => 4,
-            Terminee | Echouee => 9,
+            // Coupée en route : à regarder, comme un rendu, mais après lui —
+            // elle n'a rien rendu du tout.
+            Interrompue => 5,
+            Terminee | Echouee | Annulee => 9,
         };
         let mut open: Vec<&crate::tasks::Task> = tasks.iter().filter(|t| rank(t) < 9).collect();
         open.sort_by_key(|t| rank(t));
@@ -778,7 +781,7 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
 
             let open: Vec<&&crate::tasks::Task> = mine
                 .iter()
-                .filter(|t| !matches!(t.state, Terminee | Echouee))
+                .filter(|t| !matches!(t.state, Terminee | Echouee | Annulee))
                 .collect();
             if !open.is_empty() {
                 out.push_str("\nCe qui est ouvert dessus :\n");
