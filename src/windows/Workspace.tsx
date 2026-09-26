@@ -1259,6 +1259,14 @@ export default function Workspace({
       setQueue(true);
       void fill(list);
     },
+    // Même geste que « Clore » dans une tâche, sans commit : voir `COMMIT`.
+    closeAll: async (chainId) => {
+      const done = launch.current.list.filter(
+        (k) => k.chain === chainId && k.state === "a_valider"
+      );
+      for (const k of done) await api.setState(projectId, k.id, "terminee");
+      await reload();
+    },
     halt: async (chainId) => {
       const doomed = launch.current.list.filter(
         (k) =>

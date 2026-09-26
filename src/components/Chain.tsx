@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, RotateCcw, Send, X } from "lucide-react";
+import { Check, CheckCheck, RotateCcw, Send, X } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { act, stakeOf, useChain } from "../store/chain";
@@ -88,6 +88,7 @@ export default function Chain({ id, projectId }: { id: string; projectId: string
     .filter((k) => k.chain === id && k.state !== "terminee")
     .sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id));
   const stake = stakeOf(view, id);
+  const delivered = mine.filter((k) => k.state === "a_valider").length;
   const ticking = mine.some((k) => k.state === "en_cours");
 
   // Une seconde, et seulement tant que quelque chose tourne : une horloge qui
@@ -190,6 +191,21 @@ export default function Chain({ id, projectId }: { id: string; projectId: string
           <span>{t("chain.stopped")}</span>
           <button {...cn(":btn", ":sm")} onClick={() => act?.resume()}>
             {t("chain.restart")}
+          </button>
+        </div>
+      )}
+
+      {/* Seulement quand il y a du rendu à clore : un bouton qui ne fait
+          rien encombre la liste. */}
+      {delivered > 0 && act && (
+        <div {...cn("head")}>
+          <button
+            {...cn(":btn", ":sm")}
+            title={t("chain.closeAllHint")}
+            onClick={() => void act?.closeAll(id)}
+          >
+            <CheckCheck size={12} strokeWidth={1.75} />
+            {t("chain.closeAll")} ({delivered})
           </button>
         </div>
       )}

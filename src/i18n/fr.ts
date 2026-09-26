@@ -161,6 +161,8 @@ const fr: Partial_<Catalogue> = {
     retry: "Remettre en file",
     stopped: "La file s'est arrêtée après un échec. La suite attend.",
     restart: "Relancer la file",
+    closeAll: "Clore tout",
+    closeAllHint: "Clore les tâches rendues : elles quittent l'onglet.",
     stake: "{running} en cours · {waiting} en attente",
     closeTitle: "Fermer cet enchaînement ?",
     closeHint:

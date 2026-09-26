@@ -28,6 +28,8 @@ export interface ChainActions {
   cancel: (id: string) => Promise<void>;
   retry: (id: string) => Promise<void>;
   approve: (id: string) => void;
+  /** Clore d'un coup ce que cet onglet a rendu (`a_valider`). */
+  closeAll: (chain: string) => Promise<void>;
   /** Rallumer la file après un arrêt. */
   resume: () => void;
   /** Tout arrêter pour cet onglet : il se ferme. */

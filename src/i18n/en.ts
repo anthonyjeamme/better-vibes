@@ -163,6 +163,8 @@ const en = {
     retry: "Queue again",
     stopped: "The queue stopped after a failure. What follows is waiting.",
     restart: "Restart the queue",
+    closeAll: "Close all",
+    closeAllHint: "Close the delivered tasks: they leave the tab.",
     stake: "{running} running · {waiting} waiting",
     closeTitle: "Close this chain?",
     closeHint:

@@ -99,6 +99,12 @@
   }
 }
 
+.head {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: -4px;
+}
+
 .lines {
   flex: 1;
   min-height: 0;
