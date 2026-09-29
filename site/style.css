@@ -577,3 +577,125 @@ footer {
     flex-direction: column;
   }
 }
+
+/* Le panneau des services, en maquette. */
+.panel {
+  padding: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: #0e0e0e;
+  box-shadow: 0 30px 80px -20px
+    color-mix(in srgb, var(--purple) 40%, transparent);
+  font-size: 14px;
+}
+
+.panel-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin-bottom: 14px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #141414;
+  font-size: 12px;
+  text-align: center;
+  color: var(--faint);
+}
+
+.panel-tabs span {
+  padding: 6px 0;
+  border-radius: 7px;
+}
+
+.panel-tabs .on {
+  background: #222;
+  color: var(--text);
+}
+
+.svc {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #121212;
+  font-weight: 600;
+}
+
+.svc .dot:not(.run):not(.ok):not(.fail) {
+  background: #333;
+}
+
+.svc em {
+  font-style: normal;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.svc b {
+  margin-left: auto;
+  width: 12px;
+  height: 12px;
+}
+
+.svc .play {
+  width: 0;
+  height: 0;
+  border-left: 11px solid var(--pink);
+  border-top: 7px solid transparent;
+  border-bottom: 7px solid transparent;
+}
+
+.svc .stop {
+  border-radius: 2px;
+  background: #555;
+}
+
+.panel-head {
+  margin: 0 0 12px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.panel-head.gap {
+  margin-top: 26px;
+}
+
+.dot.fail {
+  background: #ff5c5c;
+}
+
+.svc .tag {
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--pink) 45%, transparent);
+  color: var(--pink);
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+#services {
+  grid-template-columns: 1fr 420px;
+}
+
+.svc {
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  #services {
+    grid-template-columns: 1fr;
+  }
+
+  .panel {
+    max-width: 420px;
+  }
+}
