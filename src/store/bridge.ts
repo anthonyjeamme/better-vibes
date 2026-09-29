@@ -4,6 +4,7 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { acp, type PermissionRequest } from "../acp";
 import { links, projectRows, remote } from "./remote";
 import * as thread from "./thread";
+import * as work from "./work";
 
 /**
  * Ce que l'agent vit, porté au téléphone — et ce que le téléphone répond,
@@ -133,7 +134,10 @@ interface Request {
   conversation_id: string | null;
   kind: string;
   project_id?: string;
-  payload: { text?: string; images?: string[]; fresh?: boolean; id?: string };
+  payload: { text?: string; images?: string[]; fresh?: boolean; id?: string } & Record<
+    string,
+    unknown
+  >;
   status: string;
 }
 
@@ -172,13 +176,63 @@ async function fetchImages(project: string, paths: string[]): Promise<string[]> 
  * vue emploie pour dire ce qu'on y a tapé. Émis sous un nom qui n'est celui
  * d'aucune fenêtre : chacune, celle-ci comprise, le pose donc chez elle.
  */
-async function handle(r: Request) {
+/**
+ * **Une demande n'est traitée qu'une fois.** Elle peut arriver deux fois : par
+ * le direct, et par la relecture de ce qui attendait au démarrage — les deux
+ * se croisent dans les secondes où le pont s'ouvre. Un message envoyé deux fois
+ * à l'agent, c'est deux tours ; une note, deux lignes.
+ *
+ * On la **réserve** donc dans la base avant d'y toucher : `handled_at` ne
+ * passe de vide à rempli qu'une fois, et seul celui qui l'a rempli continue.
+ * Le verrou local couvre les deux appels partis de cette même fenêtre.
+ */
+const inflight = new Set<string>();
+async function claim(r: Request): Promise<boolean> {
   const c = remote.client();
-  if (!c || r.status !== "pending" || r.kind !== "message") return;
-  if (r.payload.fresh) return open(r);
+  if (!c || inflight.has(r.id)) return false;
+  inflight.add(r.id);
+  const got = await c
+    .from("requests")
+    .update({ handled_at: new Date().toISOString() })
+    .eq("id", r.id)
+    .is("handled_at", null)
+    .select("id");
+  return !got.error && (got.data?.length ?? 0) > 0;
+}
+
+/** Le projet de la demande est-il sur ce poste ? Sinon, un autre PC du même
+ *  compte s'en charge, et on n'y touche pas — pas même pour la réserver. */
+const ours = (r: Request) => !!r.project_id && projectRows.has(r.project_id);
+
+async function handle(r: Request, claimed = false) {
+  const c = remote.client();
+  if (!c || r.status !== "pending") return;
+
+  // Une note, un geste sur une file : réglés ailleurs (`work.ts`), rendus ici.
+  if (r.kind === "note" || r.kind === "chain") {
+    if (!ours(r) || !(await claim(r))) return;
+    const failed = await (r.kind === "note" ? work.onNote(r) : work.onChain(r)).catch((e) =>
+      String(e)
+    );
+    // Pas un projet de ce poste : un autre PC du même compte s'en charge.
+    if (failed === "skip") return;
+    if (failed) {
+      await c.from("requests").update({ status: "failed", result: { error: failed } }).eq("id", r.id);
+    } else {
+      await c.from("requests").delete().eq("id", r.id);
+    }
+    return;
+  }
+
+  if (r.kind !== "message") return;
+  if (r.payload.fresh) {
+    if (!ours(r) || !(await claim(r))) return;
+    return open(r);
+  }
   // Pas un fil de ce poste : un autre PC du même compte s'en charge.
   const found = [...links.entries()].find(([, l]) => l.row === r.conversation_id);
   if (!found) return;
+  if (!claimed && !(await claim(r))) return;
   const [conversation, l] = found;
   const typed = r.payload.text?.trim() ?? "";
   const images = r.payload.images ?? [];
@@ -255,7 +309,7 @@ async function open(r: Request) {
         payload: { ...r.payload, fresh: false },
       })
       .eq("id", r.id);
-    await handle({ ...r, conversation_id: l.row, payload: { ...r.payload, fresh: false } });
+    await handle({ ...r, conversation_id: l.row, payload: { ...r.payload, fresh: false } }, true);
   } catch (e) {
     await c
       .from("requests")
@@ -314,12 +368,18 @@ async function reset() {
   // l'état ci-dessus ne doit pas tomber avec elle.
   await c.from("conversations").update({ activity: null }).in("id", rows);
   if (s.error) console.warn("[bridge] reset", s.error.message);
+  // La fenêtre d'un projet n'est ouverte que si elle se signale : une vie
+  // précédente a pu laisser `live` à vrai en s'arrêtant. Les fenêtres
+  // ouvertes le remettront d'elles-mêmes dans les trente secondes.
+  const projects = [...projectRows.keys()];
+  if (projects.length) await c.from("projects").update({ live: false }).in("id", projects);
+
   // Les échecs déjà lus n'ont plus rien à dire.
   const f = await c.from("requests").delete().eq("status", "failed");
   if (f.error) console.warn("[bridge] reset", f.error.message);
   // Le fil de chaque conversation, pour que le téléphone ait de quoi lire
   // avant le prochain tour.
-  for (const conversation of links.keys()) await thread.seed(conversation);
+  for (const [conversation, l] of links) if (l.kind === "") await thread.seed(conversation);
   await backlog();
 }
 
@@ -351,6 +411,7 @@ export function startBridge() {
     void acp.onPermission((conversation, p) => void ask(conversation, p));
     void acp.onPermissionDone((conversation, id) => void done(conversation, id));
     listenAnswers();
+    work.startWork();
     void reset();
     // Une session qui expire ou qu'on rouvre : l'écoute suit le client.
     setInterval(() => {

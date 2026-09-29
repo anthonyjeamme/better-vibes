@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { subscribe } from "../lib/subscribe";
 import { NotebookPen } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
@@ -75,6 +77,77 @@ export default function Notes({
     [projectId]
   );
 
+  /**
+   * **Une note ajoutée d'ailleurs — depuis le téléphone.**
+   *
+   * Le pavé tient sa copie du fichier et la réécrit en entier à chaque
+   * enregistrement : sans rien faire, la note ajoutée serait effacée au
+   * prochain mot tapé ici. Au repos, on relit le fichier et on refait le pavé.
+   * En pleine saisie, on laisse finir, puis on rajoute la note derrière ce qui
+   * vient d'être enregistré.
+   */
+  const [rev, setRev] = useState(0);
+  const busy = state === "dirty" || state === "saving";
+  // Lu au moment où l'on décide, pas au moment où l'écoute s'est posée :
+  // l'écoute ne se refait pas à chaque frappe.
+  const busyNow = useRef(busy);
+  busyNow.current = busy;
+  /** Les notes arrivées pendant la saisie, chacune avec son projet. */
+  const late = useRef<{ projectId: string; added: string }[]>([]);
+
+  /**
+   * Relit le fichier et refait le pavé — **seulement au repos**. Si l'on s'est
+   * remis à taper entre-temps, on ne refait rien : remonter le pavé perdrait
+   * la frappe en cours. La note repasse alors par la file des retardataires.
+   */
+  const reload = useCallback(
+    (added?: string) => {
+      void invoke<string>("read_notes", { id: projectId })
+        .then((md) => {
+          if (busyNow.current) {
+            if (added) late.current.push({ projectId, added });
+            return;
+          }
+          setInitial(md);
+          setRev((n) => n + 1);
+        })
+        .catch(() => {});
+    },
+    [projectId]
+  );
+
+  useEffect(
+    () =>
+      subscribe(
+        listen<{ projectId: string; added: string }>("notes://changed", (e) => {
+          if (e.payload.projectId !== projectId) return;
+          if (busyNow.current) late.current.push(e.payload);
+          else reload(e.payload.added);
+        })
+      ),
+    [projectId, reload]
+  );
+
+  // La saisie est enregistrée : ce qu'elle a pu écraser est remis derrière.
+  useEffect(() => {
+    if (busy) return;
+    const missing = late.current.filter((l) => l.projectId === projectId).map((l) => l.added);
+    late.current = [];
+    if (missing.length === 0) return;
+    void invoke<string>("read_notes", { id: projectId })
+      .then((md) => {
+        if (busyNow.current) {
+          missing.forEach((added) => late.current.push({ projectId, added }));
+          return;
+        }
+        const lost = missing.filter((m) => !md.includes(m));
+        if (lost.length === 0) return reload();
+        const next = `${md.trimEnd()}\n\n${lost.join("\n\n")}\n`;
+        return invoke<void>("write_notes", { id: projectId, content: next }).then(() => reload());
+      })
+      .catch(() => {});
+  }, [busy, projectId, reload]);
+
   const said =
     state === "dirty"
       ? "…"
@@ -110,7 +183,7 @@ export default function Notes({
           laisserait un enregistrement en vol partir dans les notes de
           l'autre. */}
       <Pad
-        key={projectId}
+        key={`${projectId}:${rev}`}
         projectId={projectId}
         initial={initial}
         save={save}

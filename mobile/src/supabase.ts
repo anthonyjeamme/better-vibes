@@ -24,6 +24,8 @@ export interface RemoteProject {
   machine_id: string;
   local_id: string;
   name: string;
+  /** La fenêtre du projet est ouverte sur le poste : ses enchaînements tournent. */
+  live: boolean;
 }
 
 export type ConvState = "running" | "ready" | "waiting";
@@ -33,6 +35,8 @@ export interface Conversation {
   project_id: string;
   /** Son identifiant sur le poste. */
   local_id: string;
+  /** `""` un fil d'agent, `chain` un enchaînement, `doc` un document. */
+  kind: string;
   title: string;
   state: ConvState;
   last_reply: string | null;
@@ -74,7 +78,46 @@ export interface Ask {
 export interface Request {
   id: string;
   conversation_id: string | null;
-  payload: { text?: string; images?: string[]; fresh?: boolean; id?: string };
+  project_id?: string;
+  kind?: string;
+  payload: {
+    text?: string;
+    images?: string[];
+    fresh?: boolean;
+    id?: string;
+    action?: string;
+    conversation?: string;
+  };
   status: "pending" | "done" | "failed";
   result: { error?: string } | null;
+}
+
+export type TaskState =
+  | "bloquee"
+  | "cadrage"
+  | "a_valider"
+  | "en_cours"
+  | "en_attente"
+  | "interrompue"
+  | "echouee"
+  | "terminee"
+  | "annulee";
+
+/** Une tâche d'un enchaînement, telle que le poste la publie. */
+export interface ChainTask {
+  id: string;
+  title: string;
+  state: TaskState;
+  created: string;
+  started: string;
+  updated: string;
+  result: string;
+  /** Un agent la lit pour la cadrer. */
+  framing: boolean;
+}
+
+export interface ChainView {
+  /** La file enchaîne-t-elle ? Un échec l'arrête. */
+  queue: boolean;
+  tasks: ChainTask[];
 }

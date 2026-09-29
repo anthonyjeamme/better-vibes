@@ -306,7 +306,9 @@ button {
   flex-direction: column;
   width: min(84vw, 340px);
   height: 100%;
-  padding: calc(env(safe-area-inset-top) + 8px) 0 calc(env(safe-area-inset-bottom) + 12px);
+  /* Pas de marge pour la caméra : elle est au centre, le menu part de la
+     gauche, et le logo passe à côté. */
+  padding: 12px 0 calc(env(safe-area-inset-bottom) + 12px);
   border-right: 1px solid var(--border);
   background: var(--surface);
 }
@@ -919,4 +921,189 @@ button {
   color: var(--muted);
   font-size: 15px;
   text-align: left;
+}
+
+/* ─── Enchaînements, documents, notes ───────────────────────────────────── */
+
+.project-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.project-actions .new-conv {
+  flex: 1;
+}
+
+.lead {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 14px;
+  color: var(--muted);
+}
+
+.drawer-new.on {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.banner {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.banner.warn {
+  border-color: var(--warn);
+  color: var(--text);
+}
+
+button.small {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 14px;
+}
+
+button.small.primary {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+button.small.danger {
+  border-color: var(--danger);
+  background: none;
+  color: var(--danger);
+}
+
+.close-all {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 14px;
+  padding: 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.task {
+  border-top: 1px solid var(--border);
+}
+
+.task:first-child {
+  border-top: 0;
+}
+
+.task.closed .task-title {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+
+.task-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-state {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.task-state.en_cours {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent);
+}
+
+.task-state.a_valider,
+.task-state.cadrage,
+.task-state.bloquee {
+  background: var(--warn);
+}
+
+.task-state.echouee,
+.task-state.interrompue {
+  background: var(--danger);
+}
+
+.task-state.en_attente {
+  border: 2px solid var(--faint);
+  background: none;
+}
+
+.task-detail {
+  padding: 0 14px 14px 33px;
+  font-size: 14px;
+}
+
+.task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.modes {
+  display: flex;
+  gap: 2px;
+  align-self: flex-start;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.mode {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.mode.on {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.doc {
+  font-size: 15px;
 }

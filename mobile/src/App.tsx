@@ -17,6 +17,14 @@ import {
 } from "./supabase";
 import { answer, dismiss, freshId, send, useData, useThread, type Data } from "./data";
 import Markdown from "./Markdown";
+import {
+  ChainBody,
+  ChainComposer,
+  DocBody,
+  KindIcon,
+  NotesBody,
+  NotesComposer,
+} from "./Work";
 
 export default function App() {
   /** `undefined` : la session gardée n'a pas encore été relue. */
@@ -84,7 +92,8 @@ type Route =
   | { screen: "home" }
   | { screen: "project"; id: string }
   | { screen: "conv"; id: string }
-  | { screen: "new"; project: string };
+  | { screen: "new"; project: string }
+  | { screen: "notes"; project: string };
 
 function useRoute(): [Route, (r: Route, replace?: boolean) => void] {
   const [route, setRoute] = useState<Route>(
@@ -138,6 +147,17 @@ function Signed({ email }: { email: string }) {
   if (route.screen === "new") {
     const project = data.projects.find((p) => p.id === route.project);
     if (project) screen = newScreen(data, project.id, project.name, go);
+  }
+  if (route.screen === "notes") {
+    const project = data.projects.find((p) => p.id === route.project);
+    if (project) {
+      screen = {
+        title: "Notes",
+        subtitle: project.name,
+        body: <NotesBody data={data} project={project} />,
+        footer: <NotesComposer data={data} project={project} />,
+      };
+    }
   }
   screen ??= homeScreen(data, email, error, now, navigate);
 
@@ -200,6 +220,23 @@ const STATE_LABEL: Record<ConvState, string> = {
   running: "en cours",
   ready: "prête",
 };
+
+const KIND_LABEL: Record<string, string> = {
+  chain: "enchaînement",
+  doc: "document",
+};
+
+/** Devant un onglet : l'état d'un fil d'agent, l'icône de tout le reste. */
+function Lead({ conv }: { conv: Conversation }) {
+  if (conv.kind) {
+    return (
+      <span className="lead">
+        <KindIcon kind={conv.kind} size={14} />
+      </span>
+    );
+  }
+  return <span className={`state ${conv.state}`} />;
+}
 
 /** Ce qui t'attend d'abord, puis ce qui tourne, puis le reste. */
 const ORDER: Record<ConvState, number> = { waiting: 0, running: 1, ready: 2 };
@@ -322,6 +359,19 @@ function Drawer(props: {
               Nouvelle conversation
             </button>
           )}
+          {project && (
+            <button
+              className={
+                route.screen === "notes" && route.project === project.id
+                  ? "drawer-new on"
+                  : "drawer-new"
+              }
+              onClick={() => go({ screen: "notes", project: project.id })}
+            >
+              <KindIcon kind="notes" size={16} />
+              Notes
+            </button>
+          )}
           {project &&
             (convsOf(data, project.id).length === 0 ? (
               <p className="none drawer-none">Aucune conversation dans ce projet.</p>
@@ -334,9 +384,11 @@ function Drawer(props: {
                   }
                   onClick={() => go({ screen: "conv", id: c.id })}
                 >
-                  <span className={`state ${c.state}`} />
+                  <Lead conv={c} />
                   <span className="row-title">{c.title || "Sans titre"}</span>
-                  {c.state !== "ready" && <span className="meta">{STATE_LABEL[c.state]}</span>}
+                  {!c.kind && c.state !== "ready" && (
+                    <span className="meta">{STATE_LABEL[c.state]}</span>
+                  )}
                 </button>
               ))
             ))}
@@ -421,19 +473,25 @@ function projectScreen(
     title: name,
     body: (
       <>
-        <button className="new-conv" onClick={() => go({ screen: "new", project: id })}>
-          <Plus size={16} strokeWidth={2} />
-          Nouvelle conversation
-        </button>
+        <div className="project-actions">
+          <button className="new-conv" onClick={() => go({ screen: "new", project: id })}>
+            <Plus size={16} strokeWidth={2} />
+            Nouvelle conversation
+          </button>
+          <button className="new-conv" onClick={() => go({ screen: "notes", project: id })}>
+            <KindIcon kind="notes" size={16} />
+            Notes
+          </button>
+        </div>
         {convs.length === 0 ? (
           <p className="empty">Aucune conversation dans ce projet.</p>
         ) : (
           <section className="card list">
             {convs.map((c) => (
               <button key={c.id} className="row" onClick={() => go({ screen: "conv", id: c.id })}>
-                <span className={`state ${c.state}`} />
+                <Lead conv={c} />
                 <span className="row-title">{c.title || "Sans titre"}</span>
-                <span className="meta">{STATE_LABEL[c.state]}</span>
+                <span className="meta">{c.kind ? KIND_LABEL[c.kind] ?? "" : STATE_LABEL[c.state]}</span>
                 <span className="chevron">›</span>
               </button>
             ))}
@@ -453,15 +511,17 @@ function newScreen(
   return {
     title: "Nouvelle conversation",
     subtitle: name,
-    body: <NewBody data={data} />,
+    body: <NewBody data={data} project={project} />,
     footer: (
       <NewComposer data={data} project={project} onOpen={(id) => go({ screen: "conv", id }, true)} />
     ),
   };
 }
 
-function NewBody({ data }: { data: Data }) {
-  const waiting = data.requests.some((r) => r.payload.fresh && r.status === "pending");
+function NewBody({ data, project }: { data: Data; project: string }) {
+  const waiting = data.requests.some(
+    (r) => r.payload.fresh && r.status === "pending" && r.project_id === project
+  );
   return (
     <p className="empty">
       {waiting
@@ -490,6 +550,30 @@ function NewComposer(props: { data: Data; project: string; onOpen: (row: string)
 
 function threadScreen(data: Data, conv: Conversation): Screen {
   const project = data.projects.find((p) => p.id === conv.project_id);
+  if (conv.kind === "chain" && project) {
+    return {
+      title: conv.title || "Enchaînement",
+      subtitle: (
+        <>
+          <KindIcon kind="chain" size={12} /> {project.name}
+          {!project.live && " · fenêtre fermée sur le PC"}
+        </>
+      ),
+      body: <ChainBody data={data} conv={conv} project={project} />,
+      footer: <ChainComposer data={data} conv={conv} project={project} />,
+    };
+  }
+  if (conv.kind === "doc") {
+    return {
+      title: conv.title || "Document",
+      subtitle: (
+        <>
+          <KindIcon kind="doc" size={12} /> {project?.name}
+        </>
+      ),
+      body: <DocBody conv={conv} />,
+    };
+  }
   return {
     title: conv.title || "Sans titre",
     subtitle: (
@@ -598,7 +682,9 @@ function Composer(props: {
   const [error, setError] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const mine = data.requests.filter((r) =>
-    conv ? r.conversation_id === conv.id : r.conversation_id === null && r.payload.fresh
+    conv
+      ? r.conversation_id === conv.id
+      : r.conversation_id === null && r.payload.fresh && r.project_id === project
   );
   const inFlight = mine.some((r) => r.status === "pending");
   const failed = mine.filter((r) => r.status === "failed");

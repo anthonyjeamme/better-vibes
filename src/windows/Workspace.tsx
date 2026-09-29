@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TriangleAlert } from "lucide-react";
 import { ipc } from "../ipc";
@@ -17,7 +17,7 @@ import { subscribe } from "../lib/subscribe";
 import { blockedBy, schedulable } from "../lib/footprint";
 import { MAIN } from "../acp";
 import { peek, streamOf, useAcpTurn, written } from "../store/acpStream";
-import { chain, peekChain, stakeOf } from "../store/chain";
+import { act as chainActOf, chain, peekChain, stakeOf } from "../store/chain";
 import CommitConfirm, { type Repo } from "../components/CommitConfirm";
 import Deploys from "../components/Deploys";
 import Git from "../components/Git";
@@ -1043,6 +1043,68 @@ export default function Workspace({
     });
   }, [list, slots, queue]);
   useEffect(() => () => chain.bind(null), []);
+
+  /**
+   * **La file des enchaînements, dite au téléphone.**
+   *
+   * Elle ne vit qu'ici, avec les créneaux : c'est cette fenêtre qui la fait
+   * tourner. On la diffuse donc à qui porte le pont (`store/bridge.ts`), à
+   * chaque changement et toutes les trente secondes — ce battement est aussi
+   * ce qui dit « la fenêtre du projet est ouverte ». Fermée, il s'arrête, et le
+   * téléphone apprend que rien n'avance plus.
+   */
+  useEffect(() => {
+    const say = () =>
+      void emit("chain://view", {
+        projectId,
+        queue,
+        framing: slots.filter((s) => s.mode === "frame").map((s) => s.id),
+        tasks: list
+          .filter((k) => k.chain && k.state !== "terminee")
+          .map((k) => ({
+            id: k.id,
+            chain: k.chain,
+            title: k.title,
+            state: k.state,
+            created: k.created,
+            started: k.started,
+            updated: k.updated,
+            result: k.result.slice(0, 6000),
+          })),
+      });
+    say();
+    const beat = setInterval(say, 30_000);
+    return () => clearInterval(beat);
+  }, [list, slots, queue, projectId]);
+  useEffect(() => () => void emit("chain://gone", { projectId }), [projectId]);
+
+  /** Ce que le téléphone demande à une file — par le pont, qui n'a pas les
+   *  gestes : ils sont ici. */
+  useEffect(
+    () =>
+      subscribe(
+        listen<{
+          projectId: string;
+          action: "send" | "approve" | "cancel" | "retry" | "closeAll" | "resume";
+          chain?: string;
+          id?: string;
+          text?: string;
+          confirm?: boolean;
+        }>("chain://act", (e) => {
+          const a = e.payload;
+          if (a.projectId !== projectId || !chainActOf) return;
+          if (a.action === "send" && a.chain && a.text) {
+            const title = a.text.split("\n").map((l) => l.trim()).find(Boolean);
+            void chainActOf.send(a.chain, a.text, !!a.confirm, title !== a.text ? title : undefined);
+          } else if (a.action === "approve" && a.id) chainActOf.approve(a.id);
+          else if (a.action === "cancel" && a.id) void chainActOf.cancel(a.id);
+          else if (a.action === "retry" && a.id) void chainActOf.retry(a.id);
+          else if (a.action === "closeAll" && a.chain) void chainActOf.closeAll(a.chain);
+          else if (a.action === "resume") chainActOf.resume();
+        })
+      ),
+    [projectId]
+  );
 
   /**
    * **Fermer la fenêtre arrête tout ce qui tourne**, et on le dit avant.

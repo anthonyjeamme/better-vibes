@@ -36,18 +36,21 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
     const load = async () => {
       const [m, p, c, a, r] = await Promise.all([
         supabase.from("machines").select("id,name,last_seen").order("name"),
-        supabase.from("projects").select("id,machine_id,local_id,name").order("name"),
-        supabase
-          .from("conversations")
-          .select("id,project_id,local_id,title,state,last_reply,activity,updated_at")
-          .order("updated_at", { ascending: false }),
+        select("projects", "id,machine_id,local_id,name", "live", "name"),
+        select(
+          "conversations",
+          "id,project_id,local_id,title,state,last_reply,activity,updated_at",
+          "kind",
+          "updated_at",
+          false
+        ),
         supabase
           .from("asks")
           .select("id,conversation_id,question,options,answer")
           .order("created_at"),
         supabase
           .from("requests")
-          .select("id,conversation_id,payload,status,result")
+          .select("id,kind,project_id,conversation_id,payload,status,result")
           .order("created_at"),
       ]);
       if (!alive) return;
@@ -59,8 +62,8 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
       setError(null);
       setData({
         machines: m.data ?? [],
-        projects: p.data ?? [],
-        conversations: (c.data ?? []) as Conversation[],
+        projects: ((p.data ?? []) as unknown as RemoteProject[]).map((x) => ({ ...x, live: !!x.live })),
+        conversations: ((c.data ?? []) as unknown as Conversation[]).map((x) => ({ ...x, kind: x.kind ?? "" })),
         asks: (a.data ?? []) as Ask[],
         requests: (r.data ?? []) as Request[],
       });
@@ -95,6 +98,74 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
   }, []);
 
   return { data, error, now };
+}
+
+/**
+ * Une lecture qui tient sans `supabase/extras.sql` : les colonnes en plus sont
+ * demandées, et si la base ne les connaît pas encore, on relit sans elles —
+ * l'appli marche comme avant au lieu de s'arrêter sur une erreur.
+ */
+async function select(
+  table: string,
+  base: string,
+  extra: string,
+  order: string,
+  ascending = true
+) {
+  const full = await supabase.from(table).select(`${base},${extra}`).order(order, { ascending });
+  // Seulement une colonne inconnue : une panne de réseau doit rester une
+  // panne, pas se déguiser en « pas de colonne ».
+  if (!full.error || !["42703", "PGRST204"].includes(full.error.code)) return full;
+  return supabase.from(table).select(base).order(order, { ascending });
+}
+
+/**
+ * Une colonne d'une ligne, lue à part parce qu'elle pèse : un document, les
+ * notes, une file d'enchaînement. Relue chaque fois que `version` change.
+ */
+export function useCell<T>(table: string, id: string, column: string, version: string): T | null | undefined {
+  const [value, setValue] = useState<T | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    void supabase
+      .from(table)
+      .select(column)
+      .eq("id", id)
+      .single()
+      .then(({ data, error }) => {
+        if (!alive) return;
+        setValue(error ? null : ((data as unknown as Record<string, unknown> | null)?.[column] as T) ?? null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [table, id, column, version]);
+  return value;
+}
+
+/** Un geste sur un enchaînement : le poste le relaie à la fenêtre du projet. */
+export async function chainAct(
+  projectId: string,
+  payload: {
+    action: "send" | "approve" | "cancel" | "retry" | "closeAll" | "resume";
+    conversation?: string;
+    id?: string;
+    text?: string;
+    confirm?: boolean;
+  }
+) {
+  const { error } = await supabase
+    .from("requests")
+    .insert({ project_id: projectId, kind: "chain", payload });
+  return error?.message ?? null;
+}
+
+/** Une note ajoutée à la fin de `notes.md`, sur le poste. */
+export async function addNote(projectId: string, text: string) {
+  const { error } = await supabase
+    .from("requests")
+    .insert({ project_id: projectId, kind: "note", payload: { text } });
+  return error?.message ?? null;
 }
 
 /**

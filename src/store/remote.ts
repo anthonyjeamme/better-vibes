@@ -198,21 +198,46 @@ export interface Link {
   project: string;
   /** La ligne dans `conversations`. */
   row: string;
+  /** Ce qu'est l'onglet : `""` un fil d'agent, `chain`, `doc`. */
+  kind: string;
 }
 export const links = new Map<string, Link>();
 /** La ligne d'un projet dans la base → son identifiant sur le poste. Pour un
  *  fil qu'on ouvre depuis le téléphone, qui ne nomme encore que son projet. */
 export const projectRows = new Map<string, string>();
 
-/** Ce qu'on ne publie pas : les notes, un document, un enchaînement. Seuls les
- *  fils où parle un agent ont quelque chose à dire au téléphone. */
-const NOT_AGENT = new Set(["notes", "doc", "chain"]);
+/**
+ * Ce que le téléphone sait montrer : un fil d'agent (`""`), un enchaînement,
+ * un document. L'onglet des notes n'y est pas — les notes sont celles du
+ * projet, publiées avec lui.
+ */
+const SHOWN = new Set(["", "chain", "doc"]);
 
 interface LocalConversation {
   id: string;
   title: string;
   kind: string;
   pending: boolean;
+  doc: string;
+}
+
+/** Un document plus long est coupé : c'est une lecture sur téléphone. */
+const DOC_MAX = 200_000;
+
+/**
+ * Ce qui a déjà été publié, pour ne réécrire que ce qui a changé : le
+ * battement passe chaque minute, et un document ou des notes renvoyés à chaque
+ * fois réveilleraient le téléphone pour rien.
+ */
+const published = new Map<string, string>();
+
+async function publishOnce(key: string, value: string, write: () => PromiseLike<{ error: unknown }>) {
+  if (published.get(key) === value) return;
+  const r = await write();
+  // Sans `supabase/extras.sql`, la colonne n'existe pas : on le dit une fois,
+  // et le reste de la synchronisation continue.
+  if (r.error) console.warn("[remote]", key, r.error);
+  else published.set(key, value);
 }
 
 /**
@@ -235,9 +260,8 @@ async function syncConversations(c: SupabaseClient, machine: string) {
     const list = await invoke<LocalConversation[]>("conversations_list", {
       projectId: p.local_id,
     }).catch(() => [] as LocalConversation[]);
-    const rows = list
-      .filter((x) => !x.pending && !NOT_AGENT.has(x.kind))
-      .map((x) => ({ project_id: p.id, local_id: x.id, title: x.title }));
+    const shown = list.filter((x) => !x.pending && SHOWN.has(x.kind));
+    const rows = shown.map((x) => ({ project_id: p.id, local_id: x.id, title: x.title }));
 
     if (rows.length) {
       const up = await c
@@ -245,7 +269,44 @@ async function syncConversations(c: SupabaseClient, machine: string) {
         .upsert(rows, { onConflict: "project_id,local_id" })
         .select("id,local_id");
       if (up.error) console.warn("[remote] conversations", up.error.message);
-      for (const r of up.data ?? []) next.set(r.local_id, { project: p.local_id, row: r.id });
+      const kindOf = new Map(shown.map((x) => [x.id, x.kind]));
+      for (const r of up.data ?? [])
+        next.set(r.local_id, { project: p.local_id, row: r.id, kind: kindOf.get(r.local_id) ?? "" });
+
+      // La nature de l'onglet, à part : sans `extras.sql`, la colonne manque,
+      // et ce qui précède ne doit pas tomber avec elle.
+      const kinds = shown.map((x) => ({
+        project_id: p.id,
+        local_id: x.id,
+        title: x.title,
+        kind: x.kind,
+      }));
+      await publishOnce(`kinds:${p.id}`, JSON.stringify(kinds), () =>
+        c.from("conversations").upsert(kinds, { onConflict: "project_id,local_id" })
+      );
+    }
+
+    // Les documents ouverts en onglet : leur texte, pour les lire d'ici.
+    for (const x of shown.filter((x) => x.kind === "doc" && x.doc)) {
+      const row = next.get(x.id)?.row;
+      if (!row) continue;
+      const d = await invoke<{ text: string }>("document_read", {
+        projectId: p.local_id,
+        path: x.doc,
+      }).catch(() => null);
+      if (!d) continue;
+      const text = d.text.slice(0, DOC_MAX);
+      await publishOnce(`doc:${row}`, text, () =>
+        c.from("conversations").update({ doc: text, updated_at: new Date().toISOString() }).eq("id", row)
+      );
+    }
+
+    // Les notes du projet.
+    const notes = await invoke<string>("read_notes", { id: p.local_id }).catch(() => null);
+    if (notes !== null) {
+      await publishOnce(`notes:${p.id}`, notes, () =>
+        c.from("projects").update({ notes }).eq("id", p.id)
+      );
     }
 
     let gone = c.from("conversations").delete().eq("project_id", p.id);
