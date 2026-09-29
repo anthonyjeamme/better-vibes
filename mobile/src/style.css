@@ -337,15 +337,79 @@ button {
   overflow-y: auto;
 }
 
-.drawer-machine {
-  margin-bottom: 8px;
+/* Le projet en cours : un bouton plein, qui ouvre la liste juste dessous. */
+.picker {
+  position: relative;
+  padding: 12px 12px 8px;
+  border-bottom: 1px solid var(--border);
 }
 
-.drawer-machine-name {
+.picker-current {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+}
+
+.picker-current.open {
+  border-color: var(--muted);
+}
+
+.picker-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.picker-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.picker-machine {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.picker-chevron {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+
+.picker-current.open .picker-chevron {
+  transform: rotate(180deg);
+}
+
+.picker-menu {
+  position: absolute;
+  top: calc(100% - 4px);
+  right: 12px;
+  left: 12px;
+  z-index: 2;
+  max-height: 60vh;
+  padding: 6px 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  overflow-y: auto;
+}
+
+.picker-group {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px 6px;
+  padding: 10px 14px 4px;
   color: var(--faint);
   font-size: 11px;
   font-weight: 600;
@@ -353,42 +417,52 @@ button {
   text-transform: uppercase;
 }
 
-.drawer-project,
-.drawer-conv {
+.picker-option {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 42px;
+  min-height: 44px;
+  padding: 8px 14px;
   border: 0;
   background: none;
   color: var(--text);
   text-align: left;
 }
 
-.drawer-project {
-  padding: 8px 16px;
+.picker-option.on {
+  font-weight: 600;
+}
+
+.picker-option:active {
+  background: var(--border);
+}
+
+/* Quelque chose attend dans un autre projet que celui-ci. */
+.dot.warn {
+  background: var(--warn);
+}
+
+.drawer-none {
+  padding: 16px;
 }
 
 .drawer-conv {
-  padding: 8px 16px 8px 36px;
-  color: var(--muted);
-  font-size: 14px;
-}
-
-.drawer-project.on {
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 15px;
+  text-align: left;
 }
 
 .drawer-conv.on {
   background: var(--surface-2);
-  color: var(--text);
-}
-
-.fold {
-  width: 12px;
-  color: var(--faint);
-  font-size: 11px;
 }
 
 .drawer-foot {
@@ -704,4 +778,111 @@ button {
   border-radius: 50%;
   background: var(--surface);
   color: var(--text);
+}
+
+/* Toucher à côté de la liste des projets la referme. */
+.picker-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+}
+
+/* ─── Les messages ──────────────────────────────────────────────────────── */
+
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.msg.user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  padding-left: 15%;
+}
+
+.msg.user .bubble {
+  padding: 10px 14px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.msg.user.steering .bubble {
+  border-style: dashed;
+}
+
+.msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.msg.agent {
+  min-width: 0;
+}
+
+/* ─── Le travail en cours ───────────────────────────────────────────────── */
+
+.working {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.working-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ok);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.working-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.working-step.done {
+  color: var(--faint);
+}
+
+.working-step span:last-child {
+  min-width: 0;
+}
+
+.spinner {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--ok);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.spinner.small {
+  width: 10px;
+  height: 10px;
+  margin: 0 1.5px;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }

@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { acp, type PermissionRequest } from "../acp";
 import { links, remote } from "./remote";
+import * as thread from "./thread";
 
 /**
  * Ce que l'agent vit, porté au téléphone — et ce que le téléphone répond,
@@ -54,7 +55,13 @@ async function link(conversation: string) {
   return links.get(conversation);
 }
 
+/** Les fils dont un tour tourne : un message du téléphone s'y glisse plutôt
+ *  que d'attendre derrière. */
+const running = new Set<string>();
+
 async function setState(conversation: string, state: State, reply?: string) {
+  if (state === "ready") running.delete(conversation);
+  else running.add(conversation);
   const c = remote.client();
   const l = await link(conversation);
   if (!c || !l) return;
@@ -182,8 +189,22 @@ async function handle(r: Request) {
     // image collée sur le PC est donnée à l'agent.
     const paths = await fetchImages(l.project, images);
     const text = [typed, ...paths].filter(Boolean).join("\n\n");
-    await emit("acp://said", { conversation, from: "phone", said: { text, phone: true } });
-    await invoke("acp_prompt", { projectId: l.project, conversation, text, origin: "phone" });
+    // Un tour en cours : le message s'y glisse, entre deux outils, comme depuis
+    // le PC. S'il vient de finir, l'agent le refuse (`promptRequired`) et on
+    // l'envoie normalement.
+    const steered =
+      running.has(conversation) &&
+      (await invoke<unknown>("acp_steer", { projectId: l.project, conversation, text })
+        .then((r) => JSON.stringify(r).includes("injected"))
+        .catch(() => false));
+    await emit("acp://said", {
+      conversation,
+      from: "phone",
+      said: { text, phone: true, ...(steered ? { steering: true } : {}) },
+    });
+    if (!steered) {
+      await invoke("acp_prompt", { projectId: l.project, conversation, text, origin: "phone" });
+    }
     await c.from("requests").delete().eq("id", r.id);
   } catch (e) {
     await c
@@ -243,10 +264,16 @@ async function reset() {
   const a = await c.from("asks").delete().in("conversation_id", rows);
   if (a.error) console.warn("[bridge] reset", a.error.message);
   const s = await c.from("conversations").update({ state: "ready" }).in("id", rows);
+  // À part : sans `supabase/transcript.sql`, la colonne n'existe pas, et
+  // l'état ci-dessus ne doit pas tomber avec elle.
+  await c.from("conversations").update({ activity: null }).in("id", rows);
   if (s.error) console.warn("[bridge] reset", s.error.message);
   // Les échecs déjà lus n'ont plus rien à dire.
   const f = await c.from("requests").delete().eq("status", "failed");
   if (f.error) console.warn("[bridge] reset", f.error.message);
+  // Le fil de chaque conversation, pour que le téléphone ait de quoi lire
+  // avant le prochain tour.
+  for (const conversation of links.keys()) await thread.seed(conversation);
   await backlog();
 }
 
@@ -260,7 +287,21 @@ export function startBridge() {
   started = true;
   void navigator.locks.request("better-vibes.remote.bridge", () => {
     void acp.onTurnStart((conversation) => void setState(conversation, "running"));
-    void acp.onTurnEnd((conversation, t) => void setState(conversation, "ready", t.text ?? ""));
+    void acp.onTurnEnd((conversation, t) => {
+      void setState(conversation, "ready", t.text ?? "");
+      void thread.replied(conversation, t.text ?? "");
+      void thread.idle(conversation);
+    });
+    // Brut, sans le filtre d'`acp.onSaid` : celui-ci tait ce que sa propre
+    // fenêtre a dit, et le pont doit tout entendre, y compris lui-même.
+    void listen<{
+      conversation: string;
+      said: { text: string; phone?: boolean; steering?: boolean };
+    }>("acp://said", (e) => void thread.said(e.payload.conversation, e.payload.said));
+    void acp.onNotification((conversation, n) => {
+      if (n.params.update) thread.step(conversation, n.params.update);
+    });
+    setInterval(() => void thread.flush(), 3_000);
     void acp.onPermission((conversation, p) => void ask(conversation, p));
     void acp.onPermissionDone((conversation, id) => void done(conversation, id));
     listenAnswers();

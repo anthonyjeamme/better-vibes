@@ -34,7 +34,22 @@ export interface Conversation {
   title: string;
   state: ConvState;
   last_reply: string | null;
+  /** Pendant un tour, les derniers outils de l'agent. */
+  activity: Step[] | null;
   updated_at: string;
+}
+
+export interface Step {
+  title: string;
+  done: boolean;
+}
+
+/** Un message du fil : l'humain ou l'agent, sans les outils. */
+export interface Item {
+  k: "user" | "agent";
+  t: string;
+  phone?: boolean;
+  steering?: boolean;
 }
 
 export interface AskOption {

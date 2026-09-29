@@ -6,9 +6,16 @@ import {
   type ReactNode,
 } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { Paperclip, Send, X } from "lucide-react";
-import { supabase, type Ask, type ConvState, type Conversation } from "./supabase";
-import { answer, dismiss, send, useData, type Data } from "./data";
+import { Check, ChevronDown, Paperclip, Send, Smartphone, X } from "lucide-react";
+import {
+  supabase,
+  type Ask,
+  type ConvState,
+  type Conversation,
+  type Item,
+  type Step,
+} from "./supabase";
+import { answer, dismiss, send, useData, useThread, type Data } from "./data";
 import Markdown from "./Markdown";
 
 export default function App() {
@@ -191,9 +198,16 @@ const convsOf = (data: Data, projectId: string) =>
     .filter((c) => c.project_id === projectId)
     .sort((a, b) => ORDER[a.state] - ORDER[b.state]);
 
+/** Le dernier projet choisi dans le menu, retrouvé à la prochaine ouverture. */
+const FOCUS = "better-vibes.focus";
+
 /**
- * Tout ce qu'on peut ouvrir, d'où qu'on soit : les postes, leurs projets, et
- * les conversations du projet qu'on regarde — ou de celui qu'on déplie.
+ * Le menu : **un** projet en haut, ses conversations dessous.
+ *
+ * Un projet à la fois, parce qu'on vient presque toujours pour un sujet
+ * précis, et qu'une conversation noyée parmi celles de tous les projets ne se
+ * retrouve plus. Changer de projet passe par le sélecteur, qui dit aussi où
+ * quelque chose attend.
  */
 function Drawer(props: {
   data: Data;
@@ -204,13 +218,26 @@ function Drawer(props: {
   onClose: () => void;
 }) {
   const { data, now, route, go } = props;
-  const current =
+  const here =
     route.screen === "project"
       ? route.id
       : route.screen === "conv"
         ? data.conversations.find((c) => c.id === route.id)?.project_id
         : undefined;
-  const [open, setOpen] = useState<string | undefined>(current);
+  const exists = (id: string | null | undefined) =>
+    id && data.projects.some((p) => p.id === id) ? id : undefined;
+  const [focus, setFocus] = useState<string | undefined>(
+    () => exists(here) ?? exists(localStorage.getItem(FOCUS)) ?? data.projects[0]?.id
+  );
+  const [picking, setPicking] = useState(false);
+  const project = data.projects.find((p) => p.id === focus);
+  const machine = data.machines.find((m) => m.id === project?.machine_id);
+
+  const choose = (id: string) => {
+    setFocus(id);
+    localStorage.setItem(FOCUS, id);
+    setPicking(false);
+  };
 
   return (
     <div className="drawer-back" onClick={props.onClose}>
@@ -220,51 +247,79 @@ function Drawer(props: {
           Better Vibes
         </button>
 
-        <div className="drawer-list">
-          {data.machines.map((m) => {
-            const online = now - Date.parse(m.last_seen) < ONLINE;
-            return (
-              <div key={m.id} className="drawer-machine">
-                <div className="drawer-machine-name">
-                  <span className={online ? "dot on" : "dot"} />
-                  {m.name}
-                </div>
-                {data.projects
-                  .filter((p) => p.machine_id === m.id)
-                  .map((p) => {
-                    const waiting = waitingIn(data, p.id);
-                    const expanded = open === p.id;
-                    return (
-                      <div key={p.id}>
-                        <button
-                          className={p.id === current ? "drawer-project on" : "drawer-project"}
-                          onClick={() => setOpen(expanded ? undefined : p.id)}
-                        >
-                          <span className="fold">{expanded ? "▾" : "▸"}</span>
-                          <span className="row-title">{p.name}</span>
-                          {waiting > 0 && <span className="badge">{waiting}</span>}
-                        </button>
-                        {expanded &&
-                          convsOf(data, p.id).map((c) => (
-                            <button
-                              key={c.id}
-                              className={
-                                route.screen === "conv" && route.id === c.id
-                                  ? "drawer-conv on"
-                                  : "drawer-conv"
-                              }
-                              onClick={() => go({ screen: "conv", id: c.id })}
-                            >
-                              <span className={`state ${c.state}`} />
-                              <span className="row-title">{c.title || "Sans titre"}</span>
-                            </button>
-                          ))}
+        {data.projects.length === 0 ? (
+          <p className="none drawer-none">Aucun projet en remote control.</p>
+        ) : (
+          <div className="picker">
+            <button
+              className={picking ? "picker-current open" : "picker-current"}
+              onClick={() => setPicking(!picking)}
+            >
+              <span className="picker-text">
+                <span className="picker-name">{project?.name ?? "Choisir un projet"}</span>
+                {machine && <span className="picker-machine">{machine.name}</span>}
+              </span>
+              {data.projects.some((p) => p.id !== focus && waitingIn(data, p.id) > 0) && (
+                <span className="dot warn" />
+              )}
+              <ChevronDown size={16} strokeWidth={1.75} className="picker-chevron" />
+            </button>
+
+            {/* Toucher à côté referme la liste, comme un vrai menu. */}
+            {picking && <div className="picker-shield" onClick={() => setPicking(false)} />}
+            {picking && (
+              <div className="picker-menu">
+                {data.machines.map((m) => {
+                  const mine = data.projects.filter((p) => p.machine_id === m.id);
+                  if (!mine.length) return null;
+                  const online = now - Date.parse(m.last_seen) < ONLINE;
+                  return (
+                    <div key={m.id}>
+                      <div className="picker-group">
+                        <span className={online ? "dot on" : "dot"} />
+                        {m.name}
                       </div>
-                    );
-                  })}
+                      {mine.map((p) => {
+                        const waiting = waitingIn(data, p.id);
+                        return (
+                          <button
+                            key={p.id}
+                            className={p.id === focus ? "picker-option on" : "picker-option"}
+                            onClick={() => choose(p.id)}
+                          >
+                            <span className="row-title">{p.name}</span>
+                            {waiting > 0 && <span className="badge">{waiting}</span>}
+                            {p.id === focus && <Check size={15} strokeWidth={2} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
               </div>
-            );
-          })}
+            )}
+          </div>
+        )}
+
+        <div className="drawer-list">
+          {project &&
+            (convsOf(data, project.id).length === 0 ? (
+              <p className="none drawer-none">Aucune conversation dans ce projet.</p>
+            ) : (
+              convsOf(data, project.id).map((c) => (
+                <button
+                  key={c.id}
+                  className={
+                    route.screen === "conv" && route.id === c.id ? "drawer-conv on" : "drawer-conv"
+                  }
+                  onClick={() => go({ screen: "conv", id: c.id })}
+                >
+                  <span className={`state ${c.state}`} />
+                  <span className="row-title">{c.title || "Sans titre"}</span>
+                  {c.state !== "ready" && <span className="meta">{STATE_LABEL[c.state]}</span>}
+                </button>
+              ))
+            ))}
         </div>
 
         <div className="drawer-foot">
@@ -377,43 +432,84 @@ function threadScreen(data: Data, conv: Conversation): Screen {
 }
 
 /**
- * Le fil : la dernière réponse, puis ce qu'il attend de toi. Ouvert **en bas**,
- * comme sur le PC — c'est là que se trouve ce qui vient d'arriver.
+ * Le fil : tes messages et les réponses de l'agent, puis ce qui est en cours,
+ * puis ce qu'il attend de toi. Ouvert **en bas**, comme sur le PC — c'est là
+ * que se trouve ce qui vient d'arriver.
  */
 function ThreadBody({ data, conv }: { data: Data; conv: Conversation }) {
   const asks = data.asks.filter((a) => a.conversation_id === conv.id);
+  const items = useThread(conv.id, conv.updated_at);
   const end = useRef<HTMLDivElement>(null);
+  const steps = conv.activity ?? [];
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [conv.id, conv.last_reply, asks.length]);
+  }, [conv.id, items?.length, asks.length, steps.length, conv.state]);
+
+  if (!items) return null;
+
+  // Un fil publié par une version qui ne tenait pas encore l'historique : la
+  // dernière réponse, faute de mieux.
+  const shown: Item[] =
+    items.length || !conv.last_reply ? items : [{ k: "agent", t: conv.last_reply }];
 
   return (
-    <>
-      {conv.last_reply ? (
-        <section className="reply">
-          <Markdown>{conv.last_reply}</Markdown>
-        </section>
-      ) : (
-        <p className="empty">
-          Pas encore de réponse vue d'ici. La dernière réponse de l'agent s'affiche à la fin
-          de son prochain tour.
-        </p>
+    <div className="thread">
+      {shown.length === 0 && (
+        <p className="empty">Rien d'écrit dans cette conversation pour l'instant.</p>
       )}
+
+      {shown.map((m, i) =>
+        m.k === "user" ? (
+          <div key={i} className={m.steering ? "msg user steering" : "msg user"}>
+            <div className="bubble">{m.t}</div>
+            {(m.phone || m.steering) && (
+              <div className="msg-meta">
+                {m.phone && <Smartphone size={11} strokeWidth={1.75} />}
+                {m.steering && "glissé en cours de route"}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div key={i} className="msg agent">
+            <Markdown>{m.t}</Markdown>
+          </div>
+        )
+      )}
+
+      {conv.state === "running" && <Working steps={steps} />}
 
       {asks.map((a) => (
         <Permission key={a.id} ask={a} />
       ))}
       <div ref={end} />
-    </>
+    </div>
+  );
+}
+
+/** Ce que l'agent est en train de faire : ses derniers outils, le dernier en cours. */
+function Working({ steps }: { steps: Step[] }) {
+  return (
+    <section className="working">
+      <div className="working-head">
+        <span className="spinner" />
+        Travail en cours
+      </div>
+      {steps.map((s, i) => (
+        <div key={i} className={s.done ? "working-step done" : "working-step"}>
+          {s.done ? <Check size={13} strokeWidth={2} /> : <span className="spinner small" />}
+          <span>{s.title}</span>
+        </div>
+      ))}
+    </section>
   );
 }
 
 /**
  * Écrire à l'agent, collé en bas de l'écran.
  *
- * Seulement quand il a fini : pendant un tour, le message s'empilerait derrière
- * sans qu'on sache quand il part — et quand il attend une permission, c'est
+ * Pendant un tour, le message se glisse dedans, entre deux outils, comme
+ * depuis le PC. Fermé seulement quand l'agent attend une permission : c'est
  * elle qu'il faut donner d'abord.
  */
 function Composer({ data, conv }: { data: Data; conv: Conversation }) {
@@ -425,7 +521,7 @@ function Composer({ data, conv }: { data: Data; conv: Conversation }) {
   const mine = data.requests.filter((r) => r.conversation_id === conv.id);
   const inFlight = mine.some((r) => r.status === "pending");
   const failed = mine.filter((r) => r.status === "failed");
-  const open = conv.state === "ready" && !inFlight;
+  const open = conv.state !== "waiting" && !inFlight;
   const ready = open && !busy && (text.trim() !== "" || files.length > 0);
 
   const submit = async (e: FormEvent) => {
@@ -499,7 +595,7 @@ function Composer({ data, conv }: { data: Data; conv: Conversation }) {
           rows={1}
           placeholder={
             conv.state === "running"
-              ? "L'agent travaille…"
+              ? "Glisser un message dans le tour…"
               : conv.state === "waiting"
                 ? "Réponds d'abord à la permission."
                 : "Écrire à l'agent…"

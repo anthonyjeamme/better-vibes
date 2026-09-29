@@ -3,6 +3,7 @@ import {
   supabase,
   type Ask,
   type Conversation,
+  type Item,
   type Machine,
   type RemoteProject,
   type Request,
@@ -38,7 +39,7 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
         supabase.from("projects").select("id,machine_id,local_id,name").order("name"),
         supabase
           .from("conversations")
-          .select("id,project_id,title,state,last_reply,updated_at")
+          .select("id,project_id,title,state,last_reply,activity,updated_at")
           .order("updated_at", { ascending: false }),
         supabase
           .from("asks")
@@ -94,6 +95,29 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
   }, []);
 
   return { data, error, now };
+}
+
+/**
+ * Le fil d'une conversation. À part du reste : il pèse, et on ne le lit que
+ * pour la conversation ouverte. Relu chaque fois que la ligne bouge.
+ */
+export function useThread(id: string, version: string): Item[] | null {
+  const [items, setItems] = useState<Item[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void supabase
+      .from("conversations")
+      .select("transcript")
+      .eq("id", id)
+      .single()
+      .then(({ data }) => {
+        if (alive) setItems(((data?.transcript as Item[] | null) ?? []) as Item[]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [id, version]);
+  return items;
 }
 
 /** Répond à une permission. Le poste l'applique, puis efface la ligne. */
