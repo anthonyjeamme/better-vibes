@@ -6,7 +6,12 @@
     <title>Better Vibes — many agents, one workshop</title>
     <meta
       name="description"
-      content="A desktop workstation for Claude Code. Many agents, one workshop."
+      content="A desktop workstation for Claude Code. Run many agents in parallel, never re-explain your project, and only step in when one needs you."
+    />
+    <meta property="og:title" content="Better Vibes — many agents, one workshop" />
+    <meta
+      property="og:description"
+      content="A desktop workstation for Claude Code."
     />
     <link rel="icon" href="logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
@@ -19,17 +24,23 @@
         <img src="logo.svg" alt="" width="24" height="24" />
         <span>Better Vibes</span>
       </a>
+      <nav class="nav">
+        <a href="#features">Features</a>
+        <a href="#how">How it works</a>
+        <a href="#phone">Mobile</a>
+        <a class="button small download" href="https://dl.bettervibes.app/releases/latest/better-vibes_x64-setup.exe">Download</a>
+      </nav>
     </header>
 
     <main>
-      <section class="hero">
+      <section class="hero wrap">
+        <p class="eyebrow">A desktop workstation for Claude&nbsp;Code</p>
         <h1>Many agents.<br />One workshop.</h1>
-        <!-- Ce que c'est, pas comment ça marche. La version précédente
-             expliquait qu'on pilote l'installation locale de Claude Code : un
-             détail de plomberie, rassurant à écrire et condescendant à lire.
-             Le prérequis est descendu en pied de page, où c'est une
-             spécification et plus une explication. -->
-        <p class="sub">A desktop workstation for Claude&nbsp;Code.</p>
+        <p class="sub">
+          Run a whole team of Claude Code agents on your project and never
+          lose track of any of them. They already know your project — you only
+          step in when one needs you.
+        </p>
 
         <div class="cta">
           <!-- L'adresse stable : elle marche même si le manifeste ne répond
@@ -37,41 +48,164 @@
                dès qu'il l'a lue. -->
           <a
             id="download"
-            class="button"
+            class="button download"
             href="https://dl.bettervibes.app/releases/latest/better-vibes_x64-setup.exe"
           >
             Download for Windows
           </a>
-          <span id="version" class="version"></span>
+          <a class="button ghost" href="#how">See how it works</a>
         </div>
+        <p class="fine"><span class="version"></span> Requires Claude Code</p>
 
-        <!-- Trois affirmations, pas trois explications. Qui veut savoir
-             pourquoi téléchargera. -->
-        <ul class="claims">
-          <li>Tasks, not chats.</li>
-          <li>Intent reviewed before the code.</li>
-          <li>Everything stays in your repo.</li>
-        </ul>
+        <!-- Pas de capture encore : une maquette en HTML plutôt qu'un cadre
+             vide. Elle montre la forme — des colonnes, une marge de tâches —
+             sans prétendre être une photo de l'appli. -->
+        <div class="shot" aria-hidden="true">
+          <div class="shot-bar">
+            <i></i><i></i><i></i>
+            <span>better-vibes — my-game</span>
+          </div>
+          <div class="shot-body">
+            <div class="col">
+              <div class="col-head">HUD editor</div>
+              <div class="msg me">The health bar jitters when the camera moves.</div>
+              <div class="msg">It's redrawn before the camera settles. Two fixes, and one question for you — I've written them as tasks.</div>
+              <div class="chip">3 tasks proposed</div>
+            </div>
+            <div class="col">
+              <div class="col-head">Level editor</div>
+              <div class="msg me">Can we snap props to the grid?</div>
+              <div class="msg">Yes. The grid already exists in <code>scene.ts</code>, I'll reuse it.</div>
+              <div class="msg thinking"><b></b><b></b><b></b></div>
+            </div>
+            <aside class="side">
+              <div class="col-head">Tasks</div>
+              <div class="task"><span class="dot run"></span>Settle camera before HUD draw</div>
+              <div class="task"><span class="dot ask"></span>Keep the bar during cutscenes?</div>
+              <div class="task"><span class="dot ok"></span>Grid snapping for props</div>
+              <div class="task"><span class="dot ok"></span>Fix tooltip overflow</div>
+              <div class="col-head gap">Services</div>
+              <div class="task"><span class="dot run"></span>dev server · :5173</div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <section class="wrap problem">
+        <h2>Three chats open. Which one do you type in?</h2>
+        <p>
+          One knows the HUD, one knows the level editor, one is for small bugs.
+          You spend your day routing work between them, reminding them where
+          things stood, and hoping two of them don't edit the same file.
+          <strong>Your attention is the bottleneck, not the model.</strong>
+        </p>
+      </section>
+
+      <section id="features" class="wrap">
+        <p class="eyebrow">Why Better Vibes</p>
+        <h2>More agents working. Less of you holding it together.</h2>
+        <div class="grid">
+          <article>
+            <h3>Never re-explain your project</h3>
+            <p>Every conversation starts already knowing your notes, your decisions and what's running. Open a new one anywhere — it's up to speed from the first message.</p>
+          </article>
+          <article>
+            <h3>Parallel, without the chaos</h3>
+            <p>Run several agents at once and see at a glance who's working, who's done, and who's waiting on you.</p>
+          </article>
+          <article>
+            <h3>Show the bug, don't describe it</h3>
+            <p>Your app runs inside Better Vibes. Point at what's wrong, say it out loud, and the agent gets the page, the element and your words.</p>
+          </article>
+          <article>
+            <h3>No more "port already in use"</h3>
+            <p>Dev servers and builds are shared by all your agents. Nothing starts twice, nothing collides, and you can always see what's running.</p>
+          </article>
+          <article>
+            <h3>Know what it costs</h3>
+            <p>Your Claude plan's usage and quota, always in view. No surprise when the limit hits in the middle of a session.</p>
+          </article>
+          <article>
+            <h3>Your work stays yours</h3>
+            <p>Everything lives as plain files in your repository. Versioned with your code, readable without us.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="how" class="wrap">
+        <p class="eyebrow">How it works</p>
+        <h2>Open a project. Put agents on it. Come back to results.</h2>
+        <ol class="steps">
+          <li>
+            <span class="n">1</span>
+            <h3>One window per project</h3>
+            <p>Each project gets its own window, its agents, its services. Put them on separate desktops and switch in one gesture.</p>
+          </li>
+          <li>
+            <span class="n">2</span>
+            <h3>Talk, point, delegate</h3>
+            <p>Discuss with one agent, send another on a bug, point at the screen for a third. They work while you keep thinking.</p>
+          </li>
+          <li>
+            <span class="n">3</span>
+            <h3>Only step in when it matters</h3>
+            <p>One screen tells you what's finished and what needs your call. Everything else keeps moving without you.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section id="phone" class="wrap split">
+        <div>
+          <p class="eyebrow">On your phone</p>
+          <h2>Your agents don't stop when you leave the desk.</h2>
+          <p>
+            Follow every conversation from your phone, answer permission
+            requests, send a photo or a quick instruction. Your PC keeps
+            working; you keep deciding.
+          </p>
+        </div>
+        <div class="phone" aria-hidden="true">
+          <div class="phone-head">HUD editor</div>
+          <div class="msg">Run the migration on the dev database?</div>
+          <div class="perm"><span>Allow</span><span>Deny</span></div>
+          <div class="msg me">Allow. Then ship the fix.</div>
+        </div>
+      </section>
+
+      <section class="wrap final">
+        <h2>Stop routing. Start shipping.</h2>
+        <p class="sub">For Windows. Bring your own Claude Code.</p>
+        <div class="cta">
+          <a class="button download" href="https://dl.bettervibes.app/releases/latest/better-vibes_x64-setup.exe">Download for Windows</a>
+        </div>
       </section>
     </main>
 
-    <footer>Requires Claude Code · Windows · macOS from source</footer>
+    <footer class="wrap">
+      <span class="brand small">
+        <img src="logo.svg" alt="" width="18" height="18" />
+        Better Vibes
+      </span>
+      <span>Requires Claude Code · Windows · macOS from source</span>
+    </footer>
 
     <script>
       /* La version et le lien exact viennent du manifeste de mise à jour —
          **le même fichier que lit l'application installée**.
 
          Rien n'est écrit à la main : un numéro recopié dans une page est un
-         numéro qui ment au troisième déploiement. Si la lecture échoue, le lien
-         stable du HTML reste en place et le bouton marche quand même. */
+         numéro qui ment au troisième déploiement. Si la lecture échoue, les
+         liens stables du HTML restent en place et les boutons marchent quand
+         même. */
       const BASE = "https://dl.bettervibes.app/releases";
       fetch(BASE + "/latest.json", { cache: "no-cache" })
         .then((r) => (r.ok ? r.json() : Promise.reject()))
         .then((m) => {
           const win = m.platforms && m.platforms["windows-x86_64"];
-          if (win && win.url) document.getElementById("download").href = win.url;
+          if (win && win.url)
+            document.querySelectorAll(".download").forEach((a) => (a.href = win.url));
           if (m.version)
-            document.getElementById("version").textContent = "v" + m.version;
+            document.querySelectorAll(".version").forEach((s) => (s.textContent = "v" + m.version + " ·"));
         })
         .catch(() => {});
     </script>

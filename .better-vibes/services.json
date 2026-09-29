@@ -19,6 +19,16 @@
       "description": "L'appli mobile (PWA Vite + React), ouverte sur le réseau local pour la tester depuis le téléphone.",
       "kind": "service",
       "locks": []
+    },
+    {
+      "id": "site",
+      "name": "Site",
+      "dir": "",
+      "command": "pnpm exec vite site --host --port 1433 --strictPort",
+      "port": 1433,
+      "description": "La page publique (site/, publiée par Vercel), servie avec rechargement à chaud, ouverte sur le réseau local pour la voir depuis le téléphone.",
+      "kind": "service",
+      "locks": []
     }
   ]
 }

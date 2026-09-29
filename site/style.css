@@ -2,8 +2,8 @@
  *
  * C'est la seule duplication du dossier, et elle est assumée : `theme.scss` est
  * du Sass compilé par Vite, et l'importer ici obligerait à donner une chaîne de
- * construction à une page qui n'en a pas besoin. Cinq valeurs, qui ne bougent
- * jamais, contre un build à maintenir.
+ * construction à une page qui n'en a pas besoin. Quelques valeurs, qui ne
+ * bougent jamais, contre un build à maintenir.
  *
  * Si le thème change, c'est ici qu'il faut revenir. */
 :root {
@@ -12,6 +12,7 @@
   --muted: #8c8c8c; /* --n-400 */
   --faint: #575757;
   --line: #1c1c1c;
+  --line-strong: #2c2c2c;
   --pink: #f158b1; /* le logo */
   --purple: #62409c;
 }
@@ -20,22 +21,17 @@
   box-sizing: border-box;
 }
 
-/* **La page occupe l'écran, elle ne s'arrête pas au milieu.**
- *
- * Sans capture à montrer, il ne reste qu'un titre et un bouton : posés en haut
- * d'une page vide, ils ont l'air d'un contenu tronqué. Centrés dans la hauteur,
- * ils ont l'air d'un choix. La colonne du milieu s'étire, le pied reste en bas,
- * et rien ne flotte. */
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   margin: 0;
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
   background: var(--bg);
   color: var(--text);
   font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui,
     sans-serif;
-  line-height: 1.5;
+  line-height: 1.7;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
@@ -49,12 +45,13 @@ body {
   position: absolute;
   top: -300px;
   left: 50%;
-  width: 900px;
-  height: 640px;
-  margin-left: -450px;
+  width: 1100px;
+  height: 760px;
+  margin-left: -550px;
   background: radial-gradient(
     closest-side,
-    color-mix(in srgb, var(--pink) 24%, transparent),
+    color-mix(in srgb, var(--pink) 26%, transparent),
+    color-mix(in srgb, var(--purple) 14%, transparent) 60%,
     transparent
   );
   filter: blur(50px);
@@ -69,12 +66,22 @@ footer {
   z-index: 1;
 }
 
+/* Une seule largeur pour tout : la barre, les sections et le pied s'alignent
+   sur les mêmes bords. C'est ce décalage qui faisait flotter le logo. */
+.wrap,
 .bar {
-  flex: 0 0 auto;
   max-width: 1120px;
-  width: 100%;
   margin: 0 auto;
-  padding: 26px 28px;
+  padding-left: 28px;
+  padding-right: 28px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 22px;
+  padding-bottom: 22px;
 }
 
 .brand {
@@ -88,34 +95,81 @@ footer {
   letter-spacing: -0.01em;
 }
 
-main {
-  flex: 1;
-  display: grid;
-  place-items: center;
-  padding: 40px 28px 80px;
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 28px;
 }
 
-.hero {
-  max-width: 720px;
+.nav a:not(.button) {
+  color: var(--muted);
+  font-size: 14px;
+  text-decoration: none;
+  transition: color 150ms;
+}
+
+.nav a:not(.button):hover {
+  color: var(--text);
+}
+
+main > section {
+  padding-top: 200px;
+}
+
+main > .hero {
+  padding-top: 140px;
   text-align: center;
 }
 
+.eyebrow {
+  margin: 0 0 24px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--pink);
+}
+
 h1 {
-  margin: 0 0 22px;
+  margin: 0 0 32px;
   /* Fluide plutôt que par paliers : entre deux paliers, un titre trop grand
      casse sur trois lignes et la page perd sa forme le temps d'un pouce
      d'écran. */
-  font-size: clamp(40px, 7vw, 68px);
+  font-size: clamp(44px, 8vw, 84px);
+  font-weight: 650;
+  line-height: 1.02;
+  letter-spacing: -0.04em;
+}
+
+h2 {
+  margin: 0 0 28px;
+  max-width: 720px;
+  font-size: clamp(28px, 4vw, 42px);
   font-weight: 600;
-  line-height: 1.04;
-  letter-spacing: -0.035em;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+h3 {
+  margin: 0 0 14px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+p {
+  color: var(--muted);
+}
+
+strong {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .sub {
-  max-width: 460px;
+  max-width: 600px;
   margin: 0 auto;
-  font-size: 17px;
-  color: var(--muted);
+  font-size: 19px;
 }
 
 .cta {
@@ -123,74 +177,403 @@ h1 {
   align-items: center;
   justify-content: center;
   gap: 14px;
-  margin-top: 36px;
+  margin-top: 52px;
 }
 
 .button {
   display: inline-block;
-  padding: 13px 26px;
+  padding: 14px 26px;
   border-radius: 10px;
-  /* Les deux teintes du logo, dans le sens de son chevron. **Le seul endroit
-     coloré de la page** : ce qui est unique attire, ce qui est partout
-     n'attire plus. */
+  /* Les deux teintes du logo, dans le sens de son chevron. Réservées aux
+     téléchargements : ce qui est unique attire, ce qui est partout n'attire
+     plus. */
   background: linear-gradient(100deg, var(--pink), var(--purple));
   color: #fff;
   font-size: 15px;
   font-weight: 600;
   text-decoration: none;
-  transition: opacity 150ms;
+  box-shadow: 0 8px 30px color-mix(in srgb, var(--pink) 25%, transparent);
+  transition: opacity 150ms, transform 150ms;
 }
 
 .button:hover {
-  opacity: 0.88;
+  opacity: 0.9;
+  transform: translateY(-1px);
 }
 
-/* Vide tant que le manifeste n'a pas répondu, et c'est voulu : mieux vaut
-   n'annoncer aucune version qu'en annoncer une fausse. */
-.version {
+.button.small {
+  padding: 8px 16px;
+  font-size: 14px;
+  box-shadow: none;
+}
+
+.button.ghost {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  box-shadow: none;
+}
+
+/* La version est vide tant que le manifeste n'a pas répondu, et c'est voulu :
+   mieux vaut n'annoncer aucune version qu'en annoncer une fausse. */
+.fine {
+  margin: 22px 0 0;
   font-size: 13px;
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
 
-.claims {
+/* La maquette de l'appli. */
+.shot {
+  margin: 120px auto 0;
+  max-width: 1040px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: #0e0e0e;
+  box-shadow: 0 40px 120px -20px
+    color-mix(in srgb, var(--purple) 45%, transparent);
+  overflow: hidden;
+  text-align: left;
+  font-size: 13px;
+}
+
+.shot-bar {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px 36px;
-  margin: 56px 0 0;
+  align-items: center;
+  gap: 7px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+  background: #111;
+}
+
+.shot-bar i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #2a2a2a;
+}
+
+.shot-bar span {
+  margin-left: 10px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.shot-body {
+  display: grid;
+  grid-template-columns: 1fr 1fr 260px;
+  min-height: 380px;
+}
+
+.col,
+.side {
+  padding: 24px 22px;
+  border-right: 1px solid var(--line);
+}
+
+.side {
+  border-right: 0;
+  background: #0b0b0b;
+}
+
+.col-head {
+  margin-bottom: 14px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.col-head.gap {
+  margin-top: 22px;
+}
+
+.msg {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #161616;
+  color: #cfcfcf;
+  line-height: 1.45;
+}
+
+.msg.me {
+  margin-left: 28px;
+  background: color-mix(in srgb, var(--purple) 30%, #141414);
+  color: var(--text);
+}
+
+.msg code {
+  color: var(--pink);
+  font-size: 12px;
+}
+
+.thinking {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.thinking b {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  animation: blink 1.2s infinite;
+}
+
+.thinking b:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.thinking b:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes blink {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.chip {
+  display: inline-block;
+  padding: 5px 10px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--pink) 45%, transparent);
+  color: var(--pink);
+  font-size: 12px;
+}
+
+.task {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+  color: #cfcfcf;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.dot.run {
+  background: #4fa3ff;
+  box-shadow: 0 0 8px #4fa3ff;
+}
+
+.dot.ask {
+  background: #f5b340;
+}
+
+.dot.ok {
+  background: #3ecf8e;
+}
+
+.problem {
+  text-align: center;
+}
+
+.problem h2,
+.problem p {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.problem p {
+  max-width: 640px;
+  font-size: 18px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  margin-top: 72px;
+}
+
+.grid article {
+  padding: 36px 32px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent);
+  transition: border-color 150ms;
+}
+
+.grid article:hover {
+  border-color: var(--line-strong);
+}
+
+.grid p {
+  margin: 0;
+  font-size: 15px;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 56px;
+  margin: 72px 0 0;
   padding: 0;
   list-style: none;
 }
 
-.claims li {
-  font-size: 15px;
-  color: var(--muted);
+.steps .n {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 22px;
+  border-radius: 50%;
+  background: linear-gradient(100deg, var(--pink), var(--purple));
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
 }
 
-footer {
-  flex: 0 0 auto;
-  max-width: 1120px;
-  width: 100%;
-  margin: 0 auto;
-  padding: 24px 28px 40px;
+.steps p {
+  margin: 0;
+  font-size: 15px;
+}
+
+.split {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  align-items: center;
+  gap: 96px;
+}
+
+.split p {
+  font-size: 17px;
+}
+
+.phone {
+  padding: 18px 14px 22px;
+  border: 1px solid var(--line-strong);
+  border-radius: 32px;
+  background: #0e0e0e;
+  box-shadow: 0 30px 80px -20px
+    color-mix(in srgb, var(--pink) 35%, transparent);
   font-size: 13px;
-  color: var(--faint);
+}
+
+.phone-head {
+  margin: 0 0 16px;
+  text-align: center;
+  font-weight: 600;
+}
+
+.perm {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.perm span {
+  padding: 9px;
+  border-radius: 9px;
+  background: #1a1a1a;
+  text-align: center;
+  font-weight: 600;
+}
+
+.perm span:first-child {
+  background: linear-gradient(100deg, var(--pink), var(--purple));
+}
+
+main > .final {
+  padding-bottom: 200px;
   text-align: center;
 }
 
+.final h2 {
+  margin-left: auto;
+  margin-right: auto;
+  font-size: clamp(32px, 5vw, 52px);
+}
+
+footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding-top: 40px;
+  padding-bottom: 56px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--faint);
+}
+
+.brand.small {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .shot-body {
+    grid-template-columns: 1fr 220px;
+  }
+
+  .shot-body .col:nth-child(2) {
+    display: none;
+  }
+
+  .grid,
+  .steps {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .split {
+    grid-template-columns: 1fr;
+  }
+
+  .phone {
+    max-width: 320px;
+  }
+}
+
 @media (max-width: 640px) {
-  main {
-    padding: 24px 24px 56px;
+  .nav a:not(.button) {
+    display: none;
+  }
+
+  main > section {
+    padding-top: 120px;
+  }
+
+  main > .hero {
+    padding-top: 72px;
   }
 
   .cta {
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
   }
 
-  .claims {
+  .shot-body {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+
+  .side {
+    display: none;
+  }
+
+  .grid,
+  .steps {
+    grid-template-columns: 1fr;
+  }
+
+  footer {
     flex-direction: column;
-    margin-top: 44px;
   }
 }
