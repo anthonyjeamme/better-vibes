@@ -177,9 +177,80 @@ async function sync(): Promise<void> {
   // Ce qui n'est plus activé part de la base, et la cascade emporte le reste.
   let gone = c.from("projects").delete().eq("machine_id", id);
   const kept = rows.map((r) => r.local_id);
-  if (kept.length) gone = gone.not("local_id", "in", `(${kept.map((k) => JSON.stringify(k)).join(",")})`);
+  if (kept.length) gone = gone.not("local_id", "in", inList(kept));
   const del = await gone;
   if (del.error) console.warn("[remote] projects", del.error.message);
+
+  await syncConversations(c, id);
+}
+
+/** Ce qui s'écrit du même geste que `inList` de PostgREST : `("a","b")`. */
+const inList = (ids: string[]) => `(${ids.map((k) => JSON.stringify(k)).join(",")})`;
+
+/**
+ * Une conversation du poste, telle que la base la connaît.
+ *
+ * Les événements de l'agent ne nomment que la conversation, jamais le projet :
+ * c'est cette table qui les ramène à leur ligne.
+ */
+export interface Link {
+  /** Le projet, côté poste. */
+  project: string;
+  /** La ligne dans `conversations`. */
+  row: string;
+}
+export const links = new Map<string, Link>();
+
+/** Ce qu'on ne publie pas : les notes, un document, un enchaînement. Seuls les
+ *  fils où parle un agent ont quelque chose à dire au téléphone. */
+const NOT_AGENT = new Set(["notes", "doc", "chain"]);
+
+interface LocalConversation {
+  id: string;
+  title: string;
+  kind: string;
+  pending: boolean;
+}
+
+/**
+ * Les conversations des projets activés.
+ *
+ * Seulement le titre : l'état et la dernière réponse ne sont connus que de la
+ * fenêtre qui écoute l'agent (`bridge.ts`), et un upsert d'ici les écraserait.
+ */
+async function syncConversations(c: SupabaseClient, machine: string) {
+  const projects = await c.from("projects").select("id,local_id").eq("machine_id", machine);
+  if (projects.error) {
+    console.warn("[remote] conversations", projects.error.message);
+    return;
+  }
+
+  const next = new Map<string, Link>();
+  for (const p of projects.data) {
+    const list = await invoke<LocalConversation[]>("conversations_list", {
+      projectId: p.local_id,
+    }).catch(() => [] as LocalConversation[]);
+    const rows = list
+      .filter((x) => !x.pending && !NOT_AGENT.has(x.kind))
+      .map((x) => ({ project_id: p.id, local_id: x.id, title: x.title }));
+
+    if (rows.length) {
+      const up = await c
+        .from("conversations")
+        .upsert(rows, { onConflict: "project_id,local_id" })
+        .select("id,local_id");
+      if (up.error) console.warn("[remote] conversations", up.error.message);
+      for (const r of up.data ?? []) next.set(r.local_id, { project: p.local_id, row: r.id });
+    }
+
+    let gone = c.from("conversations").delete().eq("project_id", p.id);
+    if (rows.length) gone = gone.not("local_id", "in", inList(rows.map((r) => r.local_id)));
+    const del = await gone;
+    if (del.error) console.warn("[remote] conversations", del.error.message);
+  }
+
+  links.clear();
+  next.forEach((v, k) => links.set(k, v));
 }
 
 /** La présence : un battement par minute, `last_seen` repoussé. */

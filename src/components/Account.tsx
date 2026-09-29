@@ -17,6 +17,7 @@ import {
   useRemote,
 } from "../store/remote";
 import { ipc } from "../ipc";
+import { startBridge } from "../store/bridge";
 import type { Project } from "../types";
 import styles from "./Account.module.scss";
 
@@ -38,7 +39,10 @@ export default function Account() {
 
   // Le battement de présence part d'ici : ce bouton est dans chaque fenêtre
   // principale, et une seule d'entre elles le portera. Voir `remote.start`.
-  useEffect(() => remote.start(), []);
+  useEffect(() => {
+    remote.start();
+    startBridge();
+  }, []);
 
   // Le bouton attend que la session gardée soit relue : « Se connecter » le
   // temps d'un éclair, puis ton nom, se lirait comme une déconnexion. La

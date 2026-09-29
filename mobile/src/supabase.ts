@@ -1,0 +1,53 @@
+import { createClient } from "@supabase/supabase-js";
+
+/**
+ * Le serveur Better Vibes — le même que celui du poste (`src/store/remote.ts`).
+ *
+ * La clé est publique par nature : ce qui protège, ce sont les règles RLS de
+ * `supabase/schema.sql`. Chacun ne lit que ses propres lignes.
+ */
+const URL = "https://slznvxjozohgifivctmm.supabase.co";
+const KEY = "sb_publishable_qA_W5J8dPn5p4NNJsCrvrw_Iat2dVub";
+
+export const supabase = createClient(URL, KEY, {
+  auth: { persistSession: true, autoRefreshToken: true },
+});
+
+export interface Machine {
+  id: string;
+  name: string;
+  last_seen: string;
+}
+
+export interface RemoteProject {
+  id: string;
+  machine_id: string;
+  local_id: string;
+  name: string;
+}
+
+export type ConvState = "running" | "ready" | "waiting";
+
+export interface Conversation {
+  id: string;
+  project_id: string;
+  title: string;
+  state: ConvState;
+  last_reply: string | null;
+  updated_at: string;
+}
+
+export interface AskOption {
+  id: string;
+  label: string;
+  /** Le genre ACP : `allow_once`, `allow_always`, `reject_once`… */
+  kind: string;
+}
+
+export interface Ask {
+  id: string;
+  conversation_id: string;
+  question: string;
+  options: AskOption[];
+  answer: string | null;
+}

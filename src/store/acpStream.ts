@@ -1521,6 +1521,11 @@ function wire(): Promise<unknown> {
   on(acp.onSaid((key, s) => push(key, { kind: "user", ...s })));
 
   on(acp.onPermission((key, p) => set(key, { permission: p })));
+  on(
+    acp.onPermissionDone((key, id) => {
+      if (stateOf(key).permission?.requestId === id) set(key, { permission: null });
+    })
+  );
   on(acp.onRedirect((key, r) => set(key, { redirect: r })));
   on(acp.onAsk((key, a) => set(key, { ask: a })));
 

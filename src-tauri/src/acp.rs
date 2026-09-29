@@ -1991,6 +1991,7 @@ pub async fn acp_prompt(
 /// on écrit. Une conversation n'a aucune raison de faire patienter les autres.
 #[tauri::command]
 pub async fn acp_respond_permission(
+    app: AppHandle,
     state: tauri::State<'_, AcpState>,
     project_id: String,
     conversation: String,
@@ -2013,7 +2014,15 @@ pub async fn acp_respond_permission(
     write_msg(
         &stdin,
         json!({ "jsonrpc": "2.0", "id": request_id, "result": { "outcome": outcome } }),
-    )
+    )?;
+    // **Répondue, et c'est dit à tout le monde.** La réponse peut venir d'une
+    // autre vue du fil, ou du téléphone : sans ça, les autres gardaient la
+    // demande à l'écran, avec des boutons qui ne répondaient plus à rien.
+    let _ = app.emit(
+        "acp://permission-done",
+        json!({ "conversation": conversation, "requestId": request_id }),
+    );
+    Ok(())
 }
 
 /// Slips a message **into the running turn**.

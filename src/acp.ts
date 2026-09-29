@@ -191,6 +191,16 @@ export const acp = {
       (e) => cb(e.payload.conversation, e.payload)
     ),
 
+  /** Une permission vient d'être répondue — ici, dans une autre vue, ou depuis
+   *  le téléphone. */
+  onPermissionDone: (
+    cb: (conversation: string, requestId: number) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ conversation: string; requestId: number }>(
+      "acp://permission-done",
+      (e) => cb(e.payload.conversation, e.payload.requestId)
+    ),
+
   /**
    * A direct launch was refused, because a declared service already does it.
    *

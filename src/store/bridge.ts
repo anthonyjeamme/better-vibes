@@ -1,0 +1,173 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { RealtimeChannel } from "@supabase/supabase-js";
+import { acp, type PermissionRequest } from "../acp";
+import { links, remote } from "./remote";
+
+/**
+ * Ce que l'agent vit, porté au téléphone — et ce que le téléphone répond,
+ * rendu à l'agent.
+ *
+ * `remote.ts` dit *ce qui existe* : le poste, ses projets, leurs fils. Ici, ce
+ * qui *se passe* : un tour qui part, un tour qui finit, une permission
+ * demandée. Seule une fenêtre le porte, sous verrou, comme le battement : les
+ * événements arrivent dans toutes, et chacune les écrirait.
+ *
+ * Une permission fait l'aller-retour entier : l'agent la demande, on l'écrit
+ * dans `asks` ; le téléphone remplit `answer` ; on la rend à l'agent par le
+ * même chemin qu'un clic sur le PC, et `acp://permission-done` efface la
+ * ligne — que la réponse soit venue d'ici ou de là-bas.
+ */
+
+/** Ce que le téléphone lit d'un coup d'œil. */
+type State = "running" | "ready" | "waiting";
+
+/** La dernière réponse, bornée : c'est un aperçu, pas un historique. */
+const REPLY_MAX = 4000;
+
+/** Les permissions en vol : la ligne de `asks`, et de quoi répondre à l'agent. */
+interface Pending {
+  row: string;
+  project: string;
+  conversation: string;
+  requestId: number;
+}
+const pending = new Map<string, Pending>();
+const key = (conversation: string, requestId: number) => `${conversation}#${requestId}`;
+
+/**
+ * La ligne d'une conversation. Un fil ouvert depuis le dernier battement n'y
+ * est pas encore : on resynchronise avant de renoncer — mais pas plus d'une
+ * fois par demi-minute, sans quoi chaque tour d'un projet *non* activé
+ * relancerait tout.
+ */
+let resynced = 0;
+async function link(conversation: string) {
+  if (!links.has(conversation) && Date.now() - resynced > 30_000) {
+    resynced = Date.now();
+    await remote.sync();
+  }
+  return links.get(conversation);
+}
+
+async function setState(conversation: string, state: State, reply?: string) {
+  const c = remote.client();
+  const l = await link(conversation);
+  if (!c || !l) return;
+  const patch: Record<string, unknown> = { state, updated_at: new Date().toISOString() };
+  if (reply !== undefined) patch.last_reply = reply.slice(-REPLY_MAX);
+  const r = await c.from("conversations").update(patch).eq("id", l.row);
+  if (r.error) console.warn("[bridge] state", r.error.message);
+}
+
+async function ask(conversation: string, p: PermissionRequest) {
+  const c = remote.client();
+  const l = await link(conversation);
+  if (!c || !l) return;
+  const r = await c
+    .from("asks")
+    .insert({
+      conversation_id: l.row,
+      question: p.params.toolCall?.title || "Permission",
+      options: (p.params.options ?? []).map((o) => ({
+        id: o.optionId,
+        label: o.name,
+        kind: o.kind ?? "",
+      })),
+    })
+    .select("id")
+    .single();
+  if (r.error) {
+    console.warn("[bridge] ask", r.error.message);
+    return;
+  }
+  pending.set(key(conversation, p.requestId), {
+    row: r.data.id,
+    project: l.project,
+    conversation,
+    requestId: p.requestId,
+  });
+  await setState(conversation, "waiting");
+}
+
+/** Répondue — ici ou là-bas : la ligne n'a plus rien à attendre. */
+async function done(conversation: string, requestId: number) {
+  const k = key(conversation, requestId);
+  const p = pending.get(k);
+  if (!p) return;
+  pending.delete(k);
+  const c = remote.client();
+  if (!c) return;
+  const r = await c.from("asks").delete().eq("id", p.row);
+  if (r.error) console.warn("[bridge] ask", r.error.message);
+  // L'agent reprend : le tour n'est pas fini, il continue.
+  await setState(conversation, "running");
+}
+
+/** Le téléphone a choisi : on rend la réponse à l'agent. */
+function answered(row: string, answer: string | null) {
+  if (!answer) return;
+  const p = [...pending.values()].find((x) => x.row === row);
+  if (!p) return;
+  void invoke("acp_respond_permission", {
+    projectId: p.project,
+    conversation: p.conversation,
+    requestId: p.requestId,
+    optionId: answer,
+  }).catch((e) => console.warn("[bridge] respond", e));
+}
+
+let channel: RealtimeChannel | null = null;
+
+/** L'écoute des réponses, rebranchée quand la session change de client. */
+function listenAnswers() {
+  const c = remote.client();
+  if (!c) return;
+  if (channel) void channel.unsubscribe();
+  channel = c
+    .channel("bridge-asks")
+    .on(
+      "postgres_changes",
+      { event: "UPDATE", schema: "public", table: "asks" },
+      (e) => answered((e.new as { id: string }).id, (e.new as { answer: string | null }).answer)
+    )
+    .subscribe();
+}
+
+/**
+ * Ce qu'une vie précédente du poste a laissé : des permissions que plus aucun
+ * agent n'attend, des fils marqués « en cours » que plus rien ne fait tourner.
+ * Au démarrage, tout ça est faux — on le remet d'équerre.
+ */
+async function reset() {
+  await remote.sync();
+  const c = remote.client();
+  const rows = [...links.values()].map((l) => l.row);
+  if (!c || !rows.length) return;
+  const a = await c.from("asks").delete().in("conversation_id", rows);
+  if (a.error) console.warn("[bridge] reset", a.error.message);
+  const s = await c.from("conversations").update({ state: "ready" }).in("id", rows);
+  if (s.error) console.warn("[bridge] reset", s.error.message);
+}
+
+/**
+ * Porte le pont dans cette fenêtre, si aucune autre ne le porte déjà. Le
+ * verrou est tenu tant qu'elle vit ; fermée, une autre le reprend.
+ */
+let started = false;
+export function startBridge() {
+  if (started) return;
+  started = true;
+  void navigator.locks.request("better-vibes.remote.bridge", () => {
+    void acp.onTurnStart((conversation) => void setState(conversation, "running"));
+    void acp.onTurnEnd((conversation, t) => void setState(conversation, "ready", t.text ?? ""));
+    void acp.onPermission((conversation, p) => void ask(conversation, p));
+    void acp.onPermissionDone((conversation, id) => void done(conversation, id));
+    listenAnswers();
+    void reset();
+    // Une session qui expire ou qu'on rouvre : l'écoute suit le client.
+    setInterval(() => {
+      if (channel?.state !== "joined") listenAnswers();
+    }, 60_000);
+    return new Promise<never>(() => {});
+  });
+}
