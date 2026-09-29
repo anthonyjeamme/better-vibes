@@ -306,3 +306,76 @@ button {
   background: none;
   color: var(--text);
 }
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+textarea {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  /* 16px : en dessous, iOS zoome sur le champ. */
+  font-size: 16px;
+  resize: vertical;
+  outline: none;
+}
+
+textarea:focus {
+  border-color: var(--muted);
+}
+
+textarea:disabled {
+  opacity: 0.5;
+}
+
+.composer button[type="submit"] {
+  padding: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.composer button[type="submit"]:disabled {
+  opacity: 0.4;
+}
+
+.failed {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--danger);
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.failed p {
+  flex: 1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.pending {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.pending p {
+  flex: 1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}

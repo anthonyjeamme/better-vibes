@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase, type Ask, type ConvState, type Conversation } from "./supabase";
-import { answer, useData, type Data } from "./data";
+import { answer, dismiss, send, useData, type Data } from "./data";
 
 export default function App() {
   /** `undefined` : la session gardée n'a pas encore été relue. */
@@ -243,7 +243,84 @@ function Thread({ data, conv }: { data: Data; conv: Conversation }) {
           de son prochain tour.
         </p>
       )}
+
+      <Composer data={data} conv={conv} />
     </div>
+  );
+}
+
+/**
+ * Écrire à l'agent.
+ *
+ * Seulement quand il a fini : pendant un tour, le message s'empilerait derrière
+ * sans qu'on sache quand il part — et quand il attend une permission, c'est
+ * elle qu'il faut donner d'abord.
+ */
+function Composer({ data, conv }: { data: Data; conv: Conversation }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mine = data.requests.filter((r) => r.conversation_id === conv.id);
+  const inFlight = mine.some((r) => r.status === "pending");
+  const failed = mine.filter((r) => r.status === "failed");
+  const open = conv.state === "ready" && !inFlight;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!open || busy || !text.trim()) return;
+    setBusy(true);
+    const err = await send(conv.project_id, conv.id, text.trim());
+    setError(err);
+    if (!err) setText("");
+    setBusy(false);
+  };
+
+  return (
+    <form className="composer" onSubmit={submit}>
+      {failed.map((r) => (
+        <div key={r.id} className="failed">
+          <p>
+            Non envoyé : « {r.payload.text} »
+            <br />
+            <span className="meta">{r.result?.error}</span>
+          </p>
+          <button type="button" className="link" onClick={() => void dismiss(r.id)}>
+            Retirer
+          </button>
+        </div>
+      ))}
+      {mine
+        .filter((r) => r.status === "pending")
+        .map((r) => (
+          // Tant que le poste ne l'a pas pris, on peut encore le reprendre :
+          // un PC fermé le garde en attente, et l'enverrait à sa réouverture.
+          <div key={r.id} className="pending">
+            <p>
+              Envoi au poste… « {r.payload.text} »
+            </p>
+            <button type="button" className="link" onClick={() => void dismiss(r.id)}>
+              Annuler
+            </button>
+          </div>
+        ))}
+      <textarea
+        rows={3}
+        placeholder={
+          conv.state === "running"
+            ? "L'agent travaille — attends la fin du tour."
+            : conv.state === "waiting"
+              ? "Réponds d'abord à la permission."
+              : "Écrire à l'agent…"
+        }
+        value={text}
+        disabled={!open}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <button type="submit" disabled={!open || busy || !text.trim()}>
+        {busy ? "…" : "Envoyer"}
+      </button>
+      {error && <p className="error">{error}</p>}
+    </form>
   );
 }
 

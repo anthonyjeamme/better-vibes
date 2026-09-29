@@ -51,3 +51,13 @@ export interface Ask {
   options: AskOption[];
   answer: string | null;
 }
+
+/** Un message envoyé d'ici. Le poste l'efface une fois transmis : ce qui reste
+ *  attend encore, ou a échoué. */
+export interface Request {
+  id: string;
+  conversation_id: string | null;
+  payload: { text?: string };
+  status: "pending" | "done" | "failed";
+  result: { error?: string } | null;
+}

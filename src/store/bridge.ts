@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { acp, type PermissionRequest } from "../acp";
 import { links, remote } from "./remote";
@@ -16,6 +17,10 @@ import { links, remote } from "./remote";
  * dans `asks` ; le téléphone remplit `answer` ; on la rend à l'agent par le
  * même chemin qu'un clic sur le PC, et `acp://permission-done` efface la
  * ligne — que la réponse soit venue d'ici ou de là-bas.
+ *
+ * Un message tapé sur le téléphone arrive dans `requests` ; on l'envoie à
+ * l'agent comme s'il avait été tapé ici, puis la ligne disparaît. Seul un échec
+ * reste, pour que le téléphone puisse le dire.
  */
 
 /** Ce que le téléphone lit d'un coup d'œil. */
@@ -116,19 +121,78 @@ function answered(row: string, answer: string | null) {
   }).catch((e) => console.warn("[bridge] respond", e));
 }
 
+interface Request {
+  id: string;
+  conversation_id: string | null;
+  kind: string;
+  payload: { text?: string };
+  status: string;
+}
+
+/**
+ * Un message du téléphone : on le dit à l'agent.
+ *
+ * Il apparaît aussi dans le fil sur le PC, par le même événement qu'une autre
+ * vue emploie pour dire ce qu'on y a tapé. Émis sous un nom qui n'est celui
+ * d'aucune fenêtre : chacune, celle-ci comprise, le pose donc chez elle.
+ */
+async function handle(r: Request) {
+  const c = remote.client();
+  if (!c || r.status !== "pending" || r.kind !== "message") return;
+  // Pas un fil de ce poste : un autre PC du même compte s'en charge.
+  const found = [...links.entries()].find(([, l]) => l.row === r.conversation_id);
+  if (!found) return;
+  const text = r.payload.text?.trim();
+  if (!text) {
+    await c.from("requests").delete().eq("id", r.id);
+    return;
+  }
+  const [conversation, l] = found;
+  try {
+    await emit("acp://said", { conversation, from: "phone", said: { text } });
+    await invoke("acp_prompt", { projectId: l.project, conversation, text });
+    await c.from("requests").delete().eq("id", r.id);
+  } catch (e) {
+    await c
+      .from("requests")
+      .update({
+        status: "failed",
+        result: { error: String(e) },
+        handled_at: new Date().toISOString(),
+      })
+      .eq("id", r.id);
+  }
+}
+
+/** Ce qui attendait pendant que le poste était fermé : envoyé dans l'ordre. */
+async function backlog() {
+  const c = remote.client();
+  if (!c) return;
+  const r = await c
+    .from("requests")
+    .select("id,conversation_id,kind,payload,status")
+    .eq("status", "pending")
+    .order("created_at");
+  for (const x of (r.data ?? []) as Request[]) await handle(x);
+}
+
 let channel: RealtimeChannel | null = null;
 
-/** L'écoute des réponses, rebranchée quand la session change de client. */
+/** L'écoute du téléphone — réponses et messages —, rebranchée quand la
+ *  session change de client. */
 function listenAnswers() {
   const c = remote.client();
   if (!c) return;
   if (channel) void channel.unsubscribe();
   channel = c
-    .channel("bridge-asks")
+    .channel("bridge")
     .on(
       "postgres_changes",
       { event: "UPDATE", schema: "public", table: "asks" },
       (e) => answered((e.new as { id: string }).id, (e.new as { answer: string | null }).answer)
+    )
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "requests" }, (e) =>
+      void handle(e.new as Request)
     )
     .subscribe();
 }
@@ -147,6 +211,10 @@ async function reset() {
   if (a.error) console.warn("[bridge] reset", a.error.message);
   const s = await c.from("conversations").update({ state: "ready" }).in("id", rows);
   if (s.error) console.warn("[bridge] reset", s.error.message);
+  // Les échecs déjà lus n'ont plus rien à dire.
+  const f = await c.from("requests").delete().eq("status", "failed");
+  if (f.error) console.warn("[bridge] reset", f.error.message);
+  await backlog();
 }
 
 /**

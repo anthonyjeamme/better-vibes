@@ -5,6 +5,7 @@ import {
   type Conversation,
   type Machine,
   type RemoteProject,
+  type Request,
 } from "./supabase";
 
 export interface Data {
@@ -12,9 +13,10 @@ export interface Data {
   projects: RemoteProject[];
   conversations: Conversation[];
   asks: Ask[];
+  requests: Request[];
 }
 
-const TABLES = ["machines", "projects", "conversations", "asks"] as const;
+const TABLES = ["machines", "projects", "conversations", "asks", "requests"] as const;
 
 /**
  * Tout ce que le compte voit, tenu à jour.
@@ -31,7 +33,7 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
   useEffect(() => {
     let alive = true;
     const load = async () => {
-      const [m, p, c, a] = await Promise.all([
+      const [m, p, c, a, r] = await Promise.all([
         supabase.from("machines").select("id,name,last_seen").order("name"),
         supabase.from("projects").select("id,machine_id,local_id,name").order("name"),
         supabase
@@ -42,9 +44,13 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
           .from("asks")
           .select("id,conversation_id,question,options,answer")
           .order("created_at"),
+        supabase
+          .from("requests")
+          .select("id,conversation_id,payload,status,result")
+          .order("created_at"),
       ]);
       if (!alive) return;
-      const failed = m.error ?? p.error ?? c.error ?? a.error;
+      const failed = m.error ?? p.error ?? c.error ?? a.error ?? r.error;
       if (failed) {
         setError(failed.message);
         return;
@@ -55,6 +61,7 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
         projects: p.data ?? [],
         conversations: (c.data ?? []) as Conversation[],
         asks: (a.data ?? []) as Ask[],
+        requests: (r.data ?? []) as Request[],
       });
       setNow(Date.now());
     };
@@ -96,4 +103,20 @@ export async function answer(ask: Ask, optionId: string): Promise<string | null>
     .update({ answer: optionId, answered_at: new Date().toISOString() })
     .eq("id", ask.id);
   return error?.message ?? null;
+}
+
+/** Écrit à une conversation. Le poste l'envoie à l'agent dès qu'il le voit. */
+export async function send(projectId: string, conversationId: string, text: string) {
+  const { error } = await supabase.from("requests").insert({
+    project_id: projectId,
+    conversation_id: conversationId,
+    kind: "message",
+    payload: { text },
+  });
+  return error?.message ?? null;
+}
+
+/** Retire un échec qu'on a lu. */
+export async function dismiss(id: string) {
+  await supabase.from("requests").delete().eq("id", id);
 }
