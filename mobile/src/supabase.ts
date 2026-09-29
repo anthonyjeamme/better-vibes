@@ -31,6 +31,8 @@ export type ConvState = "running" | "ready" | "waiting";
 export interface Conversation {
   id: string;
   project_id: string;
+  /** Son identifiant sur le poste. */
+  local_id: string;
   title: string;
   state: ConvState;
   last_reply: string | null;
@@ -72,7 +74,7 @@ export interface Ask {
 export interface Request {
   id: string;
   conversation_id: string | null;
-  payload: { text?: string; images?: string[] };
+  payload: { text?: string; images?: string[]; fresh?: boolean; id?: string };
   status: "pending" | "done" | "failed";
   result: { error?: string } | null;
 }

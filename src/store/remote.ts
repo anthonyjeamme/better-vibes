@@ -200,6 +200,9 @@ export interface Link {
   row: string;
 }
 export const links = new Map<string, Link>();
+/** La ligne d'un projet dans la base → son identifiant sur le poste. Pour un
+ *  fil qu'on ouvre depuis le téléphone, qui ne nomme encore que son projet. */
+export const projectRows = new Map<string, string>();
 
 /** Ce qu'on ne publie pas : les notes, un document, un enchaînement. Seuls les
  *  fils où parle un agent ont quelque chose à dire au téléphone. */
@@ -226,6 +229,8 @@ async function syncConversations(c: SupabaseClient, machine: string) {
   }
 
   const next = new Map<string, Link>();
+  projectRows.clear();
+  for (const p of projects.data) projectRows.set(p.id, p.local_id);
   for (const p of projects.data) {
     const list = await invoke<LocalConversation[]>("conversations_list", {
       projectId: p.local_id,

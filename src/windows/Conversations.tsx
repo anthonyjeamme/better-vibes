@@ -2222,6 +2222,24 @@ export default function Conversations({ projectId }: { projectId: string }) {
   );
 
   /**
+   * Un fil ouvert d'ailleurs — depuis le téléphone (`store/bridge.ts`). Le
+   * fichier fait foi : on le relit, et l'onglet apparaît sans qu'on ait
+   * cliqué nulle part.
+   */
+  useEffect(
+    () =>
+      subscribe(
+        listen<{ projectId: string }>("conversations://changed", (e) => {
+          if (e.payload.projectId !== projectId) return;
+          void invoke<Conversation[]>("conversations_list", { projectId })
+            .then(setList)
+            .catch(() => {});
+        })
+      ),
+    [projectId]
+  );
+
+  /**
    * Les commandes longues que l'agent lance, **dans le fil qui les a demandées**.
    *
    * Deux surfaces les montrent et elles ne disent pas la même chose : la barre

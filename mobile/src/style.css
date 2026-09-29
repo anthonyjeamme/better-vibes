@@ -886,3 +886,37 @@ button {
     transform: rotate(360deg);
   }
 }
+
+/* Ouvrir un fil : le premier geste d'un projet, en tête de sa liste. */
+.new-conv {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: none;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.new-conv:active {
+  background: var(--surface);
+}
+
+.drawer-new {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+  text-align: left;
+}

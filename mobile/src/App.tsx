@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { Check, ChevronDown, Paperclip, Send, Smartphone, X } from "lucide-react";
+import { Check, ChevronDown, Paperclip, Plus, Send, Smartphone, X } from "lucide-react";
 import {
   supabase,
   type Ask,
@@ -15,7 +15,7 @@ import {
   type Item,
   type Step,
 } from "./supabase";
-import { answer, dismiss, send, useData, useThread, type Data } from "./data";
+import { answer, dismiss, freshId, send, useData, useThread, type Data } from "./data";
 import Markdown from "./Markdown";
 
 export default function App() {
@@ -80,9 +80,13 @@ function SignIn() {
  * Où l'on est. Dans l'historique du navigateur plutôt qu'en mémoire : le geste
  * « retour » du téléphone doit remonter d'un écran, pas quitter l'appli.
  */
-type Route = { screen: "home" } | { screen: "project"; id: string } | { screen: "conv"; id: string };
+type Route =
+  | { screen: "home" }
+  | { screen: "project"; id: string }
+  | { screen: "conv"; id: string }
+  | { screen: "new"; project: string };
 
-function useRoute(): [Route, (r: Route) => void] {
+function useRoute(): [Route, (r: Route, replace?: boolean) => void] {
   const [route, setRoute] = useState<Route>(
     () => (history.state as Route | null) ?? { screen: "home" }
   );
@@ -91,8 +95,11 @@ function useRoute(): [Route, (r: Route) => void] {
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
   }, []);
-  const go = (r: Route) => {
-    history.pushState(r, "");
+  const go = (r: Route, replace = false) => {
+    // Remplacer plutôt qu'empiler quand l'écran d'avant n'a plus de sens :
+    // un fil tout juste ouvert remplace le brouillon qui l'a lancé.
+    if (replace) history.replaceState(r, "");
+    else history.pushState(r, "");
     setRoute(r);
   };
   return [route, go];
@@ -127,6 +134,10 @@ function Signed({ email }: { email: string }) {
   if (route.screen === "conv") {
     const conv = data.conversations.find((c) => c.id === route.id);
     if (conv) screen = threadScreen(data, conv);
+  }
+  if (route.screen === "new") {
+    const project = data.projects.find((p) => p.id === route.project);
+    if (project) screen = newScreen(data, project.id, project.name, go);
   }
   screen ??= homeScreen(data, email, error, now, navigate);
 
@@ -302,6 +313,15 @@ function Drawer(props: {
         )}
 
         <div className="drawer-list">
+          {project && (
+            <button
+              className="drawer-new"
+              onClick={() => go({ screen: "new", project: project.id })}
+            >
+              <Plus size={16} strokeWidth={2} />
+              Nouvelle conversation
+            </button>
+          )}
           {project &&
             (convsOf(data, project.id).length === 0 ? (
               <p className="none drawer-none">Aucune conversation dans ce projet.</p>
@@ -399,22 +419,73 @@ function projectScreen(
   const convs = convsOf(data, id);
   return {
     title: name,
-    body:
-      convs.length === 0 ? (
-        <p className="empty">Aucune conversation dans ce projet.</p>
-      ) : (
-        <section className="card list">
-          {convs.map((c) => (
-            <button key={c.id} className="row" onClick={() => go({ screen: "conv", id: c.id })}>
-              <span className={`state ${c.state}`} />
-              <span className="row-title">{c.title || "Sans titre"}</span>
-              <span className="meta">{STATE_LABEL[c.state]}</span>
-              <span className="chevron">›</span>
-            </button>
-          ))}
-        </section>
-      ),
+    body: (
+      <>
+        <button className="new-conv" onClick={() => go({ screen: "new", project: id })}>
+          <Plus size={16} strokeWidth={2} />
+          Nouvelle conversation
+        </button>
+        {convs.length === 0 ? (
+          <p className="empty">Aucune conversation dans ce projet.</p>
+        ) : (
+          <section className="card list">
+            {convs.map((c) => (
+              <button key={c.id} className="row" onClick={() => go({ screen: "conv", id: c.id })}>
+                <span className={`state ${c.state}`} />
+                <span className="row-title">{c.title || "Sans titre"}</span>
+                <span className="meta">{STATE_LABEL[c.state]}</span>
+                <span className="chevron">›</span>
+              </button>
+            ))}
+          </section>
+        )}
+      </>
+    ),
   };
+}
+
+function newScreen(
+  data: Data,
+  project: string,
+  name: string,
+  go: (r: Route, replace?: boolean) => void
+): Screen {
+  return {
+    title: "Nouvelle conversation",
+    subtitle: name,
+    body: <NewBody data={data} />,
+    footer: (
+      <NewComposer data={data} project={project} onOpen={(id) => go({ screen: "conv", id }, true)} />
+    ),
+  };
+}
+
+function NewBody({ data }: { data: Data }) {
+  const waiting = data.requests.some((r) => r.payload.fresh && r.status === "pending");
+  return (
+    <p className="empty">
+      {waiting
+        ? "Le poste ouvre la conversation…"
+        : "Le premier message ouvre une conversation sur le PC, et l'agent s'y met aussitôt."}
+    </p>
+  );
+}
+
+/**
+ * Le champ d'un fil qui n'existe pas encore. Il attend que le poste l'ait
+ * ouvert et publié — on le reconnaît à l'identifiant tiré ici — puis y mène,
+ * à la place de ce brouillon.
+ */
+function NewComposer(props: { data: Data; project: string; onOpen: (row: string) => void }) {
+  const [asked, setAsked] = useState<string | null>(null);
+  const born = asked ? props.data.conversations.find((c) => c.local_id === asked) : undefined;
+  const { onOpen } = props;
+
+  useEffect(() => {
+    if (born) onOpen(born.id);
+  }, [born, onOpen]);
+
+  return <Composer data={props.data} project={props.project} onFresh={setAsked} />;
 }
 
 function threadScreen(data: Data, conv: Conversation): Screen {
@@ -427,7 +498,7 @@ function threadScreen(data: Data, conv: Conversation): Screen {
       </>
     ),
     body: <ThreadBody data={data} conv={conv} />,
-    footer: <Composer data={data} conv={conv} />,
+    footer: <Composer data={data} project={conv.project_id} conv={conv} />,
   };
 }
 
@@ -512,24 +583,36 @@ function Working({ steps }: { steps: Step[] }) {
  * depuis le PC. Fermé seulement quand l'agent attend une permission : c'est
  * elle qu'il faut donner d'abord.
  */
-function Composer({ data, conv }: { data: Data; conv: Conversation }) {
+function Composer(props: {
+  data: Data;
+  project: string;
+  /** Absent : le message ouvre un nouveau fil sur le poste. */
+  conv?: Conversation;
+  /** Un nouveau fil vient d'être demandé, sous cet identifiant. */
+  onFresh?: (id: string) => void;
+}) {
+  const { data, project, conv } = props;
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const mine = data.requests.filter((r) => r.conversation_id === conv.id);
+  const mine = data.requests.filter((r) =>
+    conv ? r.conversation_id === conv.id : r.conversation_id === null && r.payload.fresh
+  );
   const inFlight = mine.some((r) => r.status === "pending");
   const failed = mine.filter((r) => r.status === "failed");
-  const open = conv.state !== "waiting" && !inFlight;
+  const open = conv ? conv.state !== "waiting" && !inFlight : !inFlight;
   const ready = open && !busy && (text.trim() !== "" || files.length > 0);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!ready) return;
     setBusy(true);
-    const err = await send(conv.project_id, conv.id, text.trim(), files);
+    const fresh = conv ? undefined : freshId();
+    const err = await send(project, conv?.id ?? null, text.trim(), files, fresh);
     setError(err);
+    if (!err && fresh) props.onFresh?.(fresh);
     if (!err) {
       setText("");
       setFiles([]);
@@ -594,9 +677,11 @@ function Composer({ data, conv }: { data: Data; conv: Conversation }) {
         <textarea
           rows={1}
           placeholder={
-            conv.state === "running"
-              ? "Glisser un message dans le tour…"
-              : conv.state === "waiting"
+            !conv
+              ? "Que doit faire l'agent ?"
+              : conv.state === "running"
+                ? "Glisser un message dans le tour…"
+                : conv.state === "waiting"
                 ? "Réponds d'abord à la permission."
                 : "Écrire à l'agent…"
           }

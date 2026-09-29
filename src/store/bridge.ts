@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { acp, type PermissionRequest } from "../acp";
-import { links, remote } from "./remote";
+import { links, projectRows, remote } from "./remote";
 import * as thread from "./thread";
 
 /**
@@ -132,7 +132,8 @@ interface Request {
   id: string;
   conversation_id: string | null;
   kind: string;
-  payload: { text?: string; images?: string[] };
+  project_id?: string;
+  payload: { text?: string; images?: string[]; fresh?: boolean; id?: string };
   status: string;
 }
 
@@ -174,6 +175,7 @@ async function fetchImages(project: string, paths: string[]): Promise<string[]> 
 async function handle(r: Request) {
   const c = remote.client();
   if (!c || r.status !== "pending" || r.kind !== "message") return;
+  if (r.payload.fresh) return open(r);
   // Pas un fil de ce poste : un autre PC du même compte s'en charge.
   const found = [...links.entries()].find(([, l]) => l.row === r.conversation_id);
   if (!found) return;
@@ -218,13 +220,57 @@ async function handle(r: Request) {
   }
 }
 
+/**
+ * Un fil ouvert depuis le téléphone : l'onglet naît sur le PC comme si on y
+ * avait cliqué « + », puis le premier message part comme n'importe quel autre.
+ *
+ */
+async function open(r: Request) {
+  const c = remote.client();
+  const project = r.project_id ? projectRows.get(r.project_id) : undefined;
+  // Pas un projet de ce poste : un autre PC du même compte s'en charge.
+  if (!c || !project) return;
+  const typed = r.payload.text?.trim() ?? "";
+  const title = typed.split("\n")[0].slice(0, 48) || "Depuis le téléphone";
+  // L'identifiant vient du téléphone : c'est à lui qu'il reconnaîtra le fil
+  // une fois publié, pour s'y rendre.
+  const id = r.payload.id?.match(/^[a-z0-9]+$/) ? r.payload.id : `c${Date.now().toString(36)}p`;
+  try {
+    await invoke("conversation_create", {
+      projectId: project,
+      id,
+      title,
+      after: null,
+      pane: null,
+      pending: false,
+    });
+    await emit("conversations://changed", { projectId: project });
+    await remote.sync();
+    const l = links.get(id);
+    if (!l) throw new Error("le nouveau fil n'a pas été publié");
+    await c
+      .from("requests")
+      .update({
+        conversation_id: l.row,
+        payload: { ...r.payload, fresh: false },
+      })
+      .eq("id", r.id);
+    await handle({ ...r, conversation_id: l.row, payload: { ...r.payload, fresh: false } });
+  } catch (e) {
+    await c
+      .from("requests")
+      .update({ status: "failed", result: { error: String(e) } })
+      .eq("id", r.id);
+  }
+}
+
 /** Ce qui attendait pendant que le poste était fermé : envoyé dans l'ordre. */
 async function backlog() {
   const c = remote.client();
   if (!c) return;
   const r = await c
     .from("requests")
-    .select("id,conversation_id,kind,payload,status")
+    .select("id,project_id,conversation_id,kind,payload,status")
     .eq("status", "pending")
     .order("created_at");
   for (const x of (r.data ?? []) as Request[]) await handle(x);

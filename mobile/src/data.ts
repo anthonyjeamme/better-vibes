@@ -39,7 +39,7 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
         supabase.from("projects").select("id,machine_id,local_id,name").order("name"),
         supabase
           .from("conversations")
-          .select("id,project_id,title,state,last_reply,activity,updated_at")
+          .select("id,project_id,local_id,title,state,last_reply,activity,updated_at")
           .order("updated_at", { ascending: false }),
         supabase
           .from("asks")
@@ -176,9 +176,11 @@ async function upload(files: File[]): Promise<string[]> {
 /** Écrit à une conversation. Le poste l'envoie à l'agent dès qu'il le voit. */
 export async function send(
   projectId: string,
-  conversationId: string,
+  conversationId: string | null,
   text: string,
-  files: File[] = []
+  files: File[] = [],
+  /** Un fil à ouvrir sur le poste : son identifiant, tiré ici. */
+  fresh?: string
 ): Promise<string | null> {
   try {
     const images = await upload(files);
@@ -186,13 +188,21 @@ export async function send(
       project_id: projectId,
       conversation_id: conversationId,
       kind: "message",
-      payload: images.length ? { text, images } : { text },
+      payload: {
+        text,
+        ...(images.length ? { images } : {}),
+        ...(fresh ? { fresh: true, id: fresh } : {}),
+      },
     });
     return error?.message ?? null;
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }
 }
+
+/** L'identifiant d'un fil ouvert d'ici — même forme que ceux du PC. C'est à
+ *  lui qu'on reconnaît le fil une fois que le poste l'a publié. */
+export const freshId = () => `c${Date.now().toString(36)}m`;
 
 /** Retire un échec qu'on a lu. */
 export async function dismiss(id: string) {
