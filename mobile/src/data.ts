@@ -105,15 +105,69 @@ export async function answer(ask: Ask, optionId: string): Promise<string | null>
   return error?.message ?? null;
 }
 
+/** Le plus grand côté d'une image envoyée. Au-delà, l'agent n'y voit pas plus,
+ *  et un envoi en 4G attend pour rien. */
+const MAX_SIDE = 2048;
+
+/**
+ * Une photo de téléphone pèse plusieurs mégaoctets : on la réduit avant de
+ * l'envoyer. En JPEG, sauf une capture d'écran déjà légère, gardée telle quelle
+ * — le texte d'une capture souffre de la compression.
+ */
+async function shrink(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  if (scale === 1 && file.size < 1_500_000) return file;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("image illisible"))), "image/jpeg", 0.9)
+  );
+}
+
+/**
+ * Dépose les images dans le seau, sous le dossier du compte — c'est ce que
+ * les règles de `supabase/attachments.sql` exigent. Le poste les rapatrie puis
+ * les efface.
+ */
+async function upload(files: File[]): Promise<string[]> {
+  const { data } = await supabase.auth.getUser();
+  if (!data.user) throw new Error("pas connecté");
+  const paths: string[] = [];
+  for (const f of files) {
+    const blob = await shrink(f);
+    const ext = blob.type === "image/jpeg" ? "jpg" : (f.name.split(".").pop() ?? "png");
+    const path = `${data.user.id}/${crypto.randomUUID()}.${ext}`;
+    const { error } = await supabase.storage
+      .from("attachments")
+      .upload(path, blob, { contentType: blob.type || f.type });
+    if (error) throw new Error(error.message);
+    paths.push(path);
+  }
+  return paths;
+}
+
 /** Écrit à une conversation. Le poste l'envoie à l'agent dès qu'il le voit. */
-export async function send(projectId: string, conversationId: string, text: string) {
-  const { error } = await supabase.from("requests").insert({
-    project_id: projectId,
-    conversation_id: conversationId,
-    kind: "message",
-    payload: { text },
-  });
-  return error?.message ?? null;
+export async function send(
+  projectId: string,
+  conversationId: string,
+  text: string,
+  files: File[] = []
+): Promise<string | null> {
+  try {
+    const images = await upload(files);
+    const { error } = await supabase.from("requests").insert({
+      project_id: projectId,
+      conversation_id: conversationId,
+      kind: "message",
+      payload: images.length ? { text, images } : { text },
+    });
+    return error?.message ?? null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
 }
 
 /** Retire un échec qu'on a lu. */

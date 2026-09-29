@@ -117,6 +117,8 @@ export interface Addressed<T> {
 export interface Said {
   text: string;
   steering?: boolean;
+  /** Tapé sur le téléphone, et arrivé par le pont (`store/bridge.ts`). */
+  phone?: boolean;
   question?: string;
   command?: string;
 }

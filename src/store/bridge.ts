@@ -125,8 +125,36 @@ interface Request {
   id: string;
   conversation_id: string | null;
   kind: string;
-  payload: { text?: string };
+  payload: { text?: string; images?: string[] };
   status: string;
+}
+
+/**
+ * Les images du téléphone, rapatriées dans le projet.
+ *
+ * L'agent ne reçoit pas un fichier, il reçoit un chemin — comme pour une image
+ * collée sur le PC (`attachments.rs`). On télécharge donc chacune dans
+ * `.better-vibes/attachments/`, puis on l'efface du seau : Supabase n'est
+ * qu'un passage.
+ */
+async function fetchImages(project: string, paths: string[]): Promise<string[]> {
+  const c = remote.client();
+  if (!c || !paths.length) return [];
+  const local: string[] = [];
+  for (const p of paths) {
+    const d = await c.storage.from("attachments").download(p);
+    if (d.error) throw new Error(`image introuvable : ${d.error.message}`);
+    const name = p.split("/").pop() || "image.jpg";
+    local.push(
+      await invoke<string>("attachment_write", {
+        projectId: project,
+        name,
+        bytes: Array.from(new Uint8Array(await d.data.arrayBuffer())),
+      })
+    );
+  }
+  await c.storage.from("attachments").remove(paths);
+  return local;
 }
 
 /**
@@ -142,15 +170,20 @@ async function handle(r: Request) {
   // Pas un fil de ce poste : un autre PC du même compte s'en charge.
   const found = [...links.entries()].find(([, l]) => l.row === r.conversation_id);
   if (!found) return;
-  const text = r.payload.text?.trim();
-  if (!text) {
+  const [conversation, l] = found;
+  const typed = r.payload.text?.trim() ?? "";
+  const images = r.payload.images ?? [];
+  if (!typed && !images.length) {
     await c.from("requests").delete().eq("id", r.id);
     return;
   }
-  const [conversation, l] = found;
   try {
-    await emit("acp://said", { conversation, from: "phone", said: { text } });
-    await invoke("acp_prompt", { projectId: l.project, conversation, text });
+    // Les chemins à la suite du texte, une ligne chacun : c'est ainsi qu'une
+    // image collée sur le PC est donnée à l'agent.
+    const paths = await fetchImages(l.project, images);
+    const text = [typed, ...paths].filter(Boolean).join("\n\n");
+    await emit("acp://said", { conversation, from: "phone", said: { text, phone: true } });
+    await invoke("acp_prompt", { projectId: l.project, conversation, text, origin: "phone" });
     await c.from("requests").delete().eq("id", r.id);
   } catch (e) {
     await c

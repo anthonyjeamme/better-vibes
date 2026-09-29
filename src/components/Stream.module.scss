@@ -196,6 +196,12 @@
   color: color-mix(in srgb, var(--convo, var(--text-faint)) 70%, var(--text-muted));
 }
 
+// Écrit depuis le téléphone : le même vert que dans la liste des projets.
+.phone {
+  flex: 0 0 auto;
+  color: var(--ok);
+}
+
 .agent {
   position: relative;
   padding: 2px 0 6px;

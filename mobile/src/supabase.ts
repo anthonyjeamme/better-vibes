@@ -57,7 +57,7 @@ export interface Ask {
 export interface Request {
   id: string;
   conversation_id: string | null;
-  payload: { text?: string };
+  payload: { text?: string; images?: string[] };
   status: "pending" | "done" | "failed";
   result: { error?: string } | null;
 }

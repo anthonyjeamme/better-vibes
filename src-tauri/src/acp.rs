@@ -1838,6 +1838,9 @@ fn wait_turn(
 /// It's the **client** that decides: it alone knows what the agent announced,
 /// and redoing that test here would put the rule in two copies. See
 /// `src/lib/commands.ts`.
+/// Ce que l'agent doit savoir d'un message venu du téléphone.
+const PHONE: &str = "L'humain t'écrit depuis son téléphone, pas depuis ce poste : il ne voit ni l'écran du PC ni l'aperçu, ne peut ni lancer une commande ni ouvrir un fichier lui-même, et te lit sur un petit écran. Réponds court, sans grand tableau, et ne lui demande pas de regarder quelque chose sur le PC.";
+
 #[tauri::command]
 pub async fn acp_prompt(
     app: AppHandle,
@@ -1846,6 +1849,7 @@ pub async fn acp_prompt(
     conversation: String,
     text: String,
     bare: Option<bool>,
+    origin: Option<String>,
 ) -> Result<(), String> {
     let key = format!("{project_id}/{conversation}");
     let bare = bare.unwrap_or(false);
@@ -1862,6 +1866,14 @@ pub async fn acp_prompt(
         tauri::async_runtime::spawn_blocking(move || crate::situation::build(&app, &pid, &conv))
             .await
             .map_err(|e| format!("situation interrompue : {e}"))?
+    };
+    // **D'où l'humain écrit**, quand ce n'est pas d'ici. Dans la situation et
+    // pas dans son message : le fil garde ce qu'il a tapé, tel quel, et
+    // l'agent apprend quand même qu'il ne voit ni cet écran ni l'aperçu.
+    let head = if !bare && origin.as_deref() == Some("phone") {
+        format!("{head}\n\n{PHONE}")
+    } else {
+        head
     };
 
     /* **Le cache peut avoir été vidé, et c'est normal.**

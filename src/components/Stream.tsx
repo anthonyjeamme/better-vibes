@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Brain, ChevronRight, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, Hammer, Layers, RotateCw, Sparkles, Terminal, TriangleAlert } from "lucide-react";
+import { Brain, ChevronRight, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, Hammer, Layers, RotateCw, Smartphone, Sparkles, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { asked } from "../lib/commands";
@@ -865,6 +865,9 @@ function EntryViewBase({
               with a named person reads as a conversation. */}
           <Avatar size={15} />
           <Speaker steering={!!e.steering} />
+          {e.phone && (
+            <Smartphone {...cn("phone")} size={11} strokeWidth={1.75} aria-label="depuis le téléphone" />
+          )}
         </div>
         {/* The question asked disappears with its widget: without it, “the
             second one” on its own means nothing when you re-read. */}

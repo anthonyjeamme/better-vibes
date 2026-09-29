@@ -44,6 +44,9 @@ export type Entry =
       kind: "user";
       text: string;
       steering?: boolean;
+      /** Écrit depuis le téléphone. Pas relu depuis le disque : le signe ne
+       *  vit que le temps de la session. */
+      phone?: boolean;
       /**
        * The question this message answers, when it is an answer to one.
        *
