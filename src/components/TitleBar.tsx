@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AppWindow, ArrowLeft, Copy, Footprints, Gauge, Info, LayoutTemplate, Menu as MenuIcon, Minus, Moon, Settings, SlidersHorizontal, Square, Sun, Wrench, X } from "lucide-react";
 import { ipc } from "../ipc";
+import Account from "./Account";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { setTheme, useTheme, type Theme } from "../store/theme";
@@ -311,6 +312,10 @@ export default function TitleBar({
 
       {/* Drag area: whatever is left free moves the window. */}
       <div {...cn("drag")} data-tauri-drag-region />
+
+      {/* Le compte, collé à ce qu'on y range à droite : il n'appartient à
+          aucun projet, il se voit donc aussi depuis la liste. */}
+      {!minimal && <Account />}
 
       {right}
 

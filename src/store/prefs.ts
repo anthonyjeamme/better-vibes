@@ -66,6 +66,10 @@ export const prefs = {
 
   get: (key: string) => map[key] ?? "",
 
+  /** Quand les écritures en cours sont sur le disque : pour qui relit le
+   *  fichier plutôt que ce qu'en garde cette fenêtre. */
+  settled: () => queue.then(() => {}),
+
   ready: () => ready,
 };
 

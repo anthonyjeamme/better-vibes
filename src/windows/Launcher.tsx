@@ -7,6 +7,7 @@ import {
   FolderPlus,
   Image,
   Pencil,
+  Smartphone,
   Trash2,
   X,
 } from "lucide-react";
@@ -16,6 +17,8 @@ import getClassName from "../lib/classname";
 import { translate, useT } from "../i18n";
 import type { Project } from "../types";
 import ContextMenu from "../components/ContextMenu";
+import { usePrefs } from "../store/prefs";
+import { PROJECTS, enabledProjects, remote, useRemote } from "../store/remote";
 import logo from "../assets/logo.svg";
 import styles from "./Launcher.module.scss";
 
@@ -450,6 +453,8 @@ function Row({
     custom: false,
   });
   const [renaming, setRenaming] = useState(false);
+  const signedIn = Boolean(useRemote().email);
+  const remoteOn = enabledProjects(usePrefs()[PROJECTS]).includes(p.id);
 
   const move = (group: string) => void ipc.setGroup(p.id, group).then(onChange);
 
@@ -507,6 +512,17 @@ function Row({
                   })
                     .then(setIcon)
                     .catch(() => {}),
+              },
+            ]
+          : []),
+        // Seulement connecté : sans compte, le téléphone n'a rien pour le voir.
+        ...(signedIn
+          ? [
+              "separator" as const,
+              {
+                label: t(remoteOn ? "remote.disable" : "remote.enable"),
+                icon: <Smartphone size={12} strokeWidth={1.75} />,
+                onSelect: () => remote.toggle(p.id, !remoteOn),
               },
             ]
           : []),
@@ -599,6 +615,14 @@ function Row({
 
         <div {...cn("main")}>
           <span {...cn("name")}>
+            {remoteOn && (
+              <Smartphone
+                {...cn("remote")}
+                size={12}
+                strokeWidth={1.75}
+                aria-label={t("remote.projects")}
+              />
+            )}
             {p.name}
             {p.missing && <span {...cn("tag", "warn")}>missing</span>}
           </span>

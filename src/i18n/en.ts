@@ -499,6 +499,21 @@ const en = {
     deployKey: "paste the key…",
   },
 
+  remote: {
+    signIn: "Sign in",
+    signOut: "Sign out",
+    title: "Your account",
+    server: "Server",
+    serverKey: "publishable key",
+    otherServer: "Use another server",
+    machine: "This machine",
+    projects: "Remote control",
+    enable: "Enable remote control",
+    disable: "Disable remote control",
+    email: "email",
+    password: "password",
+  },
+
   trust: {
     title: "Should Claude ask?",
     subtitle: "Once for this project, and never again.",

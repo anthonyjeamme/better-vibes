@@ -306,6 +306,12 @@
   font-weight: 500;
 }
 
+// Pilotable depuis le téléphone : un signe discret, pas une étiquette.
+.remote {
+  flex: 0 0 auto;
+  color: var(--ok);
+}
+
 .path {
   font-family: var(--mono);
   font-size: 11px;

@@ -308,6 +308,7 @@ pub fn run() {
             avatar::avatar_clear,
             prefs::prefs_read,
             prefs::prefs_write,
+            prefs::host_name,
             secrets::secret_set,
             secrets::secret_clear,
             secrets::secret_present,

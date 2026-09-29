@@ -81,3 +81,14 @@ pub fn prefs_write(app: tauri::AppHandle, key: String, value: String) -> Result<
     crate::fsx::write_atomic(&p, body).map_err(|e| format!("cannot write: {e}"))?;
     Ok(map)
 }
+
+/// Le nom que la machine se donne, pour baptiser le poste par défaut.
+///
+/// Windows le tient dans `COMPUTERNAME`, les autres dans `HOSTNAME` — quand le
+/// shell l'exporte. Vide sinon : l'interface a alors son propre repli.
+#[tauri::command]
+pub fn host_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_default()
+}

@@ -1,0 +1,143 @@
+// Dans la barre de titre, à gauche des panneaux : même hauteur que ses
+// voisins, et rien de plus voyant qu'eux.
+.Account {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin-right: 6px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--t),
+    color var(--t);
+
+  &:hover {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+
+  &.in {
+    padding-left: 4px;
+    color: var(--text-muted);
+  }
+}
+
+.who {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.label {
+  margin: 4px 0 6px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.field {
+  display: flex;
+  align-self: stretch;
+  margin-bottom: 8px;
+
+  input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 9px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-0);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    user-select: text;
+
+    &:focus {
+      outline: none;
+      border-color: var(--n-600);
+    }
+  }
+}
+
+// L'autre serveur : un lien discret, l'exception n'a pas à peser sur l'écran.
+.other {
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 11px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text);
+  }
+}
+
+.projects {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  max-height: 220px;
+  margin-bottom: 14px;
+  overflow-y: auto;
+}
+
+.project {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+
+  input {
+    margin: 0;
+  }
+}
+
+.me {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.meName {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.meMail {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.error {
+  margin: 10px 0 0;
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}

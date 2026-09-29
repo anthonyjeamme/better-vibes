@@ -505,6 +505,21 @@ const fr: Partial_<Catalogue> = {
     deployKey: "colle la clé…",
   },
 
+  remote: {
+    signIn: "Se connecter",
+    signOut: "Se déconnecter",
+    title: "Ton compte",
+    server: "Serveur",
+    serverKey: "clé publique",
+    otherServer: "Utiliser un autre serveur",
+    machine: "Ce poste",
+    projects: "Remote control",
+    enable: "Activer le remote control",
+    disable: "Désactiver le remote control",
+    email: "email",
+    password: "mot de passe",
+  },
+
   trust: {
     title: "Claude doit-il demander ?",
     subtitle: "Une fois pour ce projet, et on n'y revient plus.",
