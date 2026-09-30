@@ -567,6 +567,16 @@ const epochs = new Map<string, number>();
  * démarrage et ne perd rien.
  */
 const rebuilds = new Map<string, Promise<void>>();
+
+/**
+ * Les fils dont on a déjà relu la copie sur disque.
+ *
+ * On relisait « si l'écran est vide ». Mais ton message s'affiche maintenant
+ * **avant** que l'agent démarre (voir `prompt`) : l'écran n'est plus vide au
+ * moment de relire, et le fil aurait perdu tout ce qui précédait. On retient
+ * donc le fait lui-même, et ce qu'on relit se place devant.
+ */
+const loaded = new Set<string>();
 /**
  * Un tour qui se termine sur le message de l'humain sans y répondre.
  *
@@ -1660,7 +1670,8 @@ export function streamOf(key: string) {
         // replay of the history is dropped on the Rust side (`replaying`): we
         // reload our own copy of the transcript, or the screen is empty while
         // it remembers everything.
-        if (stateOf(key).entries.length === 0) {
+        if (!loaded.has(key)) {
+          loaded.add(key);
           const saved = await invoke<Entry[]>("transcript_read", {
             projectId,
             conversation: key,
@@ -1690,7 +1701,10 @@ export function streamOf(key: string) {
             // cap cured nothing and cost something real — you scrolled to the
             // top and your own request wasn't there, so the conversation began
             // in the middle of an answer.
-            set(key, { entries: seed, turnStart: seed.length });
+            set(key, {
+              entries: [...seed, ...stateOf(key).entries],
+              turnStart: seed.length,
+            });
           }
         }
         set(key, {
@@ -1789,17 +1803,6 @@ export function streamOf(key: string) {
       const projectId = projects.get(key);
       if (!projectId) throw new Error("conversation without a project");
 
-      // **On ne parle pas à un processus qu'on est en train de remplacer.**
-      // Le message partirait dans celui qui meurt et le tour ne produirait
-      // rien — c'est ce qu'on a vu en poussant le cran des outils puis en
-      // écrivant deux secondes après. On attend le fil neuf : ça coûte un
-      // démarrage, ça ne perd pas ce qui a été écrit.
-      const pending = rebuilds.get(key);
-      if (pending) await pending;
-
-      // We don't forbid writing while the agent starts: we keep the message and
-      // open the session before sending it. Waiting is the machine's job, not
-      // the human's.
       const st = stateOf(key);
 
       // Un tour a démarré entre le relevé du balayage et ici : on abandonne,
@@ -1814,10 +1817,6 @@ export function streamOf(key: string) {
       if (st.inFlight > 0 && opts.echo !== false) {
         set(key, { queued: [...st.queued, text] });
         return;
-      }
-
-      if (st.status !== "ready" && st.status !== "busy") {
-        await this.start(projectId);
       }
 
       /**
@@ -1836,6 +1835,25 @@ export function streamOf(key: string) {
           steering: opts.steering,
           command: opts.command,
         });
+      }
+
+      // **Ton message d'abord, l'attente ensuite.** Il s'affichait après le
+      // démarrage de l'agent — node, puis la session rechargée, plusieurs
+      // secondes sur un fil recyclé — et on croyait l'envoi perdu. Ce qui suit
+      // peut attendre : c'est à la machine d'attendre, pas à l'humain.
+
+      // **On ne parle pas à un processus qu'on est en train de remplacer.**
+      // Le message partirait dans celui qui meurt et le tour ne produirait
+      // rien — c'est ce qu'on a vu en poussant le cran des outils puis en
+      // écrivant deux secondes après. On attend le fil neuf : ça coûte un
+      // démarrage, ça ne perd pas ce qui a été écrit.
+      const pending = rebuilds.get(key);
+      if (pending) await pending;
+
+      // We don't forbid writing while the agent starts: we keep the message and
+      // open the session before sending it.
+      if (stateOf(key).status !== "ready" && stateOf(key).status !== "busy") {
+        await this.start(projectId);
       }
       // The row opens with the turn, not with a banner: a compaction we asked
       // for announces nothing, and “nothing is happening” is the one thing that
@@ -2052,6 +2070,9 @@ export function streamOf(key: string) {
      */
     seed(entries: Entry[]) {
       if (entries.length === 0) return;
+      // Ce qu'on pose ici part aussi sur disque : le relire au démarrage le
+      // mettrait deux fois.
+      loaded.add(key);
       set(key, { entries, turnStart: entries.length, dropped: 0 });
       const projectId = projects.get(key);
       if (projectId) {
