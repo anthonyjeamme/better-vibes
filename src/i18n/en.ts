@@ -481,17 +481,9 @@ const en = {
     you: "You",
     light: "Light",
     dark: "Dark",
-    conversation: "Conversation",
-    conversationHint:
-      "What to show while an agent works. Nothing is lost either way.",
-    everything: "Everything",
-    everythingWhy: "Tools and thinking, foldable.",
-    quiet: "Quiet",
-    quietWhy: "One live line, then the result.",
     title: "Preferences",
     subtitle: "Yours, on this machine. Never versioned with the project.",
     tab_you: "You",
-    tab_conversation: "Conversation",
     tab_deploys: "Deployments",
     deploysHint:
       "The keys the Deployments panel uses to read what ships. They hold for all your projects — a token opens an account at a provider, not a repository — and their value goes to the system vault, never to a repo. Several keys from one account can live side by side: the name is what tells them apart.",

@@ -487,17 +487,9 @@ const fr: Partial_<Catalogue> = {
     you: "Toi",
     light: "Clair",
     dark: "Sombre",
-    conversation: "Conversation",
-    conversationHint:
-      "Ce qu'on montre pendant qu'un agent travaille. Rien n'est perdu dans un cas comme dans l'autre.",
-    everything: "Tout",
-    everythingWhy: "Outils et réflexion, repliables.",
-    quiet: "Sobre",
-    quietWhy: "Une ligne en direct, puis le résultat.",
     title: "Préférences",
     subtitle: "Les tiennes, sur cette machine. Jamais versionnées avec le projet.",
     tab_you: "Toi",
-    tab_conversation: "Conversation",
     tab_deploys: "Déploiements",
     deploysHint:
       "Les clés que le panneau Déploiements utilise pour lire ce qui se livre. Elles valent pour tous tes projets — un jeton ouvre un compte chez un fournisseur, pas un dépôt — et leur valeur va au coffre du système, jamais dans un dépôt. Plusieurs clés d'un même compte cohabitent : c'est le nom qui les distingue.",

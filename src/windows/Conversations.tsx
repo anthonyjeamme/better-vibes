@@ -47,7 +47,6 @@ import { useRefMenu } from "../components/composer/refMenu";
 import { translate, useT } from "../i18n";
 import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
-import { useQuiet } from "../store/prefs";
 import { bottom } from "../store/bottom";
 import { subscribe } from "../lib/subscribe";
 import {
@@ -406,7 +405,6 @@ function Thread({
      que rien ne casse, ce qui est la règle décidée dans `subjects.rs`. */
   const cap = subjects.find((x) => x.id === conv.subject);
   const api = streamOf(conv.id);
-  const quiet = useQuiet();
   const [draft, setDraft] = useState("");
   const [pick, setPick] = useState(0);
   const [dismissed, setDismissed] = useState(false);
@@ -1281,7 +1279,6 @@ function Thread({
                tour tourne encore — renvoyer ne double jamais un tour. */
             onResend={resend}
             onRelaunch={relaunch}
-            quiet={quiet}
             live={s.inFlight > 0}
             since={s.busySince}
           />

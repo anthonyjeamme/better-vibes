@@ -99,6 +99,15 @@ export type Entry =
        * six rows saying “Read File” tells you nothing about what was read.
        */
       brief?: string;
+      /**
+       * What the agent says the call is for, when it says so — the
+       * `description` Claude Code's Bash tool asks for on every command.
+       *
+       * “List relevant brochure pages” reads; `cd …; find pages/sites/…`
+       * has to be deciphered. So it takes the row, and the command stays in
+       * the fold for whoever wants to check it.
+       */
+      said?: string;
       /** Everything it was called with, for the fold. */
       input?: string;
       /**
@@ -443,6 +452,12 @@ function briefOf(raw: unknown): string {
   if (typeof pick !== "string") return "";
   const [head = ""] = pick.trim().split(/\r?\n/);
   return head.trim().slice(0, 200);
+}
+
+function saidOf(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const d = (raw as Record<string, unknown>).description;
+  return typeof d === "string" && d.trim() ? d.trim().split(/\r?\n/)[0] : undefined;
 }
 
 /** The whole input, for the fold. Capped: a transcript is written to disk. */
@@ -1240,6 +1255,7 @@ function wire(): Promise<unknown> {
                 title: name,
                 status: String(u.status ?? "pending"),
                 brief: briefOf(u.rawInput),
+                said: saidOf(u.rawInput),
                 input: inputOf(u.rawInput),
                 agent: agentOf(u.rawInput),
                 diffs: diffsOf(u.content),
@@ -1262,6 +1278,7 @@ function wire(): Promise<unknown> {
                     // drop it and keep the stub.
                     title: u.title ? String(u.title) : e.title,
                     brief: briefOf(u.rawInput) || e.brief,
+                    said: saidOf(u.rawInput) || e.said,
                     input: inputOf(u.rawInput) || e.input,
                     agent: agentOf(u.rawInput) || e.agent,
                     // The diff arrives with the update, not with the call: only

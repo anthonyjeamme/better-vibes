@@ -100,15 +100,3 @@ export const PROFILE = "personProfile";
 
 /** What they do here. Two answers for now — see `Onboarding`. */
 export type Profile = "dev" | "product";
-
-/**
- * The transcript, in two densities.
- *
- * `full` shows the mechanics — tool calls, intermediate thinking. `quiet`
- * reduces it to **one live line** during the turn, then keeps only what can be
- * re-read: what was said, and what changed. The charter already asked for this
- * without naming it — “watching an agent work is precisely what we want to
- * stop doing”.
- */
-export const DENSITY = "streamDensity";
-export const useQuiet = () => usePrefs()[DENSITY] === "quiet";

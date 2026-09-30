@@ -9,7 +9,6 @@
 .agent,
 .thought,
 .command,
-.folded,
 .tools {
   flex: 0 0 auto;
 }
@@ -230,11 +229,9 @@
   }
 }
 
-// Une commande rendue, et ce que l'agent dit en travaillant : même forme
-// repliée que la pensée, parce que c'est le même geste — une ligne qui dit ce
-// que c'est, le contenu à un clic.
-.command,
-.folded {
+// Une commande rendue : même forme repliée que la pensée, parce que c'est le
+// même geste — une ligne qui dit ce que c'est, le contenu à un clic.
+.command {
   font-size: 12px;
 
   > summary {
@@ -450,8 +447,7 @@
 
 // Une modification de fichier. Repliée, mais jamais noyée dans les outils :
 // c'est ce qu'on doit relire.
-// La ligne vivante. Elle n'annonce qu'une chose — il se passe quelque chose —
-// et se déplie si l'on veut vraiment savoir quoi.
+// La ligne vivante. Elle n'annonce qu'une chose : il se passe quelque chose.
 .working {
   flex: 0 0 auto;
 }
@@ -464,36 +460,14 @@
   // À huit il tombait à quatorze, et une ligne décalée d'un pixel de celle du
   // dessus se voit sans qu'on sache dire pourquoi.
   gap: 7px;
-  width: 100%;
   padding: 3px 0;
-  border: 0;
-  background: none;
   color: var(--text-faint);
-  font: inherit;
   font-size: 11.5px;
-  // **Partagée, et c'est tout l'enjeu.** Trois tailles de police cohabitent sur
-  // cette ligne — le mot à 11,5, les secondes et le nom de l'outil à 10,5. Sans
-  // hauteur de ligne commune, chacune se fabrique une boîte d'une hauteur
-  // différente, et les centrer aligne les boîtes, pas les lignes de base : les
-  // secondes s'asseyaient plus bas que le mot.
-  //
-  // Une ligne de base commune serait plus juste encore, mais `align-items:
-  // baseline` ne marcherait pas ici : `overflow: hidden` sur le nom de l'outil
-  // en fait une boîte de défilement, dont la ligne de base est le bas — il
-  // remonterait au lieu de s'aligner.
+  // **Partagée, et c'est tout l'enjeu.** Le mot est à 11,5, les secondes à
+  // 10,5. Sans hauteur de ligne commune, chacun se fabrique une boîte d'une
+  // hauteur différente, et les centrer aligne les boîtes, pas les lignes de
+  // base : les secondes s'asseyaient plus bas que le mot.
   line-height: 1.5;
-  text-align: left;
-  cursor: pointer;
-
-  &:hover {
-    color: var(--text-muted);
-  }
-
-  // Nothing to unfold when no tool has run yet: the line still says what it
-  // has to say, it just isn't a button any more.
-  &:disabled {
-    cursor: default;
-  }
 }
 
 // The word. It carries no information and it is the most important thing on
@@ -530,17 +504,6 @@
   50% {
     opacity: 1;
   }
-}
-
-// What is running, when there is something to name. It gives way first: the
-// word and the seconds are always readable, a long tool title is not.
-.workingLast {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--mono);
-  font-size: 10.5px;
 }
 
 .diff {

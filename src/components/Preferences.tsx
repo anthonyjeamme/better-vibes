@@ -3,7 +3,7 @@ import { Rocket } from "lucide-react";
 import Modal from "./Modal";
 import getClassName from "../lib/classname";
 import { setLocale, useLocale, useT, type Locale } from "../i18n";
-import { DENSITY, NAME, PROFILE, prefs, usePrefs, type Profile } from "../store/prefs";
+import { NAME, PROFILE, prefs, usePrefs, type Profile } from "../store/prefs";
 import { avatar } from "../store/avatar";
 import Avatar from "./Avatar";
 import DeployKeys from "./DeployKeys";
@@ -19,7 +19,7 @@ const cn = getClassName(styles);
  * groupe qu'on ouvre en sachant déjà ce qu'on cherche. Les déploiements en
  * dernier : on n'y va qu'une fois, le jour où l'on colle une clé.
  */
-const TABS = ["you", "conversation", "deploys"] as const;
+const TABS = ["you", "deploys"] as const;
 
 /**
  * What belongs to me, not to the project.
@@ -43,7 +43,6 @@ export default function Preferences({ onClose }: { onClose: () => void }) {
   const t = useT();
   const locale = useLocale();
   const p = usePrefs();
-  const quiet = p[DENSITY] === "quiet";
   const profile = (p[PROFILE] as Profile) || "dev";
   const [tab, setTab] = useState<(typeof TABS)[number]>("you");
 
@@ -128,29 +127,6 @@ export default function Preferences({ onClose }: { onClose: () => void }) {
                 </div>
               </section>
             </>
-          )}
-
-          {tab === "conversation" && (
-            <section>
-              <h3 {...cn(":settings-section")}>{t("prefs.conversation")}</h3>
-              <p {...cn("hint")}>{t("prefs.conversationHint")}</p>
-
-              <div {...cn("choices")}>
-                {[
-                  { id: "", name: t("prefs.everything"), why: t("prefs.everythingWhy") },
-                  { id: "quiet", name: t("prefs.quiet"), why: t("prefs.quietWhy") },
-                ].map((o) => (
-                  <button
-                    key={o.id || "full"}
-                    {...cn("choice", { on: quiet === (o.id === "quiet") })}
-                    onClick={() => prefs.write(DENSITY, o.id)}
-                  >
-                    <span {...cn("choiceName")}>{o.name}</span>
-                    <span {...cn("choiceWhy")}>{o.why}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
           )}
 
           {tab === "deploys" && (

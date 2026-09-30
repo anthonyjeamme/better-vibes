@@ -89,34 +89,6 @@ function turns(groups: Group[]): Turn[] {
   return out;
 }
 
-/**
- * Le rang du seul message d'un tour qui soit une réponse.
- *
- * Ce qu'un agent écrit entre deux outils est du travail en cours : ça se lit
- * comme une réponse, ça prend un écran, et c'est déjà périmé quand tu y
- * arrives. Seule la dernière chose qu'il dit dans un tour t'est adressée — le
- * reste se replie, à un clic pour qui veut relire le cheminement.
- *
- * **Déduit ici plutôt que marqué à la fin du tour, et c'est délibéré.** Un
- * transcrit écrit avant que ceci existe ne porte aucun drapeau, alors que la
- * déduction marche sur tout l'historique sans rien migrer. Et pendant qu'un
- * tour tourne il n'y a pas *encore* de réponse — c'est ce que dit `live` — donc
- * tout se replie derrière la ligne vivante, ce qui est exactement ce qu'on veut
- * voir d'un travail en cours.
- *
- * Le prix, assumé : un tour interrompu laisse sa dernière narration dépliée
- * comme si c'était une réponse. Le savoir demanderait le `stopReason` du
- * turn-end, donc un drapeau dans le store, donc l'historique perdu.
- */
-function finalAgentAt(turn: Turn, live: boolean): number | null {
-  if (live) return null;
-  for (let i = turn.groups.length - 1; i >= 0; i--) {
-    const g = turn.groups[i];
-    if (g.kind === "entry" && g.e.kind === "agent" && !g.e.command) return g.at;
-  }
-  return null;
-}
-
 /** La première ligne utile d'un texte, nettoyée de son balisage, pour un repli. */
 const firstLine = (text: string): string =>
   (text.split(/\r?\n/).find((l) => l.trim()) ?? "")
@@ -163,23 +135,13 @@ function elapsed(seconds: number): string {
 /**
  * The line that says it's alive.
  *
- * What you're trying to see while an agent works comes down to one fact:
- * *something is happening*. The detail — the tools, the intermediate thinking —
- * is rarely read, and never usefully in the moment; the charter goes as far as
- * saying that “watching an agent work is precisely what we want to stop doing”.
- *
- * So it carries a word that means nothing, a count of seconds, and — when
- * there happens to be one — the name of what is running. The word is the point:
- * the silence between two tool calls can last a minute, and a screen that shows
- * nothing during that minute is indistinguishable from a screen that has
- * crashed.
- *
- * Nothing is lost for all that: everything stays in the transcript, and a click
- * reopens what is folded. It's a rendering, not a filter — the distinction
- * matters the day something goes wrong.
+ * The tools are already in the transcript above it; what they can't say is
+ * that the turn is still alive between two of them. So it carries a word that
+ * means nothing and a count of seconds. The word is the point: the silence
+ * between two tool calls can last a minute, and a screen that shows nothing
+ * during that minute is indistinguishable from a screen that has crashed.
  */
-function Working({ items, since }: { items: ToolEntry[]; since: number }) {
-  const [open, setOpen] = useState(false);
+function Working({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now());
   // Subscribed for its effect, not its value: `workingWord` reads the locale
   // itself, and this is what redraws the line when the language changes.
@@ -193,37 +155,14 @@ function Working({ items, since }: { items: ToolEntry[]; since: number }) {
   }, []);
 
   const seconds = since > 0 ? Math.max(0, Math.round((now - since) / 1000)) : 0;
-  const last = items[items.length - 1];
 
   return (
     <div {...cn("working")}>
-      <button
-        {...cn("workingHead")}
-        onClick={() => setOpen((v) => !v)}
-        disabled={items.length === 0}
-      >
+      <div {...cn("workingHead")}>
         <span {...cn("pulse")} />
         <span {...cn("workingWord")}>{workingWord(since, seconds)}…</span>
         {since > 0 && <span {...cn("workingTime")}>{elapsed(seconds)}</span>}
-
-        {/* What it's doing, when it happens to be doing something nameable.
-            After the word rather than instead of it: the word is there even
-            when there is nothing to name, which is precisely the moment you
-            start wondering whether it's stuck. */}
-        {last && <span {...cn("workingLast")}>{last.title}</span>}
-        {items.length > 1 && <span {...cn("toolsCount")}>{items.length}</span>}
-      </button>
-
-      {open && (
-        <div {...cn("toolsList")}>
-          {items.map((t, i) => (
-            <div key={i} {...cn("toolsItem")}>
-              <span>{t.title}</span>
-              <span {...cn("toolState", { state: t.status })}>{t.status}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -290,7 +229,6 @@ export default function Stream({
   entries,
   projectId,
   from = 0,
-  quiet = false,
   live = false,
   since = 0,
   onResend,
@@ -307,12 +245,6 @@ export default function Stream({
    * pour se redessiner sans se remonter (voir `Group`).
    */
   from?: number;
-  /**
-   * Reduced density: the mechanics disappear, what's left is what can be
-   * re-read — what was said, and what changed. A **personal** setting
-   * (`prefs.ts`).
-   */
-  quiet?: boolean;
   /** A turn is in flight: that's what justifies the live line. */
   live?: boolean;
   /**
@@ -333,78 +265,32 @@ export default function Stream({
 }) {
   const groups = group(entries, from);
 
-  if (quiet) {
-    // File changes aren't mechanics: the line “page.module.css +12 −3” is the
-    // shortest form of “something changed, and here's where”. Removing it would
-    // leave you with no evidence.
-    const kept = groups.filter(
-      (g) => g.kind !== "tools" && !(g.kind === "entry" && g.e.kind === "thought")
-    );
-    // A single tool group is enough for the live line: the one at the end, that
-    // is, what is happening now.
-    const tail = groups.filter((g) => g.kind === "tools").pop();
-
-    return (
-      <>
-        {/* Same cut-up in both densities: losing your bearings has nothing to
-            do with whether the mechanics are shown. */}
-        {turns(kept).map((turn, i, all) => {
-          const finalAt = finalAgentAt(turn, !!live && i === all.length - 1);
-          return (
-            <section key={turn.at} {...cn("turn")} data-ask={turn.ask || undefined}>
-              {turn.groups.map((g) =>
-                g.kind === "entry" ? (
-                  <EntryView
-                    key={g.at}
-                    e={g.e}
-                    projectId={projectId}
-                    onResend={onResend}
-                    onRelaunch={onRelaunch}
-                    folded={g.e.kind === "agent" && g.at !== finalAt}
-                  />
-                ) : null
-              )}
-            </section>
-          );
-        })}
-        {live && (
-          <Working items={tail?.kind === "tools" ? tail.items : []} since={since} />
-        )}
-      </>
-    );
-  }
-
   return (
     <>
       {/* Each turn in its own box, carrying its request. It costs nothing to
           the layout — the section inherits the column's own gap, so the
           spacing is declared in one place — and it gives the transcript
           something it never had: a place to ask “where am I”. */}
-      {turns(groups).map((turn, i, all) => {
-        const finalAt = finalAgentAt(turn, !!live && i === all.length - 1);
-        return (
-          <section key={turn.at} {...cn("turn")} data-ask={turn.ask || undefined}>
-            {turn.groups.map((g) =>
-              g.kind === "tools" ? (
-                <ToolGroup key={g.at} items={g.items} />
-              ) : (
-                <EntryView
-                  key={g.at}
-                  e={g.e}
-                  projectId={projectId}
-                  onResend={onResend}
-                  onRelaunch={onRelaunch}
-                  folded={g.e.kind === "agent" && g.at !== finalAt}
-                />
-              )
-            )}
-          </section>
-        );
-      })}
-      {/* The tools are already listed above in this mode, so the line carries
-          only what they can't say: that the turn is still alive between two of
-          them. */}
-      {live && <Working items={[]} since={since} />}
+      {turns(groups).map((turn) => (
+        <section key={turn.at} {...cn("turn")} data-ask={turn.ask || undefined}>
+          {turn.groups.map((g) =>
+            g.kind === "tools" ? (
+              <ToolGroup key={g.at} items={g.items} />
+            ) : (
+              <EntryView
+                key={g.at}
+                e={g.e}
+                projectId={projectId}
+                onResend={onResend}
+                onRelaunch={onRelaunch}
+              />
+            )
+          )}
+        </section>
+      ))}
+      {/* The tools are already listed above, so the line carries only what
+          they can't say: that the turn is still alive between two of them. */}
+      {live && <Working since={since} />}
     </>
   );
 }
@@ -423,12 +309,15 @@ export default function Stream({
  *
  * Skipped when the title already carries it: “Read src/x.tsx · src/x.tsx” says
  * the same thing twice and makes the row harder to read, not easier.
+ *
+ * When the agent said what the call is for, that sentence is the row, and
+ * nothing trails it: the detail would be the command it just translated.
  */
 function ToolLine({ t }: { t: ToolEntry }) {
-  const brief = t.brief && !t.title.includes(t.brief) ? t.brief : "";
+  const brief = !t.said && t.brief && !t.title.includes(t.brief) ? t.brief : "";
   return (
     <>
-      <span {...cn("toolsName")}>{t.title}</span>
+      <span {...cn("toolsName")}>{t.said || t.title}</span>
       {brief && <span {...cn("toolsBrief")}>{brief}</span>}
       <span {...cn("toolState", { state: t.status })}>{t.status}</span>
     </>
@@ -474,7 +363,7 @@ function ToolGroupBase({ items }: { items: ToolEntry[] }) {
         <ChevronRight size={12} strokeWidth={2} {...cn("chevron", { open })} />
         <Hammer size={12} strokeWidth={1.75} />
         <span {...cn("toolsLast")}>
-          {open ? translate("stream.tools") : last.title}
+          {open ? translate("stream.tools") : last.said || last.title}
         </span>
         {items.length > 1 && <span {...cn("toolsCount")}>{items.length}</span>}
         {!open && (
@@ -586,18 +475,9 @@ function EntryViewBase({
   projectId,
   onResend,
   onRelaunch,
-  folded,
 }: {
   e: Entry;
   projectId: string;
-  /**
-   * Ce message n'est pas la réponse du tour : une ligne, le texte à un clic.
-   *
-   * Décidé par l'appelant et pas ici : il faut voir le tour entier pour savoir
-   * lequel est le dernier, et une entrée ne se connaît pas de voisins. Voir
-   * `finalAgentAt`.
-   */
-  folded?: boolean;
   /**
    * Renvoyer un message dont le tour n'a rien donné.
    *
@@ -896,24 +776,6 @@ function EntryViewBase({
           <Terminal size={12} strokeWidth={1.75} />
           <b>{e.command}</b>
           {head && <span>{head}</span>}
-        </summary>
-        <div {...cn("commandBody")}>
-          <Markdown projectId={projectId}>{e.text}</Markdown>
-        </div>
-      </details>
-    );
-  }
-
-  // Du travail en cours, pas une réponse : la même forme repliée que la pensée
-  // et la commande, parce que c'est le même geste — une ligne qui dit ce que
-  // c'est, le texte à un clic pour qui veut relire le cheminement.
-  if (folded) {
-    const head = firstLine(e.text);
-    return (
-      <details {...cn("folded")}>
-        <summary>
-          <ChevronRight size={12} strokeWidth={1.75} />
-          <span>{head}</span>
         </summary>
         <div {...cn("commandBody")}>
           <Markdown projectId={projectId}>{e.text}</Markdown>
