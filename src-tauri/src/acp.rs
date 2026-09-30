@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -809,6 +809,7 @@ fn spawn_reader(
     turn_text: Arc<Mutex<String>>,
     touched: Arc<AtomicI64>,
     epoch: u64,
+    replaying: Arc<AtomicBool>,
 ) {
     std::thread::spawn(move || {
         for line in reader.lines() {
@@ -857,6 +858,11 @@ fn spawn_reader(
                 }
                 // a notification
                 (None, Some(method)) => {
+                    // L'historique que rejoue `session/load` : l'écran a déjà
+                    // le sien, voir `replaying` dans `boot`.
+                    if method == "session/update" && replaying.load(Ordering::SeqCst) {
+                        continue;
+                    }
                     let params = msg.get("params").cloned().unwrap_or(Value::Null);
                     if params.pointer("/update/sessionUpdate")
                         == Some(&Value::String("agent_message_chunk".into()))
@@ -1533,6 +1539,7 @@ fn boot(
     let turn_text = Arc::new(Mutex::new(String::new()));
     let touched = Arc::new(AtomicI64::new(ticks()));
     let epoch = NEXT_EPOCH.fetch_add(1, Ordering::SeqCst);
+    let replaying = Arc::new(AtomicBool::new(false));
 
     spawn_reader(
         app.clone(),
@@ -1548,6 +1555,7 @@ fn boot(
         turn_text.clone(),
         touched.clone(),
         epoch,
+        replaying.clone(),
     );
 
     std::thread::spawn(move || {
@@ -1622,10 +1630,23 @@ fn boot(
 
     if let Some((id, forking)) = remembered_session(&app, &key) {
         let method = if forking { "session/fork" } else { "session/load" };
-        match agent.request(
+        // **`session/load` rejoue tout l'historique**, message par message,
+        // avant de répondre. L'écran n'en veut pas : il a sa propre copie du
+        // fil (`transcript_read`), et les deux se mélangeaient. Le rejeu passait
+        // les réponses de l'agent et les outils, pas tes messages — le fil
+        // rouvert collait les réponses de deux tours sans ce que tu avais dit
+        // entre. Pire, arrivé avant la copie, il la faisait sauter : l'écran
+        // n'était plus vide, donc on ne relisait rien.
+        //
+        // Tout le rejeu précède la réponse, donc un drapeau levé le temps de la
+        // requête suffit.
+        replaying.store(true, Ordering::SeqCst);
+        let answer = agent.request(
             method,
             json!({ "sessionId": id, "cwd": cwd, "mcpServers": mcp }),
-        ) {
+        );
+        replaying.store(false, Ordering::SeqCst);
+        match answer {
             // A fork that names no session gives us nothing to hold: we can't
             // fall back on the id we sent, it belongs to the parent, and
             // adopting it would have two conversations writing into one memory.
@@ -1726,9 +1747,9 @@ fn boot(
 
 /// The displayed transcript, kept between two openings.
 ///
-/// `session/load` gives the agent its memory back, but doesn't replay the
-/// history as notifications — the screen would stay empty while the agent
-/// remembers everything. So we keep our own copy, next to the logs: this is an
+/// `session/load` gives the agent its memory back, and replays it as
+/// notifications — but a replay without your messages, which we drop (see
+/// `replaying`). So we keep our own copy, next to the logs: this is an
 /// execution trace, not work state, so outside git.
 fn transcript_path(
     store: &crate::projects::SharedStore,

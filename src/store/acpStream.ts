@@ -1656,9 +1656,10 @@ export function streamOf(key: string) {
         const epoch = (info as { epoch?: number } | null)?.epoch;
         if (typeof epoch === "number") epochs.set(key, epoch);
 
-        // The agent finds its memory again through `session/load`, but doesn't
-        // replay the history: we reload our own copy of the transcript, or the
-        // screen is empty while it remembers everything.
+        // The agent finds its memory again through `session/load`, and its
+        // replay of the history is dropped on the Rust side (`replaying`): we
+        // reload our own copy of the transcript, or the screen is empty while
+        // it remembers everything.
         if (stateOf(key).entries.length === 0) {
           const saved = await invoke<Entry[]>("transcript_read", {
             projectId,
@@ -2045,9 +2046,9 @@ export function streamOf(key: string) {
     /**
      * Lays down a starting transcript — the end of a resumed session.
      *
-     * The agent finds its memory again through `session/load` but replays
-     * nothing: without this, you resume a thread and the screen stays empty
-     * while it remembers everything.
+     * The agent finds its memory again through `session/load`, and we drop
+     * its replay (`replaying`, Rust side): without this, you resume a thread
+     * and the screen stays empty while it remembers everything.
      */
     seed(entries: Entry[]) {
       if (entries.length === 0) return;
