@@ -12,9 +12,11 @@ import {
 import ContextMenu from "./ContextMenu";
 import getClassName from "../lib/classname";
 import { translate, useT } from "../i18n";
+import logo from "../assets/logo.svg";
 import styles from "./SessionPicker.module.scss";
 
 const cn = getClassName(styles);
+
 
 export interface PastSession {
   id: string;
@@ -234,8 +236,20 @@ export default function SessionPicker({
                     },
                   ]}
                 >
-                  <button {...cn("item")} onClick={() => onResume(s)}>
-                    <span {...cn("name")}>{s.title || s.preview}</span>
+                  {/* **Les nôtres portent la marque, les autres s'effacent.**
+                      `kind` n'est rempli que pour une session que better-vibes a
+                      ouverte : c'est `sessions.json` qui le dit, pas une
+                      déduction sur le contenu. Le terminal ou un autre outil
+                      restent là — on vient parfois y chercher quelque chose —
+                      mais ils ne se lisent pas au même niveau. */}
+                  <button
+                    {...cn("item", { foreign: !s.kind })}
+                    onClick={() => onResume(s)}
+                  >
+                    <span {...cn("head")}>
+                      {s.kind && <img {...cn("mark")} src={logo} alt="" />}
+                      <span {...cn("name")}>{s.title || s.preview}</span>
+                    </span>
                     {s.title && s.preview && (
                       <span {...cn("preview")}>{s.preview}</span>
                     )}

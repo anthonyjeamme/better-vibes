@@ -126,6 +126,19 @@ fn save(store: &SharedStore, project_id: &str, list: &[Conversation]) -> Result<
     crate::fsx::write_atomic(&p, body).map_err(|e| format!("cannot write: {e}"))
 }
 
+/// Les onglets du projet, pour qui doit les lire hors d'une commande.
+pub fn load_all(store: &SharedStore, project_id: &str) -> Vec<Conversation> {
+    load(store, project_id)
+}
+
+/// Le titre d'un onglet, tel qu'il est écrit.
+pub fn title_of(store: &SharedStore, project_id: &str, id: &str) -> Option<String> {
+    load(store, project_id)
+        .into_iter()
+        .find(|c| c.id == id)
+        .map(|c| c.title)
+}
+
 #[tauri::command]
 pub fn conversations_list(
     store: tauri::State<'_, SharedStore>,
@@ -429,6 +442,7 @@ pub fn conversation_subject(
 
 #[tauri::command]
 pub fn conversation_rename(
+    app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     id: String,
@@ -439,6 +453,7 @@ pub fn conversation_rename(
         c.title = title.trim().to_string();
     }
     save(&store, &project_id, &list)?;
+    crate::sessions::stamp(&app, &project_id, &id);
     Ok(list)
 }
 
@@ -446,10 +461,15 @@ pub fn conversation_rename(
 /// is only a cache, but there's no point leaving it running for nothing.
 #[tauri::command]
 pub fn conversation_delete(
+    app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     id: String,
 ) -> Result<Vec<Conversation>, String> {
+    // Le titre part avec l'onglet : on le laisse à la session avant, sinon la
+    // liste des fils à reprendre retomberait sur le nom que Claude Code lui a
+    // donné.
+    crate::sessions::stamp(&app, &project_id, &id);
     let mut list = load(&store, &project_id);
     list.retain(|c| c.id != id);
     save(&store, &project_id, &list)?;

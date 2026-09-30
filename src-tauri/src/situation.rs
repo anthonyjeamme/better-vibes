@@ -14,6 +14,10 @@ use crate::projects::SharedStore;
 use crate::services::Supervisor;
 use crate::held::held;
 
+/// Le début du contexte, et ce qui permet de le reconnaître à la relecture
+/// d'un fil (`sessions::spoken`).
+pub const OPENING: &str = "Tu réponds depuis better-vibes,";
+
 /// How many open tasks we name before pointing at the folder.
 ///
 /// The block goes out in **every** turn: past that it would cost more than it
@@ -123,7 +127,7 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
     // tool it runs in. Four lines are enough to bring it in.
     if let Some(p) = held(&store).get(project_id) {
         out.push_str(&format!(
-            "Tu réponds depuis better-vibes, le poste de travail du projet « {} » ({}).\n\
+            "{OPENING} le poste de travail du projet « {} » ({}).\n\
              better-vibes tient les tâches, les captures, les services, les notes et les\n\
              domaines de ce projet : quand on dit « la tâche », « le service » ou « les\n\
              notes », c'est de ça qu'il s'agit. Le travail vit dans des fichiers du dépôt,\n\

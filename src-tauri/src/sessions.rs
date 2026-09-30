@@ -9,6 +9,8 @@
 //! empty list rather than an error. Losing the list is an annoyance; blocking
 //! a tab from opening would be a failure.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use crate::projects::SharedStore;
@@ -21,7 +23,8 @@ pub struct PastSession {
     pub id: String,
     /// Last activity, taken from the file — so it's free.
     pub started: String,
-    /// The name Claude Code gave the session, when it gave one.
+    /// The tab's name when the session was ours, Claude Code's otherwise.
+    /// See `titles`.
     pub title: String,
     /// The start of the first human message — enough to recognise it.
     pub preview: String,
@@ -118,18 +121,7 @@ fn describe(path: &std::path::Path) -> Option<PastSession> {
             continue;
         }
 
-        // The content is sometimes a string, sometimes a list of blocks.
-        let content = v.pointer("/message/content");
-        let text = match content {
-            Some(serde_json::Value::String(s)) => s.clone(),
-            Some(serde_json::Value::Array(items)) => items
-                .iter()
-                .find_map(|b| b.get("text").and_then(|t| t.as_str()))
-                .unwrap_or_default()
-                .to_string(),
-            _ => String::new(),
-        };
-
+        let text = spoken(v.pointer("/message/content"));
         let text = text.trim();
         // Messages injected by the tooling don't describe the session.
         if text.is_empty() || text.starts_with('<') {
@@ -152,6 +144,64 @@ fn describe(path: &std::path::Path) -> Option<PastSession> {
     })
 }
 
+/// **Un seul titre pour un fil : celui de l'onglet.**
+///
+/// Claude Code nomme ses sessions de son côté, et on affichait ce nom-là dans
+/// la liste des fils à reprendre — pendant que l'onglet portait le nôtre, celui
+/// que Haiku propose au premier message et que `/rename` corrige. Le même fil
+/// avait deux noms selon l'endroit où on le cherchait.
+///
+/// On retient donc le titre de l'onglet par session, dans la configuration de
+/// l'application à côté de `sessions.json` : il doit survivre à l'onglet, et
+/// ce n'est pas du travail à versionner. On n'écrit jamais dans les fichiers
+/// de Claude Code ; son nom reste celui des sessions nées au terminal.
+fn titles_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    let dir = app.path().app_config_dir().ok()?;
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir.join("session-titles.json"))
+}
+
+fn titles(app: &tauri::AppHandle) -> HashMap<String, String> {
+    titles_file(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Un titre qui nomme quelque chose : ni vide, ni celui d'un onglet neuf.
+fn named(title: &str) -> Option<&str> {
+    let t = title.trim();
+    (!t.is_empty() && t != "Untitled").then_some(t)
+}
+
+/// Laisse à la session d'un onglet le titre qu'il porte.
+///
+/// Appelé quand le titre change et quand l'onglet s'en va. Un onglet dont la
+/// session n'est pas encore ouverte n'a rien à laisser : `sessions_list` lit
+/// alors le titre directement sur l'onglet, tant qu'il existe.
+pub fn stamp(app: &tauri::AppHandle, project_id: &str, conversation: &str) {
+    use tauri::Manager;
+    let store = app.state::<SharedStore>();
+    let Some(title) = crate::conversations::title_of(&store, project_id, conversation) else {
+        return;
+    };
+    let Some(title) = named(&title) else { return };
+    let Some(session) = crate::acp::session_of(app, &format!("{project_id}/{conversation}"))
+    else {
+        return;
+    };
+    let Some(path) = titles_file(app) else { return };
+    let mut map = titles(app);
+    if map.get(&session).map(String::as_str) == Some(title) {
+        return;
+    }
+    map.insert(session, title.to_string());
+    if let Ok(body) = serde_json::to_string(&map) {
+        let _ = crate::fsx::write_atomic(&path, body);
+    }
+}
+
 /// The sessions held in the project's folder, most recent first.
 ///
 /// **`async` is mandatory.** A synchronous command runs on the main thread:
@@ -167,10 +217,24 @@ pub async fn sessions_list(
         return Ok(Vec::new());
     };
     let kinds = crate::acp::session_kinds(&app);
+    // Les onglets ouverts par-dessus : leur titre est le plus frais, même quand
+    // il n'a pas encore été laissé à la session.
+    let mut names = titles(&app);
+    for c in crate::conversations::load_all(&store, &project_id) {
+        if let (Some(t), Some(s)) = (
+            named(&c.title),
+            crate::acp::session_of(&app, &format!("{project_id}/{}", c.id)),
+        ) {
+            names.insert(s, t.to_string());
+        }
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let mut list = scan(&root);
         for s in &mut list {
             s.kind = kinds.get(&s.id).cloned().unwrap_or_default();
+            if let Some(t) = names.remove(&s.id) {
+                s.title = t;
+            }
         }
         list
     })
@@ -354,21 +418,40 @@ fn find_session(root: &std::path::Path, id: &str) -> Option<std::path::PathBuf> 
         .find(|p| p.is_file())
 }
 
+/// Ce que l'humain a tapé, sans le contexte que better-vibes place devant.
+///
+/// Le contenu est tantôt un texte, tantôt une liste de morceaux. Depuis qu'on
+/// envoie le contexte à part, c'est un morceau qu'on écarte ; avant, il était
+/// collé devant le message, et on le coupe au dernier séparateur — le contexte
+/// en contient un lui-même, c'est le dernier qui ouvre la parole de l'humain.
+fn spoken(content: Option<&serde_json::Value>) -> String {
+    let is_context = |s: &str| s.trim_start().starts_with(crate::situation::OPENING);
+    let text = match content {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+            .filter(|t| !is_context(t))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    };
+    if !is_context(&text) {
+        return text;
+    }
+    const SEP: &str = "\n---\n\n";
+    text.rfind(SEP)
+        .map(|i| text[i + SEP.len()..].to_string())
+        .unwrap_or_default()
+}
+
 /// Turns a log line into a transcript entry, in our format.
 fn to_entries(v: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
     use serde_json::json;
 
     match v.get("type").and_then(|t| t.as_str()) {
         Some("user") => {
-            let text = match v.pointer("/message/content") {
-                Some(serde_json::Value::String(s)) => s.clone(),
-                Some(serde_json::Value::Array(items)) => items
-                    .iter()
-                    .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                _ => String::new(),
-            };
+            let text = spoken(v.pointer("/message/content"));
             let text = text.trim();
             // What the tooling injects wasn't said by the human.
             if !text.is_empty() && !text.starts_with('<') {

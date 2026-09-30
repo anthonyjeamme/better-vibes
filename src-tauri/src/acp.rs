@@ -438,6 +438,15 @@ pub fn session_ids(app: &AppHandle) -> HashMap<String, String> {
     out
 }
 
+/// La session d'un seul onglet, forks exclus pour la même raison.
+pub fn session_of(app: &AppHandle, key: &str) -> Option<String> {
+    let entry = pointer(app, key)?;
+    if entry.get("fork").and_then(Value::as_bool).unwrap_or(false) {
+        return None;
+    }
+    entry_id(&entry)
+}
+
 pub fn session_kinds(app: &AppHandle) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let Some(path) = sessions_file(app) else {
@@ -1926,10 +1935,19 @@ pub async fn acp_prompt(
     //
     // C'est précisément pour ça que `bare` existe : ce qui part alors doit
     // partir **tel quel**, au premier caractère près.
-    let text = if bare {
-        text
+    //
+    // **Deux morceaux, pas un texte.** Le contexte et ce que l'humain a tapé
+    // partaient collés, et Claude Code les enregistrait ainsi : relus plus tard
+    // — la liste des fils, un fil rouvert — ils affichaient le contexte comme si
+    // l'humain l'avait écrit. Séparés, chacun garde sa place dans le fichier et
+    // `sessions::spoken` n'a qu'à écarter le premier.
+    let prompt = if bare {
+        json!([{ "type": "text", "text": text }])
     } else {
-        format!("{head}\n---\n\n{text}")
+        json!([
+            { "type": "text", "text": format!("{head}\n---") },
+            { "type": "text", "text": text }
+        ])
     };
 
     write_msg(
@@ -1940,7 +1958,7 @@ pub async fn acp_prompt(
             "method": "session/prompt",
             "params": {
                 "sessionId": agent.session_id,
-                "prompt": [{ "type": "text", "text": text }]
+                "prompt": prompt
             }
         }),
     )?;
@@ -2361,6 +2379,9 @@ pub fn acp_reset(
     if let Some(agent) = held(&state.0).remove(&key) {
         kill_tree_detached(agent.child);
     }
+    // L'onglet repart sur une session neuve ; l'ancienne garde son nom dans la
+    // liste des fils à reprendre.
+    crate::sessions::stamp(&app, &project_id, &conversation);
     forget_session(&app, &key);
 }
 

@@ -186,10 +186,33 @@
   &:hover {
     background: var(--surface-2);
   }
+
+  // Une session qui n'est pas née ici : présente, mais en retrait.
+  &.foreign {
+    opacity: 0.55;
+
+    &:hover {
+      opacity: 0.85;
+    }
+  }
 }
 
-// Le nom donné par Claude Code, quand il y en a un — bien plus reconnaissable
-// qu'un identifiant ou qu'une date.
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+// Calée sur la première ligne du nom : 12,5 px sur 1,4 de hauteur.
+.mark {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  margin-top: 3px;
+}
+
+// Le titre de l'onglet pour les nôtres, celui de Claude Code pour les autres —
+// bien plus reconnaissable qu'un identifiant ou qu'une date.
 .name {
   font-size: 12.5px;
   line-height: 1.4;
