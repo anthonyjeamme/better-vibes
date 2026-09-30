@@ -113,13 +113,28 @@ export function planSpent(): void {
   }, SETTLE);
 }
 
+/**
+ * **Jamais « chargement » quand on a déjà su.** Les derniers chiffres lus
+ * restent sur le disque (côté Rust) : on les pose tout de suite, sans réseau,
+ * et la vraie lecture les remplace quand elle revient. `at` reste à zéro pour
+ * que cette lecture ait bien lieu.
+ */
+const early = invoke<Plan | null>("plan_cached")
+  .then((p) => {
+    if (!p || cached) return;
+    cached = p;
+    listeners.forEach((fn) => fn(p));
+  })
+  .catch(() => {});
+
 /** `null` while we've never read anything — no answer yet, not a failure. */
 export function usePlan(): Plan | null {
   const [plan, setPlan] = useState<Plan | null>(cached);
 
   useEffect(() => {
     listeners.add(setPlan);
-    void readPlan();
+    if (cached) setPlan(cached);
+    void early.then(() => readPlan());
     return () => {
       listeners.delete(setPlan);
     };

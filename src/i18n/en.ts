@@ -195,6 +195,7 @@ const en = {
     noToken: "No access token",
     expired: "Claude session expired — restart Claude Code",
     unreachable: "Anthropic unreachable",
+    rateLimited: "Anthropic is limiting reads — try again in a few minutes",
     badAnswer: "Unexpected answer",
     noLimits: "No limits reported",
     reading: "Reading the plan…",

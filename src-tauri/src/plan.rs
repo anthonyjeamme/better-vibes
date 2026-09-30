@@ -25,13 +25,15 @@
 //! wrong quota is worse than a missing one, because it answers “yes” to “can I
 //! keep working?”.
 
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use tauri::Manager;
 
 const ENDPOINT: &str = "https://api.anthropic.com/api/oauth/usage";
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limit {
     /// `session`, `weekly_all`, `weekly_scoped`… As the service names it: an
@@ -48,7 +50,7 @@ pub struct Limit {
     pub scope: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     /// The tier, made readable: “Max (20x)”.
@@ -237,6 +239,10 @@ fn fetch() -> Plan {
         out.unavailable = Some("badAnswer".into());
         return out;
     };
+    if status.as_u16() == 429 {
+        out.unavailable = Some("rateLimited".into());
+        return out;
+    }
     if !status.is_success() {
         out.unavailable = Some("unreachable".into());
         return out;
@@ -284,11 +290,127 @@ fn fetch() -> Plan {
     out
 }
 
+/// **Le dernier forfait lu reste sur le disque, et c'est lui qu'on montre
+/// d'abord.**
+///
+/// L'adresse du forfait refuse d'être lue trop souvent (429), et chaque fenêtre
+/// a son propre cache JS : entre les fins de tour et les fenêtres ouvertes, on
+/// se faisait refuser, et le panneau n'avait plus rien à dire. Au démarrage il
+/// disait « chargement » le temps d'un aller-retour réseau.
+///
+/// Désormais, un seul endroit décide quand on sort sur le réseau — ici, pour
+/// toutes les fenêtres —, pas plus d'une fois par [`GAP`], et on se tait
+/// [`BACKOFF`] après un refus. Entre deux, on rend ce qu'on sait.
+const FILE: &str = "plan.json";
+const GAP: Duration = Duration::from_secs(60);
+const BACKOFF: Duration = Duration::from_secs(5 * 60);
+
+struct Memo {
+    /// Le dernier forfait **avec des chiffres**.
+    known: Option<Plan>,
+    /// Ce que la dernière sortie réseau a rendu, chiffres ou motif.
+    last: Option<Plan>,
+    tried: Option<Instant>,
+    quiet_until: Option<Instant>,
+}
+
+static MEMO: Mutex<Memo> = Mutex::new(Memo {
+    known: None,
+    last: None,
+    tried: None,
+    quiet_until: None,
+});
+
+fn path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let dir = app.path().app_config_dir().ok()?;
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir.join(FILE))
+}
+
+/// Une limite dont l'échéance est passée est repartie de zéro : son
+/// pourcentage est faux, on la retire plutôt que de le montrer.
+fn current(mut plan: Plan) -> Plan {
+    let now = chrono::Utc::now();
+    plan.limits.retain(|l| {
+        chrono::DateTime::parse_from_rfc3339(&l.resets_at)
+            .map(|d| d > now)
+            .unwrap_or(true)
+    });
+    plan
+}
+
+fn known(app: &tauri::AppHandle, memo: &mut Memo) -> Option<Plan> {
+    if memo.known.is_none() {
+        memo.known = path(app)
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|raw| serde_json::from_str::<Plan>(&raw).ok());
+    }
+    memo.known.clone().map(current).filter(|p| !p.limits.is_empty())
+}
+
+/// Les derniers chiffres connus, sans réseau : ce que le panneau montre avant
+/// même d'avoir demandé. `None` si l'on n'a jamais rien lu.
+#[tauri::command]
+pub fn plan_cached(app: tauri::AppHandle) -> Option<Plan> {
+    let mut memo = MEMO.lock().ok()?;
+    known(&app, &mut memo)
+}
+
+fn read(app: &tauri::AppHandle) -> Plan {
+    let now = Instant::now();
+    {
+        let Ok(mut memo) = MEMO.lock() else {
+            return fetch();
+        };
+        let quiet = memo.quiet_until.is_some_and(|t| now < t);
+        let recent = memo.tried.is_some_and(|t| now.duration_since(t) < GAP);
+        if quiet || recent {
+            let last = memo.last.clone().unwrap_or_default();
+            return merge(app, &mut memo, last);
+        }
+        memo.tried = Some(now);
+    }
+
+    let fresh = fetch();
+
+    let Ok(mut memo) = MEMO.lock() else {
+        return fresh;
+    };
+    memo.last = Some(fresh.clone());
+    if fresh.unavailable.as_deref() == Some("rateLimited") {
+        memo.quiet_until = Some(Instant::now() + BACKOFF);
+    }
+    if !fresh.limits.is_empty() {
+        if let (Some(p), Ok(raw)) = (path(app), serde_json::to_string(&fresh)) {
+            let _ = std::fs::write(p, raw);
+        }
+        memo.known = Some(fresh.clone());
+        return fresh;
+    }
+    merge(app, &mut memo, fresh)
+}
+
+/// Une lecture sans chiffres n'efface pas ceux qu'on avait : on les rend,
+/// marqués du motif qui dit pourquoi ils n'ont pas été relus.
+fn merge(app: &tauri::AppHandle, memo: &mut Memo, fresh: Plan) -> Plan {
+    if !fresh.limits.is_empty() {
+        return current(fresh);
+    }
+    match known(app, memo) {
+        Some(k) => Plan {
+            tier: if fresh.tier.is_empty() { k.tier } else { fresh.tier },
+            limits: k.limits,
+            unavailable: fresh.unavailable,
+        },
+        None => fresh,
+    }
+}
+
 /// **`async` is mandatory.** A network call on the main thread freezes the
 /// whole window until it answers (charter §10).
 #[tauri::command]
-pub async fn plan_read() -> Result<Plan, String> {
-    tauri::async_runtime::spawn_blocking(fetch)
+pub async fn plan_read(app: tauri::AppHandle) -> Result<Plan, String> {
+    tauri::async_runtime::spawn_blocking(move || read(&app))
         .await
         .map_err(|e| format!("reading plan usage was interrupted: {e}"))
 }

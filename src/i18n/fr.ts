@@ -192,6 +192,7 @@ const fr: Partial_<Catalogue> = {
     noToken: "Pas de jeton d'accès",
     expired: "Session Claude expirée — relance Claude Code",
     unreachable: "Anthropic injoignable",
+    rateLimited: "Anthropic limite les relectures — réessaie dans quelques minutes",
     badAnswer: "Réponse inattendue",
     noLimits: "Aucune limite rapportée",
     reading: "Lecture du forfait…",

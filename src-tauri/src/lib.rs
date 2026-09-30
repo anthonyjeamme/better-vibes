@@ -349,6 +349,7 @@ pub fn run() {
             situation::situation,
             usage::usage_read,
             plan::plan_read,
+            plan::plan_cached,
             about::about,
             mcp::ask_answer,
             attachments::file_thumb,
