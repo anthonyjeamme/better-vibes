@@ -40,9 +40,14 @@ import styles from "./TaskDetail.module.scss";
 
 const cn = getClassName(styles);
 
-/** Ce dans quoi on peut écrire pour affiner : une tâche rendue, ou coupée. */
+/** Ce dans quoi on peut écrire pour affiner : une tâche rendue, coupée, ou
+ *  arrêtée sur une question — y répondre, c'est la relancer. */
 const followable = (s: TaskState) =>
-  s === "a_valider" || s === "terminee" || s === "interrompue" || s === "echouee";
+  s === "a_valider" ||
+  s === "terminee" ||
+  s === "interrompue" ||
+  s === "echouee" ||
+  s === "bloquee";
 
 /**
  * Un bloc de la colonne de droite : un bandeau, un chevron, et ce qu'il replie.
@@ -127,6 +132,7 @@ export default function TaskDetail({
   births,
   projectId,
   busy,
+  live,
   onClose,
   onRun,
   onToggle,
@@ -151,6 +157,15 @@ export default function TaskDetail({
   births: Task[];
   projectId: string;
   busy: boolean;
+  /**
+   * **Un agent la tient en ce moment**, cadrage compris.
+   *
+   * Le cadrage tourne sans toucher à l'état : la tâche reste `en_attente` sur
+   * le disque pendant que l'agent lit. Lu sur l'état seul, l'écran montrait un
+   * agent au travail et, en dessous, « Lancer » — un geste que `free` refusait
+   * de toute façon, sans un mot.
+   */
+  live: boolean;
   onClose: () => void;
   onRun: () => void;
   onToggle: (index: number, done: boolean) => void;
@@ -193,7 +208,7 @@ export default function TaskDetail({
   /** Ce qu'on est en train de jeter dans la frontière. */
   const [jot, setJot] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
-  const running = task.state === "en_cours";
+  const running = task.state === "en_cours" || live;
   const remaining = task.checks.filter((c) => !c.done).length;
 
   /**
@@ -215,6 +230,17 @@ export default function TaskDetail({
   const entries = inMemory ? s.entries : saved;
   /** Une conversation à montrer : à gauche, et le compte rendu passe à droite. */
   const talking = running || entries.length > 0;
+  /**
+   * **Un cadrage à arbitrer**, qu'il ait conclu ou qu'il doute.
+   *
+   * Un doute fait passer en `bloquee` (`task_set_framing`), et la fiche ne
+   * connaissait que `cadrage` : plus de cadrage affiché, plus de champ, plus
+   * de bouton — la tâche ne pouvait plus que se fermer. `started` vide la
+   * distingue d'une exécution arrêtée sur une question, qui, elle, se relance.
+   */
+  const framing =
+    task.state === "cadrage" ||
+    (task.state === "bloquee" && !!task.grasp && !task.started);
   const canFollow = followable(task.state);
   const report = !!task.result || !!task.notes || task.checks.length > 0 ||
     (task.state === "a_valider" && !task.result) || !!task.commit;
@@ -282,10 +308,13 @@ export default function TaskDetail({
     const text = composer.current?.read().text.trim() ?? "";
     if (!text) return;
     if (!running) {
-      if (!canFollow || busy) return;
+      if (!(framing || canFollow) || busy) return;
       composer.current?.clear();
       setSteer("");
-      onFollow(text);
+      // Répondre à un cadrage, c'est recadrer : rien n'a encore été écrit, et
+      // l'exécution ne part qu'à la validation.
+      if (framing) onReframe(text);
+      else onFollow(text);
       return;
     }
     composer.current?.clear();
@@ -492,7 +521,7 @@ export default function TaskDetail({
             Il n'apparaît que dans cet état. Ailleurs ce serait un compte rendu
             de plus, et un compte rendu dit ce qui **a été** fait quand celui-ci
             dit ce qui **va** l'être. */}
-        {task.state === "cadrage" && (
+        {framing && (
           <section {...cn("framing")}>
             <h3 {...cn("framingHead")}>
               <Glasses size={13} strokeWidth={1.75} />
@@ -519,8 +548,18 @@ export default function TaskDetail({
               </div>
             )}
 
+            {task.unsure && (
+              <div {...cn("field")}>
+                <span {...cn("fieldName")}>{t("taskDetail.unsure")}</span>
+                <span>{task.unsure}</span>
+              </div>
+            )}
+
             {/* Corriger en une phrase plutôt que rejeter : on ne renvoie pas
-                quelqu'un à zéro pour un mot de travers. */}
+                quelqu'un à zéro pour un mot de travers. Seulement sans fil :
+                avec un fil, c'est le champ du bas qui recadre, et deux champs
+                pour la même chose feraient chercher lequel est le bon. */}
+            {!talking && (
             <div {...cn("steer")}>
               <textarea
                 value={fix}
@@ -545,6 +584,7 @@ export default function TaskDetail({
                 {t("taskDetail.reframe")}
               </button>
             </div>
+            )}
           </section>
         )}
 
@@ -571,7 +611,7 @@ export default function TaskDetail({
               )}
             </div>
 
-            {(running || canFollow) && (
+            {(running || framing || canFollow) && (
               <div {...cn("steer")}>
                 {/* L'éditeur des conversations, pour qu'une image collée s'y
                     pose — un `textarea` ne reçoit que du texte. */}
@@ -579,7 +619,13 @@ export default function TaskDetail({
                   <Composer
                     handle={composer}
                     initial={null}
-                    placeholder={t(running ? "taskDetail.steer" : "taskDetail.follow")}
+                    placeholder={t(
+                      running
+                        ? "taskDetail.steer"
+                        : framing
+                          ? "taskDetail.answer"
+                          : "taskDetail.follow"
+                    )}
                     onText={setSteer}
                     onSend={intervene}
                     onKey={() => false}
@@ -726,13 +772,13 @@ export default function TaskDetail({
             {t("common.close")}
           </button>
 
-          {task.state === "en_attente" && (
+          {task.state === "en_attente" && !live && (
             <button {...cn(":btn", ":primary")} disabled={busy} onClick={onRun}>
               <Play size={13} strokeWidth={1.75} />
               {t("services.run")}
             </button>
           )}
-          {task.state === "cadrage" && (
+          {framing && !live && (
             <button {...cn(":btn", ":primary")} disabled={busy} onClick={onApprove}>
               <Check size={13} strokeWidth={2} />
               {t("taskDetail.approve")}

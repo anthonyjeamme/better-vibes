@@ -50,6 +50,7 @@ export function NatureIcon({ nature }: { nature: string }) {
 export function taskMenu({
   task,
   busy,
+  live = false,
   onOpen,
   onRun,
   onNature,
@@ -58,6 +59,8 @@ export function taskMenu({
   task: Task;
   /** Une tâche tourne déjà : on n'en propose pas une seconde. */
   busy: boolean;
+  /** Un agent la tient déjà — en cadrage, elle est encore `en_attente`. */
+  live?: boolean;
   onOpen: () => void;
   onRun: () => void;
   /** Corriger la nature : l'agent devine, l'humain tranche. */
@@ -71,7 +74,7 @@ export function taskMenu({
     // n'a pas à se lancer — l'entrée n'existe pas —, alors qu'une tâche prête
     // dont le tour est pris se lancera dans un instant, et une entrée grisée le
     // dit là où son absence ferait croire à une tâche mal formée.
-    ...(task.state === "en_attente"
+    ...(task.state === "en_attente" && !live
       ? ([
           {
             label: translate("taskCard.run"),

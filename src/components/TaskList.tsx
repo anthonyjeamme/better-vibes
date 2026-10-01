@@ -62,6 +62,7 @@ export default function TaskList({
   queue = false,
   onQueue,
   held,
+  live,
   onCreate,
 }: {
   tasks: Task[];
@@ -96,6 +97,12 @@ export default function TaskList({
    * vue n'a pas cette connaissance — le panneau en mode conversation.
    */
   held?: (task: Task) => string | null;
+  /**
+   * Un agent la tient-il ? En cadrage, la tâche reste `en_attente` sur le
+   * disque : sans ça la ligne dirait « en attente » d'une tâche qu'on lit, et
+   * le menu proposerait de la lancer. Absent : on s'en tient à l'état.
+   */
+  live?: (task: Task) => boolean;
   /**
    * Ouvrir la saisie d'une nouvelle tâche.
    *
@@ -158,7 +165,10 @@ export default function TaskList({
   };
 
   const line = (task: Task, closed = false) => {
-    const [, key] = STATES[task.state];
+    const busyNow = live?.(task) ?? false;
+    // Lue comme l'onglet d'enchaînement : un cadrage se montre en cours.
+    const state = busyNow ? "en_cours" : task.state;
+    const [, key] = STATES[state];
     const n = progress(task);
     return (
       /* Le même menu que sur une carte, construit au même endroit : un clic
@@ -169,13 +179,14 @@ export default function TaskList({
         options={taskMenu({
           task,
           busy,
+          live: busyNow,
           onOpen: () => onOpen(task.id),
           onRun: () => onRun(task),
           onNature: (nature) => onNature(task, nature),
           // Jamais sous un agent en train d'y écrire — la même règle que sur
           // une carte, et c'est l'absence de l'entrée qui la dit.
           onDelete:
-            task.state === "en_cours" ? undefined : () => onDelete(task),
+            state === "en_cours" ? undefined : () => onDelete(task),
         })}
       >
         <button
@@ -185,14 +196,14 @@ export default function TaskList({
         >
           {/* La couleur dit si ça te réclame quelque chose, la forme dit quoi
               — voir `TaskStateIcon`. Le titre reste la seule chose à lire. */}
-          <span {...cn("state", { state: task.state })}>
-            <StateIcon state={task.state} size={12} />
+          <span {...cn("state", { state })}>
+            <StateIcon state={state} size={12} />
           </span>
           <span {...cn("title")}>{task.title}</span>
           {n && <span {...cn("progress")}>{n}</span>}
           {/* Seulement sur ce qui attend : sur une tâche qui tourne, la zone
               qu'elle tient n'apprend rien — elle est déjà partie. */}
-          {task.state === "en_attente" && held?.(task) && (
+          {state === "en_attente" && held?.(task) && (
             <span {...cn("held")} title={t("tasks.heldBy", { zone: held(task)! })}>
               {held(task)}
             </span>

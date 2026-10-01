@@ -1431,6 +1431,7 @@ export default function Workspace({
             onNature={setNature}
             onDelete={removeTask}
             held={heldZone}
+            live={(k) => slots.some((sl) => sl.id === k.id)}
           />
         );
       case "threads":
@@ -1557,19 +1558,28 @@ export default function Workspace({
           onApprove={() => void run(open)}
           // Corriger plutôt que rejeter. On repart en cadrage avec la phrase en
           // plus — l'agent n'a pas à tout reprendre pour un mot de travers.
-          onReframe={(fix) => {
+          onReframe={async (fix) => {
             if (!free(open)) return;
             take(open.id, "frame");
             // Le fil de cette tâche, celui qui porte déjà le cadrage qu'on
-            // corrige — pas `main`, qui n'en sait rien.
-            void streamOf(taskThread(open.id)).prompt(framePrompt(`${open.request}
+            // corrige — pas `main`, qui n'en sait rien. Démarré d'abord : après
+            // un redémarrage de l'application, il n'y a plus de session.
+            try {
+              const th = streamOf(taskThread(open.id));
+              await th.start(projectId);
+              await th.prompt(framePrompt(`${open.request}
 
-Correction : ${fix}`), {
-              echoText: fix,
-            });
+Réponse de l'humain : ${fix}`), {
+                echoText: fix,
+              });
+            } catch (e) {
+              release(open.id);
+              console.error(e);
+            }
           }}
           projectId={projectId}
           busy={full}
+          live={slots.some((sl) => sl.id === open.id)}
           onClose={() => setOpenId(null)}
           onRun={() => {
             setOpenId(null);

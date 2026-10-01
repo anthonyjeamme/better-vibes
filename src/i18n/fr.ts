@@ -596,6 +596,8 @@ const fr: Partial_<Catalogue> = {
     approve: "Valider et lancer",
     reframe: "Corriger",
     fixHint: "Une phrase pour redresser — Entrée",
+    unsure: "Sa question",
+    answer: "Réponds ou corrige — l'agent recadre avec ton message, Entrée pour envoyer.",
     subtasks: "Sous-tâches",
     born: "Née de",
     births: "A fait naître",

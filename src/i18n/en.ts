@@ -590,6 +590,8 @@ const en = {
     approve: "Approve and run",
     reframe: "Correct",
     fixHint: "A sentence to put it right — Enter",
+    unsure: "Its question",
+    answer: "Answer or correct — the agent frames again with your message, Enter to send.",
     subtasks: "Subtasks",
     born: "Born of",
     births: "Led to",
