@@ -8,7 +8,6 @@
 //! This is the direct promotion of the scratch notes file: capturing must
 //! cost nothing (invariant 4), so no form, no fields, just text you throw in.
 
-use crate::held::held;
 use std::path::{Path, PathBuf};
 
 use crate::projects::SharedStore;
@@ -25,15 +24,8 @@ const FILE: &str = "notes.md";
 /// wrong the day a project moves.
 const HERE: &str = "attachments/";
 
-fn root_of(store: &SharedStore, id: &str) -> Result<PathBuf, String> {
-    held(&store)
-        .get(id)
-        .map(|p| p.path)
-        .ok_or_else(|| format!("projet inconnu : {id}"))
-}
-
 fn notes_path(store: &SharedStore, id: &str) -> Result<PathBuf, String> {
-    Ok(root_of(store, id)?.join(DIR).join(FILE))
+    Ok(crate::projects::root_of(store, id)?.join(DIR).join(FILE))
 }
 
 /// The absolute prefix the interface works with, with its trailing separator.
@@ -80,9 +72,9 @@ pub fn from_disk(text: &str, root: &Path, here: &str) -> String {
     text.replace(here, &absolute_dir(root))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_notes(store: tauri::State<'_, SharedStore>, id: String) -> Result<String, String> {
-    let root = root_of(&store, &id)?;
+    let root = crate::projects::root_of(&store, &id)?;
     let path = notes_path(&store, &id)?;
     match std::fs::read_to_string(&path) {
         Ok(s) => Ok(from_disk(&s, &root, HERE)),
@@ -92,13 +84,13 @@ pub fn read_notes(store: tauri::State<'_, SharedStore>, id: String) -> Result<St
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_notes(
     store: tauri::State<'_, SharedStore>,
     id: String,
     content: String,
 ) -> Result<(), String> {
-    let root = root_of(&store, &id)?;
+    let root = crate::projects::root_of(&store, &id)?;
     let content = to_disk(&content, &root, HERE);
     let path = notes_path(&store, &id)?;
     if let Some(parent) = path.parent() {

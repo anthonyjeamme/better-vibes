@@ -515,12 +515,12 @@ fn keyed(
 
 // ------------------------------------------------------------------- commands
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn deploys_read(store: tauri::State<'_, SharedStore>, project_id: String) -> Vec<Target> {
     load(&store, &project_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn deploys_write(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -551,7 +551,7 @@ pub fn deploys_write(
     Ok(list)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn deploy_keys_list(app: tauri::AppHandle) -> Vec<Key> {
     keys_load(&app)
 }

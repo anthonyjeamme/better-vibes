@@ -19,7 +19,6 @@
 //! system vault and never hands them back to the interface. Here they are the
 //! project's keys, and they have to be real files on disk.
 
-use crate::held::held;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -54,19 +53,12 @@ pub struct EnvFile {
     pub tracked: bool,
 }
 
-fn root_of(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    held(&store)
-        .get(project_id)
-        .map(|p| p.path)
-        .ok_or_else(|| format!("unknown project: {project_id}"))
-}
-
 /// The target folder, with the guarantee that it stays **inside** the project.
 ///
 /// `dir` comes from a service definition, so from a file you can edit by hand:
 /// `../../etc` must not open a file outside the project.
 fn dir_of(store: &SharedStore, project_id: &str, dir: &str) -> Result<PathBuf, String> {
-    let root = root_of(store, project_id)?;
+    let root = crate::projects::root_of(store, project_id)?;
     let target = if dir.trim().is_empty() {
         root.clone()
     } else {
@@ -127,7 +119,7 @@ fn count_entries(raw: &str) -> usize {
 }
 
 /// What we find in the folder. Nothing guessed, nothing created.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn env_files(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -164,7 +156,7 @@ pub fn env_files(
 /// The raw content. Splitting into lines belongs to the client: it's the one
 /// displaying it, and the one that must be able to return the file
 /// **unchanged** where nothing was touched.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn env_read(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -185,7 +177,7 @@ pub fn env_read(
 ///
 /// **No silent backup, no reformatting.** The client returns the whole text,
 /// comments and order included; we don't rewrite what we don't understand.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn env_write(
     store: tauri::State<'_, SharedStore>,
     project_id: String,

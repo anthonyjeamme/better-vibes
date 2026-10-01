@@ -160,6 +160,15 @@ Push-Location $Root
 try { node scripts/vendor-agent.mjs } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw "vendor-agent a échoué" }
 
+# ---- les tests ----------------------------------------------------------------
+# `pnpm build` exerce déjà le TypeScript (`try-all`) avant de construire. Rien
+# ne lançait les tests Rust : soixante-dix tests qui ne tournent qu'à la main
+# ne protègent pas une publication.
+Write-Host "Tests Rust..." -ForegroundColor Cyan
+Push-Location $Root
+try { cargo test --manifest-path src-tauri/Cargo.toml --quiet } finally { Pop-Location }
+if ($LASTEXITCODE -ne 0) { throw "cargo test a échoué" }
+
 # ---- construction ------------------------------------------------------------
 Write-Host "Construction de $Product $Version..." -ForegroundColor Cyan
 Push-Location $Root

@@ -67,17 +67,10 @@ pub struct Repo {
     pub changes: Vec<Change>,
 }
 
-fn root(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    held(&store)
-        .get(project_id)
-        .map(|p| p.path)
-        .ok_or_else(|| format!("unknown project: {project_id}"))
-}
-
 /// The folder of one of the project's repositories. An empty `repo` means
 /// the root.
 fn cwd_of(store: &SharedStore, project_id: &str, repo: &str) -> Result<PathBuf, String> {
-    let root = root(store, project_id)?;
+    let root = crate::projects::root_of(store, project_id)?;
     Ok(if repo.is_empty() {
         root
     } else {
@@ -231,7 +224,7 @@ pub async fn git_repos(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Vec<Repo>, String> {
-    let root = root(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
     let repos = tauri::async_runtime::spawn_blocking(move || scan_repos(&root))
         .await
         .map_err(|e| format!("reading the repositories was interrupted: {e}"))?;
@@ -333,9 +326,11 @@ pub async fn git_show(
     tauri::async_runtime::spawn_blocking(move || {
         let stat = git(
             &cwd,
-            &["show", "--stat", "--format=%s%n%n%an · %ad%n", "--date=short", &hash],
+            // `--` : `hash` vient de l'interface, et sans lui une valeur en
+            // `--output=…` serait lue comme une option et ferait écrire git.
+            &["show", "--stat", "--format=%s%n%n%an · %ad%n", "--date=short", &hash, "--"],
         )?;
-        let patch = git(&cwd, &["show", "--format=", "--unified=3", &hash])?;
+        let patch = git(&cwd, &["show", "--format=", "--unified=3", &hash, "--"])?;
 
         const MAX: usize = 24_000;
         let patch = if patch.len() > MAX {
@@ -799,7 +794,7 @@ pub async fn git_fetch(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Vec<Repo>, String> {
-    let root = root(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
     let repos = tauri::async_runtime::spawn_blocking(move || {
         let mut dirs = Vec::new();
         discover(&root, &root, 0, &mut dirs);

@@ -77,7 +77,7 @@ pub fn ids(store: &SharedStore, project_id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn domains_read(
     store: tauri::State<'_, SharedStore>,
     project_id: String,

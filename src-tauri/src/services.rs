@@ -352,15 +352,8 @@ fn key(project_id: &str, service_id: &str) -> String {
     format!("{project_id}:{service_id}")
 }
 
-fn project_root(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    held(&store)
-        .get(project_id)
-        .map(|p| p.path)
-        .ok_or_else(|| format!("unknown project: {project_id}"))
-}
-
 fn file_path(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    Ok(project_root(store, project_id)?.join(DIR).join(FILE))
+    Ok(crate::projects::root_of(store, project_id)?.join(DIR).join(FILE))
 }
 
 // -------------------------------------------------------------- definition
@@ -442,7 +435,7 @@ pub async fn services_analyze(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Vec<Service>, String> {
-    let root = project_root(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
     tauri::async_runtime::spawn_blocking(move || crate::scan::scan(&root))
         .await
         .map_err(|e| format!("analysis interrupted: {e}"))
@@ -622,7 +615,7 @@ pub async fn service_install_plans(
 ) -> Result<HashMap<String, Option<Service>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let store = app.state::<SharedStore>();
-        let root = project_root(&store, &project_id)?;
+        let root = crate::projects::root_of(&store, &project_id)?;
         // Le verrou des projets est rendu ici : ce qui suit ne touche que le
         // disque, et le garder pendant qu'on interroge `node_modules`
         // bloquerait toutes les fenêtres sur la lenteur d'un seul projet.
@@ -709,7 +702,7 @@ pub fn start_of(
         }
     }
 
-    let root_for_logs = project_root(&store, &project_id)?;
+    let root_for_logs = crate::projects::root_of(&store, &project_id)?;
     let cwd = if service.dir.trim().is_empty() {
         root_for_logs.clone()
     } else {

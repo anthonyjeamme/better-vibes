@@ -35,7 +35,7 @@ fn read(app: &tauri::AppHandle) -> Map {
         .unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn prefs_read(app: tauri::AppHandle) -> Map {
     read(&app)
 }
@@ -52,7 +52,7 @@ pub fn get(app: &tauri::AppHandle, key: &str) -> String {
 /// Writes a key. An empty value **erases** rather than leaving a null string:
 /// the file stays readable by hand, and “absent” means the same thing
 /// everywhere.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn prefs_write(app: tauri::AppHandle, key: String, value: String) -> Result<Map, String> {
     // **Lire, modifier, écrire doit être indivisible.**
     //

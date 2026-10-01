@@ -22,7 +22,6 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::held::held;
 use crate::projects::SharedStore;
 
 const DIR: &str = ".better-vibes";
@@ -92,7 +91,7 @@ struct Doc {
 }
 
 fn path(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    Ok(root_of(store, project_id)?.join(DIR).join(FILE))
+    Ok(crate::projects::root_of(store, project_id)?.join(DIR).join(FILE))
 }
 
 /// Un nom qui puisse préfixer des outils : lettres, chiffres, tiret, souligné.
@@ -419,13 +418,6 @@ fn claude(root: &std::path::Path, args: &[&str], max: std::time::Duration) -> Re
     ))
 }
 
-fn root_of(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    held(store)
-        .get(project_id)
-        .map(|p| p.path)
-        .ok_or_else(|| format!("projet inconnu : {project_id}"))
-}
-
 /// Les serveurs écrits dans les fichiers, **tout de suite**.
 ///
 /// `claude mcp list` met des secondes parce qu'il fait deux choses de plus :
@@ -441,12 +433,12 @@ fn root_of(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
 /// **Incomplet par construction** : les connecteurs d'un compte claude.ai ne
 /// sont dans aucun fichier d'ici. C'est l'autre moitié, et elle n'arrive
 /// qu'avec la réponse du moteur.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mcp_engine_files(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Vec<Known>, String> {
-    let root = root_of(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
     let mut out: Vec<Known> = Vec::new();
 
     let mut take = |value: &Value| {
@@ -530,7 +522,7 @@ pub async fn mcp_engine_list(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Vec<Known>, String> {
-    let root = root_of(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
 
     tauri::async_runtime::spawn_blocking(move || {
         let (ok, text) = claude(&root, &["mcp", "list"], HEALTH_MAX)?;
@@ -563,7 +555,7 @@ pub async fn mcp_engine_do(
     action: String,
     name: String,
 ) -> Result<String, String> {
-    let root = root_of(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
     // La liste est fermée ici, pas côté écran : ce qui part dans un processus
     // ne se décide pas dans une fenêtre.
     let max = match action.as_str() {
@@ -606,7 +598,7 @@ pub async fn mcp_engine_add(
     server: Server,
     scope: String,
 ) -> Result<String, String> {
-    let root = root_of(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
     let name = server.name.trim().to_string();
     if name.is_empty() {
         return Err("Un serveur a besoin d'un nom.".into());
@@ -661,7 +653,7 @@ pub async fn mcp_engine_add(
 
 // ------------------------------------------------------------------- commands
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mcp_servers_read(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -680,7 +672,7 @@ pub fn mcp_servers_read(
 /// session : écrire le fichier ne la lui reprend pas. On annonce donc le
 /// changement, et l'interface reconstruit ses agents au moment où ils ne font
 /// rien — le même chemin que le cran des tâches, pour la même raison.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mcp_servers_write(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,

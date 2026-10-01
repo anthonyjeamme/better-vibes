@@ -518,13 +518,13 @@ const fr: Partial_<Catalogue> = {
     subtitle: "Une fois pour ce projet, et on n'y revient plus.",
     lead: "Par défaut, Claude Code s'arrête devant chaque commande et chaque écriture pour réclamer un clic. Tu peux lui confier ce dossier une bonne fois : il agit sans demander, et tu lis ce qu'il a fait.",
     warn: "Ça vaut pour tout ce qu'il fait ici — écrire, supprimer, lancer des commandes, publier. Il n'y aura plus de fenêtre pour t'arrêter.",
-    where: "est écrit dans le dépôt : il part avec, et vaudra aussi pour qui le clone.",
+    where: "est écrit sur cette machine seulement : il ne part pas avec le dépôt, et qui le clone se verra poser la question à son tour.",
     keepAsking: "Qu'il demande",
     grant: "Le laisser faire",
     setting: "Demandes de permission",
     settingHint:
-      "Écrit `permissions.defaultMode` dans `.claude/settings.json`, le fichier de Claude Code. C'est lui qui décide s'il s'arrête pour demander avant d'agir.",
-    otherMode: "Réglé sur « {mode} » dans .claude/settings.json.",
+      "Écrit `permissions.defaultMode` dans `.claude/settings.local.json`, le fichier de Claude Code pour cette machine. C'est lui qui décide s'il s'arrête pour demander avant d'agir.",
+    otherMode: "Réglé sur « {mode} » dans .claude/settings.json ou settings.local.json.",
   },
 
   projectSettings: {

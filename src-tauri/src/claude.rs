@@ -9,19 +9,29 @@
 //! qui décide si l'agent demande la permission avant d'agir, et c'est la
 //! question qu'on pose à l'ouverture d'un projet (voir `Trust` côté interface).
 //! Le reste de la configuration de Claude Code se règle chez Claude Code.
+//!
+//! **On écrit dans `settings.local.json`, et seulement là.** Le mode se lit
+//! dans les deux fichiers, mais la réponse à « est-ce que l'agent demande ? »
+//! est une décision prise par une personne pour sa machine : écrite dans
+//! `settings.json`, elle partait avec le dépôt, et quiconque clonait héritait
+//! d'un agent qui n'attend plus personne — sans que la question lui ait jamais
+//! été posée. Le fichier local, lui, ne voyage pas ; et comme il passe
+//! par-dessus l'autre, il tranche aussi quand le dépôt dit le contraire.
 
-use crate::held::held;
 use crate::projects::SharedStore;
 use serde_json::{Map, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const DIR: &str = ".claude";
 
 /// Les deux fichiers du projet, **dans l'ordre où Claude Code les empile** :
 /// le second passe par-dessus le premier (`settings.js` de l'adaptateur ACP).
-/// L'ordre compte deux fois ici — pour savoir ce qui s'applique vraiment, et
-/// pour savoir où écrire.
-const FILES: [&str; 2] = ["settings.json", "settings.local.json"];
+/// L'ordre compte pour savoir ce qui s'applique vraiment ; on n'écrit jamais
+/// que dans le second.
+const FILES: [&str; 2] = ["settings.json", LOCAL];
+/// Celui qu'on écrit. Claude Code l'exclut du dépôt quand c'est lui qui le
+/// crée ; quand c'est nous, `exclude_locally` s'en charge.
+const LOCAL: &str = "settings.local.json";
 
 /// L'agent agit sans demander.
 pub const BYPASS: &str = "bypassPermissions";
@@ -89,14 +99,7 @@ fn with_mode(raw: &str, mode: &str) -> Result<String, String> {
     Ok(out)
 }
 
-fn root_of(store: &SharedStore, id: &str) -> Result<PathBuf, String> {
-    held(&store)
-        .get(id)
-        .map(|p| p.path)
-        .ok_or_else(|| format!("projet inconnu : {id}"))
-}
-
-/// Le mode qui s'applique pour de bon, et le fichier qui le dit.
+/// Le mode qui s'applique pour de bon.
 ///
 /// Les deux fichiers du projet peuvent parler ; c'est le dernier qui gagne. On
 /// rend un mode vide quand aucun ne se prononce : c'est le signal que la
@@ -104,15 +107,42 @@ fn root_of(store: &SharedStore, id: &str) -> Result<PathBuf, String> {
 ///
 /// Le réglage de la machine (`~/.claude/settings.json`) n'est pas regardé : il
 /// vaut pour tous les projets, et cette question-ci porte sur celui-ci.
-fn effective(root: &Path) -> (String, PathBuf) {
+fn effective(root: &Path) -> String {
     let dir = root.join(DIR);
-    for name in FILES.iter().rev() {
-        let file = dir.join(name);
-        if let Some(mode) = mode_of(&file) {
-            return (mode, file);
-        }
+    FILES
+        .iter()
+        .rev()
+        .find_map(|name| mode_of(&dir.join(name)))
+        .unwrap_or_default()
+}
+
+/// Un fichier qui ne doit pas partir avec le dépôt, dit au dépôt lui-même.
+///
+/// `.git/info/exclude` plutôt que `.gitignore` : c'est le `.gitignore` de
+/// cette copie-là, invisible dans le diff, et personne n'a à relire une ligne
+/// qu'on aurait ajoutée à un fichier qui est le sien. Sans dépôt, rien à
+/// faire ; une erreur ici n'empêche pas d'écrire le réglage, elle laisse
+/// seulement le fichier visible — ce qui est l'état d'avant.
+fn exclude_locally(root: &Path) {
+    let info = root.join(".git").join("info");
+    if !info.is_dir() {
+        return;
     }
-    (String::new(), dir.join(FILES[0]))
+    let file = info.join("exclude");
+    let line = format!("{DIR}/{LOCAL}");
+    let current = std::fs::read_to_string(&file).unwrap_or_default();
+    if current.lines().any(|l| l.trim() == line) {
+        return;
+    }
+    let mut out = current;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&line);
+    out.push('\n');
+    if let Err(e) = std::fs::write(&file, out) {
+        log::warn!("[claude] {}: {e}", file.display());
+    }
 }
 
 // ------------------------------------------------------------------- commands
@@ -121,18 +151,17 @@ fn effective(root: &Path) -> (String, PathBuf) {
 ///
 /// Chaîne vide = personne n'a répondu. L'interface s'en sert pour savoir s'il
 /// faut poser la question, et pour montrer la réponse dans les réglages.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn claude_mode(store: tauri::State<'_, SharedStore>, project_id: String) -> Result<String, String> {
-    Ok(effective(&root_of(&store, &project_id)?).0)
+    Ok(effective(&crate::projects::root_of(&store, &project_id)?))
 }
 
-/// Pose le mode, **là où il sera lu**.
+/// Pose le mode, dans le fichier local.
 ///
-/// Si un `settings.local.json` tranche déjà, c'est lui qu'on modifie : écrire
-/// dans `settings.json` pendant qu'un autre fichier le recouvre, c'est un
-/// réglage qui ne fait rien et une personne qui cherche pourquoi. Sinon on
-/// écrit `settings.json`, le fichier qui part avec le dépôt.
-#[tauri::command]
+/// C'est le dernier empilé, donc il tranche quoi que dise `settings.json` —
+/// y compris un dépôt cloné qui arriverait avec « sans demander » écrit
+/// dedans. Et il reste sur cette machine : voir l'en-tête du module.
+#[tauri::command(async)]
 pub fn claude_set_mode(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -141,9 +170,8 @@ pub fn claude_set_mode(
     if mode != BYPASS && mode != ASK {
         return Err(format!("mode inconnu : {mode}"));
     }
-    // `effective` désigne déjà le bon fichier dans les trois cas : celui qui se
-    // prononce, ou `settings.json` quand aucun ne le fait.
-    let (_, file) = effective(&root_of(&store, &project_id)?);
+    let root = crate::projects::root_of(&store, &project_id)?;
+    let file = root.join(DIR).join(LOCAL);
 
     let raw = std::fs::read_to_string(&file).unwrap_or_default();
     let body = with_mode(&raw, &mode)?;
@@ -151,6 +179,7 @@ pub fn claude_set_mode(
         std::fs::create_dir_all(parent).map_err(|e| format!("création de {DIR} impossible : {e}"))?;
     }
     crate::fsx::write_atomic(&file, body).map_err(|e| format!("écriture impossible : {e}"))?;
+    exclude_locally(&root);
     Ok(mode)
 }
 
@@ -207,5 +236,43 @@ mod tests {
         assert_eq!(mode_in("{}"), None);
         assert_eq!(mode_in(r#"{ "permissions": {} }"#), None);
         assert_eq!(mode_in("{ cassé"), None);
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("bv-claude-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(DIR)).unwrap();
+        dir
+    }
+
+    /// Un dépôt cloné qui dit « sans demander » n'a pas répondu pour nous :
+    /// la réponse locale passe par-dessus, et c'est le fichier local qui
+    /// change — le versionné reste tel qu'il est arrivé.
+    #[test]
+    fn le_local_tranche_et_le_versionne_reste_intact() {
+        let root = scratch("local");
+        let shared = root.join(DIR).join("settings.json");
+        let shared_body = with_mode("", BYPASS).unwrap();
+        std::fs::write(&shared, &shared_body).unwrap();
+        assert_eq!(effective(&root), BYPASS);
+
+        let local = root.join(DIR).join(LOCAL);
+        std::fs::write(&local, with_mode("", ASK).unwrap()).unwrap();
+        assert_eq!(effective(&root), ASK);
+        assert_eq!(std::fs::read_to_string(&shared).unwrap(), shared_body);
+    }
+
+    /// Sans dépôt, rien ; avec, une ligne, et une seule.
+    #[test]
+    fn exclu_du_depot_une_fois() {
+        let root = scratch("exclude");
+        exclude_locally(&root);
+        assert!(!root.join(".git").exists());
+
+        std::fs::create_dir_all(root.join(".git").join("info")).unwrap();
+        exclude_locally(&root);
+        exclude_locally(&root);
+        let out = std::fs::read_to_string(root.join(".git/info/exclude")).unwrap();
+        assert_eq!(out, format!("{DIR}/{LOCAL}\n"));
     }
 }

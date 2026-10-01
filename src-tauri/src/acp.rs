@@ -1766,7 +1766,7 @@ fn transcript_path(
     Some(dir.join(format!("transcript-{slug}.json")))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn transcript_read(
     store: tauri::State<'_, crate::projects::SharedStore>,
     project_id: String,
@@ -1790,7 +1790,7 @@ fn holds_pen(app: &AppHandle, window: &tauri::Window, project_id: &str) -> bool 
     window.label() == home || app.get_window(&home).is_none()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn transcript_write(
     app: AppHandle,
     window: tauri::Window,

@@ -88,7 +88,7 @@ export default function ProjectSettings({
   /**
    * Ce que l'agent fait sans demander — **et ce réglage-là n'est pas à nous**.
    *
-   * Il vit dans `.claude/settings.json`, chez Claude Code, pas dans nos
+   * Il vit dans `.claude/settings.local.json`, chez Claude Code, pas dans nos
    * `settings.json` à nous : c'est lui qui le lit, et c'est le seul endroit où
    * l'écrire veut dire quelque chose. D'où un chargement et une écriture à part
    * du reste de cet écran. La question se pose d'abord à l'ouverture du projet

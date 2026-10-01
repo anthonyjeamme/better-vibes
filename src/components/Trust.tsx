@@ -18,8 +18,8 @@ export const ASK = "default";
  * Claude Code s'arrête devant chaque commande et chaque écriture pour réclamer
  * un clic. C'est son réglage d'usine, et il a une bonne raison d'exister — sauf
  * dans un dossier où l'on est venu justement pour le laisser travailler. Le
- * lever se fait dans `.claude/settings.json`, un fichier que personne ne pense
- * à écrire à la main avant d'avoir été interrompu vingt fois.
+ * lever se fait dans `.claude/settings.local.json`, un fichier que personne ne
+ * pense à écrire à la main avant d'avoir été interrompu vingt fois.
  *
  * **On ne l'écrit pas tout seul.** Donner les pleins pouvoirs à un programme
  * dans un dossier est une décision, et §1 dit qui décide. Alors on demande, une
@@ -83,7 +83,7 @@ export default function Trust({ projectId }: { projectId: string }) {
         </p>
 
         <p {...cn("where")}>
-          <code>.claude/settings.json</code>
+          <code>.claude/settings.local.json</code>
           <span>{t("trust.where")}</span>
         </p>
 

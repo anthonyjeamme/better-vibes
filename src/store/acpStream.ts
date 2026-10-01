@@ -814,6 +814,30 @@ function set(key: string, patch: Partial<StreamState>) {
 }
 
 /**
+ * Writes the transcript to disk — one write at a time, per thread.
+ *
+ * `transcript_write` carries the **whole** transcript, and the command runs
+ * off the main thread now: two writes fired back to back could finish in
+ * either order, and the older would win. Chaining them keeps the order
+ * they were asked in. The chain is per key, so one slow thread doesn't hold
+ * the others; and a failure is dropped where it is — the next write still
+ * runs, with the full list, so the file catches up.
+ */
+const writing = new Map<string, Promise<void>>();
+function persist(key: string, entries: Entry[]) {
+  const projectId = projects.get(key);
+  if (!projectId) return Promise.resolve();
+  const next = (writing.get(key) ?? Promise.resolve())
+    .then(() => invoke("transcript_write", { projectId, conversation: key, entries }))
+    .catch(() => {})
+    .then(() => {
+      if (writing.get(key) === next) writing.delete(key);
+    });
+  writing.set(key, next);
+  return next;
+}
+
+/**
  * A compaction, recognised in the one place it shows itself: its text.
  *
  * The adapter **flattens it**. Whatever the SDK signals — `status:
@@ -1534,14 +1558,7 @@ function wire(): Promise<unknown> {
 
       // We save at the end of a turn, not on every chunk: one write per turn is
       // enough, and the stream stays fluid.
-      const projectId = projects.get(key);
-      if (projectId) {
-        void invoke("transcript_write", {
-          projectId,
-          conversation: key,
-          entries: stateOf(key).entries,
-        }).catch(() => {});
-      }
+      void persist(key, stateOf(key).entries);
     })
   );
 
@@ -2074,14 +2091,7 @@ export function streamOf(key: string) {
       // mettrait deux fois.
       loaded.add(key);
       set(key, { entries, turnStart: entries.length, dropped: 0 });
-      const projectId = projects.get(key);
-      if (projectId) {
-        void invoke("transcript_write", {
-          projectId,
-          conversation: key,
-          entries,
-        }).catch(() => {});
-      }
+      void persist(key, entries);
     },
 
     /**
@@ -2105,11 +2115,7 @@ export function streamOf(key: string) {
       localStorage.removeItem(USAGE(key));
       const projectId = projects.get(key);
       if (!projectId) return;
-      await invoke("transcript_write", {
-        projectId,
-        conversation: key,
-        entries: [],
-      }).catch(() => {});
+      await persist(key, []);
       await acp.reset(projectId, key).catch(() => {});
       await this.start(projectId).catch(() => {});
     },

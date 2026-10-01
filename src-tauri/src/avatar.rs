@@ -40,7 +40,7 @@ fn encoded(app: &tauri::AppHandle) -> Option<String> {
 
 /// The picture, ready to display. `None` when there isn't one — which is the
 /// normal state, and the interface draws initials instead.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn avatar_read(app: tauri::AppHandle) -> Option<String> {
     encoded(&app)
 }
@@ -88,7 +88,7 @@ pub async fn avatar_pick(app: tauri::AppHandle) -> Result<Option<String>, String
 }
 
 /// Removes it. Back to initials, which is a fallback and not an absence.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn avatar_clear(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(p) = path(&app) {
         match std::fs::remove_file(p) {

@@ -16,7 +16,7 @@ const DIR: &str = ".better-vibes";
 const SUB: &str = "attachments";
 
 /// Writes content coming from the clipboard and returns its absolute path.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn attachment_write(
     store: tauri::State<'_, SharedStore>,
     project_id: String,

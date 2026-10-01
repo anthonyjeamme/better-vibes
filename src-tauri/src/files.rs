@@ -58,7 +58,7 @@ pub async fn project_files(
     store: State<'_, SharedStore>,
     project: String,
 ) -> Result<Files, String> {
-    let root = crate::documents::root_of(&store, &project)?;
+    let root = crate::projects::root_of(&store, &project)?;
     // Le disque, hors du fil de l'interface : un dépôt froid se lit en
     // centaines de millisecondes, et ce sont des millisecondes de fenêtre gelée.
     tauri::async_runtime::spawn_blocking(move || {
@@ -117,7 +117,7 @@ pub async fn project_dir(
     project: String,
     path: String,
 ) -> Result<Listing, String> {
-    let root = crate::documents::root_of(&store, &project)?;
+    let root = crate::projects::root_of(&store, &project)?;
     let dir = if path.trim().is_empty() {
         root.clone()
     } else {

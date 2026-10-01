@@ -346,11 +346,7 @@ pub const NATURES: [&str; 3] = ["bug", "feature", "chore"];
 // -------------------------------------------------------------------- file
 
 fn dir(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    let root = held(&store)
-        .get(project_id)
-        .map(|p| p.path)
-        .ok_or_else(|| format!("unknown project: {project_id}"))?;
-    Ok(root.join(DIR).join(SUB))
+    Ok(crate::projects::root_of(store, project_id)?.join(DIR).join(SUB))
 }
 
 fn render(task: &Task) -> String {
@@ -631,6 +627,19 @@ fn save(store: &SharedStore, project_id: &str, task: &Task) -> Result<(), String
         .map_err(|e| format!("cannot write: {e}"))
 }
 
+/// Tenir le fichier d'une tâche le temps de la lire et de la réécrire.
+///
+/// L'interface et le serveur MCP écrivent les mêmes fichiers depuis des fils
+/// différents ; une tâche lue par l'un pendant que l'autre la réécrit perdait
+/// l'une des deux modifications. Voir `jsonfile::hold`.
+fn hold(
+    store: &SharedStore,
+    project_id: &str,
+    id: &str,
+) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    Ok(crate::jsonfile::hold(&dir(store, project_id)?.join(format!("{id}.md"))))
+}
+
 fn load(store: &SharedStore, project_id: &str, id: &str) -> Result<Task, String> {
     let path = dir(store, project_id)?.join(format!("{id}.md"));
     let raw = std::fs::read_to_string(&path).map_err(|e| format!("cannot read: {e}"))?;
@@ -763,7 +772,7 @@ fn list_in(dir: &std::path::Path) -> Vec<Task> {
     out
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_create(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
@@ -1024,7 +1033,7 @@ pub async fn captures_resolve(
 ///
 /// Outside the vocabulary we **unclassify** rather than refuse: passing an
 /// unknown value is the simplest way to erase a wrong label.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_set_nature(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
@@ -1032,6 +1041,7 @@ pub fn task_set_nature(
     id: String,
     nature: String,
 ) -> Result<Task, String> {
+    let _held = hold(&store, &project_id, &id)?;
     let mut task = load(&store, &project_id, &id)?;
     let nature = nature.trim().to_lowercase();
     task.nature = if NATURES.contains(&nature.as_str()) {
@@ -1055,7 +1065,7 @@ pub fn task_set_nature(
 ///
 /// Subtasks go with the parent: orphaned, they would no longer be cards (the
 /// board only shows the top level) and would become files nothing displays.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_delete(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
@@ -1086,7 +1096,7 @@ pub fn task_delete(
 
 /// Attaches the commit that closed the task. The two find each other both ways:
 /// the file carries the hash, the commit message carries the id.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_set_commit(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
@@ -1095,6 +1105,7 @@ pub fn task_set_commit(
     commit: String,
     stamp: String,
 ) -> Result<Task, String> {
+    let _held = hold(&store, &project_id, &id)?;
     let mut task = load(&store, &project_id, &id)?;
     task.commit = commit;
     task.state = TaskState::Terminee;
@@ -1104,7 +1115,7 @@ pub fn task_set_commit(
     Ok(task)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_set_state(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
@@ -1113,6 +1124,7 @@ pub fn task_set_state(
     state: TaskState,
     stamp: String,
 ) -> Result<Task, String> {
+    let _held = hold(&store, &project_id, &id)?;
     let mut task = load(&store, &project_id, &id)?;
     if state == TaskState::EnCours {
         task.started = stamp.clone();
@@ -1282,6 +1294,7 @@ pub fn set_state_of(
             ))
         }
     };
+    let _held = hold(store, project_id, id)?;
     let mut task = load(store, project_id, id)?;
     task.updated = now_stamp();
     if state == TaskState::EnCours {
@@ -1305,6 +1318,7 @@ pub fn set_result_of(
     notes: &str,
     checks: Vec<String>,
 ) -> Result<Task, String> {
+    let _held = hold(store, project_id, id)?;
     let mut task = load(store, project_id, id)?;
     task.result = result.trim().to_string();
     task.notes = notes.trim().to_string();
@@ -1327,7 +1341,7 @@ pub fn get_of(store: &SharedStore, project_id: &str, id: &str) -> Result<Task, S
 /// Writes the agent's summary and moves the task to awaiting approval. The
 /// result is **structured**: a summary, and a list of checks — never a slab of
 /// prose (invariant 7).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_set_result(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
@@ -1341,6 +1355,7 @@ pub fn task_set_result(
     // nothing to flag is the common case, not an omission.
     notes: Option<String>,
 ) -> Result<Task, String> {
+    let _held = hold(&store, &project_id, &id)?;
     let mut task = load(&store, &project_id, &id)?;
     task.result = result;
     task.notes = notes.unwrap_or_default().trim().to_string();
@@ -1362,7 +1377,7 @@ pub fn task_set_result(
 /// passer en `bloquee` : la charte veut qu'une tâche ambiguë remonte en
 /// question plutôt que d'atterrir en diff hors sujet, et valider un cadrage
 /// dont l'auteur dit lui-même ne pas être sûr serait valider dans le vide.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_set_framing(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
@@ -1374,6 +1389,7 @@ pub fn task_set_framing(
     unsure: String,
     stamp: String,
 ) -> Result<Task, String> {
+    let _held = hold(&store, &project_id, &id)?;
     let mut task = load(&store, &project_id, &id)?;
     task.grasp = grasp.trim().to_string();
     task.touch = touch
@@ -1404,7 +1420,7 @@ pub fn task_set_framing(
 ///
 /// L'horodatage vient de l'interface, comme partout : le système sait formater
 /// une date dans la langue et le fuseau de l'utilisateur, nous non.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_set_frontier(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
@@ -1413,6 +1429,7 @@ pub fn task_set_frontier(
     frontier: Vec<String>,
     stamp: String,
 ) -> Result<Task, String> {
+    let _held = hold(&store, &project_id, &id)?;
     let mut task = load(&store, &project_id, &id)?;
     task.frontier = frontier
         .into_iter()
@@ -1427,7 +1444,7 @@ pub fn task_set_frontier(
     Ok(task)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_toggle_check(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
@@ -1437,6 +1454,7 @@ pub fn task_toggle_check(
     done: bool,
     stamp: String,
 ) -> Result<Task, String> {
+    let _held = hold(&store, &project_id, &id)?;
     let mut task = load(&store, &project_id, &id)?;
     if let Some(c) = task.checks.get_mut(index) {
         c.done = done;

@@ -167,6 +167,18 @@ impl Store {
 
 pub type SharedStore = Mutex<Store>;
 
+/// La racine d'un projet, par son identifiant.
+///
+/// Sept modules avaient chacun leur copie de ces quatre lignes, avec le même
+/// message d'erreur dans deux langues. C'est **le** point de passage : tout ce
+/// qui touche un fichier du dépôt commence ici.
+pub fn root_of(store: &SharedStore, id: &str) -> Result<PathBuf, String> {
+    held(store)
+        .get(id)
+        .map(|p| p.path)
+        .ok_or_else(|| format!("unknown project: {id}"))
+}
+
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -347,7 +359,7 @@ pub async fn reveal_file(
     project: String,
     path: String,
 ) -> Result<(), String> {
-    let root = crate::documents::root_of(&store, &project)?;
+    let root = root_of(&store, &project)?;
     let real = crate::documents::inside(&root, &path)?;
     tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_opener::OpenerExt;
@@ -374,7 +386,7 @@ pub async fn open_file(
     project: String,
     path: String,
 ) -> Result<(), String> {
-    let root = crate::documents::root_of(&store, &project)?;
+    let root = root_of(&store, &project)?;
     let real = crate::documents::inside(&root, &path)?;
     tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_opener::OpenerExt;

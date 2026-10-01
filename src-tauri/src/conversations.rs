@@ -10,10 +10,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::jsonfile;
 use crate::projects::SharedStore;
-use crate::held::held;
 
-const DIR: &str = ".better-vibes";
 const FILE: &str = "conversations.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,28 +101,26 @@ pub struct Conversation {
 }
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
-    let root = held(&store)
-        .get(project_id)
-        .map(|p| p.path)
-        .ok_or_else(|| format!("unknown project: {project_id}"))?;
-    Ok(root.join(DIR).join(FILE))
+    jsonfile::path_in(store, project_id, FILE)
 }
 
 fn load(store: &SharedStore, project_id: &str) -> Vec<Conversation> {
     path(store, project_id)
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|raw| serde_json::from_str::<Vec<Conversation>>(&raw).ok())
+        .map(|p| jsonfile::read(&p))
         .unwrap_or_default()
 }
 
-fn save(store: &SharedStore, project_id: &str, list: &[Conversation]) -> Result<(), String> {
-    let p = path(store, project_id)?;
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create: {e}"))?;
-    }
-    let body = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
-    crate::fsx::write_atomic(&p, body).map_err(|e| format!("cannot write: {e}"))
+/// Lire, modifier, réécrire — sous le verrou du fichier. Voir `jsonfile`.
+///
+/// Ce fichier est écrit depuis deux côtés : les commandes de l'interface, et
+/// le serveur MCP quand l'agent demande un fork. Sans le verrou, le fork
+/// pouvait disparaître sous un renommage parti au même instant.
+fn update(
+    store: &SharedStore,
+    project_id: &str,
+    f: impl FnOnce(&mut Vec<Conversation>) -> bool,
+) -> Result<Vec<Conversation>, String> {
+    jsonfile::update(&path(store, project_id)?, f)
 }
 
 /// Les onglets du projet, pour qui doit les lire hors d'une commande.
@@ -139,7 +136,7 @@ pub fn title_of(store: &SharedStore, project_id: &str, id: &str) -> Option<Strin
         .map(|c| c.title)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn conversations_list(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -149,7 +146,7 @@ pub fn conversations_list(
 
 /// `after`: insert right after this column. Splitting must put the new one
 /// beside the one being split, not at the end of the row.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn conversation_create(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -159,77 +156,76 @@ pub fn conversation_create(
     pane: Option<String>,
     pending: Option<bool>,
 ) -> Result<Vec<Conversation>, String> {
-    let mut list = load(&store, &project_id);
-    if list.iter().any(|c| c.id == id) {
-        return Ok(list);
-    }
-    let fresh = Conversation {
-        id: id.clone(),
-        title: title.trim().to_string(),
-        pane: pane.unwrap_or_else(|| id.clone()),
-        pending: pending.unwrap_or(false),
-        color: String::new(),
-        // Undetermined until the human has chosen: a fresh tab is waiting, and
-        // it's the choice that gives it its nature.
-        kind: String::new(),
-        doc: String::new(),
-        parent: String::new(),
-        keep: false,
-        subject: String::new(),
-    };
-    match after.and_then(|a| list.iter().position(|c| c.id == a)) {
-        Some(n) => list.insert(n + 1, fresh),
-        None => list.push(fresh),
-    }
-    save(&store, &project_id, &list)?;
-    Ok(list)
+    update(&store, &project_id, |list| {
+        if list.iter().any(|c| c.id == id) {
+            return false;
+        }
+        let fresh = Conversation {
+            id: id.clone(),
+            title: title.trim().to_string(),
+            pane: pane.unwrap_or_else(|| id.clone()),
+            pending: pending.unwrap_or(false),
+            color: String::new(),
+            // Undetermined until the human has chosen: a fresh tab is waiting,
+            // and it's the choice that gives it its nature.
+            kind: String::new(),
+            doc: String::new(),
+            parent: String::new(),
+            keep: false,
+            subject: String::new(),
+        };
+        match after.and_then(|a| list.iter().position(|c| c.id == a)) {
+            Some(n) => list.insert(n + 1, fresh),
+            None => list.push(fresh),
+        }
+        true
+    })
 }
 
 /// Moves a conversation to position `to` **among the tabs of its frame**. The
 /// file's order is authoritative, here as everywhere.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn conversation_move(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     id: String,
     to: usize,
 ) -> Result<Vec<Conversation>, String> {
-    let mut list = load(&store, &project_id);
+    update(&store, &project_id, |list| {
+        let Some(from) = list.iter().position(|c| c.id == id) else {
+            return false;
+        };
+        let pane = if list[from].pane.is_empty() {
+            list[from].id.clone()
+        } else {
+            list[from].pane.clone()
+        };
 
-    let Some(from) = list.iter().position(|c| c.id == id) else {
-        return Ok(list);
-    };
-    let pane = if list[from].pane.is_empty() {
-        list[from].id.clone()
-    } else {
-        list[from].pane.clone()
-    };
+        // The global positions of this frame's tabs, in order.
+        let slots: Vec<usize> = list
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                let p = if c.pane.is_empty() { &c.id } else { &c.pane };
+                *p == pane
+            })
+            .map(|(i, _)| i)
+            .collect();
 
-    // The global positions of this frame's tabs, in order.
-    let slots: Vec<usize> = list
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| {
-            let p = if c.pane.is_empty() { &c.id } else { &c.pane };
-            *p == pane
-        })
-        .map(|(i, _)| i)
-        .collect();
+        let Some(&target) = slots.get(to.min(slots.len().saturating_sub(1))) else {
+            return false;
+        };
+        if target == from {
+            return false;
+        }
 
-    let Some(&target) = slots.get(to.min(slots.len().saturating_sub(1))) else {
-        return Ok(list);
-    };
-    if target == from {
-        return Ok(list);
-    }
-
-    let moved = list.remove(from);
-    // Removing shifts what follows: the target corrects itself by one.
-    let at = if target > from { target } else { target };
-    list.insert(at.min(list.len()), moved);
-
-    save(&store, &project_id, &list)?;
-    Ok(list)
+        let moved = list.remove(from);
+        // Removing shifts what follows by one, and the target slot was read
+        // before the removal: inserting at that same index lands the tab
+        // right where the one it displaces used to be.
+        list.insert(target.min(list.len()), moved);
+        true
+    })
 }
 
 /// Move a tab **to another frame**, at a given rank.
@@ -247,7 +243,7 @@ pub fn conversation_move(
 /// The rank is a position **among the target's tabs**, and it is clamped rather
 /// than refused: a drop past the last tab means “at the end”, which is exactly
 /// what someone doing it expects.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn conversation_regroup(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -256,46 +252,44 @@ pub fn conversation_regroup(
     beside: String,
     to: usize,
 ) -> Result<Vec<Conversation>, String> {
-    let mut list = load(&store, &project_id);
+    update(&store, &project_id, |list| {
+        let Some(from) = list.iter().position(|c| c.id == id) else {
+            return false;
+        };
+        // A frame is named after the tab that founded it; an empty `pane`
+        // means the conversation is its own frame.
+        let pane_of = |c: &Conversation| {
+            if c.pane.is_empty() { c.id.clone() } else { c.pane.clone() }
+        };
+        let target = if beside.is_empty() {
+            list[from].id.clone()
+        } else {
+            match list.iter().find(|c| c.id == beside) {
+                Some(c) => pane_of(c),
+                None => return false,
+            }
+        };
 
-    let Some(from) = list.iter().position(|c| c.id == id) else {
-        return Ok(list);
-    };
-    // A frame is named after the tab that founded it; an empty `pane` means the
-    // conversation is its own frame.
-    let pane_of = |c: &Conversation| {
-        if c.pane.is_empty() { c.id.clone() } else { c.pane.clone() }
-    };
-    let target = if beside.is_empty() {
-        list[from].id.clone()
-    } else {
-        match list.iter().find(|c| c.id == beside) {
-            Some(c) => pane_of(c),
-            None => return Ok(list),
-        }
-    };
+        let mut moved = list.remove(from);
+        moved.pane = target.clone();
 
-    let mut moved = list.remove(from);
-    moved.pane = target.clone();
+        // Where the target frame's tabs sit in the flat list, once ours is out.
+        let slots: Vec<usize> = list
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| pane_of(c) == target)
+            .map(|(i, _)| i)
+            .collect();
 
-    // Where the target frame's tabs sit in the flat list, once ours is out.
-    let slots: Vec<usize> = list
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| pane_of(c) == target)
-        .map(|(i, _)| i)
-        .collect();
-
-    let at = match slots.get(to) {
-        Some(&i) => i,
-        // Past the last one, or an empty frame: at the end of that frame, and
-        // failing that at the end of the list.
-        None => slots.last().map(|&i| i + 1).unwrap_or(list.len()),
-    };
-    list.insert(at.min(list.len()), moved);
-
-    save(&store, &project_id, &list)?;
-    Ok(list)
+        let at = match slots.get(to) {
+            Some(&i) => i,
+            // Past the last one, or an empty frame: at the end of that frame,
+            // and failing that at the end of the list.
+            None => slots.last().map(|&i| i + 1).unwrap_or(list.len()),
+        };
+        list.insert(at.min(list.len()), moved);
+        true
+    })
 }
 
 /// Détacher un onglet dans un cadre à lui, **à une place choisie**.
@@ -315,54 +309,52 @@ pub fn conversation_regroup(
 /// et la colonne qu'on vient d'ouvrir serait avalée par celle qu'on quitte. On
 /// renomme donc le cadre d'origine d'après le premier onglet qui y reste. Le
 /// cas ne se pose pas pour `regroup`, où le détaché part sous un autre nom.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn conversation_detach(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     id: String,
     before: String,
 ) -> Result<Vec<Conversation>, String> {
-    let mut list = load(&store, &project_id);
+    update(&store, &project_id, |list| {
+        let Some(from) = list.iter().position(|c| c.id == id) else {
+            return false;
+        };
+        let pane_of = |c: &Conversation| {
+            if c.pane.is_empty() { c.id.clone() } else { c.pane.clone() }
+        };
 
-    let Some(from) = list.iter().position(|c| c.id == id) else {
-        return Ok(list);
-    };
-    let pane_of = |c: &Conversation| {
-        if c.pane.is_empty() { c.id.clone() } else { c.pane.clone() }
-    };
+        let key = pane_of(&list[from]);
+        let mut moved = list.remove(from);
 
-    let key = pane_of(&list[from]);
-    let mut moved = list.remove(from);
-
-    if key == moved.id {
-        let heir = list
-            .iter()
-            .find(|c| pane_of(c) == key)
-            .map(|c| c.id.clone());
-        if let Some(heir) = heir {
-            for c in list.iter_mut().filter(|c| pane_of(c) == key) {
-                c.pane = heir.clone();
+        if key == moved.id {
+            let heir = list
+                .iter()
+                .find(|c| pane_of(c) == key)
+                .map(|c| c.id.clone());
+            if let Some(heir) = heir {
+                for c in list.iter_mut().filter(|c| pane_of(c) == key) {
+                    c.pane = heir.clone();
+                }
             }
         }
-    }
 
-    moved.pane = moved.id.clone();
+        moved.pane = moved.id.clone();
 
-    let at = if before.is_empty() {
-        list.len()
-    } else {
-        list.iter()
-            .position(|c| c.id == before)
-            .unwrap_or(list.len())
-    };
-    list.insert(at.min(list.len()), moved);
-
-    save(&store, &project_id, &list)?;
-    Ok(list)
+        let at = if before.is_empty() {
+            list.len()
+        } else {
+            list.iter()
+                .position(|c| c.id == before)
+                .unwrap_or(list.len())
+        };
+        list.insert(at.min(list.len()), moved);
+        true
+    })
 }
 
 /// The choice is made: this tab is no longer waiting for anything.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn conversation_ready(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -370,8 +362,10 @@ pub fn conversation_ready(
     kind: Option<String>,
     doc: Option<String>,
 ) -> Result<Vec<Conversation>, String> {
-    let mut list = load(&store, &project_id);
-    if let Some(c) = list.iter_mut().find(|c| c.id == id) {
+    update(&store, &project_id, |list| {
+        let Some(c) = list.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
         c.pending = false;
         // The nature is fixed at the moment of choosing, and only once: that
         // choice is what decides whether an agent starts.
@@ -384,40 +378,41 @@ pub fn conversation_ready(
         if let Some(d) = doc {
             c.doc = d;
         }
-    }
-    save(&store, &project_id, &list)?;
-    Ok(list)
+        true
+    })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn conversation_color(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     id: String,
     color: String,
 ) -> Result<Vec<Conversation>, String> {
-    let mut list = load(&store, &project_id);
-    if let Some(c) = list.iter_mut().find(|c| c.id == id) {
+    update(&store, &project_id, |list| {
+        let Some(c) = list.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
         c.color = color.trim().to_string();
-    }
-    save(&store, &project_id, &list)?;
-    Ok(list)
+        true
+    })
 }
 
 /// Protéger un fil du compactage automatique, ou lever la protection.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn conversation_keep(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     id: String,
     keep: bool,
 ) -> Result<Vec<Conversation>, String> {
-    let mut list = load(&store, &project_id);
-    if let Some(c) = list.iter_mut().find(|c| c.id == id) {
+    update(&store, &project_id, |list| {
+        let Some(c) = list.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
         c.keep = keep;
-    }
-    save(&store, &project_id, &list)?;
-    Ok(list)
+        true
+    })
 }
 
 /// Rattache un fil à un sujet, ou le détache — `subject` vide.
@@ -425,22 +420,23 @@ pub fn conversation_keep(
 /// On ne vérifie pas que le sujet existe : le fichier des sujets peut être
 /// édité à la main, et refuser ici obligerait à tenir les deux fichiers
 /// synchronisés. Un identifiant mort ne fait rien, ce qui est la bonne réponse.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn conversation_subject(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     id: String,
     subject: String,
 ) -> Result<Vec<Conversation>, String> {
-    let mut list = load(&store, &project_id);
-    if let Some(c) = list.iter_mut().find(|c| c.id == id) {
+    update(&store, &project_id, |list| {
+        let Some(c) = list.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
         c.subject = subject.trim().to_string();
-    }
-    save(&store, &project_id, &list)?;
-    Ok(list)
+        true
+    })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn conversation_rename(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
@@ -448,18 +444,20 @@ pub fn conversation_rename(
     id: String,
     title: String,
 ) -> Result<Vec<Conversation>, String> {
-    let mut list = load(&store, &project_id);
-    if let Some(c) = list.iter_mut().find(|c| c.id == id) {
+    let list = update(&store, &project_id, |list| {
+        let Some(c) = list.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
         c.title = title.trim().to_string();
-    }
-    save(&store, &project_id, &list)?;
+        true
+    })?;
     crate::sessions::stamp(&app, &project_id, &id);
     Ok(list)
 }
 
 /// Removes the column. The agent itself is stopped by the caller — the process
 /// is only a cache, but there's no point leaving it running for nothing.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn conversation_delete(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
@@ -470,10 +468,11 @@ pub fn conversation_delete(
     // liste des fils à reprendre retomberait sur le nom que Claude Code lui a
     // donné.
     crate::sessions::stamp(&app, &project_id, &id);
-    let mut list = load(&store, &project_id);
-    list.retain(|c| c.id != id);
-    save(&store, &project_id, &list)?;
-    Ok(list)
+    update(&store, &project_id, |list| {
+        let before = list.len();
+        list.retain(|c| c.id != id);
+        list.len() != before
+    })
 }
 
 /// The clock alone isn't enough: two forks asked for in the same millisecond
@@ -505,39 +504,42 @@ pub fn spawn_fork(
     parent: &str,
     title: &str,
 ) -> Result<Conversation, String> {
-    let mut list = load(store, project_id);
-    let at = list
-        .iter()
-        .position(|c| c.id == parent)
-        .ok_or_else(|| format!("unknown conversation: {parent}"))?;
-    let pane = if list[at].pane.is_empty() {
-        list[at].id.clone()
-    } else {
-        list[at].pane.clone()
-    };
+    let mut made: Option<Conversation> = None;
+    update(store, project_id, |list| {
+        let Some(at) = list.iter().position(|c| c.id == parent) else {
+            return false;
+        };
+        let pane = if list[at].pane.is_empty() {
+            list[at].id.clone()
+        } else {
+            list[at].pane.clone()
+        };
 
-    // **Le cap se transmet.** Un fil ouvert à côté d'un fil cadré travaille sur
-    // la même chose : le détacher obligerait à le recadrer à la main, et c'est
-    // le moment précis où personne ne le fait.
-    let subject = list[at].subject.clone();
+        // **Le cap se transmet.** Un fil ouvert à côté d'un fil cadré travaille
+        // sur la même chose : le détacher obligerait à le recadrer à la main,
+        // et c'est le moment précis où personne ne le fait.
+        let subject = list[at].subject.clone();
 
-    let fresh = Conversation {
-        id: fresh_id(),
-        title: title.trim().to_string(),
-        pane,
-        // Nothing to choose: the fork's nature is settled by the fact of being
-        // one. The picker would be asking a question already answered.
-        pending: false,
-        color: String::new(),
-        kind: String::new(),
-        doc: String::new(),
-        parent: parent.to_string(),
-        keep: false,
-        subject,
-    };
-    list.insert(at + 1, fresh.clone());
-    save(store, project_id, &list)?;
-    Ok(fresh)
+        let fresh = Conversation {
+            id: fresh_id(),
+            title: title.trim().to_string(),
+            pane,
+            // Nothing to choose: the fork's nature is settled by the fact of
+            // being one. The picker would be asking a question already
+            // answered.
+            pending: false,
+            color: String::new(),
+            kind: String::new(),
+            doc: String::new(),
+            parent: parent.to_string(),
+            keep: false,
+            subject,
+        };
+        list.insert(at + 1, fresh.clone());
+        made = Some(fresh);
+        true
+    })?;
+    made.ok_or_else(|| format!("unknown conversation: {parent}"))
 }
 
 /// Was this conversation split off from another?
@@ -571,15 +573,9 @@ pub async fn conversation_suggest_title(
     project_id: String,
     text: String,
 ) -> Result<String, String> {
-    let cwd = {
-        let guard = held(&store);
-        guard
-            .get(&project_id)
-            .ok_or_else(|| format!("unknown project: {project_id}"))?
-            .path
-            .to_string_lossy()
-            .to_string()
-    };
+    let cwd = crate::projects::root_of(&store, &project_id)?
+        .to_string_lossy()
+        .to_string();
     let prompt = format!("{TITLE_PROMPT}{}", text.chars().take(1200).collect::<String>());
 
     let handle = app.clone();
@@ -662,15 +658,9 @@ pub async fn conversation_clarify(
         return Err("rien à réécrire".into());
     }
 
-    let cwd = {
-        let guard = held(&store);
-        guard
-            .get(&project_id)
-            .ok_or_else(|| format!("unknown project: {project_id}"))?
-            .path
-            .to_string_lossy()
-            .to_string()
-    };
+    let cwd = crate::projects::root_of(&store, &project_id)?
+        .to_string_lossy()
+        .to_string();
 
     // **Pas de troncature.** Un message coupé au milieu serait réécrit comme
     // s'il finissait là, et la règle « ne perds rien » deviendrait un mensonge.

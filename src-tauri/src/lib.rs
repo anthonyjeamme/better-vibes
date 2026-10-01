@@ -16,6 +16,7 @@ mod icon;
 mod git;
 mod held;
 mod jobs;
+mod jsonfile;
 mod mcp;
 mod mcpconf;
 mod mem;

@@ -512,13 +512,13 @@ const en = {
     subtitle: "Once for this project, and never again.",
     lead: "By default Claude Code stops before every command and every write to ask for a click. You can hand it this folder once and for all: it acts without asking, and you read what it did.",
     warn: "This covers everything it does here — writing, deleting, running commands, publishing. No window will stop it.",
-    where: "is written in the repository: it travels with it, and will hold for whoever clones it.",
+    where: "is written on this machine only: it doesn't travel with the repository, and whoever clones it gets asked in turn.",
     keepAsking: "Let it ask",
     grant: "Let it work",
     setting: "Permission prompts",
     settingHint:
-      "Writes `permissions.defaultMode` into `.claude/settings.json`, Claude Code's own file. That's what decides whether it stops to ask before acting.",
-    otherMode: "Set to “{mode}” in .claude/settings.json.",
+      "Writes `permissions.defaultMode` into `.claude/settings.local.json`, Claude Code's own file for this machine. That's what decides whether it stops to ask before acting.",
+    otherMode: "Set to “{mode}” in .claude/settings.json or settings.local.json.",
   },
 
   projectSettings: {

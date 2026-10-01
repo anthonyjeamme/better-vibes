@@ -50,7 +50,7 @@ pub struct Capture {
 
 /// Re-reads the captures file. Written append-only, so we return the most
 /// recent first — that's the one you want to deal with.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn captures_list(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -173,7 +173,7 @@ pub async fn capture_shot(
 ///
 /// The timestamp serves as identity: that's what makes the operation safe
 /// without putting a technical identifier into a file made to be read.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn capture_delete(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -256,7 +256,7 @@ pub struct CaptureInput {
 
 /// `stamp` is supplied by the interface: the system knows how to format a date
 /// in the user's language and timezone, we don't.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn capture_create(
     store: tauri::State<'_, SharedStore>,
     project_id: String,

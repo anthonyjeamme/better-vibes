@@ -10,12 +10,11 @@
 //! identity. So you can't add the same page twice, which is exactly what you
 //! want from a bookmark.
 
-use crate::held::held;
 use serde::{Deserialize, Serialize};
 
+use crate::jsonfile;
 use crate::projects::SharedStore;
 
-const DIR: &str = ".better-vibes";
 const FILE: &str = "bookmarks.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,28 +27,22 @@ pub struct Bookmark {
 }
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
-    let root = held(&store)
-        .get(project_id)
-        .map(|p| p.path)
-        .ok_or_else(|| format!("unknown project: {project_id}"))?;
-    Ok(root.join(DIR).join(FILE))
+    jsonfile::path_in(store, project_id, FILE)
 }
 
 fn load(store: &SharedStore, project_id: &str) -> Vec<Bookmark> {
     path(store, project_id)
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|raw| serde_json::from_str::<Vec<Bookmark>>(&raw).ok())
+        .map(|p| jsonfile::read(&p))
         .unwrap_or_default()
 }
 
-fn save(store: &SharedStore, project_id: &str, list: &[Bookmark]) -> Result<(), String> {
-    let p = path(store, project_id)?;
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create: {e}"))?;
-    }
-    let body = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
-    crate::fsx::write_atomic(&p, body).map_err(|e| format!("cannot write: {e}"))
+/// Lire, modifier, réécrire — sous le verrou du fichier. Voir `jsonfile`.
+fn update(
+    store: &SharedStore,
+    project_id: &str,
+    f: impl FnOnce(&mut Vec<Bookmark>) -> bool,
+) -> Result<Vec<Bookmark>, String> {
+    jsonfile::update(&path(store, project_id)?, f)
 }
 
 /// Two addresses point at the same bookmark if everything but the anchor
@@ -63,39 +56,39 @@ fn same(a: &str, b: &str) -> bool {
     cut(a) == cut(b)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bookmarks_list(store: tauri::State<'_, SharedStore>, project_id: String) -> Vec<Bookmark> {
     load(&store, &project_id)
 }
 
 /// Sets a page aside. Called again on a page we already know, it only refreshes
 /// its title — the page may have changed it since.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bookmark_add(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     url: String,
     title: String,
 ) -> Result<Vec<Bookmark>, String> {
-    let mut list = load(&store, &project_id);
-    match list.iter_mut().find(|b| same(&b.url, &url)) {
-        Some(b) => {
-            if !title.trim().is_empty() {
-                b.title = title.trim().to_string();
+    update(&store, &project_id, |list| {
+        match list.iter_mut().find(|b| same(&b.url, &url)) {
+            Some(b) => {
+                if !title.trim().is_empty() {
+                    b.title = title.trim().to_string();
+                }
             }
+            // Last in, first shown: we've just set it aside, that's the one
+            // we're about to reach for again.
+            None => list.insert(
+                0,
+                Bookmark {
+                    url: url.trim().to_string(),
+                    title: title.trim().to_string(),
+                },
+            ),
         }
-        // Last in, first shown: we've just set it aside, that's the one we're
-        // about to reach for again.
-        None => list.insert(
-            0,
-            Bookmark {
-                url: url.trim().to_string(),
-                title: title.trim().to_string(),
-            },
-        ),
-    }
-    save(&store, &project_id, &list)?;
-    Ok(list)
+        true
+    })
 }
 
 /// Gives a page its name — and sets it aside at the same time.
@@ -108,37 +101,38 @@ pub fn bookmark_add(
 /// An empty name doesn't erase the bookmark: it gives the page back its own
 /// title. Removing and renaming are two distinct gestures, and confusing them
 /// would make a bookmark vanish on one unlucky keystroke.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bookmark_rename(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     url: String,
     title: String,
 ) -> Result<Vec<Bookmark>, String> {
-    let mut list = load(&store, &project_id);
     let title = title.trim().to_string();
-    match list.iter_mut().find(|b| same(&b.url, &url)) {
-        Some(b) => b.title = title,
-        None => list.insert(
-            0,
-            Bookmark {
-                url: url.trim().to_string(),
-                title,
-            },
-        ),
-    }
-    save(&store, &project_id, &list)?;
-    Ok(list)
+    update(&store, &project_id, |list| {
+        match list.iter_mut().find(|b| same(&b.url, &url)) {
+            Some(b) => b.title = title,
+            None => list.insert(
+                0,
+                Bookmark {
+                    url: url.trim().to_string(),
+                    title,
+                },
+            ),
+        }
+        true
+    })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bookmark_remove(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     url: String,
 ) -> Result<Vec<Bookmark>, String> {
-    let mut list = load(&store, &project_id);
-    list.retain(|b| !same(&b.url, &url));
-    save(&store, &project_id, &list)?;
-    Ok(list)
+    update(&store, &project_id, |list| {
+        let before = list.len();
+        list.retain(|b| !same(&b.url, &url));
+        list.len() != before
+    })
 }

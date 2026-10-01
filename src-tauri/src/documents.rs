@@ -31,7 +31,6 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::held::held;
 use crate::notes::{from_disk, to_disk};
 use crate::projects::SharedStore;
 
@@ -107,13 +106,6 @@ pub struct Listed {
     pub size: u64,
 }
 
-pub(crate) fn root_of(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    held(store)
-        .get(project_id)
-        .map(|p| p.path)
-        .ok_or_else(|| format!("projet inconnu : {project_id}"))
-}
-
 /// Le chemin réel, avec la garantie qu'il reste **dans** le projet.
 ///
 /// La vérification porte sur les chemins canoniques des deux côtés : sans ça un
@@ -182,13 +174,13 @@ fn attachments_from(rel: &str) -> String {
     here
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn document_read(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     path: String,
 ) -> Result<Document, String> {
-    let root = root_of(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
     let real = inside(&root, &path)?;
 
     let meta = std::fs::metadata(&real).map_err(|e| format!("lecture impossible : {e}"))?;
@@ -261,7 +253,7 @@ pub async fn document_image(
     path: String,
     max: Option<u32>,
 ) -> Result<String, String> {
-    let root = root_of(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
     let real = inside(&root, &path)?;
     if !crate::attachments::showable(&real) {
         return Err("ce fichier n'est pas une image".into());
@@ -286,7 +278,7 @@ pub async fn document_image(
 /// `stamp: 0` passe outre : c'est ce que dit un éditeur qui n'a pas de date
 /// (voir `stamp_of`), et un fichier qu'on n'a pas su dater ne doit pas devenir
 /// un fichier qu'on ne peut plus enregistrer.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn document_write(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
@@ -294,7 +286,7 @@ pub fn document_write(
     text: String,
     stamp: u64,
 ) -> Result<u64, String> {
-    let root = root_of(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
     let real = inside(&root, &path)?;
 
     let meta = std::fs::metadata(&real).map_err(|e| format!("écriture impossible : {e}"))?;
@@ -351,13 +343,13 @@ fn slug(title: &str) -> String {
 /// Le titre devient un `# titre` dans le fichier : le document s'ouvre sur
 /// quelque chose plutôt que sur du vide, et markdown veut de toute façon un
 /// titre en tête.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn document_create(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     title: String,
 ) -> Result<Document, String> {
-    let root = root_of(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
     let home = root.join(HOME);
     std::fs::create_dir_all(&home)
         .map_err(|e| format!("impossible de créer {} : {e}", home.display()))?;
@@ -403,12 +395,12 @@ pub fn document_create(
 /// Pas de dossier `docs/` : une liste vide, pas une erreur. Un projet qui n'a
 /// pas encore de documentation n'a rien fait de mal, et le premier document
 /// créera le dossier.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn document_list(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Vec<Listed>, String> {
-    let root = root_of(&store, &project_id)?;
+    let root = crate::projects::root_of(&store, &project_id)?;
     let mut out = Vec::new();
     walk(&root, &root.join(HOME), 0, &mut out);
     out.sort_by(|a, b| b.stamp.cmp(&a.stamp));

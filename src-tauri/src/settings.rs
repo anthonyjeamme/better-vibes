@@ -37,12 +37,12 @@ pub fn get(store: &SharedStore, project_id: &str, key: &str) -> String {
     read(store, project_id).get(key).cloned().unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn settings_read(store: tauri::State<'_, SharedStore>, project_id: String) -> Map {
     read(&store, &project_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn settings_write(
     app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
