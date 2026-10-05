@@ -353,6 +353,7 @@ pub fn run() {
             plan::plan_cached,
             about::about,
             mcp::ask_answer,
+            mcp::mcp_reply,
             attachments::file_thumb,
             icon::project_icon,
             icon::project_pick_icon,

@@ -40,6 +40,7 @@ import Quota from "../components/Quota";
 import Services from "../components/Services";
 import Threads from "../components/Threads";
 import Subjects from "../components/Subjects";
+import Inbox from "../components/Inbox";
 import { useAutoCompact } from "../store/compact";
 import { usePanels, type PanelId } from "../store/panels";
 import SplitPane from "../components/SplitPane";
@@ -1415,6 +1416,8 @@ export default function Workspace({
         return <Git projectId={projectId} refreshKey={gitKey} />;
       case "deploys":
         return <Deploys projectId={projectId} refreshKey={gitKey} />;
+      case "inbox":
+        return <Inbox projectId={projectId} />;
       case "tasks":
         /* Les mêmes gestes que sur une carte : ce panneau est la seule vue des
            tâches, et renvoyer ailleurs pour lancer ce qu'on vient de décider en

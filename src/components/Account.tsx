@@ -1,8 +1,9 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LogIn } from "lucide-react";
 import Modal from "./Modal";
 import Avatar from "./Avatar";
+import CopyButton from "./CopyButton";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { NAME, prefs, usePrefs } from "../store/prefs";
@@ -18,6 +19,8 @@ import {
 } from "../store/remote";
 import { ipc } from "../ipc";
 import { startBridge } from "../store/bridge";
+import { senders, type Sender } from "../store/inbox";
+import { orgs, startOrgSend, useOrgs, type Org } from "../store/orgs";
 import type { Project } from "../types";
 import styles from "./Account.module.scss";
 
@@ -42,7 +45,14 @@ export default function Account() {
   useEffect(() => {
     remote.start();
     startBridge();
+    startOrgSend();
   }, []);
+
+  // Ce que les membres de mes organisations voient de moi, et les invitations
+  // faites à mon adresse. À la connexion, et quand le nom change.
+  useEffect(() => {
+    if (r.email) void orgs.announce();
+  }, [r.email, p[NAME]]);
 
   // Le bouton attend que la session gardée soit relue : « Se connecter » le
   // temps d'un éclair, puis ton nom, se lirait comme une déconnexion. La
@@ -119,6 +129,8 @@ function AccountModal({ onClose }: { onClose: () => void }) {
 
           <Machine />
           <RemoteProjects />
+          <Senders />
+          <Orgs />
 
           <button
             {...cn(":btn", ":sm")}
@@ -259,5 +271,229 @@ function RemoteProjects() {
           ))}
       </div>
     </>
+  );
+}
+
+/**
+ * Qui peut écrire dans l'inbox de chaque projet accessible : une URL de
+ * webhook par expéditeur. Seulement pour les projets cochés au-dessus — la
+ * fonction refuse les autres.
+ */
+function Senders() {
+  const t = useT();
+  const p = usePrefs();
+  const on = enabledProjects(p[PROJECTS]);
+  const [projects, setProjects] = useState<Project[]>([]);
+
+  useEffect(() => {
+    void ipc.listProjects().then(setProjects).catch(() => {});
+  }, []);
+
+  const shown = projects.filter((x) => !x.missing && on.includes(x.id));
+  if (!shown.length) return null;
+
+  return (
+    <>
+      <label {...cn("label")}>{t("inbox.senders")}</label>
+      <p {...cn("hint")}>{t("inbox.sendersHint")}</p>
+      {shown.map((x) => (
+        <ProjectSenders key={x.id} project={x} />
+      ))}
+    </>
+  );
+}
+
+function ProjectSenders({ project }: { project: Project }) {
+  const t = useT();
+  const [list, setList] = useState<Sender[]>([]);
+  const [name, setName] = useState("");
+  /** L'URL qu'on vient de créer : montrée une fois, la base n'en garde que
+   *  l'empreinte. */
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(() => {
+    void senders.list(project.id).then(setList);
+  }, [project.id]);
+  useEffect(reload, [reload]);
+
+  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+
+  const add = async () => {
+    if (!name.trim()) return;
+    setError(null);
+    try {
+      setUrl(await senders.add(project.id, name));
+      setName("");
+      reload();
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  return (
+    <div {...cn("senders")}>
+      <div {...cn("sendersOf")}>{project.name}</div>
+      {list.map((s) => (
+        <div key={s.id} {...cn("sender")}>
+          <span>{s.name}</span>
+          <button
+            {...cn(":btn", ":sm")}
+            onClick={() => void senders.revoke(s.id).then(reload, fail)}
+          >
+            {t("inbox.revoke")}
+          </button>
+        </div>
+      ))}
+      <div {...cn("field")}>
+        <input
+          spellCheck={false}
+          autoComplete="off"
+          placeholder={t("inbox.senderName")}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && void add()}
+        />
+        <button {...cn(":btn", ":sm")} disabled={!name.trim()} onClick={() => void add()}>
+          {t("inbox.addSender")}
+        </button>
+      </div>
+      {url && (
+        <div {...cn("url")}>
+          <span>{t("inbox.urlOnce")}</span>
+          <div {...cn("urlLine")}>
+            <code>{url}</code>
+            <CopyButton text={url} />
+          </div>
+        </div>
+      )}
+      {error && <p {...cn("error")}>{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * Les organisations : qui en fait partie, et de quoi en ajouter. Le
+ * propriétaire invite par email ; la personne n'a qu'à se connecter avec cette
+ * adresse.
+ */
+function Orgs() {
+  const t = useT();
+  const { orgs: list, reload } = useOrgs();
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const attempt = async (go: () => Promise<void>) => {
+    setError(null);
+    try {
+      await go();
+      reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  if (list === null) return null;
+
+  return (
+    <>
+      <label {...cn("label")}>{t("orgs.title")}</label>
+      <p {...cn("hint")}>{t("orgs.hint")}</p>
+      {list.map((o) => (
+        <OrgBlock key={o.id} org={o} onChange={reload} onError={setError} />
+      ))}
+      <div {...cn("field", "orgNew")}>
+        <input
+          spellCheck={false}
+          autoComplete="off"
+          placeholder={t("orgs.newName")}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) =>
+            e.key === "Enter" && name.trim() && void attempt(() => orgs.create(name)).then(() => setName(""))
+          }
+        />
+        <button
+          {...cn(":btn", ":sm")}
+          disabled={!name.trim()}
+          onClick={() => void attempt(() => orgs.create(name)).then(() => setName(""))}
+        >
+          {t("orgs.create")}
+        </button>
+      </div>
+      {error && <p {...cn("error")}>{error}</p>}
+    </>
+  );
+}
+
+function OrgBlock({
+  org,
+  onChange,
+  onError,
+}: {
+  org: Org;
+  onChange: () => void;
+  onError: (e: string | null) => void;
+}) {
+  const t = useT();
+  const r = useRemote();
+  const [email, setEmail] = useState("");
+  const owner = org.role === "owner";
+  const mine = (r.email ?? "").toLowerCase();
+
+  const attempt = async (go: () => Promise<void>) => {
+    onError(null);
+    try {
+      await go();
+      onChange();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const invite = () =>
+    void attempt(() => orgs.invite(org.id, email)).then(() => setEmail(""));
+
+  return (
+    <div {...cn("senders")}>
+      <div {...cn("sendersOf")}>{org.name}</div>
+      {org.members.map((m) => {
+        const self = m.email === mine;
+        return (
+          <div key={m.email} {...cn("sender")}>
+            <span>
+              {m.name || m.email}
+              {m.name && <span {...cn("muted")}> · {m.email}</span>}
+              {!m.user_id && <span {...cn("muted")}> · {t("orgs.invited")}</span>}
+              {m.role === "owner" && <span {...cn("muted")}> · {t("orgs.owner")}</span>}
+            </span>
+            {(self ? !owner : owner) && (
+              <button
+                {...cn(":btn", ":sm")}
+                onClick={() => void attempt(() => orgs.remove(org.id, m.email))}
+              >
+                {t(self ? "orgs.leave" : "orgs.remove")}
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {owner && (
+        <div {...cn("field")}>
+          <input
+            type="email"
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={t("orgs.inviteEmail")}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && email.trim() && invite()}
+          />
+          <button {...cn(":btn", ":sm")} disabled={!email.trim()} onClick={invite}>
+            {t("orgs.invite")}
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

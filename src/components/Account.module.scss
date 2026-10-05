@@ -141,3 +141,73 @@
   line-height: 1.45;
   white-space: pre-wrap;
 }
+
+.hint {
+  margin: 0 0 8px;
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+// Un bloc par projet accessible : ses expéditeurs, puis de quoi en ajouter un.
+.senders {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  margin-bottom: 12px;
+
+  .field {
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+}
+
+.sendersOf {
+  margin-bottom: 4px;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.sender {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0 2px 8px;
+}
+
+.url {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  color: var(--warn);
+  font-size: 11px;
+}
+
+.urlLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  code {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 6px;
+    border-radius: 6px;
+    background: var(--surface-1);
+    color: var(--text);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+}
+
+.muted {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.orgNew {
+  gap: 6px;
+}

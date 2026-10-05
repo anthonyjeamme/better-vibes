@@ -350,6 +350,9 @@ export const remote = {
     void sync();
   },
 
+  /** Le serveur joint en ce moment : l'adresse du webhook de l'inbox en part. */
+  url: () => target(prefs.get(URL_KEY), prefs.get(ANON_KEY)).url,
+
   rename: (name: string) => {
     prefs.write(MACHINE_NAME, name);
   },

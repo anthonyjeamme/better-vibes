@@ -11,6 +11,7 @@ export type PanelId =
   | "services"
   | "git"
   | "deploys"
+  | "inbox"
   | "tasks"
   | "threads"
   | "subjects"
@@ -38,6 +39,9 @@ const DEFAULT: Panel[] = [
   { id: "services", on: true },
   { id: "git", on: true },
   { id: "deploys", on: true },
+  // Au-dessus des tâches : ce qui arrive de l'extérieur et attend qu'on décide.
+  // Allumé, mais il ne dessine rien tant que rien n'attend.
+  { id: "inbox", on: true },
   { id: "tasks", on: true },
   { id: "threads", on: true },
   { id: "subjects", on: true },

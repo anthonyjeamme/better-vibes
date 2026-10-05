@@ -487,6 +487,19 @@ fn all_tools() -> Value {
             }
         },
         {
+            "name": "send_to",
+            "description": "Envoie un message à une personne de ton organisation Better Vibes — « envoie ça à Boris ». Il arrive dans son inbox, où il l'ouvre comme une conversation avec son propre agent. `to` est son prénom, son nom ou son email, tel que l'humain l'a dit. Le message doit se suffire à lui-même : la personne n'a pas lu cette conversation, donc donne le contexte, les fichiers, les erreurs, ce qu'on attend d'elle. Rend « envoyé » ou une erreur qui liste les personnes connues.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "to": { "type": "string", "description": "à qui : prénom, nom ou email" },
+                    "title": { "type": "string", "description": "une ligne courte, 120 caractères au plus : ce qu'on lira dans la liste de son inbox" },
+                    "message": { "type": "string", "description": "le message complet, en markdown, compréhensible sans cette conversation" }
+                },
+                "required": ["to", "title", "message"], "additionalProperties": false
+            }
+        },
+        {
             "name": "tasks_list",
             "description": "Liste les tâches du projet : id, titre, état, parent, origine (`born`). C'est la source de vérité — n'écris JAMAIS un fichier de tâche à la main, le format et le vocabulaire d'états sont tenus par ces outils.",
             "inputSchema": {
@@ -1199,6 +1212,59 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
             }
         }
 
+        // --- un message à quelqu'un de l'organisation
+        //
+        // Le compte vit dans l'interface (la session Supabase), pas ici : on lui
+        // passe la demande, elle résout le destinataire et écrit, puis répond
+        // par `mcp_reply`. Même plomberie que `ask`, en court : aucun humain à
+        // attendre, seulement une écriture en base.
+        "send_to" => {
+            let field = |k: &str| {
+                args.get(k)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string)
+                    .ok_or(format!("paramètre `{k}` manquant"))
+            };
+            let to = field("to")?;
+            let title = field("title")?;
+            let message = field("message")?;
+
+            let server = app.state::<McpServer>();
+            let id = server
+                .next_ask
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            held(&server.asks).insert(id, tx);
+            let _ = app.emit(
+                "org://send",
+                json!({
+                    "sendId": id,
+                    "projectId": caller.project_id,
+                    "conversation": caller.conversation,
+                    "to": to,
+                    "title": title,
+                    "message": message,
+                }),
+            );
+            match rx.recv_timeout(std::time::Duration::from_secs(30)) {
+                Ok(reply) => {
+                    let v: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+                    let text = v.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+                    if v.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+                        Ok(text_result(text))
+                    } else {
+                        Err(text)
+                    }
+                }
+                Err(_) => {
+                    held(&server.asks).remove(&id);
+                    Err("personne n'a pris l'envoi : Better Vibes n'est pas connecté à un compte sur ce poste.".into())
+                }
+            }
+        }
+
         // --- the fork
         //
         // Everything here happens **before** anyone works: a tab in the file, a
@@ -1534,4 +1600,11 @@ pub fn ask_answer(app: AppHandle, ask_id: u64, answer: String, picked: Option<us
         "free": picked.is_none(),
     });
     app.state::<McpServer>().answer(ask_id, payload.to_string());
+}
+
+/// La réponse de l'interface à une demande qu'on lui a passée (`send_to`).
+/// `text` est le JSON `{ ok, text }` qu'elle a composé.
+#[tauri::command]
+pub fn mcp_reply(app: AppHandle, id: u64, text: String) {
+    app.state::<McpServer>().answer(id, text);
 }

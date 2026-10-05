@@ -1,0 +1,157 @@
+// Un panneau de la colonne, bordé de la couleur de « ton tour » : ce qui est
+// là attend une décision.
+.Inbox {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border-color: var(--warn);
+}
+
+.head {
+  margin-bottom: 4px;
+}
+
+// Une ligne comme celles des tâches : un titre, et qui l'envoie ou où elle en
+// est. On l'ouvre pour lire et parler.
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-0);
+    color: var(--text);
+  }
+
+  &.waiting {
+    color: var(--text);
+  }
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+// La modale est en `fill` : c'est le fil qui défile, la demande et le champ
+// restent en place.
+.opened {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+}
+
+.body {
+  flex: 0 0 auto;
+  max-height: 30vh;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-0);
+  color: var(--text);
+  font-size: 12.5px;
+  user-select: text;
+}
+
+.live {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 0;
+  min-height: 160px;
+  overflow-y: auto;
+  padding: 10px;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.note {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+// Le même champ que dans une tâche.
+.steer {
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
+}
+
+.field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.field > [contenteditable] {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 7px 9px;
+  background: var(--surface-0);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+
+.reply {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-0);
+  color: var(--text);
+  font-size: 12px;
+
+  &:focus {
+    outline: none;
+    border-color: var(--n-600);
+  }
+}
+
+.error {
+  margin: 0;
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 11px;
+}
