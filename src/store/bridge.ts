@@ -72,6 +72,79 @@ async function setState(conversation: string, state: State, reply?: string) {
   if (r.error) console.warn("[bridge] state", r.error.message);
 }
 
+/**
+ * Les réglages d'un fil qu'on laisse choisir au téléphone : le modèle et
+ * l'effort, rien d'autre — comme le PC sous le champ (`Conversations.tsx`).
+ * **Annoncés par l'agent, jamais devinés** : la liste vient de lui, et
+ * l'effort dépend du modèle.
+ */
+interface Knob {
+  id: string;
+  name: string;
+  currentValue?: string;
+  options: { value: string; name: string }[];
+}
+const KNOBS = ["model", "effort"];
+const knobs = new Map<string, Knob[]>();
+
+function readKnobs(raw: unknown): Knob[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (o): o is Knob =>
+        !!o && KNOBS.includes(o.id) && Array.isArray(o.options)
+    )
+    .sort((a, b) => KNOBS.indexOf(a.id) - KNOBS.indexOf(b.id))
+    .map((o) => ({
+      id: o.id,
+      name: String(o.name ?? o.id),
+      ...(typeof o.currentValue === "string" ? { currentValue: o.currentValue } : {}),
+      options: o.options.map((x) => ({ value: String(x.value), name: String(x.name ?? x.value) })),
+    }));
+}
+
+/** Publiés quand ils changent seulement : chaque écriture réveille le téléphone. */
+async function setKnobs(conversation: string, raw: unknown) {
+  const next = readKnobs(raw);
+  if (!next.length) return;
+  if (JSON.stringify(knobs.get(conversation)) === JSON.stringify(next)) return;
+  knobs.set(conversation, next);
+  const c = remote.client();
+  const l = await link(conversation);
+  if (!c || !l) return;
+  // Sans `supabase/config.sql`, la colonne n'existe pas : le téléphone n'offre
+  // pas de choix, et rien d'autre ne tombe.
+  const r = await c.from("conversations").update({ config: next }).eq("id", l.row);
+  if (r.error) console.warn("[bridge] config", r.error.message);
+}
+
+/**
+ * Le choix du téléphone, posé avant le message. Le modèle d'abord : c'est lui
+ * qui décide quels efforts existent (`config_in`, côté Rust). Un réglage déjà
+ * en place n'est pas reposé — ce serait un aller-retour à l'agent pour rien.
+ */
+async function applyKnobs(project: string, conversation: string, wanted: Record<string, string>) {
+  for (const id of KNOBS) {
+    const value = wanted[id];
+    if (typeof value !== "string" || !value) continue;
+    const now = knobs.get(conversation)?.find((k) => k.id === id)?.currentValue;
+    if (now === value) continue;
+    try {
+      const res = await invoke<{ configOptions?: unknown }>("acp_set_config", {
+        projectId: project,
+        conversation,
+        configId: id,
+        value,
+      });
+      await setKnobs(conversation, res?.configOptions);
+    } catch (e) {
+      // Écrire au mauvais modèle sans le dire, c'est ce qu'on veut éviter :
+      // le message reste au téléphone, avec la raison.
+      throw new Error(`${id === "model" ? "modèle" : "effort"} « ${value} » refusé : ${String(e)}`);
+    }
+  }
+}
+
 async function ask(conversation: string, p: PermissionRequest) {
   const c = remote.client();
   const l = await link(conversation);
@@ -134,7 +207,14 @@ interface Request {
   conversation_id: string | null;
   kind: string;
   project_id?: string;
-  payload: { text?: string; images?: string[]; fresh?: boolean; id?: string } & Record<
+  payload: {
+    text?: string;
+    images?: string[];
+    fresh?: boolean;
+    id?: string;
+    /** Le modèle, l'effort choisis au téléphone pour ce message. */
+    config?: Record<string, string>;
+  } & Record<
     string,
     unknown
   >;
@@ -241,6 +321,7 @@ async function handle(r: Request, claimed = false) {
     return;
   }
   try {
+    if (r.payload.config) await applyKnobs(l.project, conversation, r.payload.config);
     // Les chemins à la suite du texte, une ligne chacun : c'est ainsi qu'une
     // image collée sur le PC est donnée à l'agent.
     const paths = await fetchImages(l.project, images);
@@ -408,6 +489,12 @@ export function startBridge() {
       if (n.params.update) thread.step(conversation, n.params.update);
     });
     setInterval(() => void thread.flush(), 3_000);
+    void acp.onConfig((conversation, raw) => void setKnobs(conversation, raw));
+    void acp.onNotification((conversation, n) => {
+      if (n.params.update?.sessionUpdate === "config_option_update") {
+        void setKnobs(conversation, n.params.update.configOptions);
+      }
+    });
     void acp.onPermission((conversation, p) => void ask(conversation, p));
     void acp.onPermissionDone((conversation, id) => void done(conversation, id));
     listenAnswers();

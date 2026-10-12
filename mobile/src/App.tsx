@@ -13,6 +13,7 @@ import {
   type ConvState,
   type Conversation,
   type Item,
+  type Knob,
   type Step,
 } from "./supabase";
 import { answer, dismiss, freshId, send, useData, useThread, type Data } from "./data";
@@ -678,6 +679,7 @@ function Composer(props: {
   const { data, project, conv } = props;
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
+  const [picked, setPicked] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -696,12 +698,14 @@ function Composer(props: {
     if (!ready) return;
     setBusy(true);
     const fresh = conv ? undefined : freshId();
-    const err = await send(project, conv?.id ?? null, text.trim(), files, fresh);
+    const err = await send(project, conv?.id ?? null, text.trim(), files, fresh, picked);
     setError(err);
     if (!err && fresh) props.onFresh?.(fresh);
     if (!err) {
       setText("");
       setFiles([]);
+      // Posé avec ce message : c'est désormais ce que le poste publie.
+      setPicked({});
     }
     setBusy(false);
   };
@@ -739,6 +743,16 @@ function Composer(props: {
           ))}
         </div>
       )}
+      <Knobs
+        data={data}
+        project={project}
+        conv={conv}
+        picked={picked}
+        // Pas pendant un tour : on ne change pas de modèle sous une réponse
+        // en train de s'écrire.
+        disabled={!open || conv?.state === "running"}
+        onPick={setPicked}
+      />
       <div className="composer-row">
         <input
           ref={picker}
@@ -782,6 +796,78 @@ function Composer(props: {
       </div>
       {error && <p className="error">{error}</p>}
     </form>
+  );
+}
+
+/**
+ * Le modèle et l'effort du prochain message, comme sous le champ du PC.
+ *
+ * Les listes viennent du poste, qui les tient de l'agent. Un fil que le poste
+ * n'a pas encore ouvert — ou qui n'existe pas encore — n'a pas les siennes :
+ * on prend celles d'un autre fil du projet, c'est le même agent, mais sans
+ * prétendre savoir ce qui y est en place.
+ *
+ * Le choix ne part qu'avec le message : rien ne bouge sur le poste tant qu'on
+ * n'a pas écrit.
+ */
+function Knobs(props: {
+  data: Data;
+  project: string;
+  conv?: Conversation;
+  picked: Record<string, string>;
+  disabled: boolean;
+  onPick: (p: Record<string, string>) => void;
+}) {
+  const { data, project, conv, picked } = props;
+  const own = conv?.config?.length ? conv.config : null;
+  const base =
+    own ??
+    data.conversations
+      .filter((c) => c.project_id === project && c.config?.length)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0]?.config;
+  if (!base) return null;
+
+  const model = base.find((k) => k.id === "model");
+  const effort = base.find((k) => k.id === "effort");
+  const current = (k: Knob | undefined) => (own ? k?.currentValue : undefined);
+  const chosenModel = picked.model ?? current(model);
+  // La liste des efforts dépend du modèle : elle ne vaut que pour celui avec
+  // lequel l'agent l'a annoncée.
+  const showEffort = !!effort && (!model || chosenModel === model.currentValue);
+
+  const select = (k: Knob, value: string | undefined, onChange: (v: string) => void) => (
+    <label className="knob">
+      <select
+        aria-label={k.name}
+        value={value ?? ""}
+        disabled={props.disabled}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {value === undefined && <option value="">{k.name} par défaut</option>}
+        {k.options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.name}
+          </option>
+        ))}
+      </select>
+      <ChevronDown size={13} strokeWidth={1.75} />
+    </label>
+  );
+
+  return (
+    <div className="knobs">
+      {model &&
+        select(model, chosenModel, (v) => {
+          // Un autre modèle : l'effort choisi pour l'ancien n'a plus de sens.
+          const { effort: _, ...rest } = picked;
+          props.onPick(v ? { ...rest, model: v } : {});
+        })}
+      {effort &&
+        showEffort &&
+        select(effort, picked.effort ?? current(effort), (v) =>
+          props.onPick({ ...picked, effort: v })
+        )}
+    </div>
   );
 }
 

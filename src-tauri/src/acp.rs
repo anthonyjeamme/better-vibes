@@ -372,6 +372,22 @@ fn remember_config(app: &AppHandle, key: &str, config_id: &str, value: &str) {
     write_pointer(app, key, entry);
 }
 
+/// Les réglages d'un fil, dits à toutes les fenêtres.
+///
+/// L'agent ne les pousse lui-même (`config_option_update`) que quand ils
+/// bougent en cours de route ; à l'ouverture et après un choix, ils voyagent
+/// dans une *réponse*, que seul l'appelant lit. Or le pont du téléphone
+/// (`bridge.ts`) doit les connaître pour les publier, et la fenêtre du fil doit
+/// voir un modèle choisi depuis le téléphone.
+fn announce_config(app: &AppHandle, conversation: &str, options: Option<&Value>) {
+    if let Some(options) = options {
+        let _ = app.emit(
+            "acp://config",
+            json!({ "conversation": conversation, "configOptions": options }),
+        );
+    }
+}
+
 /// « À l'ouverture, détache-toi de cette session-là. »
 ///
 /// On n'appelle pas `session/fork` ici : il faudrait un processus, et le seul
@@ -1717,6 +1733,7 @@ fn boot(
     let info =
         json!({ "initialize": init, "session": session, "resumed": resumed, "epoch": epoch });
     agent.info = info.clone();
+    announce_config(app, conversation, session.get("configOptions"));
 
     // Nobody held the lock during the boot, so someone else may have booted the
     // same conversation meanwhile — two effects firing on the same mount, for
@@ -2221,6 +2238,7 @@ pub async fn acp_set_config(
             // n'est pas un réglage, et le retenir le ferait revenir à chaque
             // ouverture pour être refusé à chaque fois.
             remember_config(&app, &key, &config_id, &value);
+            announce_config(&app, &conversation, v.get("configOptions"));
             Ok(v)
         }
         Ok(Err(e)) => Err(e.to_string()),

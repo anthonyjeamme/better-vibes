@@ -547,6 +547,43 @@ button {
   gap: 8px;
 }
 
+/* Le modèle et l'effort : discrets, au-dessus du champ, comme sous celui du PC. */
+.knobs {
+  display: flex;
+  gap: 6px;
+}
+
+.knob {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.knob select {
+  max-width: 100%;
+  padding: 5px 26px 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  appearance: none;
+}
+
+.knob select:disabled {
+  opacity: 0.5;
+}
+
+.knob svg {
+  position: absolute;
+  right: 9px;
+  pointer-events: none;
+}
+
 .composer textarea {
   max-height: 30vh;
   padding: 10px 14px;

@@ -1567,6 +1567,8 @@ function wire(): Promise<unknown> {
   // qu'on n'a jamais ouvert n'a pas d'entrées à décaler.
   on(acp.onSaid((key, s) => push(key, { kind: "user", ...s })));
 
+  // Un modèle choisi depuis le téléphone : le sélecteur d'ici doit le montrer.
+  on(acp.onConfig((key, raw) => set(key, { config: readConfig(raw) })));
   on(acp.onPermission((key, p) => set(key, { permission: p })));
   on(
     acp.onPermissionDone((key, id) => {

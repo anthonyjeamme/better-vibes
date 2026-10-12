@@ -36,11 +36,11 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
     const load = async () => {
       const [m, p, c, a, r] = await Promise.all([
         supabase.from("machines").select("id,name,last_seen").order("name"),
-        select("projects", "id,machine_id,local_id,name", "live", "name"),
+        select("projects", "id,machine_id,local_id,name", ["live"], "name"),
         select(
           "conversations",
           "id,project_id,local_id,title,state,last_reply,activity,updated_at",
-          "kind",
+          ["kind", "config"],
           "updated_at",
           false
         ),
@@ -101,22 +101,26 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
 }
 
 /**
- * Une lecture qui tient sans `supabase/extras.sql` : les colonnes en plus sont
- * demandées, et si la base ne les connaît pas encore, on relit sans elles —
- * l'appli marche comme avant au lieu de s'arrêter sur une erreur.
+ * Une lecture qui tient sans `supabase/extras.sql` ni `config.sql` : les
+ * colonnes en plus sont demandées, et si la base ne les connaît pas encore, on
+ * relit sans la dernière, puis sans l'avant-dernière — l'appli marche comme
+ * avant au lieu de s'arrêter sur une erreur. Les plus anciennes d'abord : ce
+ * sont celles qu'une base a le plus de chances d'avoir.
  */
 async function select(
   table: string,
   base: string,
-  extra: string,
+  extras: string[],
   order: string,
   ascending = true
 ) {
-  const full = await supabase.from(table).select(`${base},${extra}`).order(order, { ascending });
-  // Seulement une colonne inconnue : une panne de réseau doit rester une
-  // panne, pas se déguiser en « pas de colonne ».
-  if (!full.error || !["42703", "PGRST204"].includes(full.error.code)) return full;
-  return supabase.from(table).select(base).order(order, { ascending });
+  for (let n = extras.length; ; n--) {
+    const columns = [base, ...extras.slice(0, n)].join(",");
+    const got = await supabase.from(table).select(columns).order(order, { ascending });
+    // Seulement une colonne inconnue : une panne de réseau doit rester une
+    // panne, pas se déguiser en « pas de colonne ».
+    if (n === 0 || !got.error || !["42703", "PGRST204"].includes(got.error.code)) return got;
+  }
 }
 
 /**
@@ -251,7 +255,9 @@ export async function send(
   text: string,
   files: File[] = [],
   /** Un fil à ouvrir sur le poste : son identifiant, tiré ici. */
-  fresh?: string
+  fresh?: string,
+  /** Le modèle, l'effort à poser avant ce message. */
+  config?: Record<string, string>
 ): Promise<string | null> {
   try {
     const images = await upload(files);
@@ -263,6 +269,7 @@ export async function send(
         text,
         ...(images.length ? { images } : {}),
         ...(fresh ? { fresh: true, id: fresh } : {}),
+        ...(config && Object.keys(config).length ? { config } : {}),
       },
     });
     return error?.message ?? null;

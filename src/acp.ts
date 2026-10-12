@@ -203,6 +203,15 @@ export const acp = {
       (e) => cb(e.payload.conversation, e.payload.requestId)
     ),
 
+  /** Les réglages d'un fil — modèle, effort —, tels que l'agent les a rendus
+   *  à l'ouverture ou après un choix, d'ici ou du téléphone. */
+  onConfig: (
+    cb: (conversation: string, configOptions: unknown) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ conversation: string; configOptions: unknown }>("acp://config", (e) =>
+      cb(e.payload.conversation, e.payload.configOptions)
+    ),
+
   /**
    * A direct launch was refused, because a declared service already does it.
    *

@@ -42,7 +42,17 @@ export interface Conversation {
   last_reply: string | null;
   /** Pendant un tour, les derniers outils de l'agent. */
   activity: Step[] | null;
+  /** Le modèle et l'effort : ce que l'agent propose, ce qui est en place.
+   *  Absent tant que le fil n'a pas été ouvert sur le poste. */
+  config?: Knob[] | null;
   updated_at: string;
+}
+
+export interface Knob {
+  id: "model" | "effort";
+  name: string;
+  currentValue?: string;
+  options: { value: string; name: string }[];
 }
 
 export interface Step {
@@ -87,6 +97,7 @@ export interface Request {
     id?: string;
     action?: string;
     conversation?: string;
+    config?: Record<string, string>;
   };
   status: "pending" | "done" | "failed";
   result: { error?: string } | null;
