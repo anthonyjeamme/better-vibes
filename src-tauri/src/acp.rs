@@ -321,12 +321,77 @@ fn kept(previous: Option<&Value>, session_id: &str, kind: &str) -> Value {
     if let Some(config) = previous.and_then(|e| e.get("config")) {
         entry["config"] = config.clone();
     }
+    if let Some(dir) = previous.and_then(|e| e.get("dir")) {
+        entry["dir"] = dir.clone();
+    }
     entry
 }
 
-fn remember_session(app: &AppHandle, key: &str, session_id: &str, kind: &str) {
-    let entry = kept(pointer(app, key).as_ref(), session_id, kind);
+/// `dir` à `None` garde celui qui était écrit : l'adoption ne le connaît pas,
+/// c'est l'ouverture qui le lira dans la session.
+fn remember_session(app: &AppHandle, key: &str, session_id: &str, kind: &str, dir: Option<&str>) {
+    let mut entry = kept(pointer(app, key).as_ref(), session_id, kind);
+    if let Some(dir) = dir {
+        entry["dir"] = Value::String(dir.to_string());
+    }
     write_pointer(app, key, entry);
+}
+
+/// Le dossier où lancer l'agent d'un fil : la racine du projet, ou l'un de ses
+/// sous-dossiers.
+///
+/// **La session d'abord, le pointeur ensuite.** Une session existante ne se
+/// rouvre que depuis le dossier où elle est née — Claude Code la range sous ce
+/// dossier-là, et `session/load` lancé ailleurs ne la trouve pas. C'est donc son
+/// fichier qui décide, y compris pour une session du terminal qu'on adopte, ou
+/// pour un fork, qui lit celle du parent. Le `dir` du pointeur ne sert qu'à un
+/// fil qui n'a pas encore de session : un fil neuf ouvert dans un sous-dossier,
+/// ou un fil remis à zéro qui y reste.
+///
+/// Un dossier disparu ou qui sortirait du projet ramène à la racine : un fil qui
+/// s'ouvre au mauvais endroit se voit et se corrige, un fil qui ne s'ouvre pas
+/// bloque.
+///
+/// Rend `(racine, dossier)` : la racine reste la limite des fichiers que
+/// l'agent obtient par nous, même lancé plus bas.
+fn cwd_for(app: &AppHandle, project_id: &str, key: &str) -> Result<(String, String), String> {
+    let root = {
+        let store = app.state::<crate::projects::SharedStore>();
+        let guard = held(&store);
+        guard
+            .get(project_id)
+            .ok_or_else(|| format!("unknown project: {project_id}"))?
+            .path
+    };
+    let entry = pointer(app, key);
+    let dir = entry
+        .as_ref()
+        .and_then(entry_id)
+        .and_then(|id| crate::sessions::session_cwd(&root, &id))
+        .and_then(|c| crate::sessions::relative(&root, &c))
+        .or_else(|| {
+            entry
+                .as_ref()
+                .and_then(|e| e.get("dir"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let root_s = root.to_string_lossy().to_string();
+    Ok((root_s.clone(), subdir(&root_s, &dir).unwrap_or(root_s)))
+}
+
+/// `root/dir`, s'il existe et reste dans le projet. `None` pour la racine
+/// elle-même.
+fn subdir(root: &str, dir: &str) -> Option<String> {
+    if dir.is_empty() {
+        return None;
+    }
+    let full = within(root, dir).filter(|p| p.is_dir());
+    if full.is_none() {
+        log::warn!("[acp] dossier `{dir}` introuvable ou hors du projet : on ouvre à la racine");
+    }
+    full.map(|p| p.to_string_lossy().to_string())
 }
 
 /// Les réglages retenus, **dans l'ordre où il faut les reposer**.
@@ -486,14 +551,20 @@ pub fn session_kinds(app: &AppHandle) -> HashMap<String, String> {
     out
 }
 
-fn forget_session(app: &AppHandle, key: &str) {
+/// On oublie la session, **pas le dossier** : repartir à zéro dans `research/`
+/// ne veut pas dire repartir à la racine.
+fn forget_session(app: &AppHandle, key: &str, dir: &str) {
     let Some(path) = sessions_file(app) else { return };
     let mut map = std::fs::read_to_string(&path)
         .ok()
         .and_then(|r| serde_json::from_str::<Value>(&r).ok())
         .unwrap_or_else(|| json!({}));
     if let Some(obj) = map.as_object_mut() {
-        obj.remove(key);
+        if dir.is_empty() {
+            obj.remove(key);
+        } else {
+            obj.insert(key.to_string(), json!({ "dir": dir }));
+        }
     }
     let _ = crate::fsx::write_atomic(&path, map.to_string());
 }
@@ -813,12 +884,13 @@ fn spawn_reader(
     app: AppHandle,
     project_id: String,
     key: String,
-    // Le dossier de la session, porté ici plutôt que relu dans `AcpState` :
-    // c'est ce fil qui répond aux demandes de fichier, et il répond pendant
-    // qu'un autre tient le verrou de l'état. L'aller-retour se déciderait donc
-    // sur un verrou déjà pris. Le dossier ne change jamais de la vie d'un
-    // agent — on le copie une fois.
-    cwd: String,
+    // La racine du projet — la limite des fichiers servis, même quand l'agent
+    // est lancé dans un sous-dossier. Portée ici plutôt que relue dans
+    // `AcpState` : c'est ce fil qui répond aux demandes de fichier, et il
+    // répond pendant qu'un autre tient le verrou de l'état. L'aller-retour se
+    // déciderait donc sur un verrou déjà pris. Elle ne change jamais de la vie
+    // d'un agent — on la copie une fois.
+    root: String,
     reader: impl BufRead + Send + 'static,
     pending: Pending,
     stdin: Sender<Value>,
@@ -854,7 +926,7 @@ fn spawn_reader(
                         &app,
                         &project_id,
                         &key,
-                        &cwd,
+                        &root,
                         &stdin,
                         id,
                         &method,
@@ -1084,7 +1156,7 @@ fn handle_agent_request(
     app: &AppHandle,
     project_id: &str,
     key: &str,
-    cwd: &str,
+    root: &str,
     stdin: &Sender<Value>,
     id: i64,
     method: &str,
@@ -1095,7 +1167,7 @@ fn handle_agent_request(
     match method {
         "fs/read_text_file" => {
             let path = params.get("path").and_then(Value::as_str).unwrap_or("");
-            let Some(path) = within(cwd, path) else {
+            let Some(path) = within(root, path) else {
                 log::warn!("[acp] lecture refusée hors du projet : {path}");
                 reply_err(stdin, id, -32000, OUTSIDE);
                 return;
@@ -1108,7 +1180,7 @@ fn handle_agent_request(
         "fs/write_text_file" => {
             let path = params.get("path").and_then(Value::as_str).unwrap_or("");
             let content = params.get("content").and_then(Value::as_str).unwrap_or("");
-            let Some(path) = within(cwd, path) else {
+            let Some(path) = within(root, path) else {
                 log::warn!("[acp] écriture refusée hors du projet : {path}");
                 reply_err(stdin, id, -32000, OUTSIDE);
                 return;
@@ -1409,31 +1481,27 @@ pub fn oneshot(
 #[tauri::command]
 pub async fn acp_start(
     app: AppHandle,
-    store: tauri::State<'_, crate::projects::SharedStore>,
     project_id: String,
     conversation: String,
     // “conversation” or “work”: the caller knows what it is opening.
     kind: Option<String>,
 ) -> Result<Value, String> {
     let kind = kind.unwrap_or_else(|| "conversation".into());
-    let cwd = {
-        let guard = held(&store);
-        guard
-            .get(&project_id)
-            .ok_or_else(|| format!("unknown project: {project_id}"))?
-            .path
-            .to_string_lossy()
-            .to_string()
-    };
 
     // **`spawn_blocking`, not merely `async`.** The whole body blocks —
     // spawning node, then waiting on `initialize` and `session/load`. Left on
     // the async runtime it holds one of its worker threads for the entire boot,
     // and every other command queues behind it. Four columns reopening a
     // project starved the runtime the rest of the interface runs on.
-    tauri::async_runtime::spawn_blocking(move || boot(&app, &project_id, &conversation, &kind, cwd))
-        .await
-        .map_err(|e| format!("start interrupted: {e}"))?
+    //
+    // Le dossier se cherche là aussi : il peut falloir lire le début d'un
+    // fichier de session.
+    tauri::async_runtime::spawn_blocking(move || {
+        let (root, cwd) = cwd_for(&app, &project_id, &format!("{project_id}/{conversation}"))?;
+        boot(&app, &project_id, &conversation, &kind, root, cwd)
+    })
+    .await
+    .map_err(|e| format!("start interrupted: {e}"))?
 }
 
 /// Rallume un agent recyclé, sans que personne n'ait rien à redire.
@@ -1444,28 +1512,22 @@ pub async fn acp_start(
 /// faut savoir pour rouvrir cette conversation-là ».
 fn reboot(app: &AppHandle, project_id: &str, conversation: &str) -> Result<Value, String> {
     let key = format!("{project_id}/{conversation}");
-    let cwd = {
-        let store = app.state::<crate::projects::SharedStore>();
-        let guard = held(&store);
-        guard
-            .get(project_id)
-            .ok_or_else(|| format!("unknown project: {project_id}"))?
-            .path
-            .to_string_lossy()
-            .to_string()
-    };
+    let (root, cwd) = cwd_for(app, project_id, &key)?;
     let kind = pointer(app, &key)
         .and_then(|e| e.get("kind").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_else(|| "conversation".into());
     log::info!("[acp] `{key}` rallumé : on lui écrit après l'avoir recyclé.");
-    boot(app, project_id, conversation, &kind, cwd)
+    boot(app, project_id, conversation, &kind, root, cwd)
 }
 
+/// `root` est la limite des fichiers servis à l'agent, `cwd` le dossier où il
+/// est lancé — le même, ou un sous-dossier (`cwd_for`).
 fn boot(
     app: &AppHandle,
     project_id: &str,
     conversation: &str,
     kind: &str,
+    root: String,
     cwd: String,
 ) -> Result<Value, String> {
     let state = app.state::<AcpState>();
@@ -1564,7 +1626,10 @@ fn boot(
         // listens on. Sending the key made the whole stream land in a slot
         // nobody was watching — you wrote, nothing answered.
         conversation.to_string(),
-        cwd.clone(),
+        // La racine, pas le dossier de lancement : un agent lancé dans
+        // `research/` doit encore pouvoir lire `.better-vibes/` et le reste du
+        // dépôt. La limite est le projet, pas l'endroit d'où l'on parle.
+        root.clone(),
         BufReader::new(stdout),
         pending.clone(),
         stdin.clone(),
@@ -1691,7 +1756,8 @@ fn boot(
         .ok_or("the agent returned no sessionId")?
         .to_string();
 
-    remember_session(&app, &key, &session_id, &kind);
+    let dir = crate::sessions::relative(Path::new(&root), Path::new(&cwd)).unwrap_or_default();
+    remember_session(&app, &key, &session_id, &kind, Some(&dir));
     agent.session_id = session_id;
 
     /*
@@ -1731,7 +1797,7 @@ fn boot(
     // processus est le sien, et le perdant de la course lui rend celui du
     // gagnant — donc les deux fenêtres retiennent le même.
     let info =
-        json!({ "initialize": init, "session": session, "resumed": resumed, "epoch": epoch });
+        json!({ "initialize": init, "session": session, "resumed": resumed, "epoch": epoch, "dir": dir });
     agent.info = info.clone();
     announce_config(app, conversation, session.get("configOptions"));
 
@@ -2359,7 +2425,40 @@ pub fn acp_adopt(
     }
     // We only adopt from the resume picker, which shows only conversations: so
     // this is one.
-    remember_session(&app, &key, &session_id, "conversation");
+    // Le dossier, on ne l'écrit pas : l'ouverture le lira dans la session
+    // elle-même, qui est seule à le savoir pour une session née au terminal.
+    remember_session(&app, &key, &session_id, "conversation", None);
+}
+
+/// Ouvre un fil **neuf** dans un sous-dossier du projet — vide pour la racine.
+///
+/// Seulement neuf : une session existante se rouvre là où elle est née, et le
+/// choix ne la déplacerait pas (`cwd_for`). On n'écrit donc que le dossier, et
+/// c'est la prochaine ouverture qui lancera l'agent au bon endroit.
+#[tauri::command]
+pub fn acp_set_dir(
+    app: AppHandle,
+    state: tauri::State<'_, AcpState>,
+    project_id: String,
+    conversation: String,
+    dir: String,
+) -> Result<(), String> {
+    let key = format!("{project_id}/{conversation}");
+    let root = crate::projects::root_of(&app.state::<crate::projects::SharedStore>(), &project_id)?;
+    let dir = dir.trim_matches(|c| c == '/' || c == '\\').replace('\\', "/");
+    if !dir.is_empty() && subdir(&root.to_string_lossy(), &dir).is_none() {
+        return Err(format!("`{dir}` n'est pas un dossier du projet"));
+    }
+    if let Some(agent) = held(&state.0).remove(&key) {
+        kill_tree_detached(agent.child);
+    }
+    let mut entry = pointer(&app, &key).unwrap_or_else(|| json!({}));
+    if !entry.is_object() {
+        entry = json!({ "id": entry });
+    }
+    entry["dir"] = Value::String(dir);
+    write_pointer(&app, &key, entry);
+    Ok(())
 }
 
 /// Points a fresh conversation at the session it should branch off.
@@ -2421,7 +2520,11 @@ pub fn acp_reset(
     // L'onglet repart sur une session neuve ; l'ancienne garde son nom dans la
     // liste des fils à reprendre.
     crate::sessions::stamp(&app, &project_id, &conversation);
-    forget_session(&app, &key);
+    let dir = cwd_for(&app, &project_id, &key)
+        .ok()
+        .and_then(|(root, cwd)| crate::sessions::relative(Path::new(&root), Path::new(&cwd)))
+        .unwrap_or_default();
+    forget_session(&app, &key, &dir);
 }
 
 /// Called when the application closes: no agent outlives it.

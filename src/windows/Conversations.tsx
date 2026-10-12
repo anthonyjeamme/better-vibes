@@ -393,8 +393,10 @@ function Thread({
   onChoose: (
     resume?: PastSession,
     kind?: string,
-    doc?: { path: string; name: string }
-  ) => void;
+    doc?: { path: string; name: string },
+    /** Un fil neuf lancé dans ce sous-dossier, relatif à la racine. */
+    dir?: string
+  ) => Promise<void>;
 }) {
   const t = useT();
   const s = useAcpStream(conv.id);
@@ -1126,7 +1128,7 @@ function Thread({
       <div {...cn("thread", { hidden: !visible })} ref={root}>
         <SessionPicker
           projectId={projectId}
-          onFresh={() => onChoose()}
+          onFresh={(dir) => onChoose(undefined, undefined, undefined, dir)}
           onNotes={() => onChoose(undefined, "notes")}
           onChain={() => onChoose(undefined, "chain")}
           onResume={(session) => onChoose(session)}
@@ -2085,7 +2087,8 @@ export default function Conversations({ projectId }: { projectId: string }) {
       id: string,
       resume?: PastSession,
       kind?: string,
-      doc?: { path: string; name: string }
+      doc?: { path: string; name: string },
+      dir?: string
     ) => {
       /**
        * Un document, choisi dans l'onglet où l'on se tient.
@@ -2156,6 +2159,10 @@ export default function Conversations({ projectId }: { projectId: string }) {
           () => {}
         );
       }
+      // Le dossier avant le premier démarrage, comme l'adoption : l'agent naît
+      // là où on le lance. Un dossier refusé laisse l'onglet en attente — le
+      // sélecteur montre l'erreur, rien ne part à la racine en silence.
+      if (dir) await invoke("acp_set_dir", { projectId, conversation: id, dir });
       // Lifting the wait is the gesture that starts the agent: it must show
       // straight away. Resuming a session keeps its reading time — we can't show
       // a thread we haven't read yet — but starting from scratch waits for
@@ -2854,8 +2861,8 @@ export default function Conversations({ projectId }: { projectId: string }) {
                   pending={t.pending}
                   onRename={(title) => void rename(t.id, title)}
                   onSubject={(subject) => recap(t.id, subject)}
-                  onChoose={(resume, kind, doc) =>
-                    void choose(t.id, resume, kind, doc)
+                  onChoose={(resume, kind, doc, dir) =>
+                    choose(t.id, resume, kind, doc, dir)
                   }
                 />
               ))}

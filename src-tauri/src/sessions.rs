@@ -48,6 +48,13 @@ pub struct PastSession {
     /// the real conversations. Empty when the thread doesn't come from us — we
     /// don't presume what a terminal thread was.
     pub kind: String,
+    /// Le dossier d'où la session a été lancée, **relatif à la racine** et en
+    /// `/`. Vide pour la racine elle-même.
+    ///
+    /// Une session lancée au terminal depuis `research/` vit sous ce dossier-là
+    /// chez Claude Code : c'est le seul endroit où `session/load` saura la
+    /// retrouver. Le montrer dit aussi pourquoi elle se rouvre ailleurs.
+    pub dir: String,
 }
 
 /// How a path is encoded into a folder name, the way Claude Code does it:
@@ -93,18 +100,24 @@ fn describe(path: &std::path::Path) -> Option<PastSession> {
     let mut preview = String::new();
     let mut title = String::new();
     let mut origin = String::new();
+    let mut cwd = String::new();
 
     for line in std::io::BufReader::new(file)
         .lines()
         .map_while(Result::ok)
         .take(MAX_LINES)
     {
-        if !title.is_empty() && !preview.is_empty() {
+        if !title.is_empty() && !preview.is_empty() && !cwd.is_empty() {
             break;
         }
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
             continue;
         };
+        if cwd.is_empty() {
+            if let Some(c) = v.get("cwd").and_then(|c| c.as_str()) {
+                cwd = c.to_string();
+            }
+        }
         match v.get("type").and_then(|t| t.as_str()) {
             // Claude Code names its own sessions: might as well use that rather
             // than make one up on our side.
@@ -141,7 +154,50 @@ fn describe(path: &std::path::Path) -> Option<PastSession> {
         size,
         origin,
         kind: String::new(),
+        // Absolu ici : seul `sessions_list` connaît la racine pour le rendre
+        // relatif.
+        dir: cwd,
     })
+}
+
+/// Le chemin de `cwd` relatif à `root`, en `/` — `None` s'il en sort.
+///
+/// Sous Windows la casse ne compte pas, et elle varie pour de vrai : `c:\` tapé
+/// au terminal, `C:\` dans la liste des projets. On compare donc composant par
+/// composant, sans elle.
+pub fn relative(root: &std::path::Path, cwd: &std::path::Path) -> Option<String> {
+    let name = |c: std::path::Component| {
+        let s = c.as_os_str().to_string_lossy().to_string();
+        if cfg!(windows) { s.to_lowercase() } else { s }
+    };
+    let mut rest = cwd.components();
+    for part in root.components() {
+        if name(rest.next()?) != name(part) {
+            return None;
+        }
+    }
+    Some(
+        rest.map(|c| c.as_os_str().to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
+}
+
+/// Le dossier d'où une session a été lancée, lu dans son propre fichier.
+///
+/// **C'est le fichier qui fait foi, pas nous.** Une session née au terminal
+/// dans `research/` n'a jamais eu de pointeur chez nous ; et le nom du dossier
+/// de rangement ne se décode pas — `-` y remplace aussi bien `\` que `_`.
+/// Chaque ligne de Claude Code porte son `cwd` en clair : on prend le premier.
+pub fn session_cwd(root: &std::path::Path, id: &str) -> Option<std::path::PathBuf> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(find_session(root, id)?).ok()?;
+    std::io::BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .take(MAX_LINES)
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(&l).ok())
+        .find_map(|v| v.get("cwd").and_then(|c| c.as_str()).map(std::path::PathBuf::from))
 }
 
 /// **Un seul titre pour un fil : celui de l'onglet.**
@@ -232,6 +288,7 @@ pub async fn sessions_list(
         let mut list = scan(&root);
         for s in &mut list {
             s.kind = kinds.get(&s.id).cloned().unwrap_or_default();
+            s.dir = relative(&root, std::path::Path::new(&s.dir)).unwrap_or_default();
             if let Some(t) = names.remove(&s.id) {
                 s.title = t;
             }
@@ -597,4 +654,33 @@ pub async fn session_delete(
     })
     .await
     .map_err(|e| format!("deletion was interrupted: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::relative;
+    use std::path::Path;
+
+    #[test]
+    fn relatif_a_la_racine() {
+        let root = Path::new(r"C:\workspace\projets\aincubator");
+        assert_eq!(relative(root, root).as_deref(), Some(""));
+        assert_eq!(
+            relative(root, Path::new(r"C:\workspace\projets\aincubator\research\notes")).as_deref(),
+            Some("research/notes")
+        );
+        // Un voisin qui commence pareil n'est pas un sous-dossier.
+        assert_eq!(relative(root, Path::new(r"C:\workspace\projets\aincubator2")), None);
+        assert_eq!(relative(root, Path::new(r"C:\workspace")), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn la_casse_ne_compte_pas_sous_windows() {
+        let root = Path::new(r"C:\Workspace\Projets\aincubator");
+        assert_eq!(
+            relative(root, Path::new(r"c:\workspace\projets\aincubator\research")).as_deref(),
+            Some("research")
+        );
+    }
 }

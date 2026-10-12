@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   FilePlus2,
   FileText,
+  FolderOpen,
   MessageSquarePlus,
   ListOrdered,
   NotebookPen,
@@ -33,6 +34,8 @@ export interface PastSession {
    * interlocutor: we don't offer it for resuming.
    */
   kind: string;
+  /** Le dossier d'où elle a été lancée, relatif à la racine. Vide = la racine. */
+  dir: string;
 }
 
 /** Un document de `docs/`, tel que le disque le rend. */
@@ -99,7 +102,8 @@ export default function SessionPicker({
   onDoc,
 }: {
   projectId: string;
-  onFresh: () => void;
+  /** `dir` : lancer l'agent dans ce sous-dossier plutôt qu'à la racine. */
+  onFresh: (dir?: string) => Promise<void> | void;
   /** This tab will carry the project's scratch pad, not an agent. */
   onNotes: () => void;
   /** Cet onglet enverra des tâches, à la suite. */
@@ -116,6 +120,14 @@ export default function SessionPicker({
   /** Le titre en train de s'écrire, `null` quand on ne crée rien. */
   const [naming, setNaming] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  /** Le sous-dossier en train de s'écrire, `null` quand on n'en choisit pas. */
+  const [folder, setFolder] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+
+  const freshIn = (dir: string) => {
+    setRefused(null);
+    void Promise.resolve(onFresh(dir.trim())).catch((e) => setRefused(String(e)));
+  };
 
   useEffect(() => {
     void invoke<PastSession[]>("sessions_list", { projectId })
@@ -169,11 +181,14 @@ export default function SessionPicker({
   // it sometimes holds the trace you're after — but it doesn't impose itself.
   const work = (past ?? []).filter((s) => s.kind === "work");
   const shown = all ? (past ?? []) : (past ?? []).filter((s) => s.kind !== "work");
+  // Les sous-dossiers où l'on a déjà parlé : on y retourne plus souvent qu'on
+  // n'en découvre un nouveau, donc ils s'offrent d'un clic.
+  const known = [...new Set((past ?? []).map((s) => s.dir).filter(Boolean))].sort();
 
   return (
     <div {...cn("SessionPicker")}>
       <div {...cn("choices")}>
-        <button {...cn("fresh")} onClick={onFresh}>
+        <button {...cn("fresh")} onClick={() => void onFresh()}>
           <MessageSquarePlus size={15} strokeWidth={1.75} />
           {t("conversation.fresh")}
         </button>
@@ -193,6 +208,46 @@ export default function SessionPicker({
           <ListOrdered size={15} strokeWidth={1.75} />
           {t("conversation.chain")}
         </button>
+      </div>
+
+      {/* Un fil neuf ailleurs qu'à la racine. Sous les trois choix et en plus
+          petit : c'est une variante de « Nouvelle conversation », pas un
+          quatrième genre d'onglet. */}
+      <div {...cn("folders")}>
+        {known.map((d) => (
+          <button key={d} {...cn("tag", "folder")} onClick={() => freshIn(d)}>
+            <FolderOpen size={11} strokeWidth={1.75} />
+            {d}/
+          </button>
+        ))}
+        {folder === null ? (
+          <button {...cn("more")} onClick={() => setFolder("")}>
+            {t("conversation.freshIn")}
+          </button>
+        ) : (
+          <div {...cn("naming")}>
+            <FolderOpen size={13} strokeWidth={1.75} />
+            <input
+              {...cn("namingBox")}
+              autoFocus
+              value={folder}
+              placeholder={t("conversation.folder")}
+              onChange={(e) => setFolder(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setFolder(null);
+                else if (e.key === "Enter" && folder.trim()) freshIn(folder);
+              }}
+            />
+            <button
+              {...cn(":btn", ":sm")}
+              disabled={!folder.trim()}
+              onClick={() => freshIn(folder)}
+            >
+              {t("conversation.open")}
+            </button>
+          </div>
+        )}
+        {refused && <p {...cn("failed")}>{refused}</p>}
       </div>
 
       {/* Le filtre remplace le titre de section : il dit ce qu'on regarde, donc
@@ -264,6 +319,9 @@ export default function SessionPicker({
                       {s.kind === "work" && (
                         <span {...cn("tag")}>{t("usage.kindWork")}</span>
                       )}
+                      {/* Elle se rouvrira là-bas, pas à la racine : autant
+                          le savoir avant de cliquer. */}
+                      {s.dir && <span {...cn("tag")}>{s.dir}/</span>}
                     </span>
                   </button>
                 </ContextMenu>
