@@ -180,6 +180,26 @@ $Sig = "$Setup.sig"
 if (-not (Test-Path $Setup)) { throw "Installateur introuvable : $Setup" }
 if (-not (Test-Path $Sig)) { throw "Signature absente — createUpdaterArtifacts est-il actif ?" }
 
+# ---- les symboles ------------------------------------------------------------
+# **Sans eux, un gel ne se lit pas.** `scripts/lire-gel.mjs` met un nom sur les
+# adresses d'un vidage grâce au `.pdb` de *cette* compilation-là, et d'aucune
+# autre. Il ne vivait que dans `target\release`, que le prochain build écrase et
+# qu'un `cargo clean` efface : le gel du 6 octobre est tombé sur une 0.4.65 dont
+# le `.pdb` n'existait plus, et sa pile est restée une suite de « ? ».
+#
+# On garde donc l'exécutable avec son `.pdb`, par version, hors du dépôt et hors
+# du dossier d'installation — une désinstallation emporterait ce dernier. Le
+# script de lecture retrouve le bon en comparant l'empreinte de l'exécutable.
+# Et on refuse de publier sans : une version dont les gels sont illisibles,
+# c'est exactement ce qu'on vient de vivre.
+$Release = Join-Path $Root "src-tauri\target\release"
+$Pdb = Join-Path $Release "better_vibes.pdb"
+if (-not (Test-Path $Pdb)) { throw "Symboles absents : $Pdb" }
+$Symboles = Join-Path $env:LOCALAPPDATA "better-vibes-symboles\$Version"
+New-Item -ItemType Directory -Force $Symboles | Out-Null
+Copy-Item (Join-Path $Release "better-vibes.exe"), $Pdb $Symboles -Force
+Write-Host "Symboles gardés dans $Symboles" -ForegroundColor DarkGray
+
 # ---- le manifeste ------------------------------------------------------------
 # C'est tout le « serveur de mise à jour » : un fichier statique. L'application
 # le lit, compare la version, et vérifie la signature avant d'installer quoi que

@@ -30,7 +30,7 @@
  * ment coûte plus cher que pas de diagnostic.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -40,6 +40,8 @@ const ICI = dirname(fileURLToPath(import.meta.url));
 const LOGS = join(process.env.LOCALAPPDATA ?? "", "dev.bettervibes.app", "logs");
 const EXE = join(process.env.LOCALAPPDATA ?? "", "better-vibes", "better-vibes.exe");
 const PDBS = resolve(ICI, "..", "src-tauri", "target", "release");
+/** Où `release.ps1` garde l'exécutable et le `.pdb` de chaque version publiée. */
+const SYMBOLES = join(process.env.LOCALAPPDATA ?? "", "better-vibes-symboles");
 
 /** Les types de flux du format, ceux dont on se sert. */
 const FLUX_FILS = 3;
@@ -169,11 +171,21 @@ function main() {
   const exe = modules.find((m) => m.nom === "better-vibes.exe");
   if (!exe) throw new Error("better-vibes.exe absent de la liste des modules");
 
-  const surDisque = empreinteDuFichier(EXE);
-  if (surDisque !== exe.empreinte) {
+  // Les versions gardées par `release.ps1` d'abord : elles ont leur `.pdb` à
+  // coup sûr. L'exécutable installé ne sert qu'en dernier recours, et il n'est
+  // le bon que tant qu'aucune mise à jour n'est passée depuis le gel.
+  const candidats = [
+    ...(existsSync(SYMBOLES) ? readdirSync(SYMBOLES) : []).map((v) => ({
+      exe: join(SYMBOLES, v, "better-vibes.exe"),
+      pdbs: join(SYMBOLES, v),
+    })),
+    { exe: EXE, pdbs: PDBS },
+  ].filter((c) => existsSync(c.exe));
+  const source = candidats.find((c) => empreinteDuFichier(c.exe) === exe.empreinte);
+  if (!source) {
     console.error(
-      `Le vidage vient d'une autre compilation que ${EXE} :\n` +
-        `  vidage  ${exe.empreinte.toString(16)}\n  disque  ${surDisque.toString(16)}\n` +
+      `Aucun exécutable connu ne vient de la compilation du vidage (${exe.empreinte.toString(16)}).\n` +
+        `Cherché : ${candidats.map((c) => c.exe).join(", ") || "rien"}\n` +
         `Les noms de fonctions seraient faux. Rien à lire ici.`,
     );
     process.exit(1);
@@ -217,9 +229,9 @@ function main() {
         "-File",
         join(ICI, "sym-gel.ps1").replaceAll("\\", "/"),
         "-Exe",
-        EXE.replaceAll("\\", "/"),
+        source.exe.replaceAll("\\", "/"),
         "-SymPath",
-        PDBS.replaceAll("\\", "/"),
+        source.pdbs.replaceAll("\\", "/"),
         "-Base",
         exe.base.toString(16),
         "-Size",

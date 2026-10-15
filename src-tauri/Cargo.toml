@@ -89,3 +89,9 @@ windows = { version = "0.62", features = [
 # `patches/tao-0.35.3/src/platform_impl/windows/event_loop.rs`.
 [patch.crates-io]
 tao = { path = "../patches/tao-0.35.3" }
+
+# Les numéros de ligne dans le `.pdb`, pour qu'un vidage de gel dise où il
+# s'est arrêté et pas seulement dans quelle fonction. Ça ne change rien au code
+# produit : l'information part dans le `.pdb`, pas dans l'exécutable.
+[profile.release]
+debug = "line-tables-only"
