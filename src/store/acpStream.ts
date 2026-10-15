@@ -6,6 +6,8 @@ import {
   errorText,
   MAIN,
   type Ask,
+  type ElicitationAction,
+  type ElicitationRequest,
   type PermissionRequest,
   type Said,
 } from "../acp";
@@ -321,6 +323,9 @@ export interface StreamState {
   entries: Entry[];
   usage: Usage;
   permission: PermissionRequest | null;
+  /** Un serveur MCP qui attend une réponse de l'humain. Le serveur est
+   *  suspendu dessus, comme pour une permission. */
+  elicitation: ElicitationRequest | null;
   /**
    * What we wrote while a turn was running, and which hasn't gone out yet.
    *
@@ -490,6 +495,7 @@ const EMPTY: StreamState = {
   entries: [],
   usage: {},
   permission: null,
+  elicitation: null,
   queued: [],
   ask: null,
   plan: [],
@@ -1575,6 +1581,12 @@ function wire(): Promise<unknown> {
       if (stateOf(key).permission?.requestId === id) set(key, { permission: null });
     })
   );
+  on(acp.onElicitation((key, e) => set(key, { elicitation: e })));
+  on(
+    acp.onElicitationDone((key, id) => {
+      if (stateOf(key).elicitation?.requestId === id) set(key, { elicitation: null });
+    })
+  );
   on(acp.onRedirect((key, r) => set(key, { redirect: r })));
   on(acp.onAsk((key, a) => set(key, { ask: a })));
 
@@ -1633,6 +1645,7 @@ function wire(): Promise<unknown> {
         inFlight: 0,
         busySince: 0,
         permission: null,
+        elicitation: null,
         ask: null,
         commandTurn: null,
         // Only when something was actually in flight: the bump is what
@@ -2040,6 +2053,14 @@ export function streamOf(key: string) {
       set(key, { permission: null });
     },
 
+    answerElicitation(action: ElicitationAction, content: Record<string, unknown> | null = null) {
+      const e = stateOf(key).elicitation;
+      const projectId = projects.get(key);
+      if (!e || !projectId) return;
+      void acp.respondElicitation(projectId, key, e.requestId, action, content);
+      set(key, { elicitation: null });
+    },
+
     dismissRedirect: () => set(key, { redirect: null }),
 
     /**
@@ -2160,6 +2181,7 @@ export interface TurnState {
   turnSeq: number;
   lastTurnText: string;
   permission: PermissionRequest | null;
+  elicitation: ElicitationRequest | null;
 }
 
 const turnViews = new Map<string, TurnState>();
@@ -2174,7 +2196,8 @@ function turnViewOf(key: string): TurnState {
     last.busySince === s.busySince &&
     last.turnSeq === s.turnSeq &&
     last.lastTurnText === s.lastTurnText &&
-    last.permission === s.permission
+    last.permission === s.permission &&
+    last.elicitation === s.elicitation
   ) {
     return last;
   }
@@ -2185,6 +2208,7 @@ function turnViewOf(key: string): TurnState {
     turnSeq: s.turnSeq,
     lastTurnText: s.lastTurnText,
     permission: s.permission,
+    elicitation: s.elicitation,
   };
   turnViews.set(key, view);
   return view;

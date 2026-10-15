@@ -1213,6 +1213,15 @@ fn handle_agent_request(
                 json!({ "conversation": key, "requestId": id, "params": params }),
             );
         }
+        // Un serveur MCP qui demande quelque chose à l'humain — une
+        // confirmation, un champ à remplir. Même chemin qu'une permission :
+        // l'écran montre, l'humain répond, `acp_respond_elicitation` renvoie.
+        "elicitation/create" => {
+            let _ = app.emit(
+                "acp://elicitation",
+                json!({ "conversation": key, "requestId": id, "params": params }),
+            );
+        }
         other => {
             log::warn!("[acp] unhandled agent method: {other}");
             reply_err(stdin, id, -32601, "method not handled by this client");
@@ -1665,7 +1674,14 @@ fn boot(
             "protocolVersion": 1,
             "clientCapabilities": {
                 "fs": { "readTextFile": true, "writeTextFile": true },
-                "terminal": false
+                "terminal": false,
+                // **Sans elle, les serveurs MCP ne peuvent rien demander.** Une
+                // confirmation de Supabase avant un `DROP` revenait refusée
+                // sans que personne l'ait vue : faute de cette ligne,
+                // l'adaptateur ne branche pas `onElicitation` et le moteur
+                // répond `decline` à notre place. Le formulaire seulement — le
+                // mode `url` attendra qu'on sache où ouvrir la page.
+                "elicitation": { "form": {} }
             }
         }),
     )?;
@@ -1724,7 +1740,7 @@ fn boot(
         replaying.store(true, Ordering::SeqCst);
         let answer = agent.request(
             method,
-            json!({ "sessionId": id, "cwd": cwd, "mcpServers": mcp }),
+            json!({ "sessionId": id, "cwd": cwd, "mcpServers": mcp, "_meta": quiet_asker() }),
         );
         replaying.store(false, Ordering::SeqCst);
         match answer {
@@ -1748,7 +1764,7 @@ fn boot(
     }
 
     if !resumed {
-        session = agent.request("session/new", json!({ "cwd": cwd, "mcpServers": mcp }))?;
+        session = agent.request("session/new", json!({ "cwd": cwd, "mcpServers": mcp, "_meta": quiet_asker() }))?;
     }
     let session_id = session
         .get("sessionId")
@@ -2108,6 +2124,51 @@ pub async fn acp_prompt(
         );
     });
 
+    Ok(())
+}
+
+/// Ce qu'on dit à l'adaptateur en ouvrant une session.
+///
+/// **`AskUserQuestion` reste éteint.** Annoncer l'élicitation le rallume —
+/// l'adaptateur s'en sert pour le présenter —, et l'agent aurait alors deux
+/// façons de poser une question : la sienne, et `ask` de l'atelier, qui est
+/// celle que le téléphone et le bandeau « ton tour » connaissent.
+fn quiet_asker() -> Value {
+    json!({ "claudeCode": { "options": { "disallowedTools": ["AskUserQuestion"] } } })
+}
+
+/// La réponse de l'humain à une élicitation MCP : `accept` avec ce qu'il a
+/// rempli, `decline`, ou `cancel` quand il ferme sans choisir. Rendue telle
+/// quelle au serveur qui l'a demandée.
+#[tauri::command]
+pub async fn acp_respond_elicitation(
+    app: AppHandle,
+    state: tauri::State<'_, AcpState>,
+    project_id: String,
+    conversation: String,
+    request_id: i64,
+    action: String,
+    content: Option<Value>,
+) -> Result<(), String> {
+    let key = format!("{project_id}/{conversation}");
+    let stdin = {
+        let guard = held(&state.0);
+        guard
+            .get(&key)
+            .ok_or("aucune session ouverte pour cette conversation")?
+            .stdin
+            .clone()
+    };
+    let result = match action.as_str() {
+        "accept" => json!({ "action": "accept", "content": content.unwrap_or(json!({})) }),
+        "decline" => json!({ "action": "decline" }),
+        _ => json!({ "action": "cancel" }),
+    };
+    write_msg(&stdin, json!({ "jsonrpc": "2.0", "id": request_id, "result": result }))?;
+    let _ = app.emit(
+        "acp://elicitation-done",
+        json!({ "conversation": conversation, "requestId": request_id }),
+    );
     Ok(())
 }
 

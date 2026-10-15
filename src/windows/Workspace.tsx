@@ -201,9 +201,9 @@ function Watch({
      question laisserait le bandeau allumé sur un fil que plus personne ne
      regarde. */
   useEffect(() => {
-    wait.current(thread, s.permission !== null);
+    wait.current(thread, s.permission !== null || s.elicitation !== null);
     return () => wait.current(thread, false);
-  }, [thread, s.permission]);
+  }, [thread, s.permission, s.elicitation]);
 
   return null;
 }

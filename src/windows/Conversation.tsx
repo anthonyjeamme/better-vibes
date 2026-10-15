@@ -6,6 +6,7 @@ import { all, CLEAR, route } from "../lib/commands";
 import { MAIN } from "../acp";
 import { streamOf, useAcpStream } from "../store/acpStream";
 import Stream from "../components/Stream";
+import Elicitation from "../components/Elicitation";
 import styles from "./Conversation.module.scss";
 
 const cn = getClassName(styles);
@@ -48,7 +49,7 @@ export default function Conversation({
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
-  }, [s.entries, s.permission]);
+  }, [s.entries, s.permission, s.elicitation]);
 
   const send = () => {
     const text = input.trim();
@@ -137,6 +138,14 @@ export default function Conversation({
               </button>
             </div>
           </div>
+        )}
+
+        {s.elicitation && (
+          <Elicitation
+            key={s.elicitation.requestId}
+            request={s.elicitation}
+            onAnswer={(action, content) => api.answerElicitation(action, content)}
+          />
         )}
       </div>
 

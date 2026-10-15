@@ -912,6 +912,9 @@ const fr: Partial_<Catalogue> = {
     turnRunning: "Un tour est en cours — ton message le rejoindra.",
     writeHere: "Écris ici. Entrée envoie, Maj+Entrée ajoute une ligne.",
     permission: "Autorisation demandée",
+    elicitation: "Un outil attend ta réponse",
+    elicitAccept: "Accepter",
+    elicitDecline: "Refuser",
     micNothing:
       "le micro n'a rien donné — une autre application le retient peut-être",
     sessionStopped: "La session s'est arrêtée.",

@@ -410,6 +410,7 @@ pub fn run() {
             acp::transcript_write,
             acp::acp_prompt,
             acp::acp_respond_permission,
+            acp::acp_respond_elicitation,
             acp::acp_cancel,
             acp::acp_set_config,
             acp::acp_steer,

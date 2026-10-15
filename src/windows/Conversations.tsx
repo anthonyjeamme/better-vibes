@@ -26,6 +26,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ChevronDown, ChevronUp, Columns2, Compass, Copy, CornerUpLeft, FileText, Hash, List, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import ColdNotice from "../components/ColdNotice";
 import ContextRing from "../components/ContextRing";
+import Elicitation from "../components/Elicitation";
 import McpServers from "../components/McpServers";
 import {
   useContextMenu,
@@ -1201,6 +1202,14 @@ function Thread({
             </button>
           </div>
         </div>
+      )}
+
+      {s.elicitation && (
+        <Elicitation
+          key={s.elicitation.requestId}
+          request={s.elicitation}
+          onAnswer={(action, content) => api.answerElicitation(action, content)}
+        />
       )}
 
       {/* An ACP refusal carries no text: without this line, the human sees a

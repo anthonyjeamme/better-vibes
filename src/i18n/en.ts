@@ -913,6 +913,9 @@ const en = {
     turnRunning: "A turn is running — your message will join it.",
     writeHere: "Write here. Enter sends, Shift+Enter adds a line.",
     permission: "Permission requested",
+    elicitation: "A tool is waiting for your answer",
+    elicitAccept: "Accept",
+    elicitDecline: "Decline",
     micNothing:
       "the microphone gave nothing — another application may be holding it",
     sessionStopped: "The session stopped.",

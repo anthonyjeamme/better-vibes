@@ -26,6 +26,36 @@ export interface PermissionRequest {
   };
 }
 
+/** Un champ du formulaire qu'un serveur MCP demande de remplir. Le sous-ensemble
+ *  de JSON Schema que permet l'élicitation : des primitives, et des listes de
+ *  choix. */
+export interface ElicitationField {
+  type?: "string" | "number" | "integer" | "boolean" | "array";
+  title?: string;
+  description?: string;
+  default?: unknown;
+  enum?: string[];
+  enumNames?: string[];
+  oneOf?: { const: string; title?: string }[];
+  items?: { enum?: string[]; anyOf?: { const: string; title?: string }[] };
+}
+
+/** Un serveur MCP qui demande quelque chose à l'humain — souvent une simple
+ *  confirmation avant un geste destructeur. */
+export interface ElicitationRequest {
+  requestId: number;
+  params: {
+    mode?: string;
+    message?: string;
+    requestedSchema?: {
+      properties?: Record<string, ElicitationField>;
+      required?: string[];
+    };
+  };
+}
+
+export type ElicitationAction = "accept" | "decline" | "cancel";
+
 export interface Ask {
   askId: number;
   question: string;
@@ -176,6 +206,36 @@ export const acp = {
       requestId,
       optionId,
     }),
+
+  respondElicitation: (
+    projectId: string,
+    conversation: string,
+    requestId: number,
+    action: ElicitationAction,
+    content: Record<string, unknown> | null
+  ) =>
+    invoke<void>("acp_respond_elicitation", {
+      projectId,
+      conversation,
+      requestId,
+      action,
+      content,
+    }),
+
+  onElicitation: (
+    cb: (conversation: string, e: ElicitationRequest) => void
+  ): Promise<UnlistenFn> =>
+    listen<ElicitationRequest & { conversation: string }>("acp://elicitation", (e) =>
+      cb(e.payload.conversation, e.payload)
+    ),
+
+  onElicitationDone: (
+    cb: (conversation: string, requestId: number) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ conversation: string; requestId: number }>(
+      "acp://elicitation-done",
+      (e) => cb(e.payload.conversation, e.payload.requestId)
+    ),
 
   onNotification: (
     cb: (conversation: string, n: AcpNotification) => void
