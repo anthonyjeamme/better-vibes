@@ -59,7 +59,6 @@ pub struct Agent {
     /// thing.
     pub cwd: String,
     /// The project the session speaks for.
-    #[allow(dead_code)]
     pub project_id: String,
     /// Opening replies, returned as they came if the session is asked for again.
     pub info: Value,
@@ -1075,6 +1074,65 @@ fn refuse(stdin: &Sender<Value>, id: i64, params: &Value) {
     }
 }
 
+/// Saying yes, the way « laisser faire » would.
+///
+/// The option that switches the session to bypass first — leaving plan mode
+/// offers it, and its plain `allow_once` there means "default", which would
+/// put the asking back. Otherwise a one-time yes: `allow_always` writes a rule
+/// into the user's settings, and bypass needs no rule.
+fn granting(params: &Value) -> Option<String> {
+    let opts = params.get("options").and_then(Value::as_array)?;
+    let id_of = |o: &Value| o.get("optionId").and_then(Value::as_str).map(str::to_string);
+    let kind_is = |o: &&Value, k: &str| o.get("kind").and_then(Value::as_str) == Some(k);
+    opts.iter()
+        .find(|o| o.get("optionId").and_then(Value::as_str) == Some(crate::claude::BYPASS))
+        .or_else(|| opts.iter().find(|o| kind_is(o, "allow_once")))
+        .or_else(|| opts.iter().find(|o| kind_is(o, "allow_always")))
+        .and_then(id_of)
+}
+
+/// Le mode posé sur les sessions déjà ouvertes du projet.
+///
+/// Sans ça elles gardent celui de leur naissance — le sélecteur du fil dirait
+/// « Default » sous un projet qui a répondu « laisser faire ». Envoyé sans
+/// attendre sous le verrou ; la réponse, quand elle vient, met le sélecteur à
+/// jour.
+pub fn apply_mode(app: &AppHandle, project_id: &str, mode: &str) {
+    let state = app.state::<AcpState>();
+    let guard = held(&state.0);
+    for (key, agent) in guard.iter().filter(|(_, a)| a.project_id == project_id) {
+        let id = agent.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = sync_channel(1);
+        held(&agent.pending).insert(id, tx);
+        let sent = write_msg(
+            &agent.stdin,
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "session/set_config_option",
+                "params": { "sessionId": agent.session_id, "configId": "mode", "value": mode }
+            }),
+        );
+        if let Err(e) = sent {
+            held(&agent.pending).remove(&id);
+            log::warn!("[acp] mode `{mode}` non posé sur {key} : {e}");
+            continue;
+        }
+        let app = app.clone();
+        let pending = agent.pending.clone();
+        let mode = mode.to_string();
+        let conversation = key.split_once('/').map_or(key.as_str(), |(_, c)| c).to_string();
+        std::thread::spawn(move || match rx.recv_timeout(REQUEST_TIMEOUT) {
+            Ok(Ok(v)) => announce_config(&app, &conversation, v.get("configOptions")),
+            Ok(Err(e)) => log::warn!("[acp] mode `{mode}` refusé sur {conversation} : {e}"),
+            Err(_) => {
+                held(&pending).remove(&id);
+                log::warn!("[acp] mode `{mode}` : pas de réponse de {conversation}");
+            }
+        });
+    }
+}
+
 /// `a/b/../c` → `a/c`, **sans toucher au disque**.
 ///
 /// Purement lexical, et c'est la propriété qu'on cherche : un `..` ne doit pas
@@ -1193,8 +1251,9 @@ fn handle_agent_request(
                 Err(e) => reply_err(stdin, id, -32000, &format!("cannot write: {e}")),
             }
         }
-        // We don't decide in the human's place — except for a rule they have
-        // already laid down: a declared service isn't started by hand.
+        // We don't decide in the human's place — except for rules they have
+        // already laid down: a declared service isn't started by hand, and a
+        // project answered « laisser faire » doesn't get asked.
         "session/request_permission" => {
             if let Some(service) = declared_service_in(app, project_id, &params) {
                 refuse(stdin, id, &params);
@@ -1207,6 +1266,25 @@ fn handle_agent_request(
                     }),
                 );
                 return;
+            }
+            /*
+             * **« Laisser faire » vaut aussi pour une session déjà ouverte.**
+             *
+             * Le moteur ne lit `defaultMode` qu'à la naissance de la session :
+             * un fil ouvert avant la réponse restait en « demander » jusqu'à sa
+             * mort, et l'humain qui venait de dire « ne me demande plus » se
+             * faisait demander. On relit le fichier ici, à chaque demande — c'est
+             * lui la réponse, pas le souvenir qu'en a le moteur.
+             */
+            if crate::claude::effective(Path::new(root)) == crate::claude::BYPASS {
+                if let Some(option_id) = granting(&params) {
+                    reply(
+                        stdin,
+                        id,
+                        json!({ "outcome": { "outcome": "selected", "optionId": option_id } }),
+                    );
+                    return;
+                }
             }
             let _ = app.emit(
                 "acp://permission",
@@ -2641,6 +2719,27 @@ fn kill_tree(child: &mut Child) {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn laisser_faire_dit_oui_une_fois_sans_ecrire_de_regle() {
+        let ordinaire = json!({ "options": [
+            { "kind": "allow_always", "optionId": "allow_always" },
+            { "kind": "allow_once", "optionId": "allow" },
+            { "kind": "reject_once", "optionId": "reject" },
+        ]});
+        assert_eq!(granting(&ordinaire).as_deref(), Some("allow"));
+
+        // Sortie du mode plan : son `allow_once` remettrait « demander ».
+        let plan = json!({ "options": [
+            { "kind": "allow_always", "optionId": "bypassPermissions" },
+            { "kind": "allow_always", "optionId": "acceptEdits" },
+            { "kind": "allow_once", "optionId": "default" },
+            { "kind": "reject_once", "optionId": "plan" },
+        ]});
+        assert_eq!(granting(&plan).as_deref(), Some("bypassPermissions"));
+
+        assert_eq!(granting(&json!({ "options": [{ "kind": "reject_once", "optionId": "no" }] })), None);
+    }
 
     /// Des candidats nommés par leur âge, en minutes de silence.
     fn silencieux(minutes: &[(&str, i64)], now: i64) -> Vec<(String, i64)> {

@@ -107,7 +107,7 @@ fn with_mode(raw: &str, mode: &str) -> Result<String, String> {
 ///
 /// Le réglage de la machine (`~/.claude/settings.json`) n'est pas regardé : il
 /// vaut pour tous les projets, et cette question-ci porte sur celui-ci.
-fn effective(root: &Path) -> String {
+pub fn effective(root: &Path) -> String {
     let dir = root.join(DIR);
     FILES
         .iter()
@@ -163,6 +163,7 @@ pub fn claude_mode(store: tauri::State<'_, SharedStore>, project_id: String) -> 
 /// dedans. Et il reste sur cette machine : voir l'en-tête du module.
 #[tauri::command(async)]
 pub fn claude_set_mode(
+    app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     mode: String,
@@ -180,6 +181,8 @@ pub fn claude_set_mode(
     }
     crate::fsx::write_atomic(&file, body).map_err(|e| format!("écriture impossible : {e}"))?;
     exclude_locally(&root);
+    // Le moteur ne relit pas ce fichier pour une session déjà ouverte.
+    crate::acp::apply_mode(&app, &project_id, &mode);
     Ok(mode)
 }
 
