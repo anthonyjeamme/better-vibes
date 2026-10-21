@@ -173,6 +173,113 @@
   gap: 2px;
 }
 
+/* Chercher : au-dessus de la liste, de la même sobriété que le champ où l'on
+ * nomme un document. */
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-faint);
+
+  &:focus-within {
+    border-color: var(--n-600);
+  }
+}
+
+/* Favoris et groupes : un titre qu'on replie, rien de plus. */
+.section {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 8px;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 4px;
+  border: 0;
+  background: none;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    color: var(--text-muted);
+  }
+}
+
+.sectionName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  font-family: var(--mono);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.row {
+  position: relative;
+
+  &:hover .star {
+    opacity: 1;
+  }
+}
+
+/* L'étoile ne se montre qu'au survol, sauf quand elle est posée. */
+.star {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  padding: 3px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-faint);
+  opacity: 0;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+
+  &.on {
+    opacity: 1;
+    color: var(--warn);
+
+    svg {
+      fill: currentColor;
+    }
+  }
+}
+
+.grouping {
+  margin: 2px 0 4px;
+}
+
+// Le passage trouvé dans le contenu, et qui l'a dit.
+.snippet {
+  color: var(--text-muted);
+}
+
+.who {
+  color: var(--text-faint);
+  font-weight: 600;
+}
+
 .item {
   display: flex;
   flex-direction: column;
@@ -201,6 +308,7 @@
   display: flex;
   align-items: flex-start;
   gap: 6px;
+  padding-right: 18px;
 }
 
 // Calée sur la première ligne du nom : 12,5 px sur 1,4 de hauteur.

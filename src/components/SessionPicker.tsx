@@ -1,16 +1,25 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  ChevronDown,
+  ChevronRight,
   FilePlus2,
   FileText,
+  FolderInput,
+  FolderMinus,
   FolderOpen,
+  FolderPlus,
   MessageSquarePlus,
   ListOrdered,
   NotebookPen,
   RotateCcw,
+  Search,
+  Star,
+  StarOff,
   Trash2,
+  X,
 } from "lucide-react";
-import ContextMenu from "./ContextMenu";
+import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import getClassName from "../lib/classname";
 import { translate, useT } from "../i18n";
 import logo from "../assets/logo.svg";
@@ -36,7 +45,21 @@ export interface PastSession {
   kind: string;
   /** Le dossier d'où elle a été lancée, relatif à la racine. Vide = la racine. */
   dir: string;
+  /** Mise en favori : elle passe en tête de liste. */
+  star: boolean;
+  /** Le groupe où on l'a rangée. Vide = aucun. */
+  group: string;
 }
+
+/** Un passage trouvé dans le contenu d'un fil, par `sessions_search`. */
+interface Hit {
+  id: string;
+  snippet: string;
+  who: string;
+}
+
+/** Ce qu'on tape : sans casse, comme côté Rust. */
+const fold = (s: string) => s.toLocaleLowerCase();
 
 /** Un document de `docs/`, tel que le disque le rend. */
 interface Listed {
@@ -123,6 +146,13 @@ export default function SessionPicker({
   /** Le sous-dossier en train de s'écrire, `null` quand on n'en choisit pas. */
   const [folder, setFolder] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  /** Les passages trouvés dans le contenu, `null` tant qu'on cherche. */
+  const [hits, setHits] = useState<Map<string, Hit> | null>(new Map());
+  /** La session qu'on range dans un groupe neuf, et le nom en train de s'écrire. */
+  const [grouping, setGrouping] = useState<{ id: string; name: string } | null>(null);
+  /** Les groupes repliés. Le temps de l'onglet : c'est un coup d'œil, pas un réglage. */
+  const [folded, setFolded] = useState<Set<string>>(new Set());
 
   const freshIn = (dir: string) => {
     setRefused(null);
@@ -134,6 +164,31 @@ export default function SessionPicker({
       .then(setPast)
       .catch(() => setPast([]));
   }, [projectId]);
+
+  /**
+   * Le contenu se cherche côté Rust, et ça coûte : chaque fil est relu en
+   * entier. On attend donc que la frappe se pose, et une réponse arrivée après
+   * une autre frappe est jetée — elle répondrait à une question qu'on ne pose
+   * plus.
+   */
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) {
+      setHits(new Map());
+      return;
+    }
+    setHits(null);
+    let live = true;
+    const timer = setTimeout(() => {
+      void invoke<Hit[]>("sessions_search", { projectId, query: q })
+        .then((list) => live && setHits(new Map(list.map((h) => [h.id, h]))))
+        .catch(() => live && setHits(new Map()));
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [query, projectId]);
 
   useEffect(() => {
     if (tab !== "docs") return;
@@ -153,6 +208,31 @@ export default function SessionPicker({
     setPast((l) => (l ?? []).filter((s) => s.id !== id));
     void invoke("session_delete", { projectId, sessionId: id }).catch(() => {});
   };
+
+  /**
+   * Favori et groupe : la ligne change tout de suite, le disque suit. Même
+   * règle que la suppression — s'il refuse, la prochaine lecture le dira.
+   */
+  const touch = (id: string, change: Partial<PastSession>) =>
+    setPast((l) => (l ?? []).map((s) => (s.id === id ? { ...s, ...change } : s)));
+
+  const star = (s: PastSession) => {
+    touch(s.id, { star: !s.star });
+    void invoke("session_star", { sessionId: s.id, star: !s.star }).catch(() => {});
+  };
+
+  const regroup = (id: string, group: string) => {
+    touch(id, { group: group.trim() });
+    void invoke("session_group", { sessionId: id, group: group.trim() }).catch(() => {});
+  };
+
+  const toggle = (group: string) =>
+    setFolded((f) => {
+      const next = new Set(f);
+      if (next.has(group)) next.delete(group);
+      else next.add(group);
+      return next;
+    });
 
   /**
    * Créer, puis ouvrir — jamais créer seulement.
@@ -184,6 +264,184 @@ export default function SessionPicker({
   // Les sous-dossiers où l'on a déjà parlé : on y retourne plus souvent qu'on
   // n'en découvre un nouveau, donc ils s'offrent d'un clic.
   const known = [...new Set((past ?? []).map((s) => s.dir).filter(Boolean))].sort();
+  // Un groupe n'existe que tant qu'une session le porte : la liste se lit sur
+  // les sessions, il n'y en a pas d'autre.
+  const groups = useMemo(
+    () =>
+      [...new Set((past ?? []).map((s) => s.group).filter(Boolean))].sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [past],
+  );
+
+  // **En recherche, une seule liste**, sans sections : on cherche un fil, pas
+  // un rangement. Le titre, le premier message et le groupe se filtrent ici,
+  // sur place ; le contenu vient de `sessions_search`.
+  const searching = query.trim().length > 0;
+  const found = searching
+    ? shown.filter((s) => {
+        const q = fold(query.trim());
+        return (
+          hits?.has(s.id) ||
+          fold(`${s.title} ${s.preview} ${s.group}`).includes(q)
+        );
+      })
+    : shown;
+
+  const stars = shown.filter((s) => s.star);
+  const sections = groups
+    .map((g) => ({ name: g, items: shown.filter((s) => !s.star && s.group === g) }))
+    .filter((g) => g.items.length > 0);
+  const loose = shown.filter((s) => !s.star && !s.group);
+  // Sans favori ni groupe, pas de titre : la liste est ce qu'elle était.
+  const sorted = stars.length > 0 || sections.length > 0;
+
+  const menu = (s: PastSession): ContextMenuItem[] => [
+    {
+      label: s.star ? t("session.unstar") : t("session.star"),
+      icon: s.star ? (
+        <StarOff size={12} strokeWidth={1.75} />
+      ) : (
+        <Star size={12} strokeWidth={1.75} />
+      ),
+      onSelect: () => star(s),
+    },
+    "separator",
+    ...groups
+      .filter((g) => g !== s.group)
+      .map((g) => ({
+        label: t("session.moveTo", { group: g }),
+        icon: <FolderInput size={12} strokeWidth={1.75} />,
+        onSelect: () => regroup(s.id, g),
+      })),
+    {
+      label: t("session.newGroup"),
+      icon: <FolderPlus size={12} strokeWidth={1.75} />,
+      onSelect: () => setGrouping({ id: s.id, name: "" }),
+    },
+    ...(s.group
+      ? [
+          {
+            label: t("session.ungroup", { group: s.group }),
+            icon: <FolderMinus size={12} strokeWidth={1.75} />,
+            onSelect: () => regroup(s.id, ""),
+          },
+        ]
+      : []),
+    "separator",
+    {
+      label: t("session.delete"),
+      icon: <Trash2 size={12} strokeWidth={1.75} />,
+      danger: true,
+      onSelect: () => remove(s.id),
+    },
+  ];
+
+  const row = (s: PastSession) => {
+    const hit = searching ? hits?.get(s.id) : undefined;
+    return (
+      <div key={s.id} {...cn("row")}>
+        <ContextMenu options={menu(s)}>
+          {/* **Les nôtres portent la marque, les autres s'effacent.**
+              `kind` n'est rempli que pour une session que better-vibes a
+              ouverte : c'est `sessions.json` qui le dit, pas une
+              déduction sur le contenu. Le terminal ou un autre outil
+              restent là — on vient parfois y chercher quelque chose —
+              mais ils ne se lisent pas au même niveau. */}
+          <button
+            {...cn("item", { foreign: !s.kind })}
+            onClick={() => onResume(s)}
+          >
+            <span {...cn("head")}>
+              {s.kind && <img {...cn("mark")} src={logo} alt="" />}
+              <span {...cn("name")}>{s.title || s.preview}</span>
+            </span>
+            {/* Trouvé dans le contenu : le passage remplace le premier
+                message, c'est lui qui dit pourquoi ce fil est là. */}
+            {hit ? (
+              <span {...cn("preview", "snippet")}>
+                <span {...cn("who")}>
+                  {hit.who === "user" ? t("session.saidYou") : t("session.saidAgent")}
+                </span>{" "}
+                {hit.snippet}
+              </span>
+            ) : (
+              s.title &&
+              s.preview && <span {...cn("preview")}>{s.preview}</span>
+            )}
+            <span {...cn("meta")}>
+              {ago(s.started)} · {weight(s.size)}
+              {/* `claude --resume` only shows terminal sessions: without
+                  this marker the two lists look like they contradict
+                  each other. */}
+              {s.origin === "cli" && (
+                <span {...cn("tag")}>{t("usage.kindTerminal")}</span>
+              )}
+              {s.kind === "work" && (
+                <span {...cn("tag")}>{t("usage.kindWork")}</span>
+              )}
+              {/* Elle se rouvrira là-bas, pas à la racine : autant
+                  le savoir avant de cliquer. */}
+              {s.dir && <span {...cn("tag")}>{s.dir}/</span>}
+              {/* Le groupe ne se lit que là où les sections ne le disent
+                  pas déjà. */}
+              {s.group && (searching || s.star) && (
+                <span {...cn("tag")}>{s.group}</span>
+              )}
+            </span>
+          </button>
+        </ContextMenu>
+        {/* À côté du bouton, pas dedans : un bouton dans un bouton n'est
+            pas du HTML, et le clic rouvrirait le fil. */}
+        <button
+          {...cn("star", { on: s.star })}
+          title={s.star ? t("session.unstar") : t("session.star")}
+          onClick={() => star(s)}
+        >
+          <Star size={12} strokeWidth={1.75} />
+        </button>
+        {grouping?.id === s.id && (
+          <div {...cn("naming", "grouping")}>
+            <FolderPlus size={13} strokeWidth={1.75} />
+            <input
+              {...cn("namingBox")}
+              autoFocus
+              value={grouping.name}
+              placeholder={t("session.groupName")}
+              onChange={(e) => setGrouping({ id: s.id, name: e.target.value })}
+              onBlur={() => setGrouping(null)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setGrouping(null);
+                else if (e.key === "Enter" && grouping.name.trim()) {
+                  regroup(s.id, grouping.name);
+                  setGrouping(null);
+                }
+              }}
+            />
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const section = (key: string, label: string, items: PastSession[], icon?: ReactNode) => {
+    const closed = folded.has(key);
+    return (
+      <div key={key} {...cn("section")}>
+        <button {...cn("sectionHead")} onClick={() => toggle(key)}>
+          {closed ? (
+            <ChevronRight size={11} strokeWidth={1.75} />
+          ) : (
+            <ChevronDown size={11} strokeWidth={1.75} />
+          )}
+          {icon}
+          <span {...cn("sectionName")}>{label}</span>
+          <span {...cn("count")}>{items.length}</span>
+        </button>
+        {!closed && <div {...cn("list")}>{items.map(row)}</div>}
+      </div>
+    );
+  };
 
   return (
     <div {...cn("SessionPicker")}>
@@ -273,60 +531,60 @@ export default function SessionPicker({
         <>
           {past === null && <p {...cn("hint")}>{t("usage.reading")}</p>}
 
+          {past !== null && shown.length > 0 && (
+            <div {...cn("search")}>
+              <Search size={12} strokeWidth={1.75} />
+              <input
+                {...cn("namingBox")}
+                value={query}
+                placeholder={t("session.search")}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+              />
+              {searching && (
+                <button
+                  {...cn(":icon")}
+                  title={t("session.clearSearch")}
+                  onClick={() => setQuery("")}
+                >
+                  <X size={12} strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+          )}
+
           {past !== null && shown.length === 0 && (
             <p {...cn("hint")}>{t("session.noEarlier")}</p>
           )}
 
-          {shown.length > 0 && (
-            <div {...cn("list")}>
-              {shown.map((s) => (
-                <ContextMenu
-                  key={s.id}
-                  options={[
-                    {
-                      label: t("session.delete"),
-                      icon: <Trash2 size={12} strokeWidth={1.75} />,
-                      danger: true,
-                      onSelect: () => remove(s.id),
-                    },
-                  ]}
-                >
-                  {/* **Les nôtres portent la marque, les autres s'effacent.**
-                      `kind` n'est rempli que pour une session que better-vibes a
-                      ouverte : c'est `sessions.json` qui le dit, pas une
-                      déduction sur le contenu. Le terminal ou un autre outil
-                      restent là — on vient parfois y chercher quelque chose —
-                      mais ils ne se lisent pas au même niveau. */}
-                  <button
-                    {...cn("item", { foreign: !s.kind })}
-                    onClick={() => onResume(s)}
-                  >
-                    <span {...cn("head")}>
-                      {s.kind && <img {...cn("mark")} src={logo} alt="" />}
-                      <span {...cn("name")}>{s.title || s.preview}</span>
-                    </span>
-                    {s.title && s.preview && (
-                      <span {...cn("preview")}>{s.preview}</span>
-                    )}
-                    <span {...cn("meta")}>
-                      {ago(s.started)} · {weight(s.size)}
-                      {/* `claude --resume` only shows terminal sessions: without
-                          this marker the two lists look like they contradict
-                          each other. */}
-                      {s.origin === "cli" && (
-                        <span {...cn("tag")}>{t("usage.kindTerminal")}</span>
-                      )}
-                      {s.kind === "work" && (
-                        <span {...cn("tag")}>{t("usage.kindWork")}</span>
-                      )}
-                      {/* Elle se rouvrira là-bas, pas à la racine : autant
-                          le savoir avant de cliquer. */}
-                      {s.dir && <span {...cn("tag")}>{s.dir}/</span>}
-                    </span>
-                  </button>
-                </ContextMenu>
-              ))}
-            </div>
+          {searching && (
+            <>
+              {found.length > 0 && <div {...cn("list")}>{found.map(row)}</div>}
+              {/* Le titre filtre tout de suite, le contenu arrive après : on
+                  dit qu'on cherche encore, sinon « aucun résultat » mentirait
+                  pendant une seconde. */}
+              {hits === null && (
+                <p {...cn("hint")}>{t("session.searching")}</p>
+              )}
+              {hits !== null && found.length === 0 && (
+                <p {...cn("hint")}>{t("session.noMatch")}</p>
+              )}
+            </>
+          )}
+
+          {!searching && sorted && (
+            <>
+              {stars.length > 0 &&
+                section("star", t("session.starred"), stars, (
+                  <Star size={11} strokeWidth={1.75} />
+                ))}
+              {sections.map((g) => section(`group:${g.name}`, g.name, g.items))}
+              {loose.length > 0 && section("rest", t("session.ungrouped"), loose)}
+            </>
+          )}
+
+          {!searching && !sorted && shown.length > 0 && (
+            <div {...cn("list")}>{shown.map(row)}</div>
           )}
 
           {work.length > 0 && (

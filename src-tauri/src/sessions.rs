@@ -55,6 +55,10 @@ pub struct PastSession {
     /// chez Claude Code : c'est le seul endroit où `session/load` saura la
     /// retrouver. Le montrer dit aussi pourquoi elle se rouvre ailleurs.
     pub dir: String,
+    /// Mise en favori par l'humain. Voir `marks`.
+    pub star: bool,
+    /// Le groupe où l'humain l'a rangée, vide sinon. Voir `marks`.
+    pub group: String,
 }
 
 /// How a path is encoded into a folder name, the way Claude Code does it:
@@ -157,6 +161,8 @@ fn describe(path: &std::path::Path) -> Option<PastSession> {
         // Absolu ici : seul `sessions_list` connaît la racine pour le rendre
         // relatif.
         dir: cwd,
+        star: false,
+        group: String::new(),
     })
 }
 
@@ -258,6 +264,172 @@ pub fn stamp(app: &tauri::AppHandle, project_id: &str, conversation: &str) {
     }
 }
 
+/// **Favoris et groupes : un rangement à soi, posé sur les sessions.**
+///
+/// Même endroit et même raison que les titres : on n'écrit pas dans les
+/// fichiers de Claude Code, et une session ne quitte pas la machine — la ranger
+/// dans le dépôt promettrait à un collègue des fils qu'il n'a pas. La clé est
+/// l'identifiant de session, unique d'un projet à l'autre : un seul fichier
+/// suffit pour tous.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Mark {
+    #[serde(default)]
+    star: bool,
+    #[serde(default)]
+    group: String,
+}
+
+fn marks_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    titles_file(app).map(|p| p.with_file_name("session-marks.json"))
+}
+
+fn marks(app: &tauri::AppHandle) -> HashMap<String, Mark> {
+    marks_file(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Lire, modifier, réécrire. Une marque revenue à zéro sort du fichier : il ne
+/// garde que ce que l'humain a vraiment posé.
+fn mark(app: &tauri::AppHandle, session: &str, f: impl FnOnce(&mut Mark)) -> Result<(), String> {
+    let path = marks_file(app).ok_or("configuration introuvable")?;
+    let mut map = marks(app);
+    let m = map.entry(session.to_string()).or_default();
+    f(m);
+    if !m.star && m.group.is_empty() {
+        map.remove(session);
+    }
+    let body = serde_json::to_string(&map).map_err(|e| e.to_string())?;
+    crate::fsx::write_atomic(&path, body).map_err(|e| format!("écriture impossible : {e}"))
+}
+
+#[tauri::command(async)]
+pub fn session_star(app: tauri::AppHandle, session_id: String, star: bool) -> Result<(), String> {
+    mark(&app, &session_id, |m| m.star = star)
+}
+
+/// `group` vide : la session sort de son groupe. Un groupe n'existe que tant
+/// qu'une session le porte — pas de liste à tenir à côté.
+#[tauri::command(async)]
+pub fn session_group(app: tauri::AppHandle, session_id: String, group: String) -> Result<(), String> {
+    mark(&app, &session_id, |m| m.group = group.trim().to_string())
+}
+
+/// Un passage trouvé dans un fil.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hit {
+    pub id: String,
+    /// Le passage, recadré autour de ce qu'on cherchait.
+    pub snippet: String,
+    /// `user` ou `agent` : qui l'a dit.
+    pub who: String,
+}
+
+/// Où commence `needle` dans `hay`, en caractères, sans tenir compte de la
+/// casse. Comparé caractère par caractère pour que la position trouvée vaille
+/// dans le texte d'origine — `to_lowercase` sur la chaîne entière peut en
+/// changer la longueur. `needle` arrive déjà en minuscules.
+fn find_folded(hay: &[char], needle: &[char]) -> Option<usize> {
+    let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
+    if needle.is_empty() || needle.len() > hay.len() {
+        return None;
+    }
+    (0..=hay.len() - needle.len())
+        .find(|&i| needle.iter().enumerate().all(|(j, &n)| fold(hay[i + j]) == n))
+}
+
+/// Le contexte gardé de part et d'autre du passage, en caractères.
+const AROUND: usize = 60;
+
+/// Le premier passage d'un fil qui contient `needle`, dans ce que l'humain et
+/// l'agent se sont dit — pas dans les sorties d'outils ni les réflexions, qui
+/// noieraient chaque recherche sous du code.
+///
+/// **Lu en entier, ligne à ligne**, et c'est le prix d'une vraie recherche. Une
+/// ligne n'est décodée que si son texte brut contient déjà le mot : sur un fil
+/// de travail de cent méga-octets, presque aucune ne le contient.
+fn search_file(path: &std::path::Path, needle: &[char], raw: &str) -> Option<(String, String)> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(path).ok()?;
+    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
+        if !line.to_lowercase().contains(raw) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let mut out = Vec::new();
+        to_entries(&v, &mut out);
+        for e in out {
+            let who = e.get("kind").and_then(|k| k.as_str()).unwrap_or("");
+            if who != "user" && who != "agent" {
+                continue;
+            }
+            let text: Vec<char> = e
+                .get("text")
+                .and_then(|t| t.as_str())
+                .unwrap_or("")
+                .chars()
+                .collect();
+            let Some(at) = find_folded(&text, needle) else { continue };
+            let from = at.saturating_sub(AROUND);
+            let to = (at + needle.len() + AROUND).min(text.len());
+            let mut snippet: String = text[from..to]
+                .iter()
+                .map(|&c| if c.is_whitespace() { ' ' } else { c })
+                .collect();
+            if from > 0 {
+                snippet = format!("…{}", snippet.trim_start());
+            }
+            if to < text.len() {
+                snippet = format!("{}…", snippet.trim_end());
+            }
+            return Some((snippet, who.to_string()));
+        }
+    }
+    None
+}
+
+/// **Chercher dans le contenu des fils**, pas seulement dans leurs titres.
+///
+/// Le titre et le premier message se filtrent sur place, côté interface. Ceci
+/// est l'autre moitié : retrouver le fil où l'on avait parlé de quelque chose,
+/// quand on ne sait plus lequel c'était. Un passage par fil suffit à le
+/// reconnaître.
+#[tauri::command]
+pub async fn sessions_search(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    query: String,
+) -> Result<Vec<Hit>, String> {
+    let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
+        return Ok(Vec::new());
+    };
+    let query = query.trim().to_string();
+    if query.chars().count() < 2 {
+        return Ok(Vec::new());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = query.to_lowercase();
+        let needle: Vec<char> = query
+            .chars()
+            .map(|c| c.to_lowercase().next().unwrap_or(c))
+            .collect();
+        session_files(&root)
+            .into_iter()
+            .filter_map(|p| {
+                let id = p.file_stem()?.to_string_lossy().to_string();
+                let (snippet, who) = search_file(&p, &needle, &raw)?;
+                Some(Hit { id, snippet, who })
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("recherche interrompue : {e}"))
+}
+
 /// The sessions held in the project's folder, most recent first.
 ///
 /// **`async` is mandatory.** A synchronous command runs on the main thread:
@@ -276,6 +448,7 @@ pub async fn sessions_list(
     // Les onglets ouverts par-dessus : leur titre est le plus frais, même quand
     // il n'a pas encore été laissé à la session.
     let mut names = titles(&app);
+    let mut marks = marks(&app);
     for c in crate::conversations::load_all(&store, &project_id) {
         if let (Some(t), Some(s)) = (
             named(&c.title),
@@ -291,6 +464,10 @@ pub async fn sessions_list(
             s.dir = relative(&root, std::path::Path::new(&s.dir)).unwrap_or_default();
             if let Some(t) = names.remove(&s.id) {
                 s.title = t;
+            }
+            if let Some(m) = marks.remove(&s.id) {
+                s.star = m.star;
+                s.group = m.group;
             }
         }
         list
@@ -416,7 +593,8 @@ fn raw_tail(path: &std::path::Path, window: u64) -> Vec<String> {
     lines
 }
 
-fn scan(root: &std::path::Path) -> Vec<PastSession> {
+/// Les fichiers de session du projet, sous-dossiers compris.
+fn session_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let Some(projects) = home().map(|h| h.join(".claude").join("projects")) else {
         return Vec::new();
     };
@@ -429,8 +607,7 @@ fn scan(root: &std::path::Path) -> Vec<PastSession> {
     // `game/`, not at its root. Looking only at the root made them invisible —
     // that's what the list was missing.
     let prefix = encode(root);
-    let mut out: Vec<PastSession> = dirs
-        .filter_map(Result::ok)
+    dirs.filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| {
             let Some(name) = p.file_name().map(|n| n.to_string_lossy().to_string()) else {
@@ -441,7 +618,13 @@ fn scan(root: &std::path::Path) -> Vec<PastSession> {
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flat_map(|entries| entries.filter_map(Result::ok).map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
-        .filter_map(|p| describe(&p))
+        .collect()
+}
+
+fn scan(root: &std::path::Path) -> Vec<PastSession> {
+    let mut out: Vec<PastSession> = session_files(root)
+        .iter()
+        .filter_map(|p| describe(p))
         .collect();
 
     out.sort_by(|a, b| b.started.cmp(&a.started));
@@ -658,7 +841,16 @@ pub async fn session_delete(
 
 #[cfg(test)]
 mod tests {
-    use super::relative;
+    use super::{find_folded, relative};
+
+    #[test]
+    fn cherche_sans_la_casse() {
+        let hay: Vec<char> = "Le Déploiement Vercel".chars().collect();
+        let needle: Vec<char> = "déploiement".chars().collect();
+        assert_eq!(find_folded(&hay, &needle), Some(3));
+        let absent: Vec<char> = "absent".chars().collect();
+        assert_eq!(find_folded(&hay, &absent), None);
+    }
     use std::path::Path;
 
     #[test]

@@ -422,6 +422,9 @@ pub fn run() {
             sessions::threads_weigh,
             sessions::session_tail,
             sessions::session_delete,
+            sessions::session_star,
+            sessions::session_group,
+            sessions::sessions_search,
         ]))
         .build(tauri::generate_context!())
         .expect("erreur au lancement de better-vibes")
