@@ -38,8 +38,8 @@ import FileTree from "../components/FileTree";
 import Modal from "../components/Modal";
 import Quota from "../components/Quota";
 import Services from "../components/Services";
+import Links from "../components/Links";
 import Threads from "../components/Threads";
-import Subjects from "../components/Subjects";
 import Inbox from "../components/Inbox";
 import { useAutoCompact } from "../store/compact";
 import { usePanels, type PanelId } from "../store/panels";
@@ -1440,8 +1440,8 @@ export default function Workspace({
         );
       case "threads":
         return <Threads projectId={projectId} />;
-      case "subjects":
-        return <Subjects projectId={projectId} />;
+      case "links":
+        return <Links projectId={projectId} />;
       case "quota":
         return <Quota />;
       case "captures":

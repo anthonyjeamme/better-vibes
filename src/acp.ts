@@ -60,6 +60,15 @@ export interface Ask {
   askId: number;
   question: string;
   options: { label: string; hint?: string }[];
+  /** Présent quand l'agent propose un plan (outil `plan`) : `question` en
+   *  est alors le titre. Voir `PlanCard`. */
+  plan?: Plan | null;
+}
+
+export interface Plan {
+  steps: string[];
+  skip: string[];
+  choices: { question: string; options: string[] }[];
 }
 
 /**

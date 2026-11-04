@@ -14,7 +14,7 @@ export type PanelId =
   | "inbox"
   | "tasks"
   | "threads"
-  | "subjects"
+  | "links"
   | "quota"
   | "captures";
 
@@ -44,7 +44,7 @@ const DEFAULT: Panel[] = [
   { id: "inbox", on: true },
   { id: "tasks", on: true },
   { id: "threads", on: true },
-  { id: "subjects", on: true },
+  { id: "links", on: true },
   { id: "quota", on: true },
   { id: "captures", on: false },
 ];

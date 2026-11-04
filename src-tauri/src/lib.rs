@@ -17,6 +17,7 @@ mod git;
 mod held;
 mod jobs;
 mod jsonfile;
+mod links;
 mod mcp;
 mod mcpconf;
 mod mem;
@@ -35,7 +36,6 @@ mod settings;
 mod shellpath;
 mod shots;
 mod situation;
-mod subjects;
 mod tasks;
 mod usage;
 mod vigil;
@@ -271,6 +271,9 @@ pub fn run() {
             files::project_files,
             files::project_dir,
             projects::open_external,
+            links::links_list,
+            links::link_write,
+            links::link_remove,
             attachments::attachment_write,
             attachments::pick_files,
             captures::capture_create,
@@ -288,12 +291,6 @@ pub fn run() {
             conversations::conversation_ready,
             conversations::conversation_delete,
             conversations::conversation_suggest_title,
-            conversations::conversation_clarify,
-            conversations::conversation_subject,
-            subjects::subjects_list,
-            subjects::subject_create,
-            subjects::subject_write,
-            subjects::subject_remove,
             settings::settings_read,
             settings::settings_write,
             mcpconf::mcp_servers_read,

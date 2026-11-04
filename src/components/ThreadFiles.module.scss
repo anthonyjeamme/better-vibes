@@ -1,0 +1,115 @@
+// Les fichiers du fil, en tête comme le cap : un trait, pas un cadre. Replié,
+// c'est une ligne ; déplié, la liste défile chez elle sans pousser le fil
+// au-delà d'un tiers.
+.ThreadFiles {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  margin: 0 10px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
+.pill {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--text-faint);
+
+  &.dirty {
+    color: var(--warn);
+  }
+  &.committed {
+    color: var(--ok);
+  }
+}
+
+.list {
+  margin: 2px 0 0;
+  padding: 0 4px;
+  list-style: none;
+  max-height: 33vh;
+  overflow-y: auto;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  font-size: 11.5px;
+
+  &.faint {
+    color: var(--text-faint);
+    padding-left: 13px;
+  }
+}
+
+// Ambre : à commiter. Vert : commité, pas encore poussé.
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+
+  &.dirty {
+    background: var(--warn);
+  }
+  &.committed {
+    background: var(--ok);
+  }
+}
+
+.path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--text);
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.commit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}

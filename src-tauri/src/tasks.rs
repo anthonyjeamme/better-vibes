@@ -172,26 +172,6 @@ pub struct Task {
     #[serde(default)]
     pub born: String,
 
-    /// **Le sujet dont cette tâche relève.** Vide si elle n'est née dans aucun.
-    ///
-    /// Un sujet portait un cap et rien d'autre — un nom, quelques lignes de
-    /// cadrage, tous deux écrits à la main. Il disait donc ce qu'on veut, jamais
-    /// ce qu'on a fait, et reprendre un fil revenait à reconstruire son état de
-    /// zéro. Rapporté du terrain, par l'agent lui-même : « le préambule me donne
-    /// le cap, mais pas l'état du sujet — ni les tâches déjà ouvertes dessus.
-    /// Si un fil est censé être reprenable, c'est probablement le premier truc à
-    /// injecter. » Il ne manquait pas une ligne au préambule : il manquait ce
-    /// lien, sans lequel la ligne n'a rien à dire.
-    ///
-    /// **Posé par l'atelier, jamais par l'agent.** Le fil sait dans quel sujet
-    /// il parle ; le demander en paramètre offrirait surtout l'occasion de se
-    /// tromper, et un rattachement faux est pire qu'absent — il ferait remonter
-    /// sous un cap du travail qui n'en relève pas.
-    ///
-    /// Vérifié à l'écriture, comme `born` : un sujet supprimé laisserait sinon
-    /// des tâches rattachées à un cap que plus personne ne peut lire.
-    #[serde(default)]
-    pub subject: String,
 
     /// Timestamp of the capture this subtask resolves. Empty otherwise.
     ///
@@ -366,9 +346,6 @@ fn render(task: &Task) -> String {
     if !task.born.is_empty() {
         out.push_str(&format!("born: {}\n", task.born));
     }
-    if !task.subject.is_empty() {
-        out.push_str(&format!("subject: {}\n", task.subject));
-    }
     if !task.capture.is_empty() {
         out.push_str(&format!("capture: {}\n", task.capture));
     }
@@ -502,7 +479,6 @@ fn parse(raw: &str) -> Option<Task> {
     let mut commit = String::new();
     let mut parent = String::new();
     let mut born = String::new();
-    let mut subject = String::new();
     let mut capture = String::new();
     let mut shot = String::new();
     let mut domain: Vec<String> = Vec::new();
@@ -525,7 +501,6 @@ fn parse(raw: &str) -> Option<Task> {
             "commit" => commit = v,
             "parent" => parent = v,
             "born" => born = v,
-            "subject" => subject = v,
             "capture" => capture = v,
             "shot" => shot = v,
             "nature" => nature = v,
@@ -599,7 +574,6 @@ fn parse(raw: &str) -> Option<Task> {
         commit,
         parent,
         born,
-        subject,
         capture,
         domain,
         nature,
@@ -820,10 +794,6 @@ pub fn task_create(
         // Rien ne l'ouvre depuis l'interface, où l'on crée à partir de notes ou
         // de captures — il n'y a pas d'origine à désigner.
         born: String::new(),
-        // Créée depuis l'atelier ou une capture, hors de tout fil : il n'y a pas
-        // de cap sous lequel la ranger. Le rattachement vient du fil, et il n'y
-        // en a pas ici.
-        subject: String::new(),
         capture: capture.clone().unwrap_or_default(),
         shot: shot.unwrap_or_default(),
         // Created from the interface, with no agent in the loop: it's waiting to
@@ -970,7 +940,6 @@ pub async fn captures_resolve(
         commit: String::new(),
         parent: String::new(),
         born: String::new(),
-        subject: String::new(),
         capture: String::new(),
         shot: String::new(),
         domain: Vec::new(),
@@ -1010,7 +979,6 @@ pub async fn captures_resolve(
             parent: parent.id.clone(),
             born: String::new(),
             // Le parent n'en a pas non plus : il naît du même geste, hors fil.
-            subject: String::new(),
             shot: shots.get(&capture).cloned().unwrap_or_default(),
             capture,
             // A remark dictated on a page has no agent to hand at the moment it
@@ -1153,7 +1121,6 @@ pub fn create_of(
     request: Option<String>,
     parent: Option<String>,
     born: Option<String>,
-    subject: Option<String>,
     domain: Vec<String>,
     nature: Option<String>,
     goal: Option<String>,
@@ -1197,16 +1164,6 @@ pub fn create_of(
         // fois donnerait deux lignes à l'écran pour un seul lien.
         .filter(|b| *b != parent)
         .filter(|b| load(store, project_id, b).is_ok())
-        .unwrap_or_default();
-
-    // Même règle que l'origine, pour la même raison : un identifiant de sujet
-    // qui ne désigne rien afficherait un cap que personne ne peut ouvrir. Ici
-    // la vérification protège surtout du sujet **supprimé** — l'appelant ne
-    // l'invente pas, il le tient du fil, mais un fil vit plus longtemps que le
-    // sujet auquel il a été rattaché.
-    let subject = subject
-        .map(|s| s.trim().to_string())
-        .filter(|s| crate::subjects::find(store, project_id, s).is_some())
         .unwrap_or_default();
 
     // Une sous-tâche n'a pas de but : son parent en a un, et le recopier sur
@@ -1257,7 +1214,6 @@ pub fn create_of(
         commit: String::new(),
         parent,
         born,
-        subject,
         capture: String::new(),
         shot: String::new(),
         domain,
@@ -1494,7 +1450,6 @@ mod tests {
             commit: "a1b2c3d".into(),
             parent: "20260803120001".into(),
             born: "20260802205809".into(),
-            subject: "sujet-fiche-visiteur".into(),
             capture: "05/08/2026 20:00".into(),
             shot: "attachments/12-shot.png".into(),
             goal: "Que le schéma cesse d'être plus étroit que le travail.".into(),
@@ -1514,7 +1469,6 @@ mod tests {
         let back = parse(&render(&task)).expect("une tâche rendue se relit");
 
         assert_eq!(back.born, task.born, "l'origine latérale");
-        assert_eq!(back.subject, task.subject, "le sujet");
         assert_eq!(back.chain, task.chain, "l'onglet d'enchaînement");
         assert!(back.confirm, "le mode confirmation");
         assert_eq!(back.started, task.started, "le départ");
@@ -1542,21 +1496,5 @@ mod tests {
         let task = parse(raw).expect("un en-tête minimal se relit");
         assert_eq!(task.born, "", "pas de ligne `born`, pas d'origine");
         assert!(!render(&task).contains("born:"), "on n'écrit pas un lien vide");
-    }
-
-    /// Une tâche d'avant les sujets se relit sans cap, et n'en invente pas un.
-    ///
-    /// C'est le cas de **toutes celles déjà écrites** : le champ arrive après
-    /// elles. S'il fallait migrer les fichiers pour qu'ils restent lisibles, on
-    /// aurait ajouté une dette au lieu d'un lien.
-    #[test]
-    fn une_tache_sans_sujet_reste_lisible() {
-        let raw = "---\nid: 1\ntitle: sans cap\nstate: en_attente\n---\n\n## Demande\n\nrien\n";
-        let task = parse(raw).expect("un en-tête sans `subject` se relit");
-        assert_eq!(task.subject, "", "pas de ligne `subject`, pas de cap");
-        assert!(
-            !render(&task).contains("subject:"),
-            "on n'écrit pas un rattachement vide"
-        );
     }
 }

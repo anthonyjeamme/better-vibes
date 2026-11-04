@@ -739,7 +739,7 @@ export function peek(key: string): StreamState {
  * produit de diff ici. Voir `commitTask`, qui décide quoi en faire.
  */
 export function written(key: string): string[] {
-  const out = new Set<string>();
+  const out = new Set<string>(cutWritten.get(key));
   for (const e of stateOf(key).entries) {
     if (e.kind !== "tool") continue;
     for (const d of e.diffs ?? []) if (d.path) out.add(d.path);
@@ -807,6 +807,19 @@ function listenersOf(key: string): Set<() => void> {
  */
 const MAX_ENTRIES = 1000;
 
+/**
+ * Les fichiers écrits par des entrées **sorties par le haut**.
+ *
+ * `written` lit le déroulé, et la coupe à `MAX_ENTRIES` en retire le début :
+ * sur un long fil, les premiers fichiers touchés disparaissaient de la liste,
+ * et du commit d'une tâche. On garde leurs chemins au moment de la coupe — rien
+ * d'autre, les entrées elles-mêmes peuvent partir.
+ *
+ * En mémoire seulement : après un redémarrage, le fil repart de son transcrit,
+ * qui est lui-même coupé. Ce qui est sorti avant reste perdu pour `written`.
+ */
+const cutWritten = new Map<string, Set<string>>();
+
 
 function set(key: string, patch: Partial<StreamState>) {
   const next = { ...stateOf(key), ...patch };
@@ -815,6 +828,15 @@ function set(key: string, patch: Partial<StreamState>) {
   // one you'd forget would be exactly the one that overflows.
   if (next.entries.length > MAX_ENTRIES) {
     const cut = next.entries.length - MAX_ENTRIES;
+    let kept = cutWritten.get(key);
+    for (const e of next.entries.slice(0, cut)) {
+      if (e.kind !== "tool") continue;
+      for (const d of e.diffs ?? []) {
+        if (!d.path) continue;
+        if (!kept) cutWritten.set(key, (kept = new Set()));
+        kept.add(d.path);
+      }
+    }
     next.entries = next.entries.slice(cut);
     // `turnStart` is an index into this array: without this shift it would
     // point at the wrong message and the current turn would display crooked.
@@ -2149,6 +2171,7 @@ export function streamOf(key: string) {
      * goes through here and not through a message it would take for a question.
      */
     async clear() {
+      cutWritten.delete(key);
       set(key, {
         entries: [],
         turnStart: 0,

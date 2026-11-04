@@ -260,67 +260,6 @@ A corollary to own: **per-domain memory is only worth it if domains are
 stable.** Re-dividing forces memories to be moved — a real cost, and one more
 argument for making the creation of a domain a deliberate act.
 
-### Subject
-
-A piece of the application the human decides to keep an eye on. *The subject
-bar*, *compaction*, *the release flow* — narrower than an area of the product,
-wider than a task, and worth following, documenting, and remembering a few
-sentences about.
-
-**The missing scale.** A domain lasts as long as the project, a task is over in
-a few hours, and in between live the things we build over weeks. Nothing named
-them.
-
-**The human creates it, always.** Nothing detects a subject and nothing proposes
-one. It is the gesture of §1 in its purest form: a subject exists because
-somebody declared that *this* deserves attention.
-
-**A subject owns nothing.** The other objects designate it — a conversation
-carries its identifier, a task inherits it from the thread it was born in. The
-reverse, a subject holding its tasks, breaks the day a task belongs to two
-subjects, and that day always comes. Deleting one therefore breaks nothing: what
-pointed at it loses its bearing, and that is all.
-
-Then the distinction that keeps it from being a second domain, which it
-otherwise resembles line for line:
-
-> **The domain divides, the subject gathers.**
-
-A domain is disjoint and exclusive because it is the footprint — it's what stops
-two tasks planing the same plank. A subject overlaps freely: it crosses several
-domains, a file belongs to as many subjects as you like, and it is therefore
-**never a lock**. The legitimacy test above — both a place of attention and a
-place in the code — belongs to the domain alone: it exists to protect
-parallelism, in which the subject takes no part.
-
-A subject carries: a **name**, which *is* the instruction — "stay on the
-subject", "that's another subject", nothing to translate between what's on
-screen and what the agent must hold; a **scope** written by hand; **what has
-happened under it**, derived from the tasks that carry it and never declared; a
-**memory**; and a **document**. The memory is promoted, the document is written
-freely by the agent — the rule that separates them, and its reason, are under
-*Decision* below.
-
-The scope goes at the head of every turn of the thread that follows it, and
-**recentres without forbidding**. A thread that refuses flatly loses what was
-just said: it says it in one sentence, files it elsewhere, and comes back. There
-is no barrier here — only an instruction — and claiming otherwise would promise
-what we cannot deliver.
-
-**A subject sleeps, it does not die.** Its end belongs to the human and to
-nobody else: reopened six months later for a bug, it is doing its job. So we
-never ask "are you closing it?", and the list tolerates a dozen dormant ones
-without sorting or shortening them (§4). This is why the word is *subject* and
-not *workstream*: a workstream promises an end, and will end up demanding to
-know when it comes.
-
-**A capped thread stays disposable.** The subject does not make conversations
-non-fungible again (§2) — everything durable lives in files: the memory, the
-document, the tasks. The thread reads them, it never holds them. And "open the
-subject", which lands on the thread already attached rather than opening a
-second one, is a convenience, never a routing rule. You still speak where you
-are.
-
 ### Task
 
 A unit of work. May have subtasks. Belongs to a domain, carries a footprint, and
@@ -416,14 +355,13 @@ This is the end of "I'm explaining the same constraint for the fifth time". And
 it's the validation step that makes the difference: automatic memory is
 precisely what fails everywhere else.
 
-#### Five layers, and a scoped injection
+#### Four layers, and a scoped injection
 
 | level | contents | injected |
 |---|---|---|
 | **user** | how we want to be worked with — rare, very stable | always |
 | **project** | cross-cutting conventions, architecture decisions | always |
 | **domain** | what is only true here | only if the task is in it |
-| **subject** | what working on this piece has taught us | only under its cap |
 | **traces** | tasks, captures, logs | never in full, searchable |
 
 The injection **scoped by domain** is what sets this model apart from classic
@@ -431,13 +369,6 @@ agent memories, always global and always present. One domain's conventions have
 no business in the context of another's task. Consequence: the total can grow
 with the number of domains **without ever inflating a single context** — the
 division does the sorting for us, exactly as it does for parallelism.
-
-The **subject** level is the same mechanism one notch finer, and it is the one
-that has a chance of actually filling up: it is written where the work happens.
-A closed task under a cap is the moment the agent knows something the next one
-would have to rediscover — so that is where the entry is proposed, and where the
-human takes it or leaves it. A memory level with no moment that writes to it
-stays empty, however well specified.
 
 #### Bounded, and refusing rather than degrading
 
@@ -976,18 +907,6 @@ Testable: does "compaction + promoted decisions" hold up over three weeks?
 hold a given port and Rust builds serialise on the `target` lock. The real
 ceiling is probably 1 to 2 workbenches, for 3 to 6 checkouts. To be measured,
 not assumed — it changes the product's centre of gravity.
-
-**The subject, which has served nobody yet.** Built on 6 August, amended into
-this document on the 14th — and in between, on the very project that built it,
-`subjects.json` was back to empty by the following night, no thread carries a
-cap and no task carries one either. Two more surfaces were built on top of it
-regardless, which is exactly the embroidery its own task forbade until it had
-proved useful. The hypothesis written above is that a subject was not worth
-creating because nothing ever accumulated inside it, and that memory is what
-changes that. It is a hypothesis and nothing more. The test is not an opinion:
-create one, work under it for a week, and see whether anything lands in its
-memory. If nothing does, the object is wrong, and this amendment comes back
-out — not the code around it.
 
 ---
 

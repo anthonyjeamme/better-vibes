@@ -179,14 +179,6 @@
   color: var(--cold);
 }
 
-/* Un onglet qui tient un sujet. Le gras porte sur le libellé seul : l'onglet
- * garde sa taille et sa place, la rangée ne bouge pas d'un pixel quand un fil
- * se rattache. 600 et pas 700 — au-delà, le libellé grossit assez pour pousser
- * ses voisins, et on lirait le poids avant de lire le nom. */
-.tab.strong .pick {
-  font-weight: 600;
-}
-
 /* C'est à toi : un point plein après le libellé. Plein et petit plutôt qu'un
  * badge chiffré — il n'y a rien à compter, seulement un onglet à ouvrir. */
 .attention {

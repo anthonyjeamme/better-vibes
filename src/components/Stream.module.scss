@@ -878,61 +878,6 @@
   background: var(--surface-2);
 }
 
-/* « Rendre plus clair », sur la réponse du tour.
- *
- * Même famille que « copier » — en bas à droite, invisible jusqu'au survol —
- * et rangé à sa gauche : deux gestes sur le même message, celui qu'on fait le
- * plus souvent au bord.
- *
- * Il porte son mot, là où « copier » n'a qu'une icône. Une icône seule dirait
- * « quelque chose va se passer » sans dire quoi, et personne ne clique sur ça
- * quand le message qu'on n'a pas compris est déjà sous les yeux. */
-.clarify {
-  position: absolute;
-  bottom: 2px;
-  right: 28px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface-1);
-  color: var(--text-faint);
-  font-size: 11px;
-  line-height: 1;
-  white-space: nowrap;
-  opacity: 0;
-  transition:
-    opacity var(--t),
-    color var(--t),
-    background var(--t),
-    border-color var(--t);
-
-  &:hover:not(:disabled) {
-    background: var(--surface-3);
-    color: var(--text);
-  }
-
-  &:disabled {
-    cursor: default;
-  }
-
-  .agent:hover &,
-  &:focus-visible,
-  &.clarifyOn {
-    opacity: 1;
-  }
-
-  /* La version réécrite est à l'écran : le bouton le dit, sinon on ne sait
-     plus lequel des deux textes on est en train de lire. */
-  &.clarifyOn {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  }
-}
-
 /* Le corps d'une erreur : la phrase, puis le diagnostic.
  *
  * En colonne parce qu'il y a deux niveaux de lecture — ce qui s'est passé, et

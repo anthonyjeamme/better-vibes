@@ -84,20 +84,6 @@ pub struct Conversation {
     /// protège doit le rester en rouvrant le projet ailleurs.
     #[serde(default)]
     pub keep: bool,
-    /// **Le cap de ce fil** : l'identifiant d'un sujet, ou vide.
-    ///
-    /// Rattaché, le fil reçoit le cadrage du sujet en tête de chaque tour, et
-    /// l'agent ramène la discussion dessus au lieu de suivre la dérive. C'est
-    /// une instruction, pas une barrière — la barrière n'existe pas, et
-    /// prétendre le contraire serait mentir sur ce qu'un modèle sait tenir.
-    ///
-    /// Ça vit dans le dépôt parce que ça décrit la conversation, comme `keep` :
-    /// rouvrir le projet ailleurs doit rendre le même cap.
-    ///
-    /// Un identifiant qui ne désigne plus rien est ignoré : supprimer un sujet
-    /// ne touche pas aux fils, ils perdent seulement leur cap.
-    #[serde(default)]
-    pub subject: String,
 }
 
 fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
@@ -172,7 +158,6 @@ pub fn conversation_create(
             doc: String::new(),
             parent: String::new(),
             keep: false,
-            subject: String::new(),
         };
         match after.and_then(|a| list.iter().position(|c| c.id == a)) {
             Some(n) => list.insert(n + 1, fresh),
@@ -415,27 +400,6 @@ pub fn conversation_keep(
     })
 }
 
-/// Rattache un fil à un sujet, ou le détache — `subject` vide.
-///
-/// On ne vérifie pas que le sujet existe : le fichier des sujets peut être
-/// édité à la main, et refuser ici obligerait à tenir les deux fichiers
-/// synchronisés. Un identifiant mort ne fait rien, ce qui est la bonne réponse.
-#[tauri::command(async)]
-pub fn conversation_subject(
-    store: tauri::State<'_, SharedStore>,
-    project_id: String,
-    id: String,
-    subject: String,
-) -> Result<Vec<Conversation>, String> {
-    update(&store, &project_id, |list| {
-        let Some(c) = list.iter_mut().find(|c| c.id == id) else {
-            return false;
-        };
-        c.subject = subject.trim().to_string();
-        true
-    })
-}
-
 #[tauri::command(async)]
 pub fn conversation_rename(
     app: tauri::AppHandle,
@@ -515,11 +479,6 @@ pub fn spawn_fork(
             list[at].pane.clone()
         };
 
-        // **Le cap se transmet.** Un fil ouvert à côté d'un fil cadré travaille
-        // sur la même chose : le détacher obligerait à le recadrer à la main,
-        // et c'est le moment précis où personne ne le fait.
-        let subject = list[at].subject.clone();
-
         let fresh = Conversation {
             id: fresh_id(),
             title: title.trim().to_string(),
@@ -533,7 +492,6 @@ pub fn spawn_fork(
             doc: String::new(),
             parent: parent.to_string(),
             keep: false,
-            subject,
         };
         list.insert(at + 1, fresh.clone());
         made = Some(fresh);
@@ -607,85 +565,3 @@ pub async fn conversation_suggest_title(
     Ok(title)
 }
 
-/// Réécrire une réponse en clair, sans rien lui enlever.
-///
-/// **La consigne de brièveté a deux façons d'être suivie**, et le modèle prend
-/// systématiquement la mauvaise : plutôt que d'enlever des idées, il en serre
-/// trois par phrase. Le message tient à l'écran et se relit trois fois. La
-/// consigne de forme dans la situation (voir `situation.rs`) attaque la cause ;
-/// ceci est le recours quand elle n'a pas suffi.
-///
-/// **Réécrire, pas résumer.** C'est la seule chose qui rende le geste sûr : si
-/// le bouton pouvait couper, on n'oserait plus s'en servir sur un message qui
-/// contient une mauvaise nouvelle — donc précisément là où on en a besoin. Le
-/// texte d'origine reste affichable, c'est une bascule et pas un remplacement.
-const CLEAR_PROMPT: &str = r#"Voici la réponse d'un agent de code à un développeur. Elle est juste, mais trop dense : plusieurs idées sont tassées dans les mêmes phrases, et il faut la relire pour la comprendre.
-
-Réécris-la en clair. Six règles :
-
-1. Ne perds RIEN. Ce n'est pas un résumé. Chaque fait, chiffre, nom de fichier, réserve, mauvaise nouvelle et question doit se retrouver dans ta version. Si tu hésites entre couper et rallonger, rallonge.
-2. Une idée par paragraphe. Une phrase qui a besoin d'un tiret cadratin ou d'une incise pour tenir devient deux phrases.
-3. La réponse à la question posée en premier, sur une ligne.
-4. Le fait avant l'interprétation.
-5. Aucune image, aucune métaphore, aucun terme inventé. Nomme les choses. Si l'original dit « l'étage 2 », écris ce que c'est.
-6. Garde la langue de l'original, son balisage Markdown, et à l'identique : les chiffres, les chemins de fichiers, les identifiants et les extraits de code.
-
-Ne commente pas ton travail, n'annonce rien, ne mets pas de titre au-dessus. Rends le texte réécrit, et rien d'autre.
-
-Le texte :
-"#;
-
-/// Le bouton « rendre plus clair », posé sur la dernière réponse.
-///
-/// **Par un agent jetable, pas par un tour du fil.** Rendre un texte clair ne
-/// demande pas la conversation, seulement le texte : un tour de l'agent
-/// relirait 200 000 jetons de contexte pour un travail qui n'en a pas besoin.
-/// Quelques centimes contre une vingtaine.
-///
-/// **Et chaque clic laisse une ligne dans `usage.jsonl`**, puisque c'est ce que
-/// `oneshot` fait de ses agents jetables (voir `usage.rs`). Rien à instrumenter :
-/// le compteur d'obscurité est un effet de bord du chemin le moins cher. C'est
-/// lui qui dira si la consigne de forme fait son travail — sans quoi ce bouton
-/// serait un pansement agréable qui empêche de soigner la cause.
-#[tauri::command]
-pub async fn conversation_clarify(
-    app: tauri::AppHandle,
-    store: tauri::State<'_, SharedStore>,
-    project_id: String,
-    text: String,
-) -> Result<String, String> {
-    if text.trim().is_empty() {
-        return Err("rien à réécrire".into());
-    }
-
-    let cwd = crate::projects::root_of(&store, &project_id)?
-        .to_string_lossy()
-        .to_string();
-
-    // **Pas de troncature.** Un message coupé au milieu serait réécrit comme
-    // s'il finissait là, et la règle « ne perds rien » deviendrait un mensonge.
-    // Une réponse d'agent tient de toute façon en quelques milliers de jetons.
-    let prompt = format!("{CLEAR_PROMPT}{text}");
-
-    let handle = app.clone();
-    // Sonnet et pas Haiku : c'est une tâche d'écriture, et le risque n'est pas
-    // la lenteur, c'est qu'une nuance soit aplatie par un modèle pressé.
-    let said = tauri::async_runtime::spawn_blocking(move || {
-        crate::acp::oneshot(
-            &handle,
-            &cwd,
-            "clarify",
-            &prompt,
-            Some("sonnet"),
-            std::time::Duration::from_secs(120),
-        )
-    })
-    .await
-    .map_err(|e| format!("réécriture interrompue : {e}"))??;
-
-    let out = said.trim().to_string();
-    if out.is_empty() {
-        return Err("réécriture vide".into());
-    }
-    Ok(out)
-}

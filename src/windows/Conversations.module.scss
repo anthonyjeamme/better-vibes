@@ -153,25 +153,6 @@
   }
 }
 
-// Le même bouton, un autre glyphe : la boussole du panneau des sujets, teintée
-// de la couleur du fil au lieu d'en être remplie. L'anneau de survol du rond ne
-// vaut plus rien autour d'une icône — un fond fait le même travail sans la
-// serrer.
-.dot.capped {
-  width: auto;
-  height: auto;
-  display: inline-flex;
-  border-radius: 5px;
-  background: transparent;
-  margin: -2px;
-  padding: 2px;
-
-  &:hover {
-    box-shadow: none;
-    background: var(--surface-3);
-  }
-}
-
 // Rendue dans un portail sur `body` : la rangée d'onglets rogne ce qui
 // dépasse, aucun `z-index` n'en sort. Posée au coin et invisible le temps
 // d'être mesurée, puis recalée sous sa pastille — même geste que le menu

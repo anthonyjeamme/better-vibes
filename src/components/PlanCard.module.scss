@@ -1,0 +1,82 @@
+// Le plan : le même cadre que la question de l'agent, parce que c'est une
+// question — mais qui se lit en liste.
+.PlanCard {
+  flex: 0 0 auto;
+  margin: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--n-600) 60%, transparent);
+  background: var(--surface-1);
+  font-size: 12.5px;
+  line-height: 1.45;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.steps,
+.skip {
+  margin: 0 0 8px;
+  padding-left: 20px;
+
+  li + li {
+    margin-top: 2px;
+  }
+}
+
+.skip {
+  color: var(--text-muted);
+}
+
+.label {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin: 6px 0 4px;
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.option {
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-0);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text);
+  }
+
+  &.on {
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.orelse {
+  font-size: 11px;
+  color: var(--text-faint);
+}

@@ -475,6 +475,31 @@ fn all_tools() -> Value {
         // « outil inconnu » coûterait un tour. Le nettoyage est un travail à
         // part, pas un effet de bord de celui-ci.
         {
+            "name": "plan",
+            "description": "Propose ton plan à l'humain AVANT d'écrire du code, et attends sa réponse. Appelle-le dès qu'il te demande un plan (« fais un plan », « propose-moi », « comment tu ferais »), et de toi-même avant tout travail qui touche plusieurs fichiers ou qui t'oblige à choisir à sa place — un comportement, une UX, une structure. Pas pour une retouche d'une ligne. Il l'affiche dans un encadré à part, pas dans ton message : n'y répète donc pas le plan. ÉCRIS POUR QUELQU'UN QUI N'A PAS LU LE CODE : des phrases courtes, ce qui change pour lui, pas les noms de fonctions. La réponse dit s'il valide, ce qu'il a choisi, ou sa correction ; ne code qu'après un « validé ».",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "le sujet, en quelques mots" },
+                    "steps": { "type": "array", "items": { "type": "string" }, "description": "ce que tu vas faire, 3 à 5 lignes, une idée par ligne, sans jargon" },
+                    "skip": { "type": "array", "items": { "type": "string" }, "description": "ce que tu ne feras PAS, quand ça pourrait surprendre. Vide sinon" },
+                    "choices": {
+                        "type": "array",
+                        "description": "les décisions qui lui reviennent, chacune avec ses options. Mets ta recommandation en premier. Vide s'il n'y a rien à trancher",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "question": { "type": "string" },
+                                "options": { "type": "array", "items": { "type": "string" } }
+                            },
+                            "required": ["question", "options"], "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["title", "steps"], "additionalProperties": false
+            }
+        },
+        {
             "name": "fork",
             "description": "Ouvre une conversation PARALLÈLE à partir de celle-ci et lui confie un travail. Elle hérite de tout ce qu'on vient de se dire — tu n'as rien à réexpliquer — puis part de son côté : elle travaille pendant que ce fil-ci continue. Deux usages, un seul outil : quand un travail va produire beaucoup de bruit (essais, lectures, allers-retours) et que ce fil doit rester lisible ; et quand tu veux lancer quelque chose sans bloquer la conversation. Rend la main TOUT DE SUITE, sans le résultat : un repère s'affiche ici, l'humain ira le lire quand il voudra. N'attends rien d'elle dans ce tour-ci. À ne pas utiliser pour ce qui tient en une réponse — un fil de plus a un coût.",
             "inputSchema": {
@@ -773,6 +798,63 @@ fn ready_text(
             "« {} » est lancé. Aucun port déclaré ni détecté : impossible de vérifier qu'il est prêt — je ne le prétends pas.",
             service.name
         ),
+    }
+}
+
+/// Pose une question à l'humain — ou un plan — et attend sa réponse.
+///
+/// Blocking, and that's the point: the agent really stops. It's only possible
+/// because each request has its own thread — otherwise the whole server would
+/// wait with it. `plan` absent, c'est une question ; présent, l'interface
+/// dessine l'encadré de plan à la place.
+fn wait_human(
+    app: &AppHandle,
+    caller: &Caller,
+    question: &str,
+    options: Value,
+    plan: Option<Value>,
+) -> Result<Value, String> {
+    let server = app.state::<McpServer>();
+    let ask_id = server
+        .next_ask
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    held(&server.asks).insert(ask_id, tx);
+
+    let _ = app.emit(
+        "acp://ask",
+        json!({
+            "conversation": caller.conversation,
+            "askId": ask_id,
+            "question": question,
+            "options": options,
+            "plan": plan,
+        }),
+    );
+
+    // Long, because we're waiting for a human who is entitled to go and
+    // get a coffee. But bounded: a forgotten question must not keep an
+    // agent alive indefinitely.
+    //
+    // **Et borné par la même règle que tout le reste : on répond avant
+    // le client.** `runs::WAIT_MAX` la porte — dix minutes contre les
+    // quinze de `MCP_TOOL_TIMEOUT`, cinq de marge. Ici on attendait
+    // trente minutes, soit le double du plafond : à quinze, le moteur
+    // coupait l'appel et rendait à l'agent une erreur anglaise qui
+    // n'est pas la nôtre. Et comme le nettoyage n'a lieu qu'au retour
+    // de l'attente, la question restait encore un quart d'heure dans la
+    // table, prête à recevoir une réponse que plus personne n'écoutait.
+    //
+    // The answer says **how** it was given. A bare string didn't tell a
+    // click from a keystroke: over several questions in a row, nothing
+    // recalled which one was being answered, nor whether “Section in the
+    // task” was one of the choices or an idea of their own.
+    match rx.recv_timeout(crate::runs::WAIT_MAX) {
+        Ok(answer) => Ok(text_result(answer)),
+        Err(_) => {
+            held(&server.asks).remove(&ask_id);
+            Err("pas de réponse — la question est restée sans suite.".into())
+        }
     }
 }
 
@@ -1162,54 +1244,32 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
         // Blocking, and that's the point: the agent really stops. It's only
         // possible because each request has its own thread — otherwise the whole
         // server would wait with it.
+        // --- le plan
+        //
+        // La même attente que `ask`, et pour la même raison : l'agent s'arrête
+        // vraiment. Ce qui change, c'est ce que l'interface dessine — un
+        // encadré de plan, pas une question — d'où le champ `plan` en plus.
+        "plan" => {
+            let title = args
+                .get("title")
+                .and_then(Value::as_str)
+                .ok_or("paramètre `title` manquant")?;
+            let list = |k: &str| args.get(k).cloned().unwrap_or(json!([]));
+            let plan = json!({
+                "steps": list("steps"),
+                "skip": list("skip"),
+                "choices": list("choices"),
+            });
+            wait_human(app, caller, title, json!([]), Some(plan))
+        }
+
         "ask" => {
             let question = args
                 .get("question")
                 .and_then(Value::as_str)
                 .ok_or("paramètre `question` manquant")?;
             let options = args.get("options").cloned().unwrap_or(json!([]));
-
-            let server = app.state::<McpServer>();
-            let ask_id = server
-                .next_ask
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            held(&server.asks).insert(ask_id, tx);
-
-            let _ = app.emit(
-                "acp://ask",
-                json!({
-                    "conversation": caller.conversation,
-                    "askId": ask_id,
-                    "question": question,
-                    "options": options,
-                }),
-            );
-
-            // Long, because we're waiting for a human who is entitled to go and
-            // get a coffee. But bounded: a forgotten question must not keep an
-            // agent alive indefinitely.
-            //
-            // **Et borné par la même règle que tout le reste : on répond avant
-            // le client.** `runs::WAIT_MAX` la porte — dix minutes contre les
-            // quinze de `MCP_TOOL_TIMEOUT`, cinq de marge. Ici on attendait
-            // trente minutes, soit le double du plafond : à quinze, le moteur
-            // coupait l'appel et rendait à l'agent une erreur anglaise qui
-            // n'est pas la nôtre. Et comme le nettoyage n'a lieu qu'au retour
-            // de l'attente, la question restait encore un quart d'heure dans la
-            // table, prête à recevoir une réponse que plus personne n'écoutait.
-            //
-            // The answer says **how** it was given. A bare string didn't tell a
-            // click from a keystroke: over several questions in a row, nothing
-            // recalled which one was being answered, nor whether “Section in the
-            // task” was one of the choices or an idea of their own.
-            match rx.recv_timeout(crate::runs::WAIT_MAX) {
-                Ok(answer) => Ok(text_result(answer)),
-                Err(_) => {
-                    held(&server.asks).remove(&ask_id);
-                    Err("pas de réponse — la question est restée sans suite.".into())
-                }
-            }
+            wait_human(app, caller, question, options, None)
         }
 
         // --- un message à quelqu'un de l'organisation
@@ -1416,21 +1476,6 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 args.get("request").and_then(Value::as_str).map(str::to_string),
                 args.get("parent").and_then(Value::as_str).map(str::to_string),
                 args.get("born").and_then(Value::as_str).map(str::to_string),
-                // **Le sujet vient du fil, pas de l'agent.** Il n'est donc dans
-                // aucun schéma d'outil, et c'est délibéré : l'atelier sait déjà
-                // sous quel cap on parle, le demander n'ajouterait qu'une
-                // occasion de se tromper. Un rattachement faux est pire
-                // qu'absent — il ferait remonter sous un cap du travail qui n'en
-                // relève pas, et c'est justement ce qu'on cherche à rendre
-                // fiable.
-                //
-                // Vide hors d'un fil (l'atelier, une capture) : il n'y a alors
-                // aucun cap, et `create_of` vérifie de toute façon que celui-ci
-                // existe encore.
-                crate::conversations::conversations_list(store.clone(), project_id.to_string())
-                    .into_iter()
-                    .find(|c| c.id == caller.conversation)
-                    .map(|c| c.subject),
                 args.get("domain")
                     .and_then(Value::as_array)
                     .map(|a| {

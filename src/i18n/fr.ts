@@ -397,28 +397,12 @@ const fr: Partial_<Catalogue> = {
     scopeUser: "Partout",
   },
 
-  subjects: {
-    title: "Les sujets",
-    add: "Nouveau sujet",
-    edit: "Éditer",
-    namePlaceholder: "Éditeur de HUD…",
-    empty:
-      "Rien pour l'instant. Un sujet est ce sur quoi un fil revient — plus long qu'une tâche, plus court que le projet.",
-    noScope:
-      "Aucun cadrage écrit : le nom seul fera office de cap, ce qui marche moins bien.",
-    scopePlaceholder:
-      "Ce que ce sujet couvre, et ce qu'il ne couvre pas. Ce texte part en tête de chaque tour du fil qui le suit — écris-le pour qu'il serve, pas pour qu'il se lise.",
-    // La barre en tête du fil. L'infobulle dit ce qu'on gagne à déplier, parce
-    // qu'une ligne repliée ne montre pas ce qu'elle cache.
-    barHint: "Le cap de ce fil — déplier pour le cadrage et les tâches",
-    // Repliée, la barre montre la première ligne du cadrage. Sans cadrage, elle
-    // dit le manque plutôt que de répéter le nom qui est déjà sur l'onglet.
-    barBare: "Aucun cadrage écrit",
-    openOne: "1 ouverte",
-    open: "{n} ouvertes",
-    doneOne: "1 faite",
-    done: "{n} faites",
-    nothingYet: "Aucune tâche sous ce cap pour l'instant.",
+  links: {
+    title: "Liens",
+    add: "Nouveau lien",
+    empty: "Rien pour l'instant. Les adresses qu'on rouvre tout le temps — la console Supabase, un tableau de bord.",
+    namePlaceholder: "nom (au choix)…",
+    urlPlaceholder: "adresse…",
   },
 
   threads: {
@@ -490,7 +474,7 @@ const fr: Partial_<Catalogue> = {
     inbox: "Inbox",
     tasks: "Tâches",
     threads: "Fils",
-    subjects: "Sujets",
+    links: "Liens",
     quota: "Forfait",
     captures: "Captures",
   },
@@ -628,6 +612,23 @@ const fr: Partial_<Catalogue> = {
     subtitle: "Ce que l'outil sait, et ce qu'il dirait à un agent maintenant.",
   },
 
+  planCard: {
+    skip: "Ce que je ne fais pas",
+    choices: "Choix :",
+    validated: "Validé.",
+    validate: "Valider",
+    orElse: "ou écris ta correction dans le champ",
+  },
+  threadFiles: {
+    count: "{count} fichier(s) touché(s)",
+    dirty: "{count} à commiter",
+    unpushed: "{count} commit(s) non poussé(s)",
+    allPushed: "tout est poussé",
+    pushedCount: "{count} déjà poussé(s) ou inchangé(s)",
+    state_dirty: "Modifié, pas commité",
+    state_committed: "Commité, pas encore poussé",
+    state_pushed: "Poussé",
+  },
   taskDetail: {
     openTab: "Ouvrir en onglet",
     updated: "modifiée {when}",
@@ -783,10 +784,6 @@ const fr: Partial_<Catalogue> = {
     resend: "Renvoyer",
     relaunch: "Reprendre",
     tools: "Outils",
-    clarify: "Rendre plus clair",
-    clarifyHint:
-      "Réécrire cette réponse en clair — une idée par paragraphe, sans rien perdre. L’original reste à un clic.",
-    clarifyBack: "L’original",
     copy: "Copier le message",
     copied: "Copié",
     compactTitle: "Compactage de la conversation",
@@ -957,7 +954,6 @@ const fr: Partial_<Catalogue> = {
     split: "Scinder — un cadre à côté",
     closeFrame: "Fermer ce cadre",
     colour: "Couleur",
-    tabSubject: "{title} — suit « {subject} »",
     send: "Envoyer — Entrée",
     removeQueued: "Retirer de la file",
     openLogs: "Voir la sortie",

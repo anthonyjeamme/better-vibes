@@ -24,7 +24,7 @@ import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ChevronDown, ChevronUp, Columns2, Compass, Copy, CornerUpLeft, FileText, Hash, List, ListChecks, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Columns2, Copy, CornerUpLeft, FileText, Hash, List, ListChecks, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import ColdNotice from "../components/ColdNotice";
 import ContextRing from "../components/ContextRing";
 import Elicitation from "../components/Elicitation";
@@ -34,7 +34,8 @@ import {
   type ContextMenuItem,
 } from "../components/ContextMenu";
 import Select from "../components/Select";
-import SubjectBar from "../components/SubjectBar";
+import ThreadFiles from "../components/ThreadFiles";
+import PlanCard from "../components/PlanCard";
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
 import Chain from "../components/Chain";
@@ -64,8 +65,6 @@ import {
 } from "../store/acpStream";
 import { looking, raise, settle, settleNeeds, useAttention } from "../store/attention";
 import { useOpenConversation } from "../store/openConversation";
-import { useOpenSubject } from "../store/openSubject";
-import { useSubjects, type Subject } from "../store/subjects";
 import { useOpenDoc } from "../store/openDoc";
 import { useOpenTaskTab } from "../store/openTaskTab";
 import Document from "../components/Document";
@@ -91,8 +90,6 @@ interface Conversation {
   parent: string;
   /** Protégée du compactage automatique. Voir `conversations.rs`. */
   keep: boolean;
-  /** Le sujet que ce fil suit, ou vide. Voir `subjects.rs`. */
-  subject: string;
 }
 
 /**
@@ -317,9 +314,6 @@ const collide: CollisionDetection = (args) => {
  * Le bloc-notes porte son icône, les fils portent leur pastille : une couleur
  * ne veut rien dire sur une note — elle ne colore aucun message et ne se
  * choisit nulle part.
- *
- * Un fil qui suit un sujet garde la pastille — c'est un bouton, pas un décor —
- * mais elle change de glyphe. Voir `ColorDot`.
  */
 function leadOf(c: Conversation, onColor: (color: string) => void) {
   if (c.kind === "notes") return <NotebookPen size={11} strokeWidth={1.75} />;
@@ -331,22 +325,6 @@ function leadOf(c: Conversation, onColor: (color: string) => void) {
   // Une tâche : sa couleur, s'il en faut une, est son état — dans la fiche.
   if (c.kind === "task") return <ListChecks size={11} strokeWidth={1.75} />;
   return <ColorDot conv={c} onColor={onColor} />;
-}
-
-/**
- * L'infobulle d'un onglet.
- *
- * La boussole dit qu'un fil suit un cap, elle ne dit pas lequel — et le libellé
- * est le titre du fil, jamais le nom du sujet. Rien à l'écran ne le nommait ;
- * l'infobulle le fait, puisqu'elle est déjà là et qu'elle ne coûte pas de
- * place.
- */
-function tipOf(c: Conversation, subjects: Subject[]): string {
-  const label = c.title || "Untitled";
-  const name = subjects.find((s) => s.id === c.subject)?.name;
-  return name
-    ? translate("conversation.tabSubject", { title: label, subject: name })
-    : label;
 }
 
 /**
@@ -386,7 +364,6 @@ function Thread({
   visible,
   pending,
   onRename,
-  onSubject,
   onChoose,
   renderTask,
   onDrop,
@@ -401,8 +378,6 @@ function Thread({
   /** A fresh tab: it's waiting to know which session to open. */
   pending: boolean;
   onRename: (title: string) => void;
-  /** Poser ou retirer le cap. Vide = détacher. */
-  onSubject: (subject: string) => void;
   onChoose: (
     resume?: PastSession,
     kind?: string,
@@ -413,12 +388,6 @@ function Thread({
 }) {
   const t = useT();
   const s = useAcpStream(conv.id);
-  const subjects = useSubjects(projectId);
-  /* Le sujet que ce fil suit, résolu ici plutôt que dans la barre : `subjects`
-     est déjà lu à cet étage pour l'infobulle des onglets, et un sujet supprimé
-     laisse un identifiant qui ne désigne plus rien — un fil perd son cap sans
-     que rien ne casse, ce qui est la règle décidée dans `subjects.rs`. */
-  const cap = subjects.find((x) => x.id === conv.subject);
   const api = streamOf(conv.id);
 
   /* **C'est à toi.** Le flux dit quand le tour revient à l'humain (`handed`) ;
@@ -1299,14 +1268,7 @@ function Thread({
         </div>
       )}
 
-      {/* Le cap de ce fil, s'il en a un.
-       *
-       * **Sous la permission et le refus, au-dessus du fil.** Ces deux-là
-       * bloquent quelque chose et ne durent qu'un instant ; le cap ne bloque
-       * rien et ne bouge pas. L'urgent passe devant, le permanent s'installe. */}
-      {cap && (
-        <SubjectBar projectId={projectId} subject={cap} title={conv.title} />
-      )}
+      <ThreadFiles projectId={projectId} thread={conv.id} turnSeq={s.turnSeq} />
 
       <div {...cn("body")} ref={holdBox} onScroll={follow}>
         {/* Ce que tu as demandé pour obtenir ce que tu lis.
@@ -1396,7 +1358,17 @@ function Thread({
 
       {/* The agent's question. It really is waiting — its thread is blocked — so
           it comes before everything else. */}
-      {s.ask && (
+      {s.ask?.plan && (
+        <PlanCard
+          title={s.ask.question}
+          plan={s.ask.plan}
+          onAnswer={(text) => {
+            catchUp();
+            api.answerAsk(text);
+          }}
+        />
+      )}
+      {s.ask && !s.ask.plan && (
         <div {...cn("ask")}>
           <div {...cn("question")}>{s.ask.question}</div>
           <div {...cn("choices")}>
@@ -1779,12 +1751,6 @@ function Thread({
                 keep: !conv.keep,
               }).catch(() => {})
             }
-            /* Le cap se pose ici aussi : un fil se rattache à un sujet bien
-               plus souvent qu'il ne naît d'un, et l'anneau est le seul menu
-               qui n'appartienne qu'à cette conversation. */
-            subjects={subjects}
-            subject={conv.subject}
-            onSubject={onSubject}
             /* Les serveurs MCP, pour la raison écrite dans `ContextRing` : une
                liste d'outils est du contexte, et c'est ici qu'on regarde ce que
                la conversation occupe. */
@@ -1816,12 +1782,6 @@ function Thread({
  * So it goes into a portal, like the context menu, and places itself from the
  * dot's **real rectangle**. Outside the flow, it knows nothing of what carries
  * it; that is precisely what we want.
- *
- * **Un fil qui suit un sujet porte la boussole du panneau à la place du rond,
- * et rien d'autre ne change.** Remplacer le bouton par une simple icône aurait
- * fait perdre la couleur sur exactement les fils qu'on garde le plus
- * longtemps ; ici le geste est le même, la couleur passe dans le trait, et
- * l'icône dit ce que la pastille ne disait pas.
  */
 function ColorDot({
   conv,
@@ -1899,24 +1859,15 @@ function ColorDot({
     };
   }, [open, place]);
 
-  const capped = !!conv.subject;
-
   return (
     <>
       <button
         ref={dot}
-        {...cn("dot", { capped })}
-        // La couleur teinte le trait de la boussole, le fond du rond : dans les
-        // deux cas c'est elle qu'on lit, et le choix reste à un clic.
-        style={
-          capped
-            ? { color: hexOf(conv.color) }
-            : { background: hexOf(conv.color) }
-        }
+        {...cn("dot")}
+        style={{ background: hexOf(conv.color) }}
         title={t("conversation.colour")}
         onClick={() => setOpen((v) => !v)}
       >
-        {capped && <Compass size={11} strokeWidth={2} />}
       </button>
 
       {open &&
@@ -2002,10 +1953,6 @@ export default function Conversations({
   renderTask?: RenderTask;
 }) {
   const t = useT();
-  // Lus ici pour l'infobulle des onglets : un fil ne porte que l'identifiant de
-  // son cap, et c'est le nom qu'on veut lire.
-  const subjects = useSubjects(projectId);
-
   // The stream is held between two dictations — that's what makes the second
   // one instant — but held forever, the OS microphone light stays on for a
   // surface you've left. The preview releases it on the way out
@@ -2115,10 +2062,8 @@ export default function Conversations({
       after?: string;
       pane?: string;
       ask?: boolean;
-      /** Un nom donné d'avance, quand l'appelant en a un — un sujet, par exemple. */
+      /** Un nom donné d'avance, quand l'appelant en a un. */
       title?: string;
-      /** Le cap que ce fil suivra. Voir `subjects.rs`. */
-      subject?: string;
     }) => {
       const id = freshId();
       const fresh: Conversation = {
@@ -2132,7 +2077,6 @@ export default function Conversations({
         doc: "",
         parent: "",
         keep: false,
-        subject: opts.subject ?? "",
       };
       // The tab appears at the moment of the click. We're the ones drawing its
       // identifier, so nothing hinges on the call returning: the file will only
@@ -2151,18 +2095,6 @@ export default function Conversations({
         pane: opts.pane ?? null,
         pending: opts.ask ?? false,
       })
-        // Le cap se pose après coup : `conversation_create` ne connaît que ce
-        // qui fait un onglet, et un sujet n'en fait pas partie — c'est une
-        // chose qu'on lui accroche, comme la couleur ou la protection.
-        .then(() =>
-          opts.subject
-            ? invoke("conversation_subject", {
-                projectId,
-                id,
-                subject: opts.subject,
-              })
-            : null
-        )
         .catch(() => {});
       return id;
     },
@@ -2479,33 +2411,6 @@ export default function Conversations({
   );
 
   /**
-   * « Parle-moi de ce sujet », dit depuis la colonne de droite.
-   *
-   * **Un fil par sujet, pas un de plus.** Le geste est celui de quelqu'un qui
-   * veut reprendre là où il en était : ouvrir un deuxième fil sur le même cap
-   * remplirait la rangée de doublons, et surtout couperait en deux la mémoire
-   * de ce sujet — ce qui est précisément ce qu'on essayait d'éviter en le
-   * créant. Le même raisonnement que les onglets de document, pour la même
-   * raison.
-   *
-   * Le fil s'ouvre en attente de choix, comme n'importe quel onglet neuf : rien
-   * ne décide à la place de quelqu'un s'il reprend une session ou s'il repart.
-   */
-  useOpenSubject(
-    useCallback(
-      (id: string, name: string) => {
-        const found = list.find((c) => c.subject === id && !c.kind);
-        if (found) {
-          setActive((a) => ({ ...a, [paneOf(found)]: found.id }));
-          return;
-        }
-        create({ ask: true, title: name, subject: id });
-      },
-      [list, create]
-    )
-  );
-
-  /**
    * « Ouvre ce fichier », dit depuis un chemin cliqué dans un fil.
    *
    * **Déjà ouvert : on y va, on ne le rouvre pas.** Le chemin est l'identité du
@@ -2546,7 +2451,6 @@ export default function Conversations({
               doc: doc.path,
               parent: "",
               keep: false,
-              subject: "",
             };
             setList((l) => [...l, fresh]);
             setActive((a) => ({ ...a, [fresh.pane]: id }));
@@ -2600,7 +2504,6 @@ export default function Conversations({
           doc: task,
           parent: "",
           keep: false,
-          subject: "",
         };
         setList((l) => [...l, fresh]);
         setActive((a) => ({ ...a, [fresh.pane]: id }));
@@ -2875,14 +2778,6 @@ export default function Conversations({
           );
         };
 
-        /** Poser ou retirer le cap d'un fil. `subject` vide = le détacher. */
-        const recap = (id: string, subject: string) => {
-          setList((l) => l.map((c) => (c.id === id ? { ...c, subject } : c)));
-          void invoke("conversation_subject", { projectId, id, subject }).catch(
-            () => {}
-          );
-        };
-
         const reorder = (id: string, to: number) => {
           setList((l) => moveWithin(l, id, to));
           void invoke("conversation_move", { projectId, id, to }).catch(() => {});
@@ -2928,14 +2823,10 @@ export default function Conversations({
                 items={pane.tabs.map((t) => ({
                   id: t.id,
                   label: t.title || "Untitled",
-                  title: tipOf(t, subjects),
+                  title: t.title || "Untitled",
                   lead: leadOf(t, (color) => void recolor(t.id, color)),
                   cold: cold.has(t.id),
                   attention: attention[t.id],
-                  // Un fil cadré n'est pas un fil de passage : son libellé se
-                  // lit avant les autres. La boussole le disait déjà, mais à
-                  // onze pixels et au milieu de pastilles rondes.
-                  strong: !!t.subject,
                 }))}
                 active={current.id}
                 closable={list.length > 1}
@@ -2993,7 +2884,6 @@ export default function Conversations({
                   visible={t.id === current.id}
                   pending={t.pending}
                   onRename={(title) => void rename(t.id, title)}
-                  onSubject={(subject) => recap(t.id, subject)}
                   onChoose={(resume, kind, doc, dir) =>
                     choose(t.id, resume, kind, doc, dir)
                   }
@@ -3094,7 +2984,6 @@ export default function Conversations({
               label: carried.title || "Untitled",
               lead: leadOf(carried, () => {}),
               cold: cold.has(carried.id),
-              strong: !!carried.subject,
             }}
           />
         )}

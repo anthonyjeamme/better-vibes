@@ -114,8 +114,7 @@ fn clip(text: &str, max: usize) -> String {
 /// turn, not in a report.
 ///
 /// `conversation` : le fil pour lequel on prépare le tour. Le bloc est presque
-/// entièrement commun au projet, mais le cap ne l'est pas — c'est la seule
-/// chose ici qui appartienne à un onglet plutôt qu'au dépôt.
+/// entièrement commun au projet ; seul ce qui touche aux onglets de tâche en dépend.
 pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
     let store = app.state::<SharedStore>();
     let mut out = String::new();
@@ -683,6 +682,19 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
         }
     }
 
+    // --- le plan
+    //
+    // **Dit ici, pas seulement dans l'outil.** `ask` a été retiré faute
+    // d'appels : zéro sur 93 460 réponses. Une description d'outil se perd
+    // dans la liste ; une ligne de situation se lit à chaque tour. Le plan est
+    // le geste qu'on veut voir revenir, alors il a les deux.
+    out.push_str(
+        "\nUn plan se propose par l'outil `plan` de better-vibes, jamais dans ton\n\
+         message : quand l'humain en demande un, et de toi-même avant un travail\n\
+         qui touche plusieurs fichiers ou t'oblige à choisir à sa place. Il attend\n\
+         sa réponse ; tu ne codes qu'après un « validé ».\n",
+    );
+
     // --- comment on parle ici
     //
     // **Une contrainte d'affichage, dite comme telle.** Le fil replie tout ce
@@ -734,116 +746,6 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
          la mauvaise nouvelle.\n",
     );
 
-    // --- le cap de ce fil
-    //
-    // **En dernier, et c'est délibéré.** Tout ce qui précède décrit le projet ;
-    // ceci dit ce que cette conversation-ci a le droit d'être. Une consigne de
-    // cadrage doit gagner contre le reste du bloc, et ce qu'on lit en dernier
-    // pèse plus lourd que ce qu'on a lu au début.
-    //
-    // Elle recentre, elle n'interdit pas. Un fil qui refuse sèchement fait
-    // perdre ce qu'on venait de dire : on le dit, on range ailleurs, et on
-    // revient. C'est la seule forme qu'un modèle puisse tenir honnêtement —
-    // il n'y a pas de barrière ici, seulement une instruction, et prétendre
-    // le contraire serait promettre ce qu'on ne peut pas livrer.
-    //
-    // Rien n'est verrouillé pendant ce calcul : on lit une liste, on la relâche,
-    // puis on lit l'autre fichier. Tenir le premier verrou en appelant le second
-    // lecteur suffirait à figer le tour.
-    let subject = if conversation.is_empty() {
-        None
-    } else {
-        crate::conversations::conversations_list(store.clone(), project_id.to_string())
-            .into_iter()
-            .find(|c| c.id == conversation)
-            .and_then(|c| crate::subjects::find(&store, project_id, &c.subject))
-    };
-    if let Some(s) = subject {
-        out.push_str(&format!("\n---\n\nLe cap de ce fil : « {} ».\n", s.name));
-        if !s.scope.trim().is_empty() {
-            out.push_str(&format!("{}\n", s.scope.trim()));
-        }
-
-        // **L'acquis du sujet, et pas seulement son intention.**
-        //
-        // Le cap et le cadrage sont deux textes écrits à la main : ils disent ce
-        // qu'on veut, jamais ce qui a déjà été fait. Un sujet est pourtant la
-        // brique censée survivre à un fil — reprendre revenait donc à
-        // reconstruire son état de zéro, et c'est ce qu'un agent a fait sous nos
-        // yeux, en se rabattant sur sa mémoire et un nom de branche plutôt que
-        // sur ce que l'atelier sait.
-        //
-        // **Les terminées y sont, et c'est le point.** Les ouvertes disent ce
-        // qui attend, les dernières fermées disent où on en est — c'est ça,
-        // l'acquis. Trois suffisent : au-delà on paie un journal que personne ne
-        // relit, et le fil des tâches reste ouvert à qui veut remonter.
-        if crate::mcp::tasks_enabled(app, project_id) {
-            use crate::tasks::TaskState::*;
-            let all = crate::tasks::list_of(&store, project_id);
-            let mine: Vec<&crate::tasks::Task> =
-                all.iter().filter(|t| t.subject == s.id).collect();
-
-            let open: Vec<&&crate::tasks::Task> = mine
-                .iter()
-                .filter(|t| !matches!(t.state, Terminee | Echouee | Annulee))
-                .collect();
-            if !open.is_empty() {
-                out.push_str("\nCe qui est ouvert dessus :\n");
-                for t in open.iter().take(MAX_TASKS) {
-                    out.push_str(&format!(
-                        "  {:<10} {}  {}\n",
-                        t.state.as_str(),
-                        t.id,
-                        clip(&t.title, 70)
-                    ));
-                }
-            }
-
-            // `list_of` rend déjà les tâches par `updated` décroissant : les
-            // premières sont les plus récemment touchées, ici comme au-dessus.
-            // C'est le bon ordre pour reprendre — pas celui de l'urgence, qui
-            // classe la liste du projet : sous un cap, ce qu'on vient de faire
-            // vaut mieux que ce qui crie le plus fort.
-            let done: Vec<&&crate::tasks::Task> = mine
-                .iter()
-                .filter(|t| matches!(t.state, Terminee | Echouee))
-                .take(3)
-                .collect();
-            if !done.is_empty() {
-                out.push_str("\nCe qui est déjà passé dessus :\n");
-                for t in done {
-                    out.push_str(&format!(
-                        "  {:<10} {}  {}\n",
-                        t.state.as_str(),
-                        t.id,
-                        clip(&t.title, 70)
-                    ));
-                }
-            }
-
-            if !mine.is_empty() {
-                out.push_str("Leur détail s'ouvre avec task_get.\n");
-            }
-            // **Dit même sur un sujet vide**, et c'est là que ça compte le plus :
-            // la première tâche du cap est celle où un agent cherche le
-            // paramètre qui n'existe pas. La même raison que pour le bloc des
-            // tâches plus haut — on parle de la création quand il n'y a encore
-            // rien, pas quand la liste est déjà pleine.
-            out.push_str(
-                "\nUne tâche créée dans ce fil est rattachée à ce cap toute seule : il n'y a\n\
-                 pas de paramètre pour ça, et rien à passer.\n",
-            );
-        }
-
-        out.push_str(
-            "\nTu réponds dans ce sujet. Ce qui n'en relève pas, tu le ranges au lieu de\n\
-             le traiter : dis-le en une phrase, propose d'en parler dans un autre fil ou\n\
-             de le noter, et reviens au sujet. Tu ne refuses pas sèchement — mais tu ne\n\
-             suis pas la dérive non plus, et si la discussion s'éloigne, c'est toi qui\n\
-             ramènes, sans qu'on ait à te le redemander.\n",
-        );
-    }
-
     out
 }
 
@@ -851,8 +753,7 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
 /// so it opens one connection per port. On the main thread, that's a freeze.
 ///
 /// `conversation` est facultatif : le panneau Technique montre le bloc du
-/// projet, hors de tout onglet. Il n'a alors pas de cap à montrer, et c'est
-/// exact — le cap n'existe que dans un fil.
+/// projet, hors de tout onglet.
 #[tauri::command]
 pub async fn situation(
     app: AppHandle,

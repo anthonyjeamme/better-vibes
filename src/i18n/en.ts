@@ -395,24 +395,12 @@ const en = {
     scopeUser: "Everywhere",
   },
 
-  subjects: {
-    title: "Subjects",
-    add: "New subject",
-    edit: "Edit",
-    namePlaceholder: "HUD editor…",
-    empty:
-      "Nothing yet. A subject is what a thread keeps coming back to — longer than a task, shorter than the project.",
-    noScope:
-      "No framing written: the name alone will do the steering, which works less well.",
-    scopePlaceholder:
-      "What this subject covers, and what it doesn't. This text goes out at the head of every turn in the thread that follows it — write it to be used, not to be read.",
-    barHint: "This thread's heading — unfold for the framing and the tasks",
-    barBare: "No framing written",
-    openOne: "1 open",
-    open: "{n} open",
-    doneOne: "1 done",
-    done: "{n} done",
-    nothingYet: "No task under this heading yet.",
+  links: {
+    title: "Links",
+    add: "New link",
+    empty: "Nothing yet. The addresses you keep reopening — the Supabase console, a dashboard.",
+    namePlaceholder: "name (optional)…",
+    urlPlaceholder: "address…",
   },
 
   threads: {
@@ -484,7 +472,7 @@ const en = {
     inbox: "Inbox",
     tasks: "Tasks",
     threads: "Threads",
-    subjects: "Subjects",
+    links: "Links",
     quota: "Plan",
     captures: "Captures",
   },
@@ -622,6 +610,23 @@ const en = {
     subtitle: "What the tool knows, and what it would tell an agent right now.",
   },
 
+  planCard: {
+    skip: "What I'm not doing",
+    choices: "Choices:",
+    validated: "Approved.",
+    validate: "Approve",
+    orElse: "or type your correction in the field",
+  },
+  threadFiles: {
+    count: "{count} file(s) touched",
+    dirty: "{count} to commit",
+    unpushed: "{count} unpushed commit(s)",
+    allPushed: "all pushed",
+    pushedCount: "{count} already pushed or unchanged",
+    state_dirty: "Changed, not committed",
+    state_committed: "Committed, not pushed yet",
+    state_pushed: "Pushed",
+  },
   taskDetail: {
     openTab: "Open in a tab",
     updated: "updated {when}",
@@ -780,10 +785,6 @@ const en = {
     tools: "Tools",
     copy: "Copy the message",
     copied: "Copied",
-    clarify: "Make it clearer",
-    clarifyHint:
-      "Rewrite this answer plainly — one idea per paragraph, nothing left out. The original stays one click away.",
-    clarifyBack: "Original",
     compactTitle: "Conversation compaction",
     compactAuto: "auto",
     compactAutoIdle:
@@ -958,7 +959,6 @@ const en = {
     split: "Split — a frame beside",
     closeFrame: "Close this frame",
     colour: "Colour",
-    tabSubject: "{title} — follows “{subject}”",
     send: "Send — Enter",
     removeQueued: "Remove from queue",
     openLogs: "See the output",

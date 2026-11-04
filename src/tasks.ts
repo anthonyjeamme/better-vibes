@@ -81,14 +81,6 @@ export interface Task {
    * seule origine : un ensemble deviendrait un « voir aussi ».
    */
   born: string;
-  /**
-   * **Le sujet dont cette tâche relève.** Vide hors de tout cap.
-   *
-   * Posé par l'atelier au moment de la création, depuis le fil où elle est née
-   * — jamais saisi. C'est ce lien qui donne un acquis à un sujet : sans lui, un
-   * cap ne dit que l'intention, et reprendre un fil oblige à tout reconstruire.
-   */
-  subject: string;
   /** The capture this subtask resolves, if there is one. */
   capture: string;
   /** Relative path to the shot of the spot, copied from the capture. */

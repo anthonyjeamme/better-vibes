@@ -1,0 +1,89 @@
+.Links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+// Le titre porte l'ajout : c'est la seule action qui ne vise aucune ligne.
+.head {
+  margin-bottom: 6px;
+}
+
+.add {
+  margin-left: auto;
+  display: inline-flex;
+  padding: 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+
+  &:hover {
+    color: var(--text);
+    background: var(--surface-3);
+  }
+}
+
+.empty {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-faint);
+}
+
+.row {
+  display: flex;
+  border-radius: 6px;
+
+  &:hover {
+    background: var(--surface-2);
+  }
+}
+
+// Le nom est le bouton ; l'adresse est dans l'infobulle.
+.name {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &:hover {
+    color: var(--text);
+  }
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0 8px;
+
+  input {
+    width: 100%;
+    padding: 5px 8px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-0);
+    color: var(--text);
+    font-size: 11.5px;
+    font-family: inherit;
+
+    &:focus {
+      outline: none;
+      border-color: var(--n-600);
+    }
+  }
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
