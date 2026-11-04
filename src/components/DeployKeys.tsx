@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Check } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
+import type { Project } from "../types";
 import styles from "./DeployKeys.module.scss";
 
 const cn = getClassName(styles);
@@ -18,6 +19,8 @@ export interface DeployKey {
   /** Le compte qu'elle ouvre, lu chez le fournisseur : la preuve qu'elle
    *  marche. */
   account: string;
+  /** Le projet auquel elle est réservée. Vide : commune au poste. */
+  project: string;
 }
 
 /**
@@ -29,12 +32,23 @@ export interface DeployKey {
  * tourne. Ce qui appartient au projet, c'est **la cible** — ce qu'on suit se
  * choisit dans le panneau Déploiements, et reste versionné avec lui.
  *
+ * **Sauf celles qui n'ouvrent que lui.** Un jeton de projet Railway, un compte
+ * qu'on ne sert qu'à un client : celles-là s'ajoutent depuis les options du
+ * projet (`projectId` donné), et restent réservées à lui. Chaque écran ne
+ * touche que les siennes et montre les autres en lecture — les préférences
+ * disent à quel projet une clé est réservée, les options du projet disent
+ * lesquelles sont communes. Ainsi on voit, des deux côtés, tout ce qui
+ * s'applique.
+ *
  * La valeur, elle, ne remonte jamais ici : le coffre du système la garde, cet
  * écran ne connaît que des noms.
  */
-export default function DeployKeys() {
+export default function DeployKeys({ projectId }: { projectId?: string }) {
   const t = useT();
   const [keys, setKeys] = useState<DeployKey[]>([]);
+  /** Les noms des projets, pour dire à qui une clé est réservée. Seulement
+   *  dans les préférences : dans les options d'un projet, c'est lui. */
+  const [names, setNames] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   /** Le fournisseur choisi. */
@@ -49,8 +63,21 @@ export default function DeployKeys() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void invoke<DeployKey[]>("deploy_keys_list").then(setKeys).catch(() => {});
-  }, []);
+    void invoke<DeployKey[]>("deploy_keys_list", { projectId })
+      .then(setKeys)
+      .catch(() => {});
+  }, [projectId]);
+
+  useEffect(() => {
+    if (projectId) return;
+    void invoke<Project[]>("list_projects")
+      .then((list) => setNames(Object.fromEntries(list.map((p) => [p.id, p.name]))))
+      .catch(() => {});
+  }, [projectId]);
+
+  /** Une clé que cet écran peut retirer : les communes aux préférences, les
+   *  réservées dans les options de leur projet. */
+  const mine = (k: DeployKey) => (projectId ? k.project === projectId : !k.project);
 
   const add = async () => {
     if (!value.trim() || busy) return;
@@ -62,6 +89,7 @@ export default function DeployKeys() {
           provider: type,
           label: name,
           token: value,
+          projectId,
         })
       );
       setName("");
@@ -75,7 +103,9 @@ export default function DeployKeys() {
   };
 
   const remove = async (id: string) =>
-    setKeys(await invoke<DeployKey[]>("deploy_key_remove", { id }).catch(() => keys));
+    setKeys(
+      await invoke<DeployKey[]>("deploy_key_remove", { id, projectId }).catch(() => keys)
+    );
 
   return (
     <>
@@ -90,9 +120,19 @@ export default function DeployKeys() {
             <span {...cn("keyWho")}>{k.account}</span>
           )}
           <span {...cn(":pill")}>{k.provider}</span>
-          <button {...cn("clear")} onClick={() => void remove(k.id)}>
-            {t("common.remove")}
-          </button>
+          {/* Celles de l'autre écran se montrent, avec ce qui les en distingue,
+              et se retirent là-bas : chacun ne défait que ce qu'il fait. */}
+          {mine(k) ? (
+            <button {...cn("clear")} onClick={() => void remove(k.id)}>
+              {t("common.remove")}
+            </button>
+          ) : (
+            <span {...cn("scope")}>
+              {k.project
+                ? t("prefs.deployKeyOnly", { name: names[k.project] ?? k.project })
+                : t("prefs.deployKeyShared")}
+            </span>
+          )}
         </div>
       ))}
 

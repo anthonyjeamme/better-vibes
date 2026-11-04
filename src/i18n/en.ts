@@ -513,7 +513,9 @@ const en = {
     tab_you: "You",
     tab_deploys: "Deployments",
     deploysHint:
-      "The keys the Deployments panel uses to read what ships. They hold for all your projects — a token opens an account at a provider, not a repository — and their value goes to the system vault, never to a repo. Several keys from one account can live side by side: the name is what tells them apart.",
+      "The keys the Deployments panel uses to read what ships. The ones here hold for all your projects — a token opens an account at a provider, not a repository. A key that opens a single project is added in that project's settings, and shows here read-only. Their value goes to the system vault, never to a repo. Several keys from one account can live side by side: the name is what tells them apart.",
+    deployKeyOnly: "only for {name}",
+    deployKeyShared: "shared",
     deployKeyName: "key name (your call)…",
     deployKey: "paste the key…",
     turnSound: "Sound when it's your turn",
@@ -575,6 +577,9 @@ const en = {
     compactOff: "Never",
     tab_agent: "Agent",
     tab_preview: "Preview",
+    tab_deploys: "Deployments",
+    deployKeysHint:
+      "Keys that only open this project: a Railway project token, an account you only use here. They are tried before the shared keys from the preferences, shown here read-only. Their value goes to the system vault, never to the repository.",
     compactSizeHint:
       "A thread's cost grows with the square of its length: every call re-reads all of it, and the number of calls grows with it too. The engine compacts on its own, but only at the million-token ceiling — by then the journey is paid for. Cutting at 300 000 brought the measured average per call down from 428 000 to about 180 000.",
     compactAt: "Past {n} tokens",
@@ -851,7 +856,7 @@ const en = {
       "Tick projects, then what you follow in each — branches on Vercel, services on Railway. The panel only shows the latest deployment of each. Keys are added in the preferences.",
     nothingPicked: "Nothing ticked: this project won't be followed.",
     anyStream: "the latest, whatever it is",
-    noKeys: "No deployment key yet. Add one in the preferences, and the list will appear here.",
+    noKeys: "No deployment key yet. Add one in the preferences, or in the project settings if it only opens this project, and the list will appear here.",
     reading: "Reading the projects…",
     filter: "Filter…",
   },

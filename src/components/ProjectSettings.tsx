@@ -6,6 +6,7 @@ import {
   KeyRound,
   Languages,
   Layers,
+  Rocket,
   ShieldCheck,
   TriangleAlert,
 } from "lucide-react";
@@ -14,6 +15,7 @@ import { locale, useT } from "../i18n";
 import { IDLE_DEFAULT, SIZES } from "../store/compact";
 import Help, { code } from "./Help";
 import Modal from "./Modal";
+import DeployKeys from "./DeployKeys";
 import { ASK, BYPASS } from "./Trust";
 import styles from "./ProjectSettings.module.scss";
 
@@ -26,13 +28,14 @@ const cn = getClassName(styles);
  * dont on vient régler quelque chose — comment l'agent travaille, ce que fait
  * l'aperçu. Le même découpage que les zones du projet, et pour la même raison.
  *
- * Il y en avait un troisième, « ce qu'on livre », et il ne tenait que les clés
- * de déploiement. Elles sont parties aux préférences, où elles étaient
- * attendues : une clé ouvre un compte chez un fournisseur, pas un dépôt. Ce
- * que ce projet livre — les cibles suivies — n'a jamais été ici : ça se choisit
+ * Le troisième, « ce qu'on livre », ne tient que les clés **réservées** à ce
+ * projet. Les clés communes sont aux préférences, où elles sont attendues : une
+ * clé de compte ouvre plusieurs dépôts. Mais un jeton qui n'ouvre que ce
+ * projet n'a rien à faire dans les autres, et c'est ici qu'on le pose. Ce que
+ * le projet livre — les cibles suivies — n'est toujours pas ici : ça se choisit
  * dans le panneau Déploiements, et ça se versionne avec le projet.
  */
-const TABS = ["agent", "preview"] as const;
+const TABS = ["agent", "preview", "deploys"] as const;
 
 /**
  * Un champ de texte qui prend la hauteur de ce qu'on y écrit.
@@ -531,6 +534,17 @@ export default function ProjectSettings({
           )}
         </section>
           </>
+        )}
+
+        {tab === "deploys" && (
+          <section>
+            <h3 {...cn(":settings-section")}>
+              <Rocket size={12} strokeWidth={1.75} />
+              {t("deploys.title")}
+              <Help>{t("projectSettings.deployKeysHint")}</Help>
+            </h3>
+            <DeployKeys projectId={projectId} />
+          </section>
         )}
 
       </div>

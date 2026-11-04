@@ -35,6 +35,15 @@
   color: var(--text-faint);
 }
 
+// À qui la clé appartient, quand ce n'est pas à cet écran : une mention, pas
+// un bouton — elle se retire là où elle a été posée.
+.scope {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
 .clear {
   margin-left: auto;
   background: transparent;

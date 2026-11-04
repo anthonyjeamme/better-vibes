@@ -134,6 +134,20 @@ pub struct Key {
     /// saisi : c'est aussi la preuve que la clé ouvre quelque chose.
     #[serde(default)]
     pub account: String,
+    /// Le projet (de better-vibes) auquel elle est **réservée**. Vide : commune
+    /// au poste, essayée pour tous.
+    ///
+    /// Commune reste le cas normal — un jeton de compte ouvre plusieurs dépôts,
+    /// et le recoller projet par projet est la corvée qui a fait quitter le
+    /// projet aux clés. Mais certaines n'ouvrent *que* ce projet-là : un jeton
+    /// de projet Railway, un compte qu'on n'utilise que pour un client. Celles-là
+    /// n'ont rien à faire dans les autres projets — ni dans leur liste de choix,
+    /// ni dans les essais du guet.
+    ///
+    /// Rangé ici, hors du dépôt, comme le reste de la clé : dire qu'une clé
+    /// existe pour ce projet en dit déjà trop pour être versionné.
+    #[serde(default)]
+    pub project: String,
 }
 
 /// Un projet proposé au choix, chez le fournisseur. Le premier des deux
@@ -202,6 +216,21 @@ pub struct Fetched {
 
 // ---------------------------------------------------------------- fournisseurs
 
+/// Ce que rend une clé qu'on vient de coller : le compte qu'elle ouvre, et le
+/// jeton **tel qu'il faut le ranger**.
+///
+/// Le plus souvent, c'est celui qu'on a collé. Mais un même fournisseur peut
+/// émettre des jetons de sortes différentes qui ne se présentent pas pareil —
+/// chez Railway, un jeton de projet ne passe pas par l'en-tête d'un jeton de
+/// compte — et rien dans leur forme ne permet de les distinguer après coup. La
+/// sorte se découvre une fois, à l'ajout, en essayant ; le fournisseur l'inscrit
+/// alors dans ce qu'on range, et c'est lui seul qui le relira. Même principe que
+/// [`Target::stream`].
+pub struct Opened {
+    pub account: String,
+    pub token: String,
+}
+
 /// Ce qu'un fournisseur doit savoir faire, et rien de plus.
 ///
 /// Cinq questions, dont aucune ne suppose comment il range ses affaires. Tout
@@ -212,9 +241,9 @@ trait Provider: Sync {
     /// Le nom sous lequel il est rangé dans les fichiers.
     fn id(&self) -> &'static str;
 
-    /// Le compte qu'une clé ouvre. Sert d'étiquette — et de preuve que la clé
-    /// marche, au moment où on la colle.
-    fn whoami(&self, token: &str) -> Result<String, String>;
+    /// Ce qu'une clé ouvre. Sert d'étiquette — et de preuve que la clé marche,
+    /// au moment où on la colle.
+    fn open(&self, token: &str) -> Result<Opened, String>;
 
     /// Les projets que cette clé voit.
     fn choices(&self, token: &str) -> Result<Vec<Choice>, String>;
@@ -455,9 +484,28 @@ fn worked() -> &'static Mutex<HashMap<String, String>> {
     MAP.get_or_init(Default::default)
 }
 
+/// Une clé vaut-elle pour ce projet ? Commune, ou réservée à lui.
+fn serves(key: &Key, project_id: &str) -> bool {
+    key.project.is_empty() || key.project == project_id
+}
+
+/// Les clés du poste qui valent pour ce projet, les siennes d'abord.
+///
+/// Les siennes d'abord : une clé qu'on a pris la peine de réserver à un projet
+/// est celle qu'on veut qu'il utilise — essayer d'abord un compte commun qui
+/// répondrait aussi ferait lire la cible avec le mauvais jeton.
+fn applicable(app: &tauri::AppHandle, project_id: &str) -> Vec<Key> {
+    let mut keys: Vec<Key> = keys_load(app)
+        .into_iter()
+        .filter(|k| serves(k, project_id))
+        .collect();
+    keys.sort_by_key(|k| k.project.is_empty());
+    keys
+}
+
 /// Les clés du fournisseur, celle qui a déjà répondu pour cette cible en tête.
 fn keys_for(app: &tauri::AppHandle, project_id: &str, target: &Target) -> Vec<Key> {
-    let mut keys: Vec<Key> = keys_load(app)
+    let mut keys: Vec<Key> = applicable(app, project_id)
         .into_iter()
         .filter(|k| k.provider == target.provider)
         .collect();
@@ -478,7 +526,7 @@ fn with_token<T>(
 ) -> Result<T, String> {
     let keys = keys_for(app, project_id, target);
     if keys.is_empty() {
-        return Err("aucune clé de déploiement — ajoute-en une dans les préférences".into());
+        return Err("aucune clé de déploiement pour ce fournisseur — ajoute-en une dans les préférences, ou dans les options du projet".into());
     }
     let mut last = String::new();
     for key in &keys {
@@ -551,9 +599,15 @@ pub fn deploys_write(
     Ok(list)
 }
 
+/// Sans projet : toutes les clés du poste, réservées comprises — les
+/// préférences les montrent toutes. Avec : celles qui valent pour lui, ce que
+/// voient ses options et son panneau Déploiements.
 #[tauri::command(async)]
-pub fn deploy_keys_list(app: tauri::AppHandle) -> Vec<Key> {
-    keys_load(&app)
+pub fn deploy_keys_list(app: tauri::AppHandle, project_id: Option<String>) -> Vec<Key> {
+    match project_id.filter(|p| !p.is_empty()) {
+        Some(p) => applicable(&app, &p),
+        None => keys_load(&app),
+    }
 }
 
 /// Ajoute une clé au poste. Le nom est libre, le compte est lu chez le
@@ -565,22 +619,31 @@ pub fn deploy_keys_list(app: tauri::AppHandle) -> Vec<Key> {
 /// personnel effaçait celui de l'équipe, silencieusement. C'est précisément le
 /// cas normal — un compte, plusieurs jetons de portées différentes. Le nom est
 /// là pour les distinguer ; retirer se fait à la main, jamais par déduction.
+///
+/// `project_id` : la clé est réservée à ce projet — c'est ce que font ses
+/// options. Absent, elle est commune, et c'est ce que font les préférences. La
+/// liste rendue suit la même règle que `deploy_keys_list`, pour que chaque
+/// écran retrouve ce qu'il montrait.
 #[tauri::command]
 pub async fn deploy_key_add(
     app: tauri::AppHandle,
     provider: String,
     label: String,
     token: String,
+    project_id: Option<String>,
 ) -> Result<Vec<Key>, String> {
     let provider = provider.trim().to_lowercase();
     let token = token.trim().to_string();
     let label = label.trim().to_string();
+    let project = project_id.unwrap_or_default().trim().to_string();
     if token.is_empty() {
         return Err("clé vide".into());
     }
 
     tauri::async_runtime::spawn_blocking(move || {
-        let account = of(&provider)?.whoami(&token)?;
+        // Le fournisseur peut réécrire le jeton : c'est sa façon de retenir
+        // quelle *sorte* de jeton il a reconnue (voir `Opened`).
+        let Opened { account, token } = of(&provider)?.open(&token)?;
 
         let mut list = keys_load(&app);
         // L'horloge à la milliseconde suffisait quand un doublon était écrasé.
@@ -609,9 +672,14 @@ pub async fn deploy_key_add(
                 label
             },
             account,
+            project: project.clone(),
         });
         keys_save(&app, &list)?;
-        Ok(list)
+        Ok(if project.is_empty() {
+            list
+        } else {
+            list.into_iter().filter(|k| serves(k, &project)).collect()
+        })
     })
     .await
     .map_err(|e| format!("ajout interrompu : {e}"))?
@@ -620,15 +688,24 @@ pub async fn deploy_key_add(
 /// **`async`** : retirer une clé la retire du coffre, et le coffre est un
 /// service du système. Une attente hors processus sur le fil de l'interface est
 /// ce qui gèle l'application — voir le commentaire en tête de `secrets.rs`.
+///
+/// `project_id` ne choisit que la liste rendue, comme pour l'ajout.
 #[tauri::command]
-pub async fn deploy_key_remove(app: tauri::AppHandle, id: String) -> Result<Vec<Key>, String> {
+pub async fn deploy_key_remove(
+    app: tauri::AppHandle,
+    id: String,
+    project_id: Option<String>,
+) -> Result<Vec<Key>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if let Ok(entry) = token_entry(&id) {
             let _ = entry.delete_credential();
         }
         let list: Vec<Key> = keys_load(&app).into_iter().filter(|k| k.id != id).collect();
         keys_save(&app, &list)?;
-        Ok(list)
+        Ok(match project_id.filter(|p| !p.is_empty()) {
+            Some(p) => list.into_iter().filter(|k| serves(k, &p)).collect(),
+            None => list,
+        })
     })
     .await
     .map_err(|e| format!("retrait de la clé interrompu : {e}"))?
@@ -1222,6 +1299,34 @@ mod tests {
         assert_eq!(list[0].stream, "svc_1/env_1/production");
     }
 
+    fn key(project: &str) -> Key {
+        Key {
+            id: "k".into(),
+            provider: "railway".into(),
+            label: "k".into(),
+            account: String::new(),
+            project: project.into(),
+        }
+    }
+
+    /// Une clé commune vaut partout ; une clé réservée, chez elle seulement.
+    #[test]
+    fn une_cle_reservee_ne_sert_que_son_projet() {
+        assert!(serves(&key(""), "p1"));
+        assert!(serves(&key("p1"), "p1"));
+        assert!(!serves(&key("p1"), "p2"));
+    }
+
+    /// Le fichier d'avant n'avait pas de projet : ses clés restent communes.
+    #[test]
+    fn une_cle_d_avant_reste_commune() {
+        let k: Key = serde_json::from_str(
+            r#"{"id":"a","provider":"vercel","label":"moi","account":"moi"}"#,
+        )
+        .expect("une clé d'avant doit se lire");
+        assert!(k.project.is_empty());
+    }
+
     /// Le fournisseur inconnu se refuse **par son nom**, et pas par un panneau
     /// muet : c'est ce qui distingue « pas encore écrit » de « cassé ».
     #[test]
@@ -1240,7 +1345,7 @@ mod tests {
 // **REST.** Une URL par question, un `GET`, le jeton en `Authorization`.
 
 mod vercel {
-    use super::{clip, http, Choice, Deployment, Provider, Stream, Target, LOG_MAX};
+    use super::{clip, http, Choice, Deployment, Opened, Provider, Stream, Target, LOG_MAX};
     use serde_json::Value;
 
     pub struct Vercel;
@@ -1252,7 +1357,7 @@ mod vercel {
 
         /// Le compte que cette clé ouvre. Sert d'étiquette — et de preuve que la
         /// clé marche, au moment où on la colle.
-        fn whoami(&self, token: &str) -> Result<String, String> {
+        fn open(&self, token: &str) -> Result<Opened, String> {
             let parsed = get(token, "https://api.vercel.com/v2/user")?;
             let user = parsed.get("user").unwrap_or(&Value::Null);
             let label = ["username", "name", "email"]
@@ -1264,7 +1369,10 @@ mod vercel {
             if label.is_empty() {
                 return Err("clé refusée par Vercel".into());
             }
-            Ok(label)
+            Ok(Opened {
+                account: label,
+                token: token.to_string(),
+            })
         }
 
         /// Tous les projets que la clé voit : les personnels, puis ceux de
@@ -1592,7 +1700,7 @@ mod vercel {
 // abandonner « une cible, des branches » pour « une cible, un flux ».
 
 mod railway {
-    use super::{clip, http, Choice, Deployment, Provider, Stream, Target, LOG_MAX};
+    use super::{clip, http, Choice, Deployment, Opened, Provider, Stream, Target, LOG_MAX};
     use serde_json::{json, Value};
 
     pub struct Railway;
@@ -1610,24 +1718,79 @@ mod railway {
         /// projets la donne, et l'étiquette reste honnête — c'est un accès
         /// Railway, sans plus de précision, et le nom saisi par l'humain est là
         /// pour dire lequel.
-        fn whoami(&self, token: &str) -> Result<String, String> {
-            if let Ok(data) = call(token, "query { me { name email } }", json!({})) {
-                let me = data.get("me").unwrap_or(&Value::Null);
-                let label = ["name", "email"]
-                    .iter()
-                    .find_map(|k| me.get(k).and_then(Value::as_str))
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                if !label.is_empty() {
-                    return Ok(label);
+        ///
+        /// **Un jeton de projet ne passe pas du tout par là.** Il se présente
+        /// dans un autre en-tête, ne connaît ni `me` ni `projects`, et ne voit
+        /// qu'un projet dans un environnement. Rien dans sa forme ne le
+        /// distingue d'un jeton de compte : on l'essaie comme tel quand l'autre
+        /// essai a échoué, et s'il répond on le range marqué (voir [`PROJECT`]).
+        fn open(&self, token: &str) -> Result<Opened, String> {
+            let account = (|| {
+                if let Ok(data) = call(token, "query { me { name email } }", json!({})) {
+                    let me = data.get("me").unwrap_or(&Value::Null);
+                    let label = ["name", "email"]
+                        .iter()
+                        .find_map(|k| me.get(k).and_then(Value::as_str))
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if !label.is_empty() {
+                        return Ok(label);
+                    }
                 }
-            }
-            call(token, PROJECTS, json!({}))?;
-            Ok("Railway".into())
+                call(token, PROJECTS, json!({}))?;
+                Ok::<_, String>("Railway".into())
+            })();
+            let first = match account {
+                Ok(account) => {
+                    return Ok(Opened {
+                        account,
+                        token: token.to_string(),
+                    })
+                }
+                Err(e) => e,
+            };
+
+            // Déjà marqué : celui qui le colle sait ce qu'il fait, on ne le
+            // marque pas deux fois.
+            let marked = if token.starts_with(PROJECT) {
+                token.to_string()
+            } else {
+                format!("{PROJECT}{token}")
+            };
+            // Le premier refus est celui qu'on rend si celui-ci échoue aussi :
+            // la plupart des clés collées sont des clés de compte, et c'est
+            // leur refus qui dit ce qui ne va pas.
+            let (project, _) = scoped(&marked).map_err(|_| first)?;
+            let name = call(&marked, PROJECT_NAME, json!({ "id": project }))
+                .ok()
+                .and_then(|d| d.pointer("/project/name").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or(project);
+            Ok(Opened {
+                account: format!("{name} (jeton de projet)"),
+                token: marked,
+            })
         }
 
         fn choices(&self, token: &str) -> Result<Vec<Choice>, String> {
+            // Un jeton de projet ne liste rien : il n'y a qu'un projet à
+            // proposer, celui qu'il ouvre.
+            if token.starts_with(PROJECT) {
+                let (project, _) = scoped(token)?;
+                let name = call(token, PROJECT_NAME, json!({ "id": project }))
+                    .ok()
+                    .and_then(|d| {
+                        d.pointer("/project/name").and_then(Value::as_str).map(str::to_string)
+                    })
+                    .unwrap_or_else(|| project.clone());
+                return Ok(vec![Choice {
+                    provider: String::new(),
+                    project,
+                    name,
+                    scope: String::new(),
+                    scope_name: String::new(),
+                }]);
+            }
             let data = call(token, PROJECTS, json!({}))?;
             let out: Vec<Choice> = nodes(&data, "/projects/edges")
                 .iter()
@@ -1665,7 +1828,13 @@ mod railway {
         fn streams(&self, token: &str, choice: &Choice) -> Result<Vec<Stream>, String> {
             let data = call(token, STREAMS, json!({ "id": choice.project }))?;
             let services = nodes(&data, "/project/services/edges");
-            let envs = nodes(&data, "/project/environments/edges");
+            let mut envs = nodes(&data, "/project/environments/edges");
+            // Un jeton de projet n'ouvre qu'un environnement : proposer les
+            // autres, ce serait proposer des cibles qui répondront « refusé ».
+            if token.starts_with(PROJECT) {
+                let (_, env) = scoped(token)?;
+                envs.retain(|e| e.get("id").and_then(Value::as_str) == Some(env.as_str()));
+            }
             if services.is_empty() || envs.is_empty() {
                 return Ok(Vec::new());
             }
@@ -1780,6 +1949,31 @@ mod railway {
 
     const PROJECTS: &str = "query { projects { edges { node { id name } } } }";
 
+    /// La marque d'un jeton de projet, posée par [`Railway::open`] devant le
+    /// jeton rangé au coffre, et relue par [`call`] seul. Elle ne sort jamais
+    /// d'ici — l'humain colle le jeton nu, Railway le reçoit nu.
+    const PROJECT: &str = "project:";
+
+    const PROJECT_TOKEN: &str = "query { projectToken { projectId environmentId } }";
+
+    const PROJECT_NAME: &str = "query name($id: String!) { project(id: $id) { name } }";
+
+    /// Le projet et l'environnement qu'un jeton de projet ouvre.
+    fn scoped(token: &str) -> Result<(String, String), String> {
+        let data = call(token, PROJECT_TOKEN, json!({}))?;
+        let field = |k: &str| {
+            data.pointer(&format!("/projectToken/{k}"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let project = field("projectId");
+        if project.is_empty() {
+            return Err("Railway ne dit pas quel projet ce jeton ouvre".into());
+        }
+        Ok((project, field("environmentId")))
+    }
+
     const STREAMS: &str = "query streams($id: String!) {
         project(id: $id) {
             services { edges { node { id name } } }
@@ -1813,9 +2007,15 @@ mod railway {
         let body = serde_json::to_vec(&json!({ "query": query, "variables": variables }))
             .map_err(|e| format!("requête illisible : {e}"))?;
 
+        // Deux sortes de jetons, deux en-têtes : c'est tout ce que la marque
+        // change, et c'est le seul endroit qui la lit.
+        let (header, value) = match token.strip_prefix(PROJECT) {
+            Some(raw) => ("Project-Access-Token", raw.to_string()),
+            None => ("Authorization", format!("Bearer {token}")),
+        };
         let mut resp = http()
             .post(API)
-            .header("Authorization", &format!("Bearer {token}"))
+            .header(header, &value)
             .header("Content-Type", "application/json")
             .send(&body[..])
             .map_err(|e| format!("appel impossible : {e}"))?;

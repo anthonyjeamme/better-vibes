@@ -515,7 +515,9 @@ const fr: Partial_<Catalogue> = {
     tab_you: "Toi",
     tab_deploys: "Déploiements",
     deploysHint:
-      "Les clés que le panneau Déploiements utilise pour lire ce qui se livre. Elles valent pour tous tes projets — un jeton ouvre un compte chez un fournisseur, pas un dépôt — et leur valeur va au coffre du système, jamais dans un dépôt. Plusieurs clés d'un même compte cohabitent : c'est le nom qui les distingue.",
+      "Les clés que le panneau Déploiements utilise pour lire ce qui se livre. Celles d'ici valent pour tous tes projets — un jeton ouvre un compte chez un fournisseur, pas un dépôt. Une clé qui n'ouvre qu'un projet s'ajoute dans les options de ce projet, et se montre ici en lecture. Leur valeur va au coffre du système, jamais dans un dépôt. Plusieurs clés d'un même compte cohabitent : c'est le nom qui les distingue.",
+    deployKeyOnly: "réservée à {name}",
+    deployKeyShared: "commune",
     deployKeyName: "nom de la clé (au choix)…",
     deployKey: "colle la clé…",
     turnSound: "Son quand c'est à toi",
@@ -577,6 +579,9 @@ const fr: Partial_<Catalogue> = {
     compactOff: "Jamais",
     tab_agent: "Agent",
     tab_preview: "Aperçu",
+    tab_deploys: "Déploiements",
+    deployKeysHint:
+      "Les clés qui n'ouvrent que ce projet : un jeton de projet Railway, un compte que tu ne sers qu'ici. Elles sont essayées avant les clés communes des préférences, montrées ici en lecture. Leur valeur va au coffre du système, jamais dans le dépôt.",
     compactSizeHint:
       "Le coût d'un fil monte comme le carré de sa longueur : chaque appel le relit en entier, et le nombre d'appels grandit avec lui. Le moteur compacte tout seul, mais seulement au plafond du million — à ce moment-là le trajet est déjà payé. Couper à 300 000 a ramené la moyenne mesurée de 428 000 à environ 180 000 par appel.",
     compactAt: "Au-delà de {n} tokens",
@@ -846,7 +851,7 @@ const fr: Partial_<Catalogue> = {
       "Coche des projets, puis ce que tu suis dans chacun — des branches chez Vercel, des services chez Railway. Le panneau ne montre que le dernier déploiement de chacun. Les clés s'ajoutent dans les préférences.",
     nothingPicked: "Rien de coché : ce projet ne sera pas suivi.",
     anyStream: "le dernier, quel qu'il soit",
-    noKeys: "Aucune clé de déploiement. Ajoute-en une dans les préférences, et la liste apparaîtra ici.",
+    noKeys: "Aucune clé de déploiement. Ajoute-en une dans les préférences, ou dans les options du projet si elle n'ouvre que lui, et la liste apparaîtra ici.",
     reading: "Lecture des projets…",
     filter: "Filtrer…",
   },

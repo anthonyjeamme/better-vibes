@@ -153,14 +153,17 @@ export interface Wanted {
  * des services × environnements chez Railway — et l'écran n'a pas à le savoir :
  * il affiche des noms et rend des identifiants qu'il ne relit jamais.
  *
- * Les clés viennent des préférences — ici on ne colle rien, on **choisit** dans
- * ce qu'elles donnent à voir.
+ * Les clés viennent des préférences et des options du projet — ici on ne colle
+ * rien, on **choisit** dans ce qu'elles donnent à voir. Celles réservées à un
+ * autre projet n'y figurent pas.
  */
 function Picker({
+  projectId,
   followed,
   onDone,
   onClose,
 }: {
+  projectId: string;
   followed: Target[];
   /** Les projets voulus et leurs flux. À l'appelant d'arbitrer. */
   onDone: (wanted: Wanted[], shown: Set<string>) => void;
@@ -187,7 +190,7 @@ function Picker({
   useEffect(() => {
     let alive = true;
     void (async () => {
-      const keys = await invoke<Key[]>("deploy_keys_list").catch(() => []);
+      const keys = await invoke<Key[]>("deploy_keys_list", { projectId }).catch(() => []);
       if (!alive) return;
       if (keys.length === 0) {
         setNoKeys(true);
@@ -214,7 +217,7 @@ function Picker({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [projectId]);
 
   /** Les projets dont les flux ont déjà été demandés. Une ref et pas
    *  l'état `opts` : la garde doit tenir au moment de l'appel, pas au dernier
@@ -680,6 +683,7 @@ export default function Deploys({
           pas la faire disparaître sous les doigts. */}
       {picking && (
         <Picker
+          projectId={projectId}
           followed={targets}
           onDone={(wanted, shown) => void applyPick(wanted, shown)}
           onClose={() => setPicking(false)}
