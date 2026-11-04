@@ -594,19 +594,13 @@ export default function Deploys({
     setRows((r) => r.filter((d) => saved.some((x) => x.id === d.target)));
   };
 
-  /** Un déploiement prêt s'ouvre **dans l'aperçu**, pas dans un navigateur à
-   *  côté : c'est là que vivent les annotations et les captures — le harnais
-   *  de validation travaille sur le déploiement réel. */
+  /** Un déploiement s'ouvre **dans le navigateur du système**, toujours, et
+   *  quelle que soit la préférence du projet. Elle dit où ouvrir ce qu'on
+   *  développe ici ; un déploiement est en ligne, chez un hébergeur, et c'est
+   *  dans le vrai navigateur — sessions, extensions — qu'on le regarde. */
   const look = (d: Deployment) => {
     if (!d.url) return;
-    // Le nom de la cible porte déjà le flux : y rajouter la branche la
-    // répéterait chez Vercel.
-    const name = targets?.find((x) => x.id === d.target)?.name ?? "";
-    void invoke("open_preview", {
-      url: d.url,
-      title: name || d.url,
-      projectId,
-    }).catch((e) => setErrors([String(e)]));
+    void invoke("open_external", { url: d.url }).catch((e) => setErrors([String(e)]));
   };
 
   /** Un build cassé ne se lit pas ici : son journal part dans la conversation

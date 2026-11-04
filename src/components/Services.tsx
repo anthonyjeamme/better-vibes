@@ -398,12 +398,7 @@ export default function Services({ projectId }: { projectId: string }) {
       items.push({
         label: t("services.open", { port }),
         icon: <Globe size={13} strokeWidth={1.75} />,
-        onSelect: () =>
-          void invoke("open_preview", {
-            url: `http://localhost:${port}`,
-            title: s.name,
-            projectId,
-          }),
+        onSelect: () => void openUrl(projectId, `http://localhost:${port}`, s.name),
       });
     }
 
@@ -581,11 +576,7 @@ export default function Services({ projectId }: { projectId: string }) {
                     }
                     disabled={starting}
                     onClick={() =>
-                      void invoke("open_preview", {
-                        url: `http://localhost:${port}`,
-                        title: s.name,
-                        projectId,
-                      })
+                      void openUrl(projectId, `http://localhost:${port}`, s.name)
                     }
                   >
                     <Globe size={13} strokeWidth={1.75} />

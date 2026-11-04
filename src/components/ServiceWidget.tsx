@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Globe } from "lucide-react";
+import { openUrl } from "../lib/browser";
 import getClassName from "../lib/classname";
 import StatusDot, { statusLabel, type Status } from "./StatusDot";
 import styles from "./ServiceWidget.module.scss";
@@ -95,11 +96,7 @@ export default function ServiceWidget({
               {...cn(":icon")}
               title={`Ouvrir localhost:${service.port}`}
               onClick={() =>
-                void invoke("open_preview", {
-                  url: `http://localhost:${service.port}`,
-                  title: service.name,
-                  projectId,
-                })
+                void openUrl(projectId, `http://localhost:${service.port}`, service.name)
               }
             >
               <Globe size={13} strokeWidth={1.75} />
