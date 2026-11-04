@@ -1,5 +1,5 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { Brain, ChevronRight, ListChecks, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, Hammer, Layers, RotateCw, Smartphone, Terminal, TriangleAlert } from "lucide-react";
+import { Brain, Check, ChevronRight, ListChecks, PenLine, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, Hammer, Layers, RotateCw, Smartphone, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { asked } from "../lib/commands";
@@ -10,8 +10,10 @@ import { useContextMenu } from "./ContextMenu";
 import { ipc } from "../ipc";
 import Said from "./Said";
 import type { Diff, Entry } from "../store/acpStream";
+import type { Plan } from "../acp";
 import { Markdown } from "./Markdown";
 import ServiceWidget from "./ServiceWidget";
+import PlanCard from "./PlanCard";
 import { bottom } from "../store/bottom";
 import { openConversation } from "../store/openConversation";
 import styles from "./Stream.module.scss";
@@ -322,52 +324,57 @@ export default function Stream({
  * **Un plan, sur une ligne : ce qu'on a décidé, pas comment l'agent l'a appelé.**
  *
  * Replié par défaut — le plan a déjà été lu dans son encadré, au moment de
- * répondre. Déplié, on retrouve ce qu'il proposait et ce qu'on a choisi. Le
- * contenu est relu dans l'appel lui-même (`input`), seule trace du plan qui
- * survive au tour.
+ * répondre. Déplié, c'est **ce même encadré** (`PlanCard`, sans réponse
+ * possible) : les étapes, ce qu'il laisse, et sur chaque décision l'option
+ * prise allumée. Une correction écrite à la main se lit en dessous.
+ *
+ * Le contenu est relu dans l'appel lui-même (`input`), seule trace du plan qui
+ * survive au tour ; les options prises, dans la réponse que `PlanCard` a
+ * composée (`- question → option`).
  */
 function PlanLine({ tool, answer }: { tool: ToolEntry; answer: string | null }) {
   const t = useT();
-  let plan: { title?: string; steps?: string[]; skip?: string[] } = {};
+  let raw: { title?: string; steps?: string[]; skip?: string[]; choices?: Plan["choices"] } = {};
   try {
-    plan = JSON.parse(tool.input ?? "{}");
+    raw = JSON.parse(tool.input ?? "{}");
   } catch {
     // Coupé à l'écriture (`inputOf` borne la taille) : le titre suffit.
   }
-  const title = plan.title || tool.brief || "";
+  const title = raw.title || tool.brief || "";
+  const plan: Plan = {
+    steps: raw.steps ?? [],
+    skip: raw.skip ?? [],
+    choices: (raw.choices ?? []).filter((c) => c && Array.isArray(c.options)),
+  };
   const ok =
     answer !== null &&
     [translate("planCard.validated"), "Validé.", "Approved."].some((w) =>
       answer.trimStart().startsWith(w)
     );
   const state = answer === null ? "waiting" : ok ? "validated" : "corrected";
+  const lines = ok ? answer.split("\n").map((l) => l.trim()) : [];
+  const picked = plan.choices.map((c) => {
+    const line = lines.find((l) => l.startsWith(`- ${c.question} → `));
+    return line ? c.options.indexOf(line.slice(c.question.length + 5)) : -1;
+  });
 
   return (
     <details {...cn("planLine", { [state]: true })}>
       <summary>
-        <ListChecks size={12} strokeWidth={1.75} />
+        <ListChecks size={12} strokeWidth={1.75} {...cn("planIcon")} />
         <span {...cn("planState")}>{t(`stream.plan_${state}`)}</span>
+        {state === "validated" && <Check size={12} strokeWidth={2.25} {...cn("planMark")} />}
+        {state === "corrected" && <PenLine size={11} strokeWidth={2} {...cn("planMark")} />}
         <span {...cn("planTitle")}>{title}</span>
       </summary>
       <div {...cn("planBody")}>
-        {!!plan.steps?.length && (
-          <ol>
-            {plan.steps.map((s, i) => (
-              <li key={i}>{s}</li>
-            ))}
-          </ol>
-        )}
-        {!!plan.skip?.length && (
+        <PlanCard key={answer ?? ""} title="" plan={plan} picked={picked} inline />
+        {state === "corrected" && (
           <>
-            <div {...cn("planLabel")}>{t("planCard.skip")}</div>
-            <ul>
-              {plan.skip.map((s, i) => (
-                <li key={i}>{s}</li>
-              ))}
-            </ul>
+            <div {...cn("planLabel")}>{t("planCard.correction")}</div>
+            <Said text={answer!} className={cn("planAnswer").className} />
           </>
         )}
-        {answer !== null && <Said text={answer} className={cn("planAnswer").className} />}
       </div>
     </details>
   );

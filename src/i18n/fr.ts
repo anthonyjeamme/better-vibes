@@ -623,6 +623,7 @@ const fr: Partial_<Catalogue> = {
     validated: "Validé.",
     validate: "Valider",
     orElse: "ou écris ta correction dans le champ",
+    correction: "Ta réponse",
   },
   threadFiles: {
     count: "{count} fichier(s) touché(s)",

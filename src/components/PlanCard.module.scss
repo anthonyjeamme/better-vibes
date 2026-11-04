@@ -1,16 +1,24 @@
 // Le plan : le même cadre que la question de l'agent, parce que c'est une
-// question — mais qui se lit en liste.
+// question — mais qui se lit en liste. Marqué de `--plan` (le jaune) sur le
+// bord gauche et le titre : c'est la couleur du plan partout dans le fil.
 .PlanCard {
   flex: 0 0 auto;
   margin: 8px;
-  padding: 10px 12px;
+  padding: 10px 12px 10px 14px;
   border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--n-600) 60%, transparent);
-  background: var(--surface-1);
+  border: 1px solid color-mix(in srgb, var(--plan) 35%, var(--n-600));
+  border-left: 3px solid var(--plan);
+  background: color-mix(in srgb, var(--plan) 5%, var(--surface-1));
   font-size: 12.5px;
   line-height: 1.45;
   max-height: 50vh;
   overflow-y: auto;
+
+  &.inline {
+    margin: 0;
+    max-height: none;
+    overflow: visible;
+  }
 }
 
 .title {
@@ -19,6 +27,11 @@
   gap: 6px;
   font-weight: 600;
   margin-bottom: 6px;
+
+  > svg {
+    flex: none;
+    color: var(--plan);
+  }
 }
 
 .steps,
@@ -29,6 +42,11 @@
   li + li {
     margin-top: 2px;
   }
+}
+
+.steps li::marker {
+  color: var(--plan);
+  font-weight: 600;
 }
 
 .skip {
@@ -48,6 +66,9 @@
 }
 
 .option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 4px 9px;
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -57,14 +78,23 @@
   font-size: 12px;
   cursor: pointer;
 
-  &:hover {
+  &:hover:not(:disabled) {
     color: var(--text);
   }
 
   &.on {
-    border-color: var(--border-strong);
-    background: var(--surface-2);
+    border-color: color-mix(in srgb, var(--plan) 55%, var(--border-strong));
+    background: color-mix(in srgb, var(--plan) 12%, var(--surface-2));
     color: var(--text);
+  }
+
+  // Décidé : on lit ce qui a été pris, les autres s'effacent.
+  &:disabled {
+    cursor: default;
+
+    &:not(.on) {
+      opacity: 0.55;
+    }
   }
 }
 

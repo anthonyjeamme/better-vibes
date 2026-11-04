@@ -621,6 +621,7 @@ const en = {
     validated: "Approved.",
     validate: "Approve",
     orElse: "or type your correction in the field",
+    correction: "Your answer",
   },
   threadFiles: {
     count: "{count} file(s) touched",

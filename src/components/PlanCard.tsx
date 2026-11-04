@@ -18,26 +18,39 @@ const cn = getClassName(styles);
  * Deux réponses, comme pour une question : « Valider » envoie tes choix, et
  * écrire dans le champ corrige — c'est le texte qui part. L'agent est bloqué
  * dessus (`plan`, côté MCP) : il ne code qu'après un « validé ».
+ *
+ * Sans `onAnswer`, c'est le même encadré une fois décidé (`PlanLine`, dans le
+ * fil) : les options prises restent allumées, les autres ne se cliquent plus.
+ * Un plan relu doit ressembler au plan qu'on a lu.
  */
 export default function PlanCard({
   title,
   plan,
   onAnswer,
+  picked: initial,
+  inline = false,
 }: {
   title: string;
   plan: Plan;
-  onAnswer: (text: string) => void;
+  onAnswer?: (text: string) => void;
+  /** L'option prise par décision, `-1` pour aucune. Par défaut, la première. */
+  picked?: number[];
+  /** Posé dans le fil plutôt qu'au-dessus du champ : ni marge, ni plafond. */
+  inline?: boolean;
 }) {
   const t = useT();
   /** Pour chaque décision, l'option prise. La première est sa
    *  recommandation : c'est celle qu'on prend si tu ne touches à rien. */
-  const [picked, setPicked] = useState<number[]>(() => plan.choices.map(() => 0));
+  const [picked, setPicked] = useState<number[]>(
+    () => initial ?? plan.choices.map(() => 0)
+  );
+  const live = !!onAnswer;
 
   const validate = () => {
     const lines = plan.choices.map(
       (c, i) => `- ${c.question} → ${c.options[picked[i]] ?? c.options[0] ?? ""}`
     );
-    onAnswer(
+    onAnswer?.(
       lines.length
         ? `${t("planCard.validated")}\n${t("planCard.choices")}\n${lines.join("\n")}`
         : t("planCard.validated")
@@ -45,11 +58,13 @@ export default function PlanCard({
   };
 
   return (
-    <div {...cn("PlanCard")}>
-      <div {...cn("title")}>
-        <ListChecks size={13} strokeWidth={1.75} />
-        {title}
-      </div>
+    <div {...cn("PlanCard", { inline })}>
+      {title && (
+        <div {...cn("title")}>
+          <ListChecks size={13} strokeWidth={1.75} />
+          {title}
+        </div>
+      )}
 
       <ol {...cn("steps")}>
         {plan.steps.map((s, i) => (
@@ -76,10 +91,12 @@ export default function PlanCard({
               <button
                 key={j}
                 {...cn("option", { on: picked[i] === j })}
+                disabled={!live}
                 onClick={() =>
                   setPicked((p) => p.map((v, k) => (k === i ? j : v)))
                 }
               >
+                {!live && picked[i] === j && <Check size={11} strokeWidth={2} />}
                 {o}
               </button>
             ))}
@@ -87,13 +104,15 @@ export default function PlanCard({
         </div>
       ))}
 
-      <div {...cn("foot")}>
-        <span {...cn("orelse")}>{t("planCard.orElse")}</span>
-        <button {...cn(":btn", ":primary", ":sm")} onClick={validate}>
-          <Check size={12} strokeWidth={2} />
-          {t("planCard.validate")}
-        </button>
-      </div>
+      {live && (
+        <div {...cn("foot")}>
+          <span {...cn("orelse")}>{t("planCard.orElse")}</span>
+          <button {...cn(":btn", ":primary", ":sm")} onClick={validate}>
+            <Check size={12} strokeWidth={2} />
+            {t("planCard.validate")}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
