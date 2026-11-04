@@ -780,6 +780,9 @@ const fr: Partial_<Catalogue> = {
   },
 
   stream: {
+    plan_validated: "Plan validé",
+    plan_corrected: "Plan corrigé",
+    plan_waiting: "Plan proposé",
     turnEmpty: "Ce tour n’a rien produit — ton message n’a pas eu de réponse.",
     turnDelivered:
       "Ton message est bien arrivé, mais aucun tour ne l’a repris — la relance non plus. Ne le réécris pas : l’agent l’a déjà.",

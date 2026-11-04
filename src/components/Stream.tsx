@@ -1,5 +1,5 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { Brain, ChevronRight, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, Hammer, Layers, RotateCw, Smartphone, Terminal, TriangleAlert } from "lucide-react";
+import { Brain, ChevronRight, ListChecks, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, Hammer, Layers, RotateCw, Smartphone, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { asked } from "../lib/commands";
@@ -34,7 +34,12 @@ type ToolEntry = Extract<Entry, { kind: "tool" }>;
  */
 type Group =
   | { kind: "entry"; at: number; e: Entry }
-  | { kind: "tools"; at: number; items: ToolEntry[] };
+  | { kind: "tools"; at: number; items: ToolEntry[] }
+  | { kind: "plan"; at: number; tool: ToolEntry; answer: string | null };
+
+/** L'appel de l'outil `plan` de better-vibes, quel que soit le préfixe. */
+const isPlan = (e: Entry): boolean =>
+  e.kind === "tool" && /better-vibes__plan$/.test(e.title);
 
 /**
  * One turn: what you asked, and everything that followed until you spoke again.
@@ -107,6 +112,23 @@ function group(entries: Entry[], from: number): Group[] {
   entries.forEach((e, i) => {
     const at = from + i;
     const last = out[out.length - 1];
+    // **Un plan n'est pas un appel d'outil comme les autres** : c'est une
+    // décision prise ensemble. Il sort du groupe repliable, et la réponse
+    // qu'on lui a donnée — le message « Validé. … » qui suit — se range
+    // dessous au lieu de s'afficher comme un message entier.
+    if (isPlan(e)) {
+      out.push({ kind: "plan", at, tool: e as ToolEntry, answer: null });
+      return;
+    }
+    if (
+      e.kind === "user" &&
+      e.question &&
+      last?.kind === "plan" &&
+      last.answer === null
+    ) {
+      last.answer = e.text;
+      return;
+    }
     // A file change isn't tool noise: it's what you have to re-read. It leaves
     // the foldable group and lives for itself.
     if (e.kind === "tool" && e.diffs?.length) {
@@ -275,6 +297,8 @@ export default function Stream({
           {turn.groups.map((g) =>
             g.kind === "tools" ? (
               <ToolGroup key={g.at} items={g.items} />
+            ) : g.kind === "plan" ? (
+              <PlanLine key={g.at} tool={g.tool} answer={g.answer} />
             ) : (
               <EntryView
                 key={g.at}
@@ -291,6 +315,61 @@ export default function Stream({
           they can't say: that the turn is still alive between two of them. */}
       {live && <Working since={since} />}
     </>
+  );
+}
+
+/**
+ * **Un plan, sur une ligne : ce qu'on a décidé, pas comment l'agent l'a appelé.**
+ *
+ * Replié par défaut — le plan a déjà été lu dans son encadré, au moment de
+ * répondre. Déplié, on retrouve ce qu'il proposait et ce qu'on a choisi. Le
+ * contenu est relu dans l'appel lui-même (`input`), seule trace du plan qui
+ * survive au tour.
+ */
+function PlanLine({ tool, answer }: { tool: ToolEntry; answer: string | null }) {
+  const t = useT();
+  let plan: { title?: string; steps?: string[]; skip?: string[] } = {};
+  try {
+    plan = JSON.parse(tool.input ?? "{}");
+  } catch {
+    // Coupé à l'écriture (`inputOf` borne la taille) : le titre suffit.
+  }
+  const title = plan.title || tool.brief || "";
+  const ok =
+    answer !== null &&
+    [translate("planCard.validated"), "Validé.", "Approved."].some((w) =>
+      answer.trimStart().startsWith(w)
+    );
+  const state = answer === null ? "waiting" : ok ? "validated" : "corrected";
+
+  return (
+    <details {...cn("planLine", { [state]: true })}>
+      <summary>
+        <ListChecks size={12} strokeWidth={1.75} />
+        <span {...cn("planState")}>{t(`stream.plan_${state}`)}</span>
+        <span {...cn("planTitle")}>{title}</span>
+      </summary>
+      <div {...cn("planBody")}>
+        {!!plan.steps?.length && (
+          <ol>
+            {plan.steps.map((s, i) => (
+              <li key={i}>{s}</li>
+            ))}
+          </ol>
+        )}
+        {!!plan.skip?.length && (
+          <>
+            <div {...cn("planLabel")}>{t("planCard.skip")}</div>
+            <ul>
+              {plan.skip.map((s, i) => (
+                <li key={i}>{s}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {answer !== null && <Said text={answer} className={cn("planAnswer").className} />}
+      </div>
+    </details>
   );
 }
 

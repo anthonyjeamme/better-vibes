@@ -779,6 +779,9 @@ const en = {
   },
 
   stream: {
+    plan_validated: "Plan approved",
+    plan_corrected: "Plan corrected",
+    plan_waiting: "Plan proposed",
     turnEmpty: "That turn produced nothing — your message got no answer.",
     turnDelivered:
       "Your message did arrive, but no turn picked it up — nor did the relaunch. Don’t retype it: the agent already has it.",

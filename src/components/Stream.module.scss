@@ -934,3 +934,74 @@
     background: color-mix(in srgb, var(--danger) 16%, transparent);
   }
 }
+
+// Un plan décidé : la forme repliée de la pensée, avec l'état devant le titre.
+// Vert validé, ambre corrigé ou encore en attente — les mêmes teintes que le
+// « c'est à toi ».
+.planLine {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--text-muted);
+
+  > summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    list-style: none;
+    width: fit-content;
+    max-width: 100%;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+    &:hover {
+      color: var(--text);
+    }
+  }
+}
+
+.planState {
+  flex: none;
+  font-weight: 600;
+
+  .validated & {
+    color: var(--ok);
+  }
+  .corrected &,
+  .waiting & {
+    color: var(--warn);
+  }
+}
+
+.planTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planBody {
+  margin: 6px 0 2px 18px;
+  color: var(--text);
+  line-height: 1.45;
+
+  ol,
+  ul {
+    margin: 0 0 6px;
+    padding-left: 18px;
+  }
+}
+
+.planLabel {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin: 4px 0 2px;
+}
+
+.planAnswer {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+}
