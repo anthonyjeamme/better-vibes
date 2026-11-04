@@ -36,7 +36,8 @@ function watch(l: () => void) {
   };
 }
 
-/** Le son, coupé ou non. Vide = allumé : c'est l'état qu'on choisit sans y penser. */
+/** Le son : vide = toujours, `needs` = seulement quand l'agent attend une
+ *  réponse, `off` = jamais. Vide est l'état qu'on choisit sans y penser. */
 export const TURN_SOUND = "turnSound";
 
 /** L'humain regarde-t-il cette fenêtre en ce moment ? */
@@ -50,7 +51,8 @@ export function raise(id: string, reason: Reason) {
   // vient de finir dessus. Et on ne resonne pas pour ce qui est déjà levé.
   if (was === reason || (was === "needs" && reason === "done")) return;
   set({ ...map, [id]: reason });
-  if (prefs.get(TURN_SOUND) !== "off") chime(reason);
+  const sound = prefs.get(TURN_SOUND);
+  if (sound !== "off" && !(sound === "needs" && reason === "done")) chime(reason);
   if (!looking()) {
     // Windows fait clignoter le bouton de la barre des tâches. `Critical` tient
     // jusqu'au retour du focus ; `Informational` ne clignote qu'un instant.

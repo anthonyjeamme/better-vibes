@@ -523,6 +523,7 @@ const fr: Partial_<Catalogue> = {
     turnSound: "Son quand c'est à toi",
     soundOn: "Allumé",
     soundOff: "Coupé",
+    soundNeeds: "Seulement quand il attend",
   },
 
   remote: {

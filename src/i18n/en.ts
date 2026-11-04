@@ -521,6 +521,7 @@ const en = {
     turnSound: "Sound when it's your turn",
     soundOn: "On",
     soundOff: "Off",
+    soundNeeds: "Only when it's waiting",
   },
 
   remote: {

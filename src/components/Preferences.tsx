@@ -114,13 +114,21 @@ export default function Preferences({ onClose }: { onClose: () => void }) {
               <section>
                 <h3 {...cn(":settings-section")}>{t("prefs.turnSound")}</h3>
                 <div {...cn("segmented")}>
-                  {(["", "off"] as const).map((v) => (
+                  {/* Trois crans : tout, seulement quand l'agent attend une
+                      réponse (il est bloqué, ça presse), ou rien. */}
+                  {(["", "needs", "off"] as const).map((v) => (
                     <button
                       key={v || "on"}
                       {...cn("segment", { on: (p[TURN_SOUND] ?? "") === v })}
                       onClick={() => prefs.write(TURN_SOUND, v)}
                     >
-                      {t(v ? "prefs.soundOff" : "prefs.soundOn")}
+                      {t(
+                        v === "off"
+                          ? "prefs.soundOff"
+                          : v === "needs"
+                            ? "prefs.soundNeeds"
+                            : "prefs.soundOn"
+                      )}
                     </button>
                   ))}
                 </div>
