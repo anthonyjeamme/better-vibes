@@ -622,6 +622,8 @@ const en = {
     dirty: "{count} to commit",
     unpushed: "{count} unpushed commit(s)",
     allPushed: "all pushed",
+    commit: "Commit",
+    commitPrompt: "Commit what you changed in this thread, and only that:\n{list}\n\nSplit into coherent commits if the work covers several topics, with clear messages. Don't add any other file: other threads may be working in the same folder. Don't push.",
     pushedCount: "{count} already pushed or unchanged",
     state_dirty: "Changed, not committed",
     state_committed: "Committed, not pushed yet",

@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ChevronRight, FileText, GitCommitHorizontal } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
-import { written } from "../store/acpStream";
+import { streamOf, written } from "../store/acpStream";
 import { openDoc } from "../store/openDoc";
 import type { Repo } from "./CommitConfirm";
 import styles from "./ThreadFiles.module.scss";
@@ -143,8 +143,20 @@ export default function ThreadFiles({
   // Les vivants d'abord : ce qui n'est pas commité est ce qui demande un geste.
   const shown = [...dirty, ...committed];
 
+  /* **Demander au fil de commiter, pas commiter à sa place.** Lui seul sait
+     découper son travail en commits qui ont un sens et les nommer ; on lui
+     donne la liste exacte pour qu'il n'emporte rien d'un autre fil. Le message
+     part comme si on l'avait tapé — en file si un tour tourne. */
+  const askCommit = () => {
+    const list = dirty.map((r) => `- ${r.path}`).join("\n");
+    void streamOf(thread)
+      .prompt(t("threadFiles.commitPrompt", { list }))
+      .catch(() => {});
+  };
+
   return (
     <div {...cn("ThreadFiles", { open })}>
+      <div {...cn("bar")}>
       <button {...cn("head")} onClick={() => setOpen((o) => !o)}>
         <ChevronRight size={11} strokeWidth={2.25} {...cn(":chevron", { ":open": open })} />
         <FileText size={12} strokeWidth={1.75} />
@@ -163,6 +175,13 @@ export default function ThreadFiles({
           <span {...cn("pill")}>{t("threadFiles.allPushed")}</span>
         )}
       </button>
+      {dirty.length > 0 && (
+        <button {...cn(":btn", ":sm", ":ghost", "commitAsk")} onClick={askCommit}>
+          <GitCommitHorizontal size={12} strokeWidth={1.75} />
+          {t("threadFiles.commit")}
+        </button>
+      )}
+      </div>
 
       {open && (
         <ul {...cn("list")}>

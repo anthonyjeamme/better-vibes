@@ -624,6 +624,8 @@ const fr: Partial_<Catalogue> = {
     dirty: "{count} à commiter",
     unpushed: "{count} commit(s) non poussé(s)",
     allPushed: "tout est poussé",
+    commit: "Commiter",
+    commitPrompt: "Commite ce que tu as modifié dans ce fil, et seulement ça :\n{list}\n\nDécoupe en commits cohérents si le travail couvre plusieurs sujets, avec des messages clairs. N'ajoute aucun autre fichier : d'autres fils travaillent peut-être dans le même dossier. Ne pousse pas.",
     pushedCount: "{count} déjà poussé(s) ou inchangé(s)",
     state_dirty: "Modifié, pas commité",
     state_committed: "Commité, pas encore poussé",
