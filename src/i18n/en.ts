@@ -971,6 +971,7 @@ const en = {
     split: "Split — a frame beside",
     closeFrame: "Close this frame",
     colour: "Colour",
+    busyDot: "Working",
     send: "Send — Enter",
     removeQueued: "Remove from queue",
     openLogs: "See the output",

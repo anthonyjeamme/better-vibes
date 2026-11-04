@@ -145,11 +145,29 @@
   border-radius: 50%;
   border: 0;
   padding: 0;
+  background: var(--dot);
   opacity: 0.85;
 
   &:hover {
     opacity: 1;
     box-shadow: 0 0 0 3px var(--surface-3);
+  }
+
+  // Le fil travaille : le point devient un anneau ouvert qui tourne, dans sa
+  // propre couleur. Même taille, même place — l'onglet ne bouge pas d'un pixel
+  // quand un tour commence ou finit.
+  &.busy {
+    background: none;
+    border: 1.5px solid var(--dot);
+    border-top-color: transparent;
+    opacity: 1;
+    animation: dotSpin 0.8s linear infinite;
+  }
+}
+
+@keyframes dotSpin {
+  to {
+    transform: rotate(360deg);
   }
 }
 

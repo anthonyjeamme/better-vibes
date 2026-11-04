@@ -60,6 +60,7 @@ import {
   startRun,
   streamOf,
   useAcpStream,
+  useAcpTurn,
   useCold,
   type Entry,
 } from "../store/acpStream";
@@ -1793,6 +1794,10 @@ function ColorDot({
   const t = useT();
   const [open, setOpen] = useState(false);
   const dot = useRef<HTMLButtonElement>(null);
+  /* **Le point tourne quand le fil travaille.** Le tour, pas le transcrit :
+     `useAcpTurn` ne redessine qu'au début et à la fin d'un tour, pas à chaque
+     jeton — une rangée de dix onglets n'a pas à suivre dix flux. */
+  const busy = useAcpTurn(conv.id).inFlight > 0;
   const palette = useRef<HTMLDivElement>(null);
 
   /** Stuck to the dot: measured, never inferred from a parent. */
@@ -1863,9 +1868,9 @@ function ColorDot({
     <>
       <button
         ref={dot}
-        {...cn("dot")}
-        style={{ background: hexOf(conv.color) }}
-        title={t("conversation.colour")}
+        {...cn("dot", { busy })}
+        style={{ ["--dot" as string]: hexOf(conv.color) }}
+        title={busy ? t("conversation.busyDot") : t("conversation.colour")}
         onClick={() => setOpen((v) => !v)}
       >
       </button>
