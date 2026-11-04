@@ -20,6 +20,7 @@ export default function Modal({
   children,
   wide = false,
   fill = false,
+  inline = false,
 }: {
   title: string;
   subtitle?: string;
@@ -32,6 +33,14 @@ export default function Modal({
    * scrolling. Unfolding a section then pushes nothing around.
    */
   fill?: boolean;
+  /**
+   * **Posée dans la page, pas par-dessus.** Le même panneau, sans fond ni
+   * Échap ni focus volé : il vit dans un onglet, qui reste monté caché quand
+   * on en regarde un autre — un focus pris à l'ouverture irait à un écran
+   * qu'on ne voit pas, et Échap fermerait un onglet qu'on n'a pas visé. La
+   * croix disparaît aussi : l'onglet a la sienne.
+   */
+  inline?: boolean;
 }) {
   const t = useT();
   const panel = useRef<HTMLDivElement>(null);
@@ -43,6 +52,7 @@ export default function Modal({
   closeRef.current = onClose;
 
   useEffect(() => {
+    if (inline) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
@@ -51,37 +61,45 @@ export default function Modal({
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, []);
+  }, [inline]);
 
   // On mount only. We put the cursor in the first field rather than depend on
   // `autoFocus`'s execution order: a modal that opens must be ready to receive
   // typing.
   useEffect(() => {
+    if (inline) return;
     const field = panel.current?.querySelector<HTMLElement>(
       "textarea, input:not([type='checkbox']), [data-autofocus]"
     );
     (field ?? panel.current)?.focus();
   }, []);
 
-  return (
-    <div {...cn("Backdrop")} onMouseDown={onClose}>
-      <div
-        {...cn("Modal", { wide, fill })}
-        ref={panel}
-        tabIndex={-1}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <header {...cn("head")}>
-          <div {...cn("titles")}>
-            <h2>{title}</h2>
-            {subtitle && <p>{subtitle}</p>}
-          </div>
+  const surface = (
+    <div
+      {...cn("Modal", { wide, fill, inline })}
+      ref={panel}
+      tabIndex={-1}
+      onMouseDown={inline ? undefined : (e) => e.stopPropagation()}
+    >
+      <header {...cn("head")}>
+        <div {...cn("titles")}>
+          <h2>{title}</h2>
+          {subtitle && <p>{subtitle}</p>}
+        </div>
+        {!inline && (
           <button {...cn(":icon")} onClick={onClose} aria-label={t("common.close")}>
             <X size={15} strokeWidth={1.75} />
           </button>
-        </header>
-        <div {...cn("body", { fill })}>{children}</div>
-      </div>
+        )}
+      </header>
+      <div {...cn("body", { fill })}>{children}</div>
+    </div>
+  );
+
+  if (inline) return surface;
+  return (
+    <div {...cn("Backdrop")} onMouseDown={onClose}>
+      {surface}
     </div>
   );
 }

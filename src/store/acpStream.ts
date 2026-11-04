@@ -364,6 +364,16 @@ export interface StreamState {
   lastTurnText: string;
   /** Bumped at the end of every turn — a reliable trigger. */
   turnSeq: number;
+  /**
+   * Bumped when a turn ends **and nothing takes over**: c'est à l'humain.
+   *
+   * `turnSeq` ne suffit pas pour ça. Un tour finit aussi quand un autre est
+   * encore en vol, quand la file part dans la foulée, quand on relance un tour
+   * resté sans réponse, ou quand c'est un fork qui se tait — et dans aucun de
+   * ces cas quelqu'un n'attend l'humain. Le dire ici, où ces quatre cas sont
+   * lisibles, plutôt que de les redeviner dans chaque vue.
+   */
+  handed: number;
   /** The session was resumed rather than created. */
   resumed: boolean;
   /** Older messages have been removed from the display. */
@@ -506,6 +516,7 @@ const EMPTY: StreamState = {
   busySince: 0,
   lastTurnText: "",
   turnSeq: 0,
+  handed: 0,
   resumed: false,
   trimmed: false,
   dropped: 0,
@@ -1510,6 +1521,19 @@ function wire(): Promise<unknown> {
           key,
           t.ok ? { state: "done" } : { state: "failed", reason: errorText(t.error) }
         );
+      }
+
+      // **C'est à l'humain**, sauf si quelqu'un d'autre reprend la main. Lu
+      // avant le vidage de la file et avant `restale.delete`, pour la même
+      // raison que `covered` plus haut : les deux effacent ce qu'on regarde.
+      if (
+        inFlight === 0 &&
+        !relaunching &&
+        !parent &&
+        stateOf(key).queued.length === 0 &&
+        !restale.has(key)
+      ) {
+        set(key, { handed: stateOf(key).handed + 1 });
       }
 
       // The queue goes now, and only now. After an interruption too: that's

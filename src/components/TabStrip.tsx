@@ -57,6 +57,12 @@ export interface TabItem {
    * libellé qui compte » ne se devine pas d'ici.
    */
   strong?: boolean;
+  /**
+   * C'est à l'humain, sur un onglet qu'il ne regarde pas : un point après le
+   * libellé. Vert quand le tour est fini, ambre quand l'agent est bloqué sur
+   * une réponse. Comme `cold` : l'appelant décide, la rangée dessine.
+   */
+  attention?: "done" | "needs";
 }
 
 /**
@@ -245,6 +251,14 @@ function Tab({
           concurrence avec la pastille de couleur — qui, elle, se clique ; et un
           fil froid n'appelle aucun geste ici, il annonce un prix. */}
       {item.cold && <Snowflake {...cn("flake")} size={12} strokeWidth={1.75} />}
+
+      {item.attention && (
+        <span
+          {...cn("attention", { [item.attention]: true })}
+          aria-label={t(`app.attention_${item.attention}`)}
+          title={t(`app.attention_${item.attention}`)}
+        />
+      )}
 
       {item.trail && (
         <span {...cn("slotTrail")} onPointerDown={(e) => e.stopPropagation()}>

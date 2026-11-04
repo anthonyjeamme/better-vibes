@@ -47,6 +47,7 @@ import SplitPane from "../components/SplitPane";
 import BottomBar from "../components/BottomBar";
 import TaskDetail from "../components/TaskDetail";
 import { useOpenTask } from "../store/openTask";
+import { openTaskTab } from "../store/openTaskTab";
 import { bottom } from "../store/bottom";
 import { sidebar, useSidebar } from "../store/sidebar";
 import TaskList from "../components/TaskList";
@@ -1452,6 +1453,84 @@ export default function Workspace({
     }
   };
 
+  /**
+   * **La fiche d'une tâche, où qu'elle s'affiche.** En modale par-dessus
+   * l'atelier, ou dans un onglet de conversation (`Conversations`, onglet
+   * `task`). Une seule définition des gestes : un onglet qui aurait les siens
+   * finirait par lancer, valider ou clore autrement que la modale.
+   */
+  const detail = (task: Task, close: () => void, inline = false) => (
+    <TaskDetail
+      task={task}
+      // Les enfants viennent d'ici : le détail ne connaît qu'une tâche, et
+      // la filiation se lit dans la liste complète — c'est déjà comme ça
+      // que le tableau calcule sa progression.
+      kids={list.filter((k) => k.parent === task.id)}
+      // Le lien latéral, résolu des deux côtés au même endroit que la
+      // filiation. `find` peut ne rien rendre : l'origine a pu être
+      // supprimée depuis, et un renvoi vers rien ne s'affiche pas.
+      origin={list.find((t) => t.id === task.born) ?? null}
+      births={list.filter((t) => t.born === task.id)}
+      onOpen={setOpenId}
+      // Valider le cadrage, c'est lancer : l'exécution part avec le brief
+      // qu'on vient de lire, pas avec la demande d'origine.
+      onApprove={() => void run(task)}
+      // Corriger plutôt que rejeter. On repart en cadrage avec la phrase en
+      // plus — l'agent n'a pas à tout reprendre pour un mot de travers.
+      onReframe={async (fix) => {
+        if (!free(task)) return;
+        take(task.id, "frame");
+        // Le fil de cette tâche, celui qui porte déjà le cadrage qu'on
+        // corrige — pas `main`, qui n'en sait rien. Démarré d'abord : après
+        // un redémarrage de l'application, il n'y a plus de session.
+        try {
+          const th = streamOf(taskThread(task.id));
+          await th.start(projectId);
+          await th.prompt(framePrompt(`${task.request}
+
+Réponse de l'humain : ${fix}`), {
+            echoText: fix,
+          });
+        } catch (e) {
+          release(task.id);
+          console.error(e);
+        }
+      }}
+      projectId={projectId}
+      busy={full}
+      live={slots.some((sl) => sl.id === task.id)}
+      onClose={close}
+      // En modale, lancer referme la fiche ; dans un onglet, on reste là
+      // pour regarder partir ce qu'on vient de lancer.
+      onRun={() => {
+        if (!inline) close();
+        void run(task);
+      }}
+      // On reste sur la tâche : c'est là qu'on regarde la retouche tourner.
+      onFollow={(text) => void run(task, text)}
+      onToggle={async (i, done) => {
+        await api.toggleCheck(projectId, task.id, i, done);
+        await reload();
+      }}
+      // Clore, sans commit : voir `COMMIT`. La tâche quitte la liste.
+      onDone={async () => {
+        close();
+        if (COMMIT) return setCommitting(task);
+        await api.setState(projectId, task.id, "terminee");
+        await reload();
+      }}
+      inline={inline}
+      onTab={
+        inline
+          ? undefined
+          : () => {
+              close();
+              openTaskTab(task.id, task.title);
+            }
+      }
+    />
+  );
+
   return (
     <div {...cn("Workspace")}>
       {/* Un guetteur par tâche qui tourne. Ils n'affichent rien : ils sont ici
@@ -1484,7 +1563,13 @@ export default function Workspace({
       {/* Les colonnes, et ce qui les borde. Sa largeur est à toi ; ce qu'elle
           porte aussi, depuis le crayon de la barre de titre. */}
       <SplitPane id="workspace-side" min={260} max={640} initial={340}>
-        <Conversations projectId={projectId} />
+        <Conversations
+          projectId={projectId}
+          renderTask={(id, close) => {
+            const task = list.find((t) => t.id === id);
+            return task ? detail(task, close, true) : null;
+          }}
+        />
         <div {...cn("sidePane")}>
           {/* Au-dessus de tout, et hors arrangement : une tâche bloquée sur une
               autorisation ne se range pas derrière une préférence d'affichage.
@@ -1543,66 +1628,7 @@ export default function Workspace({
         </Modal>
       )}
 
-      {open && (
-        <TaskDetail
-          task={open}
-          // Les enfants viennent d'ici : le détail ne connaît qu'une tâche, et
-          // la filiation se lit dans la liste complète — c'est déjà comme ça
-          // que le tableau calcule sa progression.
-          kids={list.filter((k) => k.parent === open.id)}
-          // Le lien latéral, résolu des deux côtés au même endroit que la
-          // filiation. `find` peut ne rien rendre : l'origine a pu être
-          // supprimée depuis, et un renvoi vers rien ne s'affiche pas.
-          origin={list.find((t) => t.id === open.born) ?? null}
-          births={list.filter((t) => t.born === open.id)}
-          onOpen={setOpenId}
-          // Valider le cadrage, c'est lancer : l'exécution part avec le brief
-          // qu'on vient de lire, pas avec la demande d'origine.
-          onApprove={() => void run(open)}
-          // Corriger plutôt que rejeter. On repart en cadrage avec la phrase en
-          // plus — l'agent n'a pas à tout reprendre pour un mot de travers.
-          onReframe={async (fix) => {
-            if (!free(open)) return;
-            take(open.id, "frame");
-            // Le fil de cette tâche, celui qui porte déjà le cadrage qu'on
-            // corrige — pas `main`, qui n'en sait rien. Démarré d'abord : après
-            // un redémarrage de l'application, il n'y a plus de session.
-            try {
-              const th = streamOf(taskThread(open.id));
-              await th.start(projectId);
-              await th.prompt(framePrompt(`${open.request}
-
-Réponse de l'humain : ${fix}`), {
-                echoText: fix,
-              });
-            } catch (e) {
-              release(open.id);
-              console.error(e);
-            }
-          }}
-          projectId={projectId}
-          busy={full}
-          live={slots.some((sl) => sl.id === open.id)}
-          onClose={() => setOpenId(null)}
-          onRun={() => {
-            setOpenId(null);
-            void run(open);
-          }}
-          // On reste sur la tâche : c'est là qu'on regarde la retouche tourner.
-          onFollow={(text) => void run(open, text)}
-          onToggle={async (i, done) => {
-            await api.toggleCheck(projectId, open.id, i, done);
-            await reload();
-          }}
-          // Clore, sans commit : voir `COMMIT`. La tâche quitte la liste.
-          onDone={async () => {
-            setOpenId(null);
-            if (COMMIT) return setCommitting(open);
-            await api.setState(projectId, open.id, "terminee");
-            await reload();
-          }}
-        />
-      )}
+      {open && detail(open, () => setOpenId(null))}
 
       {committing && (
         <CommitConfirm

@@ -464,6 +464,8 @@ const en = {
     windowProjects: "better-vibes — projects",
     closeOthers: "Close others",
     closeRight: "Close tabs to the right",
+    attention_done: "Turn finished — your move",
+    attention_needs: "The agent is waiting for your answer",
     menu: "Menu",
     minimise: "Minimise",
     maximise: "Maximise",
@@ -526,6 +528,9 @@ const en = {
       "The keys the Deployments panel uses to read what ships. They hold for all your projects — a token opens an account at a provider, not a repository — and their value goes to the system vault, never to a repo. Several keys from one account can live side by side: the name is what tells them apart.",
     deployKeyName: "key name (your call)…",
     deployKey: "paste the key…",
+    turnSound: "Sound when it's your turn",
+    soundOn: "On",
+    soundOff: "Off",
   },
 
   remote: {
@@ -618,6 +623,7 @@ const en = {
   },
 
   taskDetail: {
+    openTab: "Open in a tab",
     updated: "updated {when}",
     request: "Request",
     framing: "What it understood",
@@ -910,6 +916,7 @@ const en = {
   },
 
   conversation: {
+    taskGone: "This task no longer exists.",
     noColour: "No colour",
     outline: "Your messages",
     backToAsk: "Back to this request",

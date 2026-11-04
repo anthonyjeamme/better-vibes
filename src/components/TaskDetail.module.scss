@@ -482,6 +482,13 @@
   flex: 0 0 auto;
 }
 
+/* Ce qui fait quitter la fiche, groupé à gauche : sinon `space-between`
+ * posait « Ouvrir en onglet » au milieu, à égale distance de tout. */
+.leave {
+  display: flex;
+  gap: 8px;
+}
+
 /* La frontière : des puces, pas des cases.
  *
  * Rien à cocher — un élément en sort en **devenant une tâche**, pas en se

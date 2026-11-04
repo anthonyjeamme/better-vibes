@@ -470,6 +470,8 @@ const fr: Partial_<Catalogue> = {
     windowProjects: "better-vibes — projets",
     closeOthers: "Fermer les autres",
     closeRight: "Fermer les onglets à droite",
+    attention_done: "Tour fini — c'est à toi",
+    attention_needs: "L'agent attend ta réponse",
     menu: "Menu",
     minimise: "Réduire",
     maximise: "Agrandir",
@@ -532,6 +534,9 @@ const fr: Partial_<Catalogue> = {
       "Les clés que le panneau Déploiements utilise pour lire ce qui se livre. Elles valent pour tous tes projets — un jeton ouvre un compte chez un fournisseur, pas un dépôt — et leur valeur va au coffre du système, jamais dans un dépôt. Plusieurs clés d'un même compte cohabitent : c'est le nom qui les distingue.",
     deployKeyName: "nom de la clé (au choix)…",
     deployKey: "colle la clé…",
+    turnSound: "Son quand c'est à toi",
+    soundOn: "Allumé",
+    soundOff: "Coupé",
   },
 
   remote: {
@@ -624,6 +629,7 @@ const fr: Partial_<Catalogue> = {
   },
 
   taskDetail: {
+    openTab: "Ouvrir en onglet",
     updated: "modifiée {when}",
     request: "Demande",
     framing: "Ce qu'il a compris",
@@ -909,6 +915,7 @@ const fr: Partial_<Catalogue> = {
   },
 
   conversation: {
+    taskGone: "Cette tâche n'existe plus.",
     noColour: "Sans couleur",
     outline: "Tes messages",
     backToAsk: "Revenir à cette demande",

@@ -4,6 +4,7 @@ import Modal from "./Modal";
 import getClassName from "../lib/classname";
 import { setLocale, useLocale, useT, type Locale } from "../i18n";
 import { NAME, PROFILE, prefs, usePrefs, type Profile } from "../store/prefs";
+import { TURN_SOUND } from "../store/attention";
 import { avatar } from "../store/avatar";
 import Avatar from "./Avatar";
 import DeployKeys from "./DeployKeys";
@@ -102,6 +103,24 @@ export default function Preferences({ onClose }: { onClose: () => void }) {
                       onClick={() => prefs.write(PROFILE, v)}
                     >
                       {t(v === "dev" ? "onboarding.dev" : "onboarding.product")}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* Le son du « c'est à toi ». Le point sur l'onglet et la barre
+                  des tâches restent quoi qu'on choisisse : ils ne dérangent
+                  personne d'autre. */}
+              <section>
+                <h3 {...cn(":settings-section")}>{t("prefs.turnSound")}</h3>
+                <div {...cn("segmented")}>
+                  {(["", "off"] as const).map((v) => (
+                    <button
+                      key={v || "on"}
+                      {...cn("segment", { on: (p[TURN_SOUND] ?? "") === v })}
+                      onClick={() => prefs.write(TURN_SOUND, v)}
+                    >
+                      {t(v ? "prefs.soundOff" : "prefs.soundOn")}
                     </button>
                   ))}
                 </div>

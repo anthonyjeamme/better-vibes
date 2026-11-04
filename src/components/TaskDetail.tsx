@@ -11,6 +11,7 @@ import {
   GitCommitHorizontal,
   ListChecks,
   MessageSquarePlus,
+  PanelTop,
   Play,
   Send,
   Target,
@@ -141,6 +142,8 @@ export default function TaskDetail({
   onApprove,
   onReframe,
   onFollow,
+  inline = false,
+  onTab,
 }: {
   task: Task;
   /** Ses sous-tâches. Vide pour une tâche ordinaire, et c'est le cas courant. */
@@ -177,6 +180,14 @@ export default function TaskDetail({
   onReframe: (fix: string) => void;
   /** Une retouche sur une tâche rendue : l'agent repart sur le même fil. */
   onFollow: (text: string) => void;
+  /** Dans un onglet de conversation plutôt que par-dessus l'écran. */
+  inline?: boolean;
+  /**
+   * La passer en onglet : son fil se lit et se discute comme une
+   * conversation, **et elle reste une tâche** — même file, même validation,
+   * même commit. Absent quand on y est déjà.
+   */
+  onTab?: () => void;
 }) {
   const t = useT();
   /**
@@ -426,6 +437,7 @@ export default function TaskDetail({
       onClose={onClose}
       wide={aside || (talking && report)}
       fill
+      inline={inline}
     >
       {/* Deux colonnes, et la coupure n'est pas décorative : **à gauche le
           travail, à droite ce qui l'encadre.** La demande, les sous-tâches, ce
@@ -768,9 +780,17 @@ export default function TaskDetail({
             autant que `space-between` : c'est lui qui décide de la tabulation
             et de ce qu'un lecteur d'écran annonce en premier. */}
         <div {...cn("actions")}>
-          <button {...cn(":btn", ":ghost")} onClick={onClose}>
-            {t("common.close")}
-          </button>
+          <div {...cn("leave")}>
+            <button {...cn(":btn", ":ghost")} onClick={onClose}>
+              {t("common.close")}
+            </button>
+            {onTab && (
+              <button {...cn(":btn", ":ghost")} onClick={onTab}>
+                <PanelTop size={13} strokeWidth={1.75} />
+                {t("taskDetail.openTab")}
+              </button>
+            )}
+          </div>
 
           {task.state === "en_attente" && !live && (
             <button {...cn(":btn", ":primary")} disabled={busy} onClick={onRun}>

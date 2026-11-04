@@ -1194,3 +1194,10 @@
   display: flex;
   gap: 8px;
 }
+
+/* L'onglet d'une tâche supprimée depuis. Rien à faire ici que le fermer. */
+.gone {
+  padding: 24px;
+  color: var(--text-faint);
+  font-size: 13px;
+}

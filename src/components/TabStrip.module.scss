@@ -186,3 +186,21 @@
 .tab.strong .pick {
   font-weight: 600;
 }
+
+/* C'est à toi : un point plein après le libellé. Plein et petit plutôt qu'un
+ * badge chiffré — il n'y a rien à compter, seulement un onglet à ouvrir. */
+.attention {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+}
+
+.attention.done {
+  background: var(--ok);
+}
+
+.attention.needs {
+  background: var(--warn);
+}

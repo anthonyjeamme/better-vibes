@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -23,7 +24,7 @@ import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ChevronDown, ChevronUp, Columns2, Compass, Copy, CornerUpLeft, FileText, Hash, List, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Columns2, Compass, Copy, CornerUpLeft, FileText, Hash, List, ListChecks, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import ColdNotice from "../components/ColdNotice";
 import ContextRing from "../components/ContextRing";
 import Elicitation from "../components/Elicitation";
@@ -61,10 +62,12 @@ import {
   useCold,
   type Entry,
 } from "../store/acpStream";
+import { looking, raise, settle, settleNeeds, useAttention } from "../store/attention";
 import { useOpenConversation } from "../store/openConversation";
 import { useOpenSubject } from "../store/openSubject";
 import { useSubjects, type Subject } from "../store/subjects";
 import { useOpenDoc } from "../store/openDoc";
+import { useOpenTaskTab } from "../store/openTaskTab";
 import Document from "../components/Document";
 import styles from "./Conversations.module.scss";
 
@@ -81,7 +84,8 @@ interface Conversation {
   /** Empty = an agent thread. `notes` = the project's scratch pad. `doc` = a
    *  file of the repository, opened for reading. */
   kind: string;
-  /** Le fichier montré, pour un onglet `doc`. Relatif à la racine, en `/`. */
+  /** Ce que l'onglet montre : le fichier d'un onglet `doc` (relatif à la
+   *  racine, en `/`), ou l'identifiant de la tâche d'un onglet `task`. */
   doc: string;
   /** La conversation dont celle-ci a été détachée. Vide pour presque toutes. */
   parent: string;
@@ -324,6 +328,8 @@ function leadOf(c: Conversation, onColor: (color: string) => void) {
   if (c.kind === "doc") return <FileText size={11} strokeWidth={1.75} />;
   // Un enchaînement non plus : il ne parle à personne, il envoie des tâches.
   if (c.kind === "chain") return <ListOrdered size={11} strokeWidth={1.75} />;
+  // Une tâche : sa couleur, s'il en faut une, est son état — dans la fiche.
+  if (c.kind === "task") return <ListChecks size={11} strokeWidth={1.75} />;
   return <ColorDot conv={c} onColor={onColor} />;
 }
 
@@ -382,10 +388,16 @@ function Thread({
   onRename,
   onSubject,
   onChoose,
+  renderTask,
+  onDrop,
 }: {
   projectId: string;
   conv: Conversation;
   visible: boolean;
+  /** La fiche d'une tâche, rendue par l'atelier. Voir `Conversations`. */
+  renderTask?: RenderTask;
+  /** Fermer cet onglet, sans rien demander. */
+  onDrop: () => void;
   /** A fresh tab: it's waiting to know which session to open. */
   pending: boolean;
   onRename: (title: string) => void;
@@ -408,6 +420,37 @@ function Thread({
      que rien ne casse, ce qui est la règle décidée dans `subjects.rs`. */
   const cap = subjects.find((x) => x.id === conv.subject);
   const api = streamOf(conv.id);
+
+  /* **C'est à toi.** Le flux dit quand le tour revient à l'humain (`handed`) ;
+     ici, on décide s'il faut le lui dire — pas s'il a l'onglet sous les yeux.
+     Le numéro de départ est mémorisé pour ne pas sonner à l'ouverture sur un
+     tour fini il y a une heure. */
+  const handedAt = useRef(s.handed);
+  useEffect(() => {
+    if (s.handed === handedAt.current) return;
+    handedAt.current = s.handed;
+    if (!(visible && looking())) raise(conv.id, "done");
+  }, [s.handed, visible, conv.id]);
+
+  const blocked = !!(s.permission || s.elicitation || s.ask);
+  useEffect(() => {
+    if (!blocked) settleNeeds(conv.id);
+    else if (!(visible && looking())) raise(conv.id, "needs");
+  }, [blocked, visible, conv.id]);
+
+  /* Vu, donc lu : l'onglet affiché dans une fenêtre qui a le focus. */
+  useEffect(() => {
+    if (!visible) return;
+    const seen = () => {
+      if (looking()) settle(conv.id);
+    };
+    seen();
+    window.addEventListener("focus", seen);
+    return () => window.removeEventListener("focus", seen);
+  }, [visible, conv.id]);
+  // Un onglet fermé n'attend plus personne.
+  useEffect(() => () => settle(conv.id), [conv.id]);
+
   const [draft, setDraft] = useState("");
   const [pick, setPick] = useState(0);
   const [dismissed, setDismissed] = useState(false);
@@ -476,7 +519,13 @@ function Thread({
   // started there would spend a whole context on nobody. Un document non plus,
   // et pour exactement la même raison.
   useEffect(() => {
-    if (pending || conv.kind === "notes" || conv.kind === "doc" || conv.kind === "chain")
+    if (
+      pending ||
+      conv.kind === "notes" ||
+      conv.kind === "doc" ||
+      conv.kind === "chain" ||
+      conv.kind === "task"
+    )
       return;
     void api.start(projectId).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1166,6 +1215,20 @@ function Thread({
     return (
       <div {...cn("thread", { hidden: !visible })} ref={root}>
         <Document projectId={projectId} path={conv.doc} />
+      </div>
+    );
+  }
+
+  // **Le fil d'une tâche, qui reste une tâche.** L'onglet n'a ni agent ni
+  // champ à lui : il montre la fiche de l'atelier, avec ses gestes — ce qu'on
+  // y écrit oriente, recadre ou retouche la tâche comme depuis la modale, et la
+  // valider la commite. Fermer l'onglet ne touche pas à la tâche.
+  if (conv.kind === "task") {
+    return (
+      <div {...cn("thread", { hidden: !visible })} ref={root}>
+        {renderTask?.(conv.doc, onDrop) ?? (
+          <div {...cn("gone")}>{t("conversation.taskGone")}</div>
+        )}
       </div>
     );
   }
@@ -1921,7 +1984,23 @@ function moveWithin(list: Conversation[], id: string, to: number) {
  * thread in the same place — to have several without taking up the screen. The
  * two answer opposite needs.
  */
-export default function Conversations({ projectId }: { projectId: string }) {
+/**
+ * La fiche d'une tâche, pour un onglet `task` — `null` si elle n'existe plus.
+ *
+ * **Rendue par l'atelier, pas d'ici.** Les gestes d'une tâche (lancer,
+ * recadrer, retoucher, clore) vivent dans `Workspace`, qui tient les créneaux ;
+ * les refaire ici donnerait deux façons de valider la même chose. `close`
+ * ferme l'onglet.
+ */
+type RenderTask = (id: string, close: () => void) => ReactNode;
+
+export default function Conversations({
+  projectId,
+  renderTask,
+}: {
+  projectId: string;
+  renderTask?: RenderTask;
+}) {
   const t = useT();
   // Lus ici pour l'infobulle des onglets : un fil ne porte que l'identifiant de
   // son cap, et c'est le nom qu'on veut lire.
@@ -2499,6 +2578,49 @@ export default function Conversations({ projectId }: { projectId: string }) {
     )
   );
 
+  /* Une tâche passée en onglet. Comme un document : jamais deux fois — déjà
+     ouverte, on y va. Posée à côté de l'onglet qu'on regarde. */
+  useOpenTaskTab(
+    useCallback(
+      (task: string, title: string) => {
+        const already = list.find((c) => c.kind === "task" && c.doc === task);
+        if (already) {
+          setActive((a) => ({ ...a, [paneOf(already)]: already.id }));
+          return;
+        }
+        const here = list.find((c) => c.id === active[paneOf(c)]);
+        const id = freshId();
+        const fresh: Conversation = {
+          id,
+          title,
+          pane: here ? paneOf(here) : id,
+          pending: false,
+          color: "",
+          kind: "task",
+          doc: task,
+          parent: "",
+          keep: false,
+          subject: "",
+        };
+        setList((l) => [...l, fresh]);
+        setActive((a) => ({ ...a, [fresh.pane]: id }));
+        void invoke("conversation_create", {
+          projectId,
+          id,
+          title,
+          after: here?.id ?? null,
+          pane: fresh.pane,
+          pending: false,
+        })
+          .then(() =>
+            invoke("conversation_ready", { projectId, id, kind: "task", doc: task })
+          )
+          .catch(() => {});
+      },
+      [projectId, list, active]
+    )
+  );
+
   /**
    * Le seuil du glisser, **au-dessus du retour anticipé**.
    *
@@ -2692,6 +2814,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
    * d'horodatage non plus, donc il ne ressort jamais d'ici. Rien à filtrer.
    */
   const cold = useCold(list.map((c) => c.id));
+  const attention = useAttention();
 
   // Closing the last tab closes the frame — a frame exists only through its
   // tabs. When none are left, the screen has nothing to show: it offers to start
@@ -2808,6 +2931,7 @@ export default function Conversations({ projectId }: { projectId: string }) {
                   title: tipOf(t, subjects),
                   lead: leadOf(t, (color) => void recolor(t.id, color)),
                   cold: cold.has(t.id),
+                  attention: attention[t.id],
                   // Un fil cadré n'est pas un fil de passage : son libellé se
                   // lit avant les autres. La boussole le disait déjà, mais à
                   // onze pixels et au milieu de pastilles rondes.
@@ -2873,6 +2997,8 @@ export default function Conversations({ projectId }: { projectId: string }) {
                   onChoose={(resume, kind, doc, dir) =>
                     choose(t.id, resume, kind, doc, dir)
                   }
+                  renderTask={renderTask}
+                  onDrop={() => drop(t.id)}
                 />
               ))}
             </section>
