@@ -134,10 +134,36 @@ function Row({
   return (
     <div {...cn("row")} onContextMenu={menu.open}>
       <button {...cn("name")} title={link.url} onClick={onOpen}>
-        {link.name}
+        <Favicon url={link.url} name={link.name} />
+        <span {...cn("label")}>{link.name}</span>
       </button>
       {menu.portal}
     </div>
+  );
+}
+
+/**
+ * L'icône du site, cherchée par `favicons.rs` ; l'initiale du nom tant qu'on
+ * ne l'a pas, et pour de bon si le site n'en a pas.
+ */
+function Favicon({ url, name }: { url: string; name: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setSrc(null);
+    void invoke<string | null>("link_favicon", { url })
+      .then((s) => live && setSrc(s))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [url]);
+
+  return src ? (
+    <img {...cn("icon")} src={src} alt="" onError={() => setSrc(null)} />
+  ) : (
+    <span {...cn("icon", "initial")}>{name.charAt(0).toUpperCase()}</span>
   );
 }
 

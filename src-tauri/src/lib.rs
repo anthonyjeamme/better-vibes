@@ -18,6 +18,7 @@ mod held;
 mod jobs;
 mod jsonfile;
 mod links;
+mod favicons;
 mod mcp;
 mod mcpconf;
 mod mem;
@@ -274,6 +275,7 @@ pub fn run() {
             links::links_list,
             links::link_write,
             links::link_remove,
+            favicons::link_favicon,
             attachments::attachment_write,
             attachments::pick_files,
             captures::capture_create,
@@ -372,11 +374,11 @@ pub fn run() {
             git::git_incoming,
             git::git_pull,
             git::git_push,
-            git::git_log,
-            git::git_show,
             git::git_mark,
             git::git_moves,
             git::git_pushed,
+            git::git_log,
+            git::git_show,
             git::git_pending,
             git::git_pending_analysis,
             windows::open_project,

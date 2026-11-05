@@ -43,6 +43,9 @@
 // Le nom est le bouton ; l'adresse est dans l'infobulle.
 .name {
   flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
   min-width: 0;
   padding: 4px 6px;
   border: 0;
@@ -57,6 +60,31 @@
   &:hover {
     color: var(--text);
   }
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  object-fit: contain;
+}
+
+// Même place que l'icône : rien ne bouge quand elle arrive.
+.initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-3);
+  color: var(--text-faint);
+  font-size: 9px;
+  font-weight: 600;
 }
 
 .editor {
