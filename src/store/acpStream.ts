@@ -138,6 +138,27 @@ export type Entry =
   | { kind: "service"; serviceId: string }
   | {
       /**
+       * Un commit écrit par une commande de l'agent.
+       *
+       * Constaté dans git, pas lu dans la commande : voir `watchGit`. `repo`
+       * est vide pour le dépôt racine. `hash` est entier — c'est lui qu'on
+       * compare aux push.
+       */
+      kind: "commit";
+      repo: string;
+      hash: string;
+      subject: string;
+      files: number;
+    }
+  | {
+      /** La branche suivie a reçu ces commits. Même constat que `commit`. */
+      kind: "push";
+      repo: string;
+      upstream: string;
+      hashes: string[];
+    }
+  | {
+      /**
        * A compaction: the agent rewrote what it remembers.
        *
        * Its own kind, and not a message, because it is not one — nobody spoke.
@@ -499,6 +520,65 @@ function inputOf(raw: unknown): string {
 }
 
 const SERVICE_ACTION = /better-vibes__service_(start|stop|restart)$/;
+
+/** Une commande shell : Bash comme PowerShell portent leur texte dans `command`. */
+const isShell = (kind: unknown, raw: unknown): boolean =>
+  kind === "execute" ||
+  (!!raw && typeof (raw as { command?: unknown }).command === "string");
+
+interface Marks {
+  at: number;
+  repos: unknown[];
+}
+type Move =
+  | { kind: "commit"; repo: string; hash: string; subject: string; files: number }
+  | { kind: "push"; repo: string; upstream: string; hashes: string[] };
+
+/**
+ * Un push vient d'avoir lieu, d'où qu'il vienne : les commits affichés
+ * relisent leur état.
+ */
+export const GIT_PUSHED = "bv:git-pushed";
+
+/** Où en était git avant chaque commande shell en cours, par appel. */
+const gitMarks = new Map<string, Promise<Marks | null>>();
+
+/**
+ * Ce qu'une commande de l'agent a fait à l'historique.
+ *
+ * **On regarde git, pas la commande** : un commit se fait en dix syntaxes, et
+ * deux refs relues avant et après les disent toutes. La marque est posée dès
+ * qu'on sait que l'appel est une commande — avant qu'elle tourne — et relue
+ * quand elle a fini, réussie ou non : une commande peut committer puis échouer.
+ *
+ * Une autre conversation qui commit pendant la même commande lui serait
+ * attribuée : rien dans git ne dit qui a écrit un commit.
+ */
+function watchGit(key: string, id: string, kind: unknown, raw: unknown, status: string) {
+  const projectId = projects.get(key);
+  if (!projectId || !id) return;
+  const over = status === "completed" || status === "failed";
+  if (!gitMarks.has(id)) {
+    if (over || !isShell(kind, raw)) return;
+    gitMarks.set(
+      id,
+      invoke<Marks>("git_mark", { projectId }).catch(() => null)
+    );
+    return;
+  }
+  if (!over) return;
+  const before = gitMarks.get(id)!;
+  gitMarks.delete(id);
+  void before.then(async (marks) => {
+    if (!marks) return;
+    const moves = await invoke<Move[]>("git_moves", { projectId, before: marks }).catch(
+      () => [] as Move[]
+    );
+    for (const m of moves) push(key, m);
+    if (moves.length) void persist(key, stateOf(key).entries);
+    if (moves.some((m) => m.kind === "push")) window.dispatchEvent(new Event(GIT_PUSHED));
+  });
+}
 
 const EMPTY: StreamState = {
   status: "idle",
@@ -1335,9 +1415,11 @@ function wire(): Promise<unknown> {
               },
             ],
           });
+          watchGit(key, String(u.toolCallId ?? ""), u.kind, u.rawInput, String(u.status ?? ""));
           break;
         }
         case "tool_call_update":
+          watchGit(key, String(u.toolCallId ?? ""), u.kind, u.rawInput, String(u.status ?? ""));
           set(key, {
             entries: stateOf(key).entries.map((e) =>
               e.kind === "tool" && e.id === String(u.toolCallId)

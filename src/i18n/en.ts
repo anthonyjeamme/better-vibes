@@ -786,6 +786,14 @@ const en = {
   },
 
   stream: {
+    commit: "Commit",
+    commitFiles: "{n} files",
+    commitFilesOne: "{n} file",
+    commitLocal: "not pushed",
+    commitPushed: "pushed",
+    push: "Push",
+    pushTo: "Pushed to {upstream} · {n} commits",
+    pushToOne: "Pushed to {upstream} · {n} commit",
     plan_validated: "Plan approved",
     plan_corrected: "Plan corrected",
     plan_waiting: "Plan proposed",

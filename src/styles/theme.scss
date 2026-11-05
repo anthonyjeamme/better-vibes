@@ -51,6 +51,9 @@
   // Le plan : une teinte à lui, pas un état. Jaune plutôt qu'ambre — l'ambre
   // dit « attention », le plan dit « voilà ce qu'on a convenu ».
   --plan: #d2b956;
+  // Un commit, un push : ce qui est entré dans l'historique. Plus franc que
+  // `--code-file`, qui reste une teinte de prose.
+  --commit: #6f9be0;
 
   /* Le code dans la prose, teinté par ce qu'il nomme.
      Deux hues et pas une de plus : un fichier, un appel. Le reste du code
@@ -181,6 +184,7 @@
   --danger: #a85454;
   --ok: #5a8760;
   --plan: #957a12;
+  --commit: #2c5fb3;
   --cold: #5b73a8;
 
   // Assombries, pas mises en miroir : elles se posent sur `--surface-3`, qui

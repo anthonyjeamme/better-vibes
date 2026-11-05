@@ -1,5 +1,5 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { Brain, Check, ChevronRight, ListChecks, PenLine, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, Hammer, Layers, RotateCw, Smartphone, Terminal, TriangleAlert } from "lucide-react";
+import { ArrowUpFromLine, Brain, Check, ChevronRight, ListChecks, PenLine, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, GitCommitHorizontal, Hammer, Layers, RotateCw, Smartphone, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { asked } from "../lib/commands";
@@ -9,7 +9,8 @@ import CopyButton from "./CopyButton";
 import { useContextMenu } from "./ContextMenu";
 import { ipc } from "../ipc";
 import Said from "./Said";
-import type { Diff, Entry } from "../store/acpStream";
+import { invoke } from "@tauri-apps/api/core";
+import { GIT_PUSHED, type Diff, type Entry } from "../store/acpStream";
 import type { Plan } from "../acp";
 import { Markdown } from "./Markdown";
 import ServiceWidget from "./ServiceWidget";
@@ -287,6 +288,8 @@ export default function Stream({
   onRelaunch?: () => void;
 }) {
   const groups = group(entries, from);
+  // Ce que le fil a vu partir : la réponse sans demander à git.
+  const pushed = new Set(entries.flatMap((e) => (e.kind === "push" ? e.hashes : [])));
 
   return (
     <>
@@ -301,6 +304,15 @@ export default function Stream({
               <ToolGroup key={g.at} items={g.items} />
             ) : g.kind === "plan" ? (
               <PlanLine key={g.at} tool={g.tool} answer={g.answer} />
+            ) : g.e.kind === "commit" ? (
+              <CommitLine
+                key={g.at}
+                e={g.e}
+                projectId={projectId}
+                known={pushed.has(g.e.hash)}
+              />
+            ) : g.e.kind === "push" ? (
+              <PushLine key={g.at} e={g.e} />
             ) : (
               <EntryView
                 key={g.at}
@@ -377,6 +389,74 @@ function PlanLine({ tool, answer }: { tool: ToolEntry; answer: string | null }) 
         )}
       </div>
     </details>
+  );
+}
+
+/**
+ * **Un commit, comme un plan : un évènement, pas un appel d'outil.** Même
+ * encadré, en bleu. L'étiquette dit s'il est parti : ce que le fil a vu
+ * pousser, sinon ce que git en dit — un push fait ailleurs compte aussi.
+ */
+function CommitLine({
+  e,
+  projectId,
+  known,
+}: {
+  e: Extract<Entry, { kind: "commit" }>;
+  projectId: string;
+  known: boolean;
+}) {
+  const t = useT();
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (known) return;
+    let live = true;
+    const check = () =>
+      void invoke<boolean[]>("git_pushed", { projectId, repo: e.repo, hashes: [e.hash] })
+        .then(([p]) => live && setSeen(!!p))
+        .catch(() => {});
+    check();
+    window.addEventListener(GIT_PUSHED, check);
+    return () => {
+      live = false;
+      window.removeEventListener(GIT_PUSHED, check);
+    };
+  }, [known, projectId, e.repo, e.hash]);
+  const pushed = known || seen;
+
+  return (
+    <div {...cn("event", { commit: true })} title={e.hash}>
+      <GitCommitHorizontal size={13} strokeWidth={1.9} {...cn("eventIcon")} />
+      <span {...cn("eventKind")}>{t("stream.commit")}</span>
+      <code {...cn("eventHash")}>{e.hash.slice(0, 7)}</code>
+      <span {...cn("eventTitle")}>{e.subject}</span>
+      {e.repo && <span {...cn("eventMeta")}>{e.repo}</span>}
+      {e.files > 0 && (
+        <span {...cn("eventMeta")}>
+          {t(e.files > 1 ? "stream.commitFiles" : "stream.commitFilesOne", { n: e.files })}
+        </span>
+      )}
+      <span {...cn("eventState", { pushed })}>
+        {t(pushed ? "stream.commitPushed" : "stream.commitLocal")}
+      </span>
+    </div>
+  );
+}
+
+function PushLine({ e }: { e: Extract<Entry, { kind: "push" }> }) {
+  const t = useT();
+  return (
+    <div {...cn("event", { commit: true })}>
+      <ArrowUpFromLine size={13} strokeWidth={1.9} {...cn("eventIcon")} />
+      <span {...cn("eventKind")}>{t("stream.push")}</span>
+      <span {...cn("eventTitle")}>
+        {t(e.hashes.length > 1 ? "stream.pushTo" : "stream.pushToOne", {
+          upstream: e.upstream,
+          n: e.hashes.length,
+        })}
+      </span>
+      {e.repo && <span {...cn("eventMeta")}>{e.repo}</span>}
+    </div>
   );
 }
 
@@ -868,6 +948,9 @@ function EntryViewBase({
       </details>
     );
   }
+
+  // Dessinés par `Stream`, qui sait ce que le fil a déjà poussé.
+  if (e.kind === "commit" || e.kind === "push") return null;
 
   return <Answer text={e.text} projectId={projectId} />;
 }

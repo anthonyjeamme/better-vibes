@@ -6,6 +6,7 @@ import { locale, translate, useT } from "../i18n";
 import Modal from "./Modal";
 import type { Repo } from "./CommitConfirm";
 import type { Commit, FileChange } from "../lib/git";
+import { GIT_PUSHED } from "../store/acpStream";
 import styles from "./PushConfirm.module.scss";
 
 const cn = getClassName(styles);
@@ -222,6 +223,7 @@ export default function PushConfirm({
     setError(null);
     try {
       await invoke("git_push", { projectId, repo: repo.path });
+      window.dispatchEvent(new Event(GIT_PUSHED));
       onPushed();
     } catch (e) {
       setError(String(e));

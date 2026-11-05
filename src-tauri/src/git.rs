@@ -896,3 +896,299 @@ pub async fn git_push(
     .await
     .map_err(|e| format!("push interrompu : {e}"))?
 }
+
+/// Where one repository stood, at one instant.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mark {
+    pub repo: String,
+    pub head: String,
+    /// The tracked branch, `origin/master`. `None` when there is none.
+    pub upstream: Option<String>,
+    pub up: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Marks {
+    /// Seconds since the epoch, when the marks were taken.
+    pub at: i64,
+    pub repos: Vec<Mark>,
+}
+
+/// What an agent's command did to the history. See `git_moves`.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Move {
+    #[serde(rename_all = "camelCase")]
+    Commit {
+        repo: String,
+        hash: String,
+        subject: String,
+        files: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    Push {
+        repo: String,
+        upstream: String,
+        hashes: Vec<String>,
+    },
+}
+
+/// A commit older than the marks by more than this was not made by the command
+/// we are watching. Room for a clock that ticks over between two processes.
+const SLACK: i64 = 5;
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn mark(root: &Path, dir: &Path) -> Option<Mark> {
+    let repo = dir
+        .strip_prefix(root)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/");
+    // A repository with no commit yet has no HEAD: nothing to compare.
+    let head = git(dir, &["rev-parse", "HEAD"]).ok()?.trim().to_string();
+    // One process for both: the hash, then the name. Fails without tracking.
+    let tracked = git(dir, &["rev-parse", "@{upstream}", "--abbrev-ref", "@{upstream}"])
+        .ok()
+        .map(|s| s.lines().map(str::to_string).collect::<Vec<_>>());
+    let (up, upstream) = match tracked.as_deref() {
+        Some([up, name, ..]) => (Some(up.clone()), Some(name.clone())),
+        _ => (None, None),
+    };
+    Some(Mark { repo, head, upstream, up })
+}
+
+fn marks(root: &Path, project_id: &str) -> Marks {
+    // The repositories we already know, rather than a walk of the disk before
+    // every command the agent runs.
+    let known: Vec<PathBuf> = held(&repos_cache())
+        .get(project_id)
+        .map(|rs| rs.iter().map(|r| root.join(&r.path)).collect())
+        .unwrap_or_default();
+    let dirs = if known.is_empty() {
+        let mut d = Vec::new();
+        discover(root, root, 0, &mut d);
+        d
+    } else {
+        known
+    };
+    Marks {
+        at: now(),
+        repos: dirs.iter().filter_map(|d| mark(root, d)).collect(),
+    }
+}
+
+/// Where every repository of the project stands, before an agent's command.
+///
+/// **We look at git, not at the command.** `git add -A && git commit -F -`,
+/// PowerShell or bash, a message in a heredoc: reading the command means
+/// parsing all of that. The history says what happened in two refs.
+#[tauri::command]
+pub async fn git_mark(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+) -> Result<Marks, String> {
+    let root = crate::projects::root_of(&store, &project_id)?;
+    tauri::async_runtime::spawn_blocking(move || marks(&root, &project_id))
+        .await
+        .map_err(|e| format!("reading the repositories was interrupted: {e}"))
+}
+
+/// The commits made, and the pushes done, since `before`.
+///
+/// **A commit is new when it was written after the marks.** HEAD moving is not
+/// enough: a pull or a checkout moves it too, onto commits someone wrote
+/// earlier. The committer date tells them apart — a rebase rewrites it, and a
+/// rebased commit is indeed a new one.
+///
+/// **A push is the tracked branch catching up with ours.** A fetch moves the
+/// same ref, onto commits we never had; a push moves it onto commits we had, or
+/// had just written. So: the new tip is in our history, and nothing it brings
+/// is older than the marks unless it was already ours.
+#[tauri::command]
+pub async fn git_moves(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    before: Marks,
+) -> Result<Vec<Move>, String> {
+    let root = crate::projects::root_of(&store, &project_id)?;
+    tauri::async_runtime::spawn_blocking(move || moves(&root, &before))
+        .await
+        .map_err(|e| format!("reading the history was interrupted: {e}"))
+}
+
+fn moves(root: &Path, before: &Marks) -> Vec<Move> {
+    let since = before.at - SLACK;
+    let mut out = Vec::new();
+    for b in &before.repos {
+        let dir = root.join(&b.repo);
+        let Some(a) = mark(root, &dir) else { continue };
+
+        if a.head != b.head {
+            let range = format!("{}..{}", b.head, a.head);
+            let raw = git(
+                &dir,
+                &["log", "--reverse", "-n", "20", "--format=%H\u{1f}%ct\u{1f}%s", &range],
+            )
+            .unwrap_or_default();
+            for l in raw.lines() {
+                let mut p = l.split('\u{1f}');
+                let (Some(hash), Some(ct), subject) = (p.next(), p.next(), p.next()) else {
+                    continue;
+                };
+                if ct.parse::<i64>().unwrap_or(0) < since {
+                    continue;
+                }
+                let files = git(
+                    &dir,
+                    &["diff-tree", "--no-commit-id", "--name-only", "-r", hash],
+                )
+                .map(|s| s.lines().filter(|l| !l.is_empty()).count() as u32)
+                .unwrap_or(0);
+                out.push(Move::Commit {
+                    repo: b.repo.clone(),
+                    hash: hash.to_string(),
+                    subject: subject.unwrap_or("").to_string(),
+                    files,
+                });
+            }
+        }
+
+        let (Some(up), Some(upstream)) = (&a.up, &a.upstream) else { continue };
+        if b.up.as_ref() == Some(up) {
+            continue;
+        }
+        // The tip they now have is one we had.
+        if git(&dir, &["merge-base", "--is-ancestor", up, &a.head]).is_err() {
+            continue;
+        }
+        // What it brought: since the old tip, or — a first push — whatever
+        // no other remote branch had.
+        let excluded = format!("--exclude={upstream}");
+        let mut sent: Vec<&str> = vec!["log", "-n", "50", "--format=%H\u{1f}%ct", up];
+        let not = b.up.as_ref().map(|u| format!("^{u}"));
+        match &not {
+            Some(n) => sent.push(n),
+            None => sent.extend(["--not", &excluded, "--remotes"]),
+        }
+        let raw = git(&dir, &sent).unwrap_or_default();
+        let mut hashes = Vec::new();
+        let mut foreign = false;
+        for l in raw.lines() {
+            let mut p = l.split('\u{1f}');
+            let (Some(hash), Some(ct)) = (p.next(), p.next()) else { continue };
+            let ours = git(&dir, &["merge-base", "--is-ancestor", hash, &b.head]).is_ok();
+            if !ours && ct.parse::<i64>().unwrap_or(0) < since {
+                foreign = true;
+                break;
+            }
+            hashes.push(hash.to_string());
+        }
+        if foreign || hashes.is_empty() {
+            continue;
+        }
+        out.push(Move::Push {
+            repo: b.repo.clone(),
+            upstream: upstream.clone(),
+            hashes,
+        });
+    }
+    out
+}
+
+/// Which of these commits the tracked branch already has.
+#[tauri::command]
+pub async fn git_pushed(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    repo: String,
+    hashes: Vec<String>,
+) -> Result<Vec<bool>, String> {
+    let cwd = cwd_of(&store, &project_id, &repo)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        hashes
+            .iter()
+            .map(|h| {
+                git(&cwd, &["merge-base", "--is-ancestor", h, "@{upstream}"]).is_ok()
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("reading the history was interrupted: {e}"))
+}
+
+#[cfg(test)]
+mod moves_tests {
+    use super::*;
+
+    fn run(dir: &Path, args: &[&str]) {
+        git(dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+    }
+
+    fn kinds(m: &[Move]) -> Vec<&'static str> {
+        m.iter()
+            .map(|m| match m {
+                Move::Commit { .. } => "commit",
+                Move::Push { .. } => "push",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn commit_then_push_then_pull() {
+        let tmp = std::env::temp_dir().join(format!("bv-moves-{}", now()));
+        let remote = tmp.join("remote.git");
+        let a = tmp.join("a");
+        let b = tmp.join("b");
+        std::fs::create_dir_all(&tmp).unwrap();
+        run(&tmp, &["init", "--bare", "-b", "main", remote.to_str().unwrap()]);
+        for d in [&a, &b] {
+            run(&tmp, &["clone", remote.to_str().unwrap(), d.to_str().unwrap()]);
+            run(d, &["config", "user.email", "t@t"]);
+            run(d, &["config", "user.name", "t"]);
+            run(d, &["checkout", "-b", "main"]);
+        }
+        let commit = |d: &Path, f: &str| {
+            std::fs::write(d.join(f), f).unwrap();
+            run(d, &["add", "-A"]);
+            run(d, &["commit", "-m", f]);
+        };
+        commit(&a, "one");
+        run(&a, &["push", "-u", "origin", "main"]);
+
+        // A commit: seen, not a push.
+        let before = marks(&a, "none");
+        commit(&a, "two");
+        let m = moves(&a, &before);
+        assert_eq!(kinds(&m), ["commit"]);
+
+        // Commit and push in one command.
+        let before = marks(&a, "none");
+        commit(&a, "three");
+        run(&a, &["push"]);
+        let m = moves(&a, &before);
+        assert_eq!(kinds(&m), ["commit", "push"]);
+        let Move::Push { hashes, .. } = &m[1] else { unreachable!() };
+        // « two » partait avec : il n'avait pas été poussé.
+        assert_eq!(hashes.len(), 2);
+
+        // Someone else's commits, pulled: neither.
+        run(&b, &["pull", "origin", "main"]);
+        run(&b, &["branch", "-u", "origin/main"]);
+        commit(&a, "four");
+        run(&a, &["push"]);
+        let mut before = marks(&b, "none");
+        before.at += 60;
+        run(&b, &["pull", "--ff-only"]);
+        assert!(moves(&b, &before).is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

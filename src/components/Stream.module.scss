@@ -935,13 +935,25 @@
   }
 }
 
+// Un évènement : ce qu'on a décidé, ce qui est parti. Encadré dans sa couleur
+// (`--tone`) et plus haut que les appels d'outils (`.tools`, 5px) : c'est ce
+// qu'on cherche des yeux en remontant le fil, pas du travail en passant.
+%event {
+  flex: 0 0 auto;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--tone) 7%, var(--surface-1));
+  padding: 8px 11px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
 // Un plan décidé : la forme repliée de la pensée. Le mot « Plan » et son icône
 // en jaune (`--plan`), la couleur du plan dans tout le fil ; l'issue, elle, se
 // dit par la marque qui suit — coche verte validé, crayon ambre corrigé.
 .planLine {
-  flex: 0 0 auto;
-  font-size: 12px;
-  color: var(--text-muted);
+  @extend %event;
+  --tone: var(--plan);
 
   > summary {
     display: flex;
@@ -992,7 +1004,7 @@
 }
 
 .planBody {
-  margin: 6px 0 2px;
+  margin: 8px 0 2px;
   color: var(--text);
 }
 
@@ -1004,4 +1016,63 @@
 
 .planAnswer {
   color: var(--text-muted);
+}
+
+// Un commit, un push : même encadré que le plan, en bleu. L'étiquette au bout
+// dit s'il est parti ; teintée seulement quand il l'est.
+.event {
+  @extend %event;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.commit {
+  --tone: var(--commit);
+}
+
+.eventIcon {
+  flex: none;
+  color: var(--tone);
+}
+
+.eventKind {
+  flex: none;
+  font-weight: 600;
+  color: var(--tone);
+}
+
+.eventHash {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.eventTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.eventMeta {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.eventState {
+  margin-left: auto;
+  flex: none;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+
+  &.pushed {
+    color: var(--tone);
+  }
 }

@@ -787,6 +787,14 @@ const fr: Partial_<Catalogue> = {
   },
 
   stream: {
+    commit: "Commit",
+    commitFiles: "{n} fichiers",
+    commitFilesOne: "{n} fichier",
+    commitLocal: "pas poussé",
+    commitPushed: "poussé",
+    push: "Push",
+    pushTo: "Poussé vers {upstream} · {n} commits",
+    pushToOne: "Poussé vers {upstream} · {n} commit",
     plan_validated: "Plan validé",
     plan_corrected: "Plan corrigé",
     plan_waiting: "Plan proposé",
