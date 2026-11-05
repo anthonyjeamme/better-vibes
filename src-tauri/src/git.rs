@@ -64,12 +64,19 @@ pub struct Repo {
     /// why fetching is a gesture of its own and not something the panel does
     /// behind you every two seconds — see `git_fetch`.
     pub behind: Option<u32>,
+    /// A branch that has never been pushed: the commits a first push would
+    /// carry. `null` as soon as there is a tracking — `ahead` says it then.
+    ///
+    /// Without it a new branch read as “nothing to push”: `ahead` is counted
+    /// against a tracking that doesn't exist yet, so it was `null`, and the
+    /// button only showed for a number above zero.
+    pub unpublished: Option<u32>,
     pub changes: Vec<Change>,
 }
 
 /// The folder of one of the project's repositories. An empty `repo` means
 /// the root.
-fn cwd_of(store: &SharedStore, project_id: &str, repo: &str) -> Result<PathBuf, String> {
+pub(crate) fn cwd_of(store: &SharedStore, project_id: &str, repo: &str) -> Result<PathBuf, String> {
     let root = crate::projects::root_of(store, project_id)?;
     Ok(if repo.is_empty() {
         root
@@ -78,7 +85,7 @@ fn cwd_of(store: &SharedStore, project_id: &str, repo: &str) -> Result<PathBuf, 
     })
 }
 
-fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.current_dir(cwd)
         .args(args)
@@ -165,7 +172,7 @@ pub fn git_repos_cached(project_id: String) -> Vec<Repo> {
         .unwrap_or_default()
 }
 
-fn scan_repos(root: &Path) -> Vec<Repo> {
+pub(crate) fn scan_repos(root: &Path) -> Vec<Repo> {
     let mut dirs = Vec::new();
     discover(root, root, 0, &mut dirs);
 
@@ -193,6 +200,15 @@ fn scan_repos(root: &Path) -> Vec<Repo> {
             };
             let ahead = count("@{upstream}..HEAD");
             let behind = count("HEAD..@{upstream}");
+            // Only asked when there is no tracking: one more process per
+            // repository otherwise, for an answer `ahead` already gives.
+            let unpublished = match ahead {
+                Some(_) => None,
+                None => outgoing(&dir)
+                    .filter(|o| !o.tracked)
+                    .map(|o| commits_in(&dir, &o.log()).len() as u32)
+                    .filter(|n| *n > 0),
+            };
 
             Some(Repo {
                 name: if rel.is_empty() {
@@ -206,6 +222,7 @@ fn scan_repos(root: &Path) -> Vec<Repo> {
                 branch,
                 ahead,
                 behind,
+                unpublished,
                 changes,
             })
         })
@@ -267,7 +284,7 @@ pub async fn git_commit(
     .map_err(|e| format!("commit interrompu : {e}"))?
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Commit {
     pub hash: String,
@@ -398,7 +415,7 @@ struct DraftChantier {
     hashes: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
     pub path: String,
@@ -414,6 +431,15 @@ pub struct FileChange {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pending {
+    /// The exact commit that will leave, full hash. The push sends **this
+    /// one**, not whatever `HEAD` has become in the meantime: an agent that
+    /// commits while you read would otherwise slip its work into a release
+    /// nobody saw.
+    pub head: String,
+    /// Where it goes: `origin/master`. Empty when there is nowhere to go.
+    pub target: String,
+    /// A first push: the branch doesn't exist on the remote yet.
+    pub fresh: bool,
     pub commits: Vec<Commit>,
     pub files: Vec<FileChange>,
     pub tally: Tally,
@@ -424,6 +450,10 @@ pub struct Pending {
     /// of work”. The three questions are the same one read three ways, so we
     /// compute it once.
     pub touches: HashMap<String, Vec<String>>,
+    /// What a machine can see without a model: a key in the diff, an `.env`,
+    /// a conflict marker. Instant and always true, so it is shown first — see
+    /// `review::checks`.
+    pub checks: Vec<crate::review::Finding>,
 }
 
 /// What the agent says about it. Generated, so kept separate: it arrives after,
@@ -468,7 +498,7 @@ N'invente rien."#;
 /// `--numstat`: `added<TAB>removed<TAB>path`, `-` for binary.
 /// We read the machine format rather than `--stat`, which is a display format —
 /// hand-aligned, truncated, and translated into git's language.
-fn parse_numstat(raw: &str) -> Vec<FileChange> {
+pub(crate) fn parse_numstat(raw: &str) -> Vec<FileChange> {
     raw.lines()
         .filter_map(|line| {
             let mut p = line.split('\t');
@@ -525,17 +555,13 @@ fn tally(files: &[FileChange], commits: usize) -> Tally {
 
 /// The commits in a range. `@{upstream}..HEAD` is what we have and they don't,
 /// `HEAD..@{upstream}` the reverse — the same reading, in the two directions
-/// that matter.
-fn commits_in(cwd: &Path, range: &str) -> Vec<Commit> {
-    git(
-        cwd,
-        &[
-            "log",
-            range,
-            "--date=short",
-            "--format=%h\u{1f}%ad\u{1f}%an\u{1f}%s",
-        ],
-    )
+/// that matter. A slice and not a string: a branch never pushed is read as
+/// `HEAD --not --remotes`, which is three arguments.
+pub(crate) fn commits_in<S: AsRef<str>>(cwd: &Path, range: &[S]) -> Vec<Commit> {
+    let mut args: Vec<&str> = vec!["log"];
+    args.extend(range.iter().map(AsRef::as_ref));
+    args.extend(["--date=short", "--format=%h\u{1f}%ad\u{1f}%an\u{1f}%s"]);
+    git(cwd, &args)
     .unwrap_or_default()
     .lines()
     .filter_map(|l| {
@@ -552,7 +578,7 @@ fn commits_in(cwd: &Path, range: &str) -> Vec<Commit> {
 
 /// A model sometimes fences its answer despite the instruction. We take the
 /// largest plausible object rather than fail on one brace too many.
-fn extract_json(raw: &str) -> Option<&str> {
+pub(crate) fn extract_json(raw: &str) -> Option<&str> {
     let start = raw.find('{')?;
     let end = raw.rfind('}')?;
     (end > start).then(|| &raw[start..=end])
@@ -575,14 +601,128 @@ pub async fn git_pending(
         .map_err(|e| format!("lecture de ce qui va partir interrompue : {e}"))?
 }
 
-fn pending_of(cwd: &Path) -> Result<Pending, String> {
-    let commits = commits_in(cwd, "@{upstream}..HEAD");
+/// Where a push would go, and what it would carry.
+///
+/// **Read from git's configuration, never assumed.** The local branch may track
+/// a remote branch of another name, and a branch that was never pushed has no
+/// tracking at all — it still has somewhere to go, and commits to carry.
+pub(crate) struct Outgoing {
+    pub remote: String,
+    /// The branch on the remote side, without `refs/heads/`.
+    pub branch: String,
+    /// The full hash of `HEAD` at the moment of reading.
+    pub head: String,
+    /// What the diff is read against: the merge base with the tracked branch,
+    /// so that commits the remote has and we don't never show up reversed.
+    pub base: String,
+    /// `false` for a first push.
+    pub tracked: bool,
+}
+
+/// Git's empty tree: what a first push is compared against when the remote
+/// has nothing in common with us.
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+impl Outgoing {
+    /// The commits leaving, as `git log` arguments. Anchored on `head` and not
+    /// on `HEAD`: a commit arriving between two reads must not join the list.
+    pub fn log(&self) -> Vec<String> {
+        if self.tracked {
+            vec![format!("@{{upstream}}..{}", self.head)]
+        } else {
+            // What no remote has: for a new branch, that's exactly its work.
+            vec![self.head.clone(), "--not".into(), "--remotes".into()]
+        }
+    }
+
+    /// `origin/master`, as people say it.
+    pub fn target(&self) -> String {
+        format!("{}/{}", self.remote, self.branch)
+    }
+}
+
+/// `None` when there is nowhere to push: a detached `HEAD`, or no remote.
+pub(crate) fn outgoing(cwd: &Path) -> Option<Outgoing> {
+    let local = git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"])
+        .ok()?
+        .trim()
+        .to_string();
+    if local.is_empty() {
+        return None;
+    }
+    let head = git(cwd, &["rev-parse", "HEAD"]).ok()?.trim().to_string();
+    let cfg = |key: &str| {
+        git(cwd, &["config", "--get", key])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+
+    // Tracked, and the tracked branch still exists: the ordinary case. A remote
+    // `.` is a local tracking — nothing goes out over the network that way.
+    if let (Some(remote), Some(merge)) = (
+        cfg(&format!("branch.{local}.remote")).filter(|r| r != "."),
+        cfg(&format!("branch.{local}.merge")),
+    ) {
+        if let Ok(base) = git(cwd, &["merge-base", "@{upstream}", "HEAD"]) {
+            return Some(Outgoing {
+                remote,
+                branch: merge.trim_start_matches("refs/heads/").to_string(),
+                head,
+                base: base.trim().to_string(),
+                tracked: true,
+            });
+        }
+    }
+
+    // Never pushed — or its remote branch is gone. It goes where git would
+    // send it: the configured push remote, else `origin`, else the only one.
+    let listed = git(cwd, &["remote"]).ok()?;
+    let remotes: Vec<&str> = listed.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
+    let remote = cfg(&format!("branch.{local}.pushRemote"))
+        .or_else(|| cfg("remote.pushDefault"))
+        .filter(|r| remotes.contains(&r.as_str()))
+        .or_else(|| {
+            remotes
+                .iter()
+                .find(|r| **r == "origin")
+                .or(remotes.first())
+                .map(|r| r.to_string())
+        })?;
+    // The boundary of “what no remote has” is the commit it starts from.
+    let base = git(cwd, &["rev-list", "--boundary", "HEAD", "--not", "--remotes"])
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix('-'))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| EMPTY_TREE.to_string());
+    Some(Outgoing {
+        remote,
+        branch: local,
+        head,
+        base,
+        tracked: false,
+    })
+}
+
+pub(crate) fn pending_of(cwd: &Path) -> Result<Pending, String> {
+    let Some(out) = outgoing(cwd) else {
+        return Err(
+            "rien où pousser : pas de branche courante, ou pas de dépôt distant".into(),
+        );
+    };
+    let log = out.log();
+    let commits = commits_in(cwd, &log);
     if commits.is_empty() {
         return Ok(Pending {
+            head: out.head.clone(),
+            target: out.target(),
+            fresh: !out.tracked,
             commits,
             files: Vec::new(),
             tally: Tally::default(),
             touches: HashMap::new(),
+            checks: Vec::new(),
         });
     }
 
@@ -593,23 +733,14 @@ fn pending_of(cwd: &Path) -> Result<Pending, String> {
     let mut files = parse_numstat(
         &git(
             &cwd,
-            &["diff", "--numstat", "--no-renames", "@{upstream}..HEAD"],
+            &["diff", "--numstat", "--no-renames", &out.base, &out.head],
         )
         .unwrap_or_default(),
     );
-    let touches = parse_touches(
-        &git(
-            &cwd,
-            &[
-                "log",
-                "@{upstream}..HEAD",
-                "--numstat",
-                "--no-renames",
-                "--format=\u{1e}%h",
-            ],
-        )
-        .unwrap_or_default(),
-    );
+    let mut args: Vec<&str> = vec!["log"];
+    args.extend(log.iter().map(String::as_str));
+    args.extend(["--numstat", "--no-renames", "--format=\u{1e}%h"]);
+    let touches = parse_touches(&git(&cwd, &args).unwrap_or_default());
     // The relation read backwards: how many commits per file.
     let mut per_file: HashMap<&str, usize> = HashMap::new();
     for paths in touches.values() {
@@ -627,11 +758,16 @@ fn pending_of(cwd: &Path) -> Result<Pending, String> {
     files.sort_by_key(|f| std::cmp::Reverse(f.added + f.deleted));
 
     let tally = tally(&files, commits.len());
+    let checks = crate::review::checks(cwd, &out, &files);
     Ok(Pending {
+        head: out.head.clone(),
+        target: out.target(),
+        fresh: !out.tracked,
         commits,
         files,
         tally,
         touches,
+        checks,
     })
 }
 
@@ -652,7 +788,10 @@ pub async fn git_pending_analysis(
     let cwd = cwd_of(&store, &project_id, &repo)?;
     let cwd_str = cwd.to_string_lossy().to_string();
 
-    let commits = commits_in(&cwd, "@{upstream}..HEAD");
+    let Some(out) = outgoing(&cwd) else {
+        return Ok(Analysis::default());
+    };
+    let commits = commits_in(&cwd, &out.log());
     if commits.is_empty() {
         return Ok(Analysis::default());
     }
@@ -675,7 +814,7 @@ pub async fn git_pending_analysis(
         .map(|c| format!("- {} {}", c.hash, c.subject))
         .collect::<Vec<_>>()
         .join("\n");
-    let stat = git(&cwd, &["diff", "--stat", "@{upstream}..HEAD"]).unwrap_or_default();
+    let stat = git(&cwd, &["diff", "--stat", &out.base, &out.head]).unwrap_or_default();
     let prompt = format!(
         "{PUSH_PROMPT}\n\nCommits :\n{subjects}\n\nFichiers touchés :\n{}",
         stat.chars().take(6000).collect::<String>()
@@ -836,7 +975,7 @@ pub async fn git_incoming(
 ) -> Result<Incoming, String> {
     let cwd = cwd_of(&store, &project_id, &repo)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let commits = commits_in(&cwd, "HEAD..@{upstream}");
+        let commits = commits_in(&cwd, &["HEAD..@{upstream}"]);
         if commits.is_empty() {
             return Incoming::default();
         }
@@ -881,20 +1020,124 @@ pub async fn git_pull(
     .map_err(|e| format!("pulling was interrupted: {e}"))?
 }
 
+/// How a push ended. **A refusal is an outcome, not an error**: the screen
+/// answers each one differently — a remote that moved calls for a pull, a
+/// `HEAD` that moved calls for a second look.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pushed {
+    /// `pushed`, `moved` (new commits since the screen read them), `behind`
+    /// (the remote has commits we don't), `failed` (anything else — a hook, a
+    /// protected branch, the network).
+    pub status: &'static str,
+    /// Git's own words when it refused: they name the cause better than we could.
+    pub message: String,
+    pub target: String,
+    /// Short hashes of what left.
+    pub hashes: Vec<String>,
+}
+
 /// Pushes a repository. An explicit, separate gesture: a commit can be caught
 /// back, a release can't.
+///
+/// **It pushes `head`, the commit that was shown**, as an explicit refspec —
+/// never “whatever the branch points to now”. If the branch moved in between,
+/// nothing leaves and the screen reads again. Never forced.
 #[tauri::command]
 pub async fn git_push(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     repo: String,
-) -> Result<String, String> {
+    head: String,
+) -> Result<Pushed, String> {
     let cwd = cwd_of(&store, &project_id, &repo)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        git(&cwd, &["push"]).map(|s| s.trim().to_string())
-    })
-    .await
-    .map_err(|e| format!("push interrompu : {e}"))?
+    tauri::async_runtime::spawn_blocking(move || push_seen(&cwd, &head))
+        .await
+        .map_err(|e| format!("push interrompu : {e}"))?
+}
+
+/// The repository an agent means when it asks to push.
+///
+/// Named, it must exist and have something to push. Not named, it's the only
+/// one with something to push — and if there are several we ask rather than
+/// guess: pushing the wrong repository is not caught back.
+pub(crate) fn push_candidate(root: &Path, wanted: Option<&str>) -> Result<Repo, String> {
+    let repos = scan_repos(root);
+    let waiting = |r: &Repo| r.ahead.unwrap_or(0) > 0 || r.unpublished.unwrap_or(0) > 0;
+    let names = |rs: &[&Repo]| {
+        rs.iter()
+            .map(|r| if r.path.is_empty() { "« . »".to_string() } else { format!("« {} »", r.path) })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    if let Some(w) = wanted {
+        let w = w.trim().replace('\\', "/");
+        let w = w.trim_matches('/');
+        let w = if w == "." { "" } else { w };
+        let repo = repos
+            .into_iter()
+            .find(|r| r.path == w)
+            .ok_or_else(|| format!("aucun dépôt git à « {w} » dans ce projet"))?;
+        if !waiting(&repo) {
+            return Err(format!(
+                "rien à pousser dans « {} » : tous ses commits sont déjà sur le dépôt distant{}",
+                repo.name,
+                if repo.changes.is_empty() { "" } else { " (il a des changements non commités)" }
+            ));
+        }
+        return Ok(repo);
+    }
+
+    let candidates: Vec<&Repo> = repos.iter().filter(|r| waiting(r)).collect();
+    match candidates.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => Err("rien à pousser : aucun dépôt du projet n'a de commit en avance sur son dépôt distant".into()),
+        many => Err(format!(
+            "plusieurs dépôts ont des commits à pousser — précise `repo` parmi : {}",
+            names(many)
+        )),
+    }
+}
+
+pub(crate) fn push_seen(cwd: &Path, head: &str) -> Result<Pushed, String> {
+    let out = outgoing(cwd)
+        .ok_or("rien où pousser : pas de branche courante, ou pas de dépôt distant")?;
+    let outcome = |status, message: String, hashes| Pushed {
+        status,
+        message,
+        target: out.target(),
+        hashes,
+    };
+    if out.head != head {
+        return Ok(outcome("moved", String::new(), Vec::new()));
+    }
+    let hashes: Vec<String> = commits_in(cwd, &out.log())
+        .into_iter()
+        .map(|c| c.hash)
+        .collect();
+
+    let refspec = format!("{}:refs/heads/{}", out.head, out.branch);
+    match git(cwd, &["push", &out.remote, &refspec]) {
+        Ok(_) => {
+            // A first push leaves the branch tracking what it just created, as
+            // `push -u` would. If git refuses, the push still happened.
+            if !out.tracked {
+                let _ = git(
+                    cwd,
+                    &["branch", &format!("--set-upstream-to={}", out.target())],
+                );
+            }
+            Ok(outcome("pushed", String::new(), hashes))
+        }
+        Err(e) => {
+            // `[remote rejected]` is a hook or a protection on the remote side:
+            // pulling wouldn't help, so it isn't “behind”.
+            let behind = !e.contains("remote rejected")
+                && (e.contains("non-fast-forward") || e.contains("fetch first"));
+            Ok(outcome(if behind { "behind" } else { "failed" }, e, Vec::new()))
+        }
+    }
 }
 
 /// Where one repository stood, at one instant.
@@ -1188,6 +1431,72 @@ mod moves_tests {
         before.at += 60;
         run(&b, &["pull", "--ff-only"]);
         assert!(moves(&b, &before).is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod push_tests {
+    use super::*;
+
+    fn run(dir: &Path, args: &[&str]) {
+        git(dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+    }
+
+    /// The whole release path on real repositories: a branch never pushed, a
+    /// `HEAD` that moves under the screen, a remote that moved ahead.
+    #[test]
+    fn pousse_ce_qui_a_ete_vu() {
+        let tmp = std::env::temp_dir().join(format!("bv-push-{}", now()));
+        let remote = tmp.join("remote.git");
+        let a = tmp.join("a");
+        let b = tmp.join("b");
+        std::fs::create_dir_all(&tmp).unwrap();
+        run(&tmp, &["init", "--bare", "-b", "main", remote.to_str().unwrap()]);
+        for d in [&a, &b] {
+            run(&tmp, &["clone", remote.to_str().unwrap(), d.to_str().unwrap()]);
+            run(d, &["config", "user.email", "t@t"]);
+            run(d, &["config", "user.name", "t"]);
+            run(d, &["checkout", "-b", "main"]);
+        }
+        let commit = |d: &Path, f: &str| {
+            std::fs::write(d.join(f), f).unwrap();
+            run(d, &["add", "-A"]);
+            run(d, &["commit", "-m", f]);
+        };
+        let head = |d: &Path| git(d, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
+
+        // A first push, with no tracking: it used to read as "nothing to push".
+        commit(&a, "one");
+        let p = pending_of(&a).unwrap();
+        assert!(p.fresh);
+        assert_eq!(p.commits.len(), 1);
+        assert_eq!(p.target, "origin/main");
+        assert_eq!(push_seen(&a, &p.head).unwrap().status, "pushed");
+        // …and the branch now tracks what it created.
+        assert!(git(&a, &["rev-parse", "@{upstream}"]).is_ok());
+        assert!(pending_of(&a).unwrap().commits.is_empty());
+
+        // A commit arrives after the screen read: nothing leaves.
+        commit(&a, "two");
+        let seen = pending_of(&a).unwrap().head;
+        commit(&a, "three");
+        assert_eq!(push_seen(&a, &seen).unwrap().status, "moved");
+        assert_eq!(pending_of(&a).unwrap().commits.len(), 2);
+
+        // The remote moved ahead: said as such, so the screen can offer a pull.
+        run(&b, &["pull", "origin", "main"]);
+        run(&b, &["branch", "--set-upstream-to=origin/main"]);
+        commit(&b, "four");
+        run(&b, &["push"]);
+        run(&a, &["fetch"]);
+        let h = head(&a);
+        assert_eq!(push_seen(&a, &h).unwrap().status, "behind");
+        // Diverged: only our own work is listed, not theirs reversed.
+        let p = pending_of(&a).unwrap();
+        assert_eq!(p.commits.len(), 2);
+        assert!(p.files.iter().all(|f| f.path != "four"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

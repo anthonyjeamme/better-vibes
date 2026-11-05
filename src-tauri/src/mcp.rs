@@ -500,6 +500,18 @@ fn all_tools() -> Value {
             }
         },
         {
+            "name": "push",
+            "description": "Pousse des commits sur le dépôt distant — À LA PLACE de `git push`, qui t'est refusé depuis le shell. L'humain voit ce qui part, avec une relecture automatique (secrets, fichiers .env, bugs probables), et décide : tu attends sa réponse. Seule une réponse qui commence par « Poussé » veut dire que c'est parti ; n'importe quoi d'autre veut dire que RIEN n'est parti — lis-la, elle dit pourquoi, et souvent ce qu'il faut corriger. Commite d'abord : seuls les commits partent. Après « Poussé », s'il y a une cible de déploiement, appelle `deploy_watch`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repo": { "type": "string", "description": "le dépôt, relatif à la racine du projet — vide ou « . » pour la racine. Facultatif quand un seul dépôt a des commits à pousser" },
+                    "why": { "type": "string", "description": "en une phrase, pour l'humain : ce que ce push livre" }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "fork",
             "description": "Ouvre une conversation PARALLÈLE à partir de celle-ci et lui confie un travail. Elle hérite de tout ce qu'on vient de se dire — tu n'as rien à réexpliquer — puis part de son côté : elle travaille pendant que ce fil-ci continue. Deux usages, un seul outil : quand un travail va produire beaucoup de bruit (essais, lectures, allers-retours) et que ce fil doit rester lisible ; et quand tu veux lancer quelque chose sans bloquer la conversation. Rend la main TOUT DE SUITE, sans le résultat : un repère s'affiche ici, l'humain ira le lire quand il voudra. N'attends rien d'elle dans ce tour-ci. À ne pas utiliser pour ce qui tient en une réponse — un fil de plus a un coût.",
             "inputSchema": {
@@ -622,7 +634,7 @@ fn all_tools() -> Value {
         },
         {
             "name": "deploy_watch",
-            "description": "Se faire prévenir du PROCHAIN déploiement d'une cible. À appeler juste après un `git push` : le push rend la main tout de suite, mais ce qu'il déclenche dure des minutes et se termine chez le fournisseur — sans ça, tu annonces « poussé » et tu n'apprendras jamais que le build a cassé. Une cible est ce que le projet suit — une branche chez Vercel, un service chez Railway ; la situation les liste avec leur identifiant. Rend la main AUSSITÔT, sans le verdict : ne l'attends pas dans ce tour. Si un build y tourne déjà, c'est celui-là qui est suivi. Le verdict te sera glissé dans ton tour s'il dure encore, et rappelé par la situation sinon : succès avec l'adresse, échec avec la fin du journal de build. Réarmer sur la même cible remplace la surveillance précédente.",
+            "description": "Se faire prévenir du PROCHAIN déploiement d'une cible. À appeler juste après un push (outil `push`) : le push rend la main tout de suite, mais ce qu'il déclenche dure des minutes et se termine chez le fournisseur — sans ça, tu annonces « poussé » et tu n'apprendras jamais que le build a cassé. Une cible est ce que le projet suit — une branche chez Vercel, un service chez Railway ; la situation les liste avec leur identifiant. Rend la main AUSSITÔT, sans le verdict : ne l'attends pas dans ce tour. Si un build y tourne déjà, c'est celui-là qui est suivi. Le verdict te sera glissé dans ton tour s'il dure encore, et rappelé par la situation sinon : succès avec l'adresse, échec avec la fin du journal de build. Réarmer sur la même cible remplace la surveillance précédente.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -813,6 +825,7 @@ fn wait_human(
     question: &str,
     options: Value,
     plan: Option<Value>,
+    push: Option<Value>,
 ) -> Result<Value, String> {
     let server = app.state::<McpServer>();
     let ask_id = server
@@ -829,6 +842,7 @@ fn wait_human(
             "question": question,
             "options": options,
             "plan": plan,
+            "push": push,
         }),
     );
 
@@ -1260,7 +1274,7 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 "skip": list("skip"),
                 "choices": list("choices"),
             });
-            wait_human(app, caller, title, json!([]), Some(plan))
+            wait_human(app, caller, title, json!([]), Some(plan), None)
         }
 
         "ask" => {
@@ -1269,7 +1283,37 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 .and_then(Value::as_str)
                 .ok_or("paramètre `question` manquant")?;
             let options = args.get("options").cloned().unwrap_or(json!([]));
-            wait_human(app, caller, question, options, None)
+            wait_human(app, caller, question, options, None, None)
+        }
+
+        // --- the release
+        //
+        // **The same wait as a plan**, because it is the same thing: the agent
+        // proposes, the human decides. What is checked here is only what would
+        // make the question pointless — a repository that doesn't exist, or
+        // has nothing to push — so the human is never asked for nothing.
+        "push" => {
+            let root = crate::projects::root_of(&store, project_id)?;
+            let wanted = args
+                .get("repo")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty());
+            let repo = crate::git::push_candidate(&root, wanted)?;
+            let why = args
+                .get("why")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
+            let question = format!("Pousser {} ?", repo.name);
+            wait_human(
+                app,
+                caller,
+                &question,
+                json!([]),
+                None,
+                Some(json!({ "repo": repo, "why": why })),
+            )
         }
 
         // --- un message à quelqu'un de l'organisation

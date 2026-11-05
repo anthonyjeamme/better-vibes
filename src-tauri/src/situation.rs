@@ -488,6 +488,18 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
          résultat.\n",
     );
 
+    // --- le push
+    //
+    // **Said in the preamble for the same reason as above**: the refusal of
+    // `git push` in the shell can't carry a message (see `acp::refuse`), and
+    // the `push` tool may be deferred. Without this line, an agent refused
+    // twice concludes that pushing is impossible and says so.
+    state.push_str(
+        "Pour pousser, appelle l'outil `push` : `git push` est refusé depuis le shell.\n\
+         L'humain voit ce qui part, avec une relecture, et décide ; seule une réponse\n\
+         qui commence par « Poussé » veut dire que c'est parti.\n",
+    );
+
     // --- les commandes lancées
     //
     // **C'est le filet de sécurité de tout le dispositif.** Une commande
@@ -554,7 +566,7 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
             // l'outil envisagé, donc après la décision qu'il devait éclairer.
             // Le réflexe à prendre est au moment du push, pas après.
             state.push_str(
-                "Après un `git push`, appelle `deploy_watch` avec la cible : le push rend la\n\
+                "Après un push, appelle `deploy_watch` avec la cible : le push rend la\n\
                  main tout de suite, le build dure des minutes et finit chez le fournisseur.\n\
                  Sans ça, personne ne t'annoncera qu'il a cassé — et « poussé » n'est pas\n\
                  « livré ».\n",

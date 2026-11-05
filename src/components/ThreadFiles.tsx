@@ -85,7 +85,7 @@ export default function ThreadFiles({
     );
     const pending = await Promise.all(
       repos.map((r) =>
-        r.ahead
+        r.ahead || r.unpublished
           ? invoke<Pending>("git_pending", { projectId, repo: r.path }).catch(
               () => null
             )

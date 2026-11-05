@@ -28,6 +28,7 @@ mod prefs;
 mod preview;
 mod projects;
 mod purge;
+mod review;
 mod runs;
 mod scan;
 mod secrets;
@@ -381,6 +382,7 @@ pub fn run() {
             git::git_show,
             git::git_pending,
             git::git_pending_analysis,
+            review::git_pending_review,
             windows::open_project,
             windows::release_project,
             windows::open_project_in_new_window,

@@ -1255,6 +1255,17 @@ fn handle_agent_request(
         // already laid down: a declared service isn't started by hand, and a
         // project answered « laisser faire » doesn't get asked.
         "session/request_permission" => {
+            let command = params
+                .get("toolCall")
+                .and_then(|c| c.get("rawInput"))
+                .and_then(|r| r.get("command"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if pushes(command) {
+                log::info!("[acp] git push refusé depuis le shell : {command}");
+                refuse(stdin, id, &params);
+                return;
+            }
             if let Some(service) = declared_service_in(app, project_id, &params) {
                 refuse(stdin, id, &params);
                 let _ = app.emit(
@@ -2211,8 +2222,45 @@ pub async fn acp_prompt(
 /// l'adaptateur s'en sert pour le présenter —, et l'agent aurait alors deux
 /// façons de poser une question : la sienne, et `ask` de l'atelier, qui est
 /// celle que le téléphone et le bandeau « ton tour » connaissent.
+///
+/// **`git push` non plus, depuis le shell.** Un push passe par l'outil `push`
+/// de l'atelier, qui montre à l'humain ce qui part et le laisse décider. Une
+/// règle de refus et pas une demande de permission : en « laisser faire », le
+/// moteur ne demande plus rien, et c'est justement là qu'un push partirait
+/// sans que personne l'ait vu. Les règles de refus, elles, tiennent dans tous
+/// les modes. La situation dit quoi faire à la place — voir `situation.rs`.
 fn quiet_asker() -> Value {
-    json!({ "claudeCode": { "options": { "disallowedTools": ["AskUserQuestion"] } } })
+    json!({ "claudeCode": { "options": { "disallowedTools": [
+        "AskUserQuestion",
+        "Bash(git push:*)",
+        "PowerShell(git push:*)",
+    ] } } })
+}
+
+/// A `git push` somewhere in a shell command — `cd app && git push`,
+/// `git -C app push origin main`. The second lock, for the variants the refusal
+/// rule doesn't catch, when the engine does ask.
+fn pushes(cmd: &str) -> bool {
+    cmd.split(|c| matches!(c, '&' | '|' | ';' | '\n' | '(' | '{'))
+        .any(|segment| {
+            let mut words = segment.split_whitespace();
+            let Some(first) = words.next() else { return false };
+            let first = first.trim_matches(|c| c == '"' || c == '\'');
+            if !(first == "git" || first.ends_with("/git") || first.ends_with("git.exe")) {
+                return false;
+            }
+            // Skip git's own options, and the value of those that take one.
+            while let Some(w) = words.next() {
+                match w {
+                    "-C" | "-c" | "--git-dir" | "--work-tree" => {
+                        words.next();
+                    }
+                    w if w.starts_with('-') => {}
+                    w => return w == "push",
+                }
+            }
+            false
+        })
 }
 
 /// La réponse de l'humain à une élicitation MCP : `accept` avec ce qu'il a
@@ -2739,6 +2787,19 @@ mod tests {
         assert_eq!(granting(&plan).as_deref(), Some("bypassPermissions"));
 
         assert_eq!(granting(&json!({ "options": [{ "kind": "reject_once", "optionId": "no" }] })), None);
+    }
+
+    #[test]
+    fn un_push_se_reconnait_dans_ses_variantes() {
+        assert!(pushes("git push"));
+        assert!(pushes("cd app && git push origin main"));
+        assert!(pushes("git -C app push"));
+        assert!(pushes("git commit -m x; git push -u origin feat"));
+        assert!(pushes("C:\\Git\\cmd\\git.exe push"));
+        assert!(!pushes("git status"));
+        assert!(!pushes("git log --grep push"));
+        assert!(!pushes("echo git push"));
+        assert!(!pushes("pnpm push"));
     }
 
     /// Des candidats nommés par leur âge, en minutes de silence.

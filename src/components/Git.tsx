@@ -129,7 +129,11 @@ export default function Git({
   const [open, toggle] = useFold(`git:${projectId}`);
 
   const notable = (repos ?? []).filter(
-    (r) => (r.ahead ?? 0) > 0 || (r.behind ?? 0) > 0 || r.changes.length > 0
+    (r) =>
+      (r.ahead ?? 0) > 0 ||
+      (r.behind ?? 0) > 0 ||
+      (r.unpublished ?? 0) > 0 ||
+      r.changes.length > 0
   );
 
   if (repos && notable.length === 0 && !error) return null;
@@ -218,6 +222,8 @@ export default function Git({
               {[
                 r.changes.length > 0 && t("git.changes", { count: r.changes.length }),
                 (r.ahead ?? 0) > 0 && t("git.toPush", { count: r.ahead ?? 0 }),
+                (r.unpublished ?? 0) > 0 &&
+                  t("git.unpublished", { count: r.unpublished ?? 0 }),
                 (r.behind ?? 0) > 0 && t("git.toPull", { count: r.behind ?? 0 }),
               ]
                 .filter(Boolean)
@@ -231,7 +237,7 @@ export default function Git({
                 {t("git.pull")}
               </button>
             )}
-            {(r.ahead ?? 0) > 0 && (
+            {((r.ahead ?? 0) > 0 || (r.unpublished ?? 0) > 0) && (
               <button {...cn(":btn", ":sm")} onClick={() => setPushing(r)}>
                 <ArrowUp size={12} strokeWidth={2} />
                 {t("git.push")}

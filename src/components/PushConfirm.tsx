@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowUp, ChevronRight, RotateCw, TriangleAlert } from "lucide-react";
+import { ArrowUp, Bot, ChevronRight, CircleDot, RotateCw, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
 import { locale, translate, useT } from "../i18n";
 import Modal from "./Modal";
@@ -24,12 +24,54 @@ interface Tally {
   insertions: number;
   deletions: number;
 }
+/**
+ * One thing worth stopping for — from the checks (instant, a machine reading
+ * the diff) or from the review (a model, after). `kind` says which: `review`
+ * carries its sentence in `text`, the others are worded here.
+ */
+export interface Finding {
+  level: "attention" | "note";
+  kind: string;
+  file: string;
+  line: number | null;
+  text: string;
+}
+interface Review {
+  summary: string;
+  findings: Finding[];
+  error: string;
+}
 interface Pending {
+  /** The exact commit that leaves. The push sends this one, not `HEAD`. */
+  head: string;
+  target: string;
+  fresh: boolean;
   commits: Commit[];
   files: PendingFile[];
   tally: Tally;
   touches: Record<string, string[]>;
+  checks: Finding[];
 }
+/** How a push ended. A refusal is an outcome: each one is answered differently. */
+export interface Pushed {
+  status: "pushed" | "moved" | "behind" | "failed";
+  message: string;
+  target: string;
+  hashes: string[];
+}
+
+/** A finding in the screen's language. The checks are words we own; the
+ *  review's sentence is the model's. */
+export function findingText(f: Finding): string {
+  if (f.kind === "review") return f.text;
+  const key = `push.check.${f.kind}`;
+  const said = translate(key, { text: f.text });
+  return said === key ? f.text : said;
+}
+
+/** `src/a.ts:12`, or nothing when the finding points at no file. */
+export const findingWhere = (f: Finding) =>
+  f.file ? (f.line ? `${f.file}:${f.line}` : f.file) : "";
 interface Chantier {
   label: string;
   detail: string;
@@ -92,13 +134,20 @@ function Path({ path }: { path: string }) {
 export default function PushConfirm({
   repo,
   projectId,
+  request,
   onClose,
   onPushed,
+  onDecline,
 }: {
   repo: Repo;
   projectId: string;
+  /** Present when an agent asked for this push (`push` tool): it waits for the
+   *  answer, so the screen offers a way to say no — not only to close. */
+  request?: { why: string };
   onClose: () => void;
-  onPushed: () => void;
+  onPushed: (done: Pushed) => void;
+  /** What the human saw, handed back to the agent so it can fix it. */
+  onDecline?: (findings: Finding[]) => void;
 }) {
   // `useT` et pas `translate` seul : c'est l'abonnement qui redessine l'écran
   // quand la langue change. Son jumeau `PullConfirm` le fait déjà.
@@ -113,11 +162,17 @@ export default function PushConfirm({
   // A set, not an accordion: several pieces of work can stay open.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
-  useEffect(() => {
+  const [review, setReview] = useState<Review | null>(null);
+  // Said beside the button, not as an error: a refusal is an outcome.
+  const [refused, setRefused] = useState<Pushed | null>(null);
+
+  const read = useCallback(() => {
     invoke<Pending>("git_pending", { projectId, repo: repo.path })
       .then(setPending)
       .catch((e) => setError(String(e)));
   }, [projectId, repo.path]);
+
+  useEffect(read, [read]);
 
   // One analysis at a time. In dev, React mounts components twice: without this
   // guard, every opening fired **two** concurrent analyses, both of which
@@ -140,11 +195,35 @@ export default function PushConfirm({
 
   useEffect(analyze, [analyze]);
 
+  // The second look. Same guard as the grouping, and the same rule: the screen
+  // never waits for it — the button is there from the first second.
+  const reviewing = useRef(false);
+  const lang = locale();
+  const reread = useCallback(() => {
+    if (reviewing.current) return;
+    reviewing.current = true;
+    setReview(null);
+    invoke<Review>("git_pending_review", { projectId, repo: repo.path, lang })
+      .then(setReview)
+      .catch((e) => setReview({ summary: "", findings: [], error: String(e) }))
+      .finally(() => {
+        reviewing.current = false;
+      });
+  }, [projectId, repo.path, lang]);
+
+  useEffect(reread, [reread]);
+
+  // The checks first — they're facts —, then the model's remarks.
+  const findings = useMemo<Finding[]>(
+    () => [...(pending?.checks ?? []), ...(review?.findings ?? [])],
+    [pending, review]
+  );
+
   // La langue courante, prise pendant le rendu. `useT` fait déjà redessiner à
   // chaque changement ; ce qu'il ne fait pas, c'est invalider un `useMemo` —
   // `translate` garde la même référence. Sans cette dépendance, le libellé de
-  // repli restait dans l'ancienne langue jusqu'au prochain chargement.
-  const lang = locale();
+  // repli restait dans l'ancienne langue jusqu'au prochain chargement. (`lang`
+  // est pris plus haut : la relecture en dépend aussi.)
 
   // With no analysis — not there yet, or broken — the commits stay grouped in a
   // single block. We never lose the list.
@@ -219,12 +298,30 @@ export default function PushConfirm({
     setPicked((p) => (p?.kind === kind && p.id === id ? null : { kind, id }));
 
   const push = async () => {
+    if (!pending) return;
     setPushing(true);
     setError(null);
+    setRefused(null);
     try {
-      await invoke("git_push", { projectId, repo: repo.path });
-      window.dispatchEvent(new Event(GIT_PUSHED));
-      onPushed();
+      // `head`: what was shown. If the branch moved since, nothing leaves.
+      const done = await invoke<Pushed>("git_push", {
+        projectId,
+        repo: repo.path,
+        head: pending.head,
+      });
+      if (done.status === "pushed") {
+        window.dispatchEvent(new Event(GIT_PUSHED));
+        onPushed(done);
+        return;
+      }
+      setRefused(done);
+      setPushing(false);
+      // New commits: read again, so what's on screen is what would leave.
+      if (done.status === "moved") {
+        read();
+        analyze();
+        reread();
+      }
     } catch (e) {
       setError(String(e));
       setPushing(false);
@@ -261,7 +358,14 @@ export default function PushConfirm({
   return (
     <Modal
       title={t("push.title", { repo: repo.name })}
-      subtitle={t("push.subtitle", { branch: repo.branch })}
+      subtitle={
+        pending?.target
+          ? t(pending.fresh ? "push.toFresh" : "push.to", {
+              branch: repo.branch,
+              target: pending.target,
+            })
+          : t("push.subtitle", { branch: repo.branch })
+      }
       onClose={onClose}
       wide={big}
       fill={big}
@@ -276,6 +380,17 @@ export default function PushConfirm({
 
         {!pending && <p {...cn("meta")}>{t("push.reading")}</p>}
 
+        {request && (
+          <p {...cn("request")}>
+            <Bot size={13} strokeWidth={1.75} />
+            <span>
+              {request.why
+                ? t("push.requestedWhy", { why: request.why })
+                : t("push.requested")}
+            </span>
+          </p>
+        )}
+
         {pending && pending.commits.length === 0 && (
           <p {...cn("meta")}>{t("push.nothing")}</p>
         )}
@@ -288,6 +403,57 @@ export default function PushConfirm({
               <span {...cn("tag")}>{plural("push.fileCount", sum.files)}</span>
               <span {...cn("tag", "plus")}>+{n(sum.insertions)}</span>
               <span {...cn("tag", "minus")}>−{n(sum.deletions)}</span>
+            </div>
+
+            {/* The second look, above what it is about. It informs and never
+                holds the button: “push anyway” is always one click away. */}
+            <div {...cn("review")}>
+              <h3 {...cn("colhead")}>
+                {t("push.review")}
+                {!review && (
+                  <span {...cn("scope")}>{t("push.reviewing")}</span>
+                )}
+              </h3>
+              {review?.summary && (
+                <p {...cn("summary")}>{review.summary}</p>
+              )}
+              {review?.error && (
+                <p {...cn("failed")}>
+                  <TriangleAlert size={12} strokeWidth={1.75} />
+                  {t("push.reviewFailed", { error: review.error })}
+                  <button {...cn("retry")} onClick={reread}>
+                    <RotateCw size={11} strokeWidth={2} />
+                    {t("push.retry")}
+                  </button>
+                </p>
+              )}
+              {review && !review.error && findings.length === 0 && (
+                <p {...cn("pendingLine")}>{t("push.clean")}</p>
+              )}
+              {findings.length > 0 && (
+                <div {...cn("findings")}>
+                  {findings.map((f, i) => (
+                    <button
+                      key={`${f.kind}:${f.file}:${f.line}:${i}`}
+                      {...cn("finding", f.level, {
+                        picked: picked?.kind === "file" && picked.id === f.file,
+                      })}
+                      // Pointing at the file lights up its commits, like a
+                      // click in the files column.
+                      onClick={() => f.file && pick("file", f.file)}
+                      title={f.kind === "review" ? t("push.byReview") : t("push.byCheck")}
+                    >
+                      {f.level === "attention" ? (
+                        <TriangleAlert size={12} strokeWidth={1.75} />
+                      ) : (
+                        <CircleDot size={12} strokeWidth={1.75} />
+                      )}
+                      <span {...cn("ftext")}>{findingText(f)}</span>
+                      {f.file && <span {...cn("where")}>{findingWhere(f)}</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Two areas that each scroll on their own: unfolding a piece of
@@ -446,17 +612,43 @@ export default function PushConfirm({
 
             {/* Way out on the left, action on the right: the irreversible thing
                 is at the end of the gesture, not on the way. */}
+            {refused && (
+              <div {...cn("error")}>
+                <TriangleAlert size={13} strokeWidth={1.75} />
+                <span>
+                  {refused.status === "moved"
+                    ? t("push.moved")
+                    : refused.status === "behind"
+                      ? t("push.behind", { target: refused.target })
+                      : t("push.failed", { error: refused.message })}
+                </span>
+              </div>
+            )}
+
             <div {...cn("actions")}>
               <button {...cn(":btn", ":ghost")} onClick={onClose}>
-                {t("common.cancel")}
+                {request ? t("push.later") : t("common.cancel")}
               </button>
+              {request && onDecline && (
+                <button
+                  {...cn(":btn", ":ghost", "decline")}
+                  disabled={pushing}
+                  onClick={() => onDecline(findings)}
+                >
+                  {t("push.decline")}
+                </button>
+              )}
               <button
                 {...cn(":btn", ":primary")}
                 disabled={pushing}
                 onClick={() => void push()}
               >
                 <ArrowUp size={13} strokeWidth={2} />
-                {pushing ? t("push.pushing") : t("push.push")}
+                {pushing
+                  ? t("push.pushing")
+                  : review
+                    ? t("push.push")
+                    : t("push.pushNow")}
               </button>
             </div>
           </>

@@ -36,6 +36,7 @@ import {
 import Select from "../components/Select";
 import ThreadFiles from "../components/ThreadFiles";
 import PlanCard from "../components/PlanCard";
+import PushConfirm, { findingText, findingWhere, type Finding, type Pushed } from "../components/PushConfirm";
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
 import Chain from "../components/Chain";
@@ -401,6 +402,50 @@ function Thread({
     handedAt.current = s.handed;
     if (!(visible && looking())) raise(conv.id, "done");
   }, [s.handed, visible, conv.id]);
+
+  /* **Une demande de publication s'ouvre d'elle-même**, une fois, quand le fil
+     est sous les yeux. Refermée (« Plus tard »), elle reste en attente dans
+     l'encadré au-dessus du champ, et l'agent attend toujours. */
+  const pushAsk = s.ask?.push ? s.ask : null;
+  const [pushOpen, setPushOpen] = useState(false);
+  const pushShown = useRef<number | null>(null);
+  useEffect(() => {
+    if (!pushAsk) return setPushOpen(false);
+    if (!visible || pushShown.current === pushAsk.askId) return;
+    pushShown.current = pushAsk.askId;
+    setPushOpen(true);
+  }, [pushAsk, visible]);
+
+  /* Ce que l'agent lit en retour. **« Poussé » en tête, et seulement là** :
+     c'est le mot que la description de l'outil lui dit d'attendre. */
+  const answerPush = (text: string) => {
+    setPushOpen(false);
+    catchUp();
+    api.answerAsk(text);
+  };
+  const pushed = (done: Pushed) =>
+    answerPush(
+      `Poussé : ${done.hashes.length} commit${done.hashes.length > 1 ? "s" : ""} vers ${done.target}` +
+        (done.hashes.length ? ` (${done.hashes.join(", ")}).` : ".")
+    );
+  const declined = (findings: Finding[]) =>
+    answerPush(
+      [
+        "Pas poussé : l'humain a refusé. Rien n'est parti.",
+        ...(findings.length
+          ? [
+              "",
+              "Ce que la relecture a relevé :",
+              ...findings.map((f) => {
+                const where = findingWhere(f);
+                return `- [${f.level}] ${where ? `${where} — ` : ""}${findingText(f)}`;
+              }),
+            ]
+          : []),
+        "",
+        "Corrige ce qui doit l'être, commite, puis redemande avec `push` — ou demande-lui ce qui l'arrête.",
+      ].join("\n")
+    );
 
   const blocked = !!(s.permission || s.elicitation || s.ask);
   useEffect(() => {
@@ -1369,7 +1414,31 @@ function Thread({
           }}
         />
       )}
-      {s.ask && !s.ask.plan && (
+      {pushAsk?.push && (
+        <div {...cn("ask")}>
+          <div {...cn("question")}>
+            {t("conversation.pushAsked", { repo: pushAsk.push.repo.name })}
+            {pushAsk.push.why && <> — {pushAsk.push.why}</>}
+          </div>
+          <div {...cn("choices")}>
+            <button {...cn("choice")} onClick={() => setPushOpen(true)}>
+              <span {...cn("clabel")}>{t("conversation.pushOpen")}</span>
+            </button>
+          </div>
+          <div {...cn("orelse")}>{t("conversation.orElse")}</div>
+        </div>
+      )}
+      {pushOpen && pushAsk?.push && (
+        <PushConfirm
+          repo={pushAsk.push.repo}
+          projectId={projectId}
+          request={{ why: pushAsk.push.why }}
+          onClose={() => setPushOpen(false)}
+          onPushed={pushed}
+          onDecline={declined}
+        />
+      )}
+      {s.ask && !s.ask.plan && !s.ask.push && (
         <div {...cn("ask")}>
           <div {...cn("question")}>{s.ask.question}</div>
           <div {...cn("choices")}>

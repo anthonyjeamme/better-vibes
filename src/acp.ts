@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { Repo } from "./components/CommitConfirm";
 
 /** A raw notification from the agent, forwarded as it came by Rust. */
 export interface AcpNotification {
@@ -63,6 +64,9 @@ export interface Ask {
   /** Présent quand l'agent propose un plan (outil `plan`) : `question` en
    *  est alors le titre. Voir `PlanCard`. */
   plan?: Plan | null;
+  /** Présent quand l'agent demande à publier (outil `push`) : le dépôt, déjà
+   *  vérifié côté Rust, et sa raison. Voir `PushConfirm`. */
+  push?: { repo: Repo; why: string } | null;
 }
 
 export interface Plan {

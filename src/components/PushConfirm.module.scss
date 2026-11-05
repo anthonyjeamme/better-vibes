@@ -385,3 +385,106 @@
   padding-top: 14px;
   border-top: 1px solid var(--border);
 }
+
+// Who asked, and for what. An agent's push isn't a click of ours: it says so
+// before anything else.
+.request {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+
+  > svg {
+    flex: 0 0 auto;
+    margin-top: 2px;
+  }
+}
+
+// The second look. Its own scroll, bounded: a long review must not push the
+// commits and the files off the screen.
+.review {
+  display: flex;
+  flex-direction: column;
+  max-height: 32%;
+  min-height: 0;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.summary {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.findings {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.finding {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  cursor: pointer;
+
+  > svg {
+    flex: 0 0 auto;
+    margin-top: 2px;
+  }
+
+  &.attention > svg {
+    color: var(--warn);
+  }
+  &.note > svg {
+    color: var(--text-faint);
+  }
+
+  &:hover {
+    background: var(--surface-3);
+  }
+  &.picked {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+}
+
+.ftext {
+  flex: 1;
+  min-width: 0;
+}
+
+.where {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+// Beside the push, not in the middle: saying no to the agent is the other
+// answer to the same question, not a way out.
+.decline {
+  margin-left: auto;
+}
