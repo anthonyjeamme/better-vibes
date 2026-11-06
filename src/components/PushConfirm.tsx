@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowUp, Bot, ChevronRight, CircleDot, RotateCw, TriangleAlert } from "lucide-react";
+import { ArrowUp, Bot, ChevronRight, CircleDot, LoaderCircle, RotateCw, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
 import { locale, translate, useT } from "../i18n";
 import Modal from "./Modal";
 import type { Repo } from "./CommitConfirm";
 import type { Commit, FileChange } from "../lib/git";
-import { GIT_PUSHED } from "../store/acpStream";
+import { forgetPush, startPush, usePush } from "../store/pushes";
 import styles from "./PushConfirm.module.scss";
 
 const cn = getClassName(styles);
@@ -137,6 +137,7 @@ export default function PushConfirm({
   request,
   onClose,
   onPushed,
+  onRefused,
   onDecline,
 }: {
   repo: Repo;
@@ -145,7 +146,10 @@ export default function PushConfirm({
    *  answer, so the screen offers a way to say no — not only to close. */
   request?: { why: string };
   onClose: () => void;
+  /** Called at the real end of the push — the screen is long closed by then. */
   onPushed: (done: Pushed) => void;
+  /** The push ended without leaving: refused by the remote, or git failed. */
+  onRefused?: () => void;
   /** What the human saw, handed back to the agent so it can fix it. */
   onDecline?: (findings: Finding[]) => void;
 }) {
@@ -155,7 +159,6 @@ export default function PushConfirm({
   const [pending, setPending] = useState<Pending | null>(null);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pushing, setPushing] = useState(false);
   const [slow, setSlow] = useState(false);
   const [waited, setWaited] = useState(false);
   const [picked, setPicked] = useState<Picked>(null);
@@ -163,8 +166,12 @@ export default function PushConfirm({
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
   const [review, setReview] = useState<Review | null>(null);
+  // The push lives outside this screen (`store/pushes`): it closes at the
+  // click, and reopening it shows where the push is, or why it didn't leave.
+  const live = usePush(projectId, repo.path);
+  const pushing = live?.state === "running";
   // Said beside the button, not as an error: a refusal is an outcome.
-  const [refused, setRefused] = useState<Pushed | null>(null);
+  const refused = live?.state === "refused" ? live : null;
 
   const read = useCallback(() => {
     invoke<Pending>("git_pending", { projectId, repo: repo.path })
@@ -297,35 +304,21 @@ export default function PushConfirm({
   const pick = (kind: "commit" | "file", id: string) =>
     setPicked((p) => (p?.kind === kind && p.id === id ? null : { kind, id }));
 
-  const push = async () => {
+  // `head`: what was shown. If the branch moved since, nothing leaves.
+  const push = () => {
     if (!pending) return;
-    setPushing(true);
     setError(null);
-    setRefused(null);
-    try {
-      // `head`: what was shown. If the branch moved since, nothing leaves.
-      const done = await invoke<Pushed>("git_push", {
-        projectId,
-        repo: repo.path,
-        head: pending.head,
-      });
-      if (done.status === "pushed") {
-        window.dispatchEvent(new Event(GIT_PUSHED));
-        onPushed(done);
-        return;
-      }
-      setRefused(done);
-      setPushing(false);
-      // New commits: read again, so what's on screen is what would leave.
-      if (done.status === "moved") {
-        read();
-        analyze();
-        reread();
-      }
-    } catch (e) {
-      setError(String(e));
-      setPushing(false);
-    }
+    startPush(projectId, repo.path, pending.head, (done) => {
+      if (done?.status === "pushed") onPushed(done);
+      else onRefused?.();
+    });
+    onClose();
+  };
+
+  // A refusal read is a refusal settled: the panel stops showing it.
+  const close = () => {
+    forgetPush(projectId, repo.path);
+    onClose();
   };
 
   // `git_pending` only does git: it comes back in a few tens of milliseconds.
@@ -366,7 +359,7 @@ export default function PushConfirm({
             })
           : t("push.subtitle", { branch: repo.branch })
       }
-      onClose={onClose}
+      onClose={close}
       wide={big}
       fill={big}
     >
@@ -612,21 +605,30 @@ export default function PushConfirm({
 
             {/* Way out on the left, action on the right: the irreversible thing
                 is at the end of the gesture, not on the way. */}
+            {pushing && (
+              <p {...cn("progress")}>
+                <LoaderCircle size={13} strokeWidth={1.75} {...cn("spin")} />
+                <span>{live?.lines[live.lines.length - 1] ?? t("push.pushing")}</span>
+              </p>
+            )}
+
             {refused && (
               <div {...cn("error")}>
                 <TriangleAlert size={13} strokeWidth={1.75} />
                 <span>
-                  {refused.status === "moved"
-                    ? t("push.moved")
-                    : refused.status === "behind"
-                      ? t("push.behind", { target: refused.target })
-                      : t("push.failed", { error: refused.message })}
+                  {refused.error
+                    ? t("push.failed", { error: refused.error })
+                    : refused.outcome?.status === "moved"
+                      ? t("push.moved")
+                      : refused.outcome?.status === "behind"
+                        ? t("push.behind", { target: refused.outcome.target })
+                        : t("push.failed", { error: refused.outcome?.message ?? "" })}
                 </span>
               </div>
             )}
 
             <div {...cn("actions")}>
-              <button {...cn(":btn", ":ghost")} onClick={onClose}>
+              <button {...cn(":btn", ":ghost")} onClick={close}>
                 {request ? t("push.later") : t("common.cancel")}
               </button>
               {request && onDecline && (
@@ -641,7 +643,7 @@ export default function PushConfirm({
               <button
                 {...cn(":btn", ":primary")}
                 disabled={pushing}
-                onClick={() => void push()}
+                onClick={push}
               >
                 <ArrowUp size={13} strokeWidth={2} />
                 {pushing

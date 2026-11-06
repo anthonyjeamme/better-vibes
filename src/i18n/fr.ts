@@ -497,6 +497,8 @@ const fr: Partial_<Catalogue> = {
     unpublished: "{count} à publier · nouvelle branche",
     toPull: "{count} à récupérer",
     push: "Pousser",
+    pushRunning: "Envoi en cours…",
+    pushRefused: "Envoi refusé",
     pull: "Récupérer",
     reading: "Lecture de l'historique…",
     noCommits: "Aucun commit dans ce dépôt.",

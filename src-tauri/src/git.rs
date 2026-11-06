@@ -1043,17 +1043,116 @@ pub struct Pushed {
 /// **It pushes `head`, the commit that was shown**, as an explicit refspec —
 /// never “whatever the branch points to now”. If the branch moved in between,
 /// nothing leaves and the screen reads again. Never forced.
+///
+/// What git writes while it works goes out as `git://push-progress`, line by
+/// line: the screen closes at the click, and the panel that shows the push in
+/// progress is the one place that can say where it is.
 #[tauri::command]
 pub async fn git_push(
+    app: tauri::AppHandle,
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     repo: String,
     head: String,
 ) -> Result<Pushed, String> {
+    use tauri::Emitter;
     let cwd = cwd_of(&store, &project_id, &repo)?;
-    tauri::async_runtime::spawn_blocking(move || push_seen(&cwd, &head))
-        .await
-        .map_err(|e| format!("push interrompu : {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        push_seen(&cwd, &head, &|line| {
+            let _ = app.emit(
+                "git://push-progress",
+                serde_json::json!({ "projectId": project_id, "repo": repo, "line": line }),
+            );
+        })
+    })
+    .await
+    .map_err(|e| format!("push interrompu : {e}"))?
+}
+
+/// Past this, a push is stuck rather than slow: a login window nobody sees,
+/// a network that no longer answers. It used to wait forever.
+const PUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// `git push`, with its progress read as it comes and a time limit.
+///
+/// `--progress` because git only writes it to a terminal otherwise; and it
+/// rewrites its line with `\r`, so both separators end a line. Git asking for
+/// a password on a terminal that doesn't exist fails at once instead of
+/// waiting (`GIT_TERMINAL_PROMPT=0`).
+fn push_streamed(cwd: &Path, args: &[&str], on_line: &dyn Fn(&str)) -> Result<String, String> {
+    use std::io::Read;
+    let mut cmd = Command::new("git");
+    cmd.current_dir(cwd)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("git introuvable : {e}"))?;
+
+    let mut stderr = child.stderr.take().ok_or("git sans sortie d'erreur")?;
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 1024];
+        let mut line = Vec::new();
+        while let Ok(n) = stderr.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            for &b in &buf[..n] {
+                if b == b'\n' || b == b'\r' {
+                    if !line.is_empty() {
+                        let _ = tx.send(String::from_utf8_lossy(&line).to_string());
+                        line.clear();
+                    }
+                } else {
+                    line.push(b);
+                }
+            }
+        }
+        if !line.is_empty() {
+            let _ = tx.send(String::from_utf8_lossy(&line).to_string());
+        }
+    });
+
+    let started = std::time::Instant::now();
+    let mut said: Vec<String> = Vec::new();
+    let status = loop {
+        while let Ok(l) = rx.try_recv() {
+            on_line(&l);
+            said.push(l);
+        }
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if started.elapsed() > PUSH_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let last = said.last().map(String::as_str).unwrap_or("rien");
+                return Err(format!(
+                    "git n'a pas fini en {} s — arrêté. Dernière chose qu'il a dite : {last}",
+                    PUSH_TIMEOUT.as_secs()
+                ));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(e) => return Err(format!("push interrompu : {e}")),
+        }
+    };
+    // What the reader had left when git exited.
+    for l in rx.iter() {
+        on_line(&l);
+        said.push(l);
+    }
+    let text = said.join("\n");
+    if status.success() {
+        Ok(text)
+    } else {
+        Err(text.trim().to_string())
+    }
 }
 
 /// The repository an agent means when it asks to push.
@@ -1100,7 +1199,7 @@ pub(crate) fn push_candidate(root: &Path, wanted: Option<&str>) -> Result<Repo, 
     }
 }
 
-pub(crate) fn push_seen(cwd: &Path, head: &str) -> Result<Pushed, String> {
+pub(crate) fn push_seen(cwd: &Path, head: &str, on_line: &dyn Fn(&str)) -> Result<Pushed, String> {
     let out = outgoing(cwd)
         .ok_or("rien où pousser : pas de branche courante, ou pas de dépôt distant")?;
     let outcome = |status, message: String, hashes| Pushed {
@@ -1118,7 +1217,7 @@ pub(crate) fn push_seen(cwd: &Path, head: &str) -> Result<Pushed, String> {
         .collect();
 
     let refspec = format!("{}:refs/heads/{}", out.head, out.branch);
-    match git(cwd, &["push", &out.remote, &refspec]) {
+    match push_streamed(cwd, &["push", "--progress", &out.remote, &refspec], on_line) {
         Ok(_) => {
             // A first push leaves the branch tracking what it just created, as
             // `push -u` would. If git refuses, the push still happened.
@@ -1473,7 +1572,7 @@ mod push_tests {
         assert!(p.fresh);
         assert_eq!(p.commits.len(), 1);
         assert_eq!(p.target, "origin/main");
-        assert_eq!(push_seen(&a, &p.head).unwrap().status, "pushed");
+        assert_eq!(push_seen(&a, &p.head, &|_| {}).unwrap().status, "pushed");
         // …and the branch now tracks what it created.
         assert!(git(&a, &["rev-parse", "@{upstream}"]).is_ok());
         assert!(pending_of(&a).unwrap().commits.is_empty());
@@ -1482,7 +1581,7 @@ mod push_tests {
         commit(&a, "two");
         let seen = pending_of(&a).unwrap().head;
         commit(&a, "three");
-        assert_eq!(push_seen(&a, &seen).unwrap().status, "moved");
+        assert_eq!(push_seen(&a, &seen, &|_| {}).unwrap().status, "moved");
         assert_eq!(pending_of(&a).unwrap().commits.len(), 2);
 
         // The remote moved ahead: said as such, so the screen can offer a pull.
@@ -1492,7 +1591,7 @@ mod push_tests {
         run(&b, &["push"]);
         run(&a, &["fetch"]);
         let h = head(&a);
-        assert_eq!(push_seen(&a, &h).unwrap().status, "behind");
+        assert_eq!(push_seen(&a, &h, &|_| {}).unwrap().status, "behind");
         // Diverged: only our own work is listed, not theirs reversed.
         let p = pending_of(&a).unwrap();
         assert_eq!(p.commits.len(), 2);

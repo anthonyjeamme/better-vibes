@@ -497,7 +497,9 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
     state.push_str(
         "Pour pousser, appelle l'outil `push` : `git push` est refusé depuis le shell.\n\
          L'humain voit ce qui part, avec une relecture, et décide ; seule une réponse\n\
-         qui commence par « Poussé » veut dire que c'est parti.\n",
+         qui commence par « Poussé » veut dire que c'est parti. Si l'humain t'a dit\n\
+         de pousser sans lui demander, passe `autonome` à vrai : ça part seul si la\n\
+         relecture ne relève rien de bloquant, sinon tu reçois quoi corriger.\n",
     );
 
     // --- les commandes lancées

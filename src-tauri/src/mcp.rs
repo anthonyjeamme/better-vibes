@@ -501,12 +501,13 @@ fn all_tools() -> Value {
         },
         {
             "name": "push",
-            "description": "Pousse des commits sur le dépôt distant — À LA PLACE de `git push`, qui t'est refusé depuis le shell. L'humain voit ce qui part, avec une relecture automatique (secrets, fichiers .env, bugs probables), et décide : tu attends sa réponse. Seule une réponse qui commence par « Poussé » veut dire que c'est parti ; n'importe quoi d'autre veut dire que RIEN n'est parti — lis-la, elle dit pourquoi, et souvent ce qu'il faut corriger. Commite d'abord : seuls les commits partent. Après « Poussé », s'il y a une cible de déploiement, appelle `deploy_watch`.",
+            "description": "Pousse des commits sur le dépôt distant — À LA PLACE de `git push`, qui t'est refusé depuis le shell. L'humain voit ce qui part, avec une relecture automatique (secrets, fichiers .env, bugs probables), et décide : tu attends sa réponse. Seule une réponse qui commence par « Poussé » veut dire que c'est parti ; n'importe quoi d'autre veut dire que RIEN n'est parti — lis-la, elle dit pourquoi, et souvent ce qu'il faut corriger. Commite d'abord : seuls les commits partent. Après « Poussé », s'il y a une cible de déploiement, appelle `deploy_watch`. Mode `autonome` : SEULEMENT quand l'humain t'a dit explicitement de pousser sans lui demander (« finis et pousse sans me demander », « je pars, pousse quand c'est prêt »). Personne ne regarde : les vérifications et la relecture tournent seules, et si l'une d'elles relève un point « attention », ou si la relecture n'aboutit pas, RIEN ne part — la réponse te donne la liste : corrige, commite, et rappelle `push` en autonome. Ne contourne jamais un refus autrement.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "repo": { "type": "string", "description": "le dépôt, relatif à la racine du projet — vide ou « . » pour la racine. Facultatif quand un seul dépôt a des commits à pousser" },
-                    "why": { "type": "string", "description": "en une phrase, pour l'humain : ce que ce push livre" }
+                    "why": { "type": "string", "description": "en une phrase, pour l'humain : ce que ce push livre" },
+                    "autonome": { "type": "boolean", "description": "vrai seulement si l'humain a demandé explicitement de pousser sans lui : pas de fenêtre, ça part si la relecture ne relève rien de bloquant" }
                 },
                 "additionalProperties": false
             }
@@ -870,6 +871,82 @@ fn wait_human(
             Err("pas de réponse — la question est restée sans suite.".into())
         }
     }
+}
+
+/// A push nobody watches — the human said so, before leaving.
+///
+/// **The same two readers as the screen, but they hold the button here**:
+/// with no one to decide, a finding marked `attention` or a review that didn't
+/// come back means nothing leaves, and the agent gets the list to fix. Notes
+/// don't stop it; they go back with the answer, so the thread keeps them for
+/// whoever reads it on their return.
+fn push_alone(app: &AppHandle, cwd: &std::path::Path) -> Result<String, String> {
+    let pending = crate::git::pending_of(cwd)?;
+    let review = crate::review::review_of(app, cwd, false);
+    let line = |f: &crate::review::Finding| {
+        let where_ = match (f.file.as_str(), f.line) {
+            ("", _) => String::new(),
+            (file, Some(l)) => format!("{file}:{l} — "),
+            (file, None) => format!("{file} — "),
+        };
+        let what = if f.kind == "review" { f.text.clone() } else { format!("{} ({})", f.kind, f.text) };
+        format!("- [{}] {where_}{what}", f.level)
+    };
+    let findings: Vec<&crate::review::Finding> =
+        pending.checks.iter().chain(review.findings.iter()).collect();
+
+    if !review.error.is_empty() {
+        return Ok(format!(
+            "Pas poussé : la relecture n'a pas abouti ({}). Rien n'est parti. Sans relecture, un push sans humain ne part pas : rappelle `push` en autonome, ou laisse l'humain décider.",
+            review.error
+        ));
+    }
+    let blocking: Vec<String> = findings.iter().filter(|f| f.level == "attention").map(|f| line(f)).collect();
+    if !blocking.is_empty() {
+        return Ok(format!(
+            "Pas poussé : la relecture a relevé {} point(s) bloquant(s). Rien n'est parti.
+
+{}
+
+Corrige ce qui doit l'être, commite, puis rappelle `push` en autonome. Si un point est un faux positif, ne pousse pas autrement : laisse l'humain décider à son retour.",
+            blocking.len(),
+            blocking.join("
+")
+        ));
+    }
+
+    let done = crate::git::push_seen(cwd, &pending.head, &|_| {})?;
+    let notes: Vec<String> = findings.iter().map(|f| line(f)).collect();
+    let said = |head: String| {
+        let mut out = vec![head];
+        if !review.summary.is_empty() {
+            out.push(format!("Relecture : {}", review.summary));
+        }
+        if !notes.is_empty() {
+            out.push(format!("Remarques non bloquantes :
+{}", notes.join("
+")));
+        }
+        out.join("
+
+")
+    };
+    Ok(match done.status {
+        "pushed" => {
+            let n = done.hashes.len();
+            said(format!(
+                "Poussé sans humain : {n} commit{} vers {} ({}).",
+                if n > 1 { "s" } else { "" },
+                done.target,
+                done.hashes.join(", ")
+            ))
+        }
+        "moved" => "Pas poussé : la branche a bougé pendant la relecture. Rien n'est parti ; rappelle `push` en autonome.".into(),
+        "behind" => format!("Pas poussé : {} a des commits que tu n'as pas. Rien n'est parti ; récupère-les (pull), puis rappelle `push`.", done.target),
+        _ => format!("Pas poussé : git a refusé. Rien n'est parti.
+
+{}", done.message),
+    })
 }
 
 fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Result<Value, String> {
@@ -1305,6 +1382,10 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 .map(str::trim)
                 .unwrap_or("")
                 .to_string();
+            if args.get("autonome").and_then(Value::as_bool).unwrap_or(false) {
+                let cwd = root.join(&repo.path);
+                return Ok(text_result(push_alone(app, &cwd)?));
+            }
             let question = format!("Pousser {} ?", repo.name);
             wait_human(
                 app,

@@ -12,6 +12,9 @@
 //! **Neither one blocks.** They say; the human decides, and “push anyway” is
 //! always on the screen. A review that held the release would be a second
 //! owner of the repository, and a wrong one now and then.
+//!
+//! The one exception is the push the human delegated before leaving
+//! (`mcp::push_alone`): nobody is there to decide, so an `attention` holds it.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -320,112 +323,117 @@ pub async fn git_pending_review(
 ) -> Result<Review, String> {
     let cwd = git::cwd_of(&store, &project_id, &repo)?;
     let english = lang.as_deref() == Some("en");
+    tauri::async_runtime::spawn_blocking(move || review_of(&app, &cwd, english))
+        .await
+        .map_err(|e| format!("relecture interrompue : {e}"))
+}
 
-    let prepared = tauri::async_runtime::spawn_blocking({
-        let cwd = cwd.clone();
-        move || -> Option<(String, String, Vec<String>)> {
-            let out = git::outgoing(&cwd)?;
-            let commits = git::commits_in(&cwd, &out.log());
-            if commits.is_empty() {
-                return None;
-            }
-            let files: Vec<String> = git::parse_numstat(
-                &git::git(&cwd, &["diff", "--numstat", "--no-renames", &out.base, &out.head])
-                    .unwrap_or_default(),
-            )
-            .into_iter()
-            .map(|f| f.path)
-            .collect();
-            let key = format!("{}|{}|{}|{}", cwd.display(), out.base, out.head, english);
-
-            let subjects = commits
-                .iter()
-                .map(|c| format!("- {} {}", c.hash, c.subject))
-                .collect::<Vec<_>>()
-                .join("\n");
-            let diff = git::git(
-                &cwd,
-                &[
-                    "diff",
-                    "--no-color",
-                    "--no-ext-diff",
-                    "--no-renames",
-                    "-U3",
-                    &out.base,
-                    &out.head,
-                    "--",
-                    ".",
-                    ":(exclude)*.lock",
-                    ":(exclude)**/package-lock.json",
-                    ":(exclude)**/pnpm-lock.yaml",
-                ],
-            )
-            .unwrap_or_default();
-            let total = diff.chars().count();
-            let mut diff: String = diff.chars().take(MAX_DIFF).collect();
-            if total > MAX_DIFF {
-                diff.push_str(&format!(
-                    "\n\n[… diff tronqué : {} caractères de plus. Lis les fichiers concernés pour la suite.]",
-                    total - MAX_DIFF
-                ));
-            }
-            let language = if english {
-                "\n\nÉcris `summary` et `text` en anglais."
-            } else {
-                ""
-            };
-            let prompt = format!(
-                "{REVIEW_PROMPT}{language}\n\nCommits :\n{subjects}\n\nDiff :\n{diff}"
-            );
-            Some((key, prompt, files))
+/// The review itself, blocking. Shared by the modal and by the push nobody
+/// watches (`push` with `autonome`), which must read the same verdict.
+pub(crate) fn review_of(app: &tauri::AppHandle, cwd: &Path, english: bool) -> Review {
+    let prepared = (|| -> Option<(String, String, Vec<String>)> {
+        let out = git::outgoing(cwd)?;
+        let commits = git::commits_in(cwd, &out.log());
+        if commits.is_empty() {
+            return None;
         }
-    })
-    .await
-    .map_err(|e| format!("relecture interrompue : {e}"))?;
+        let files: Vec<String> = git::parse_numstat(
+            &git::git(cwd, &["diff", "--numstat", "--no-renames", &out.base, &out.head])
+                .unwrap_or_default(),
+        )
+        .into_iter()
+        .map(|f| f.path)
+        .collect();
+        let key = format!("{}|{}|{}|{}", cwd.display(), out.base, out.head, english);
+
+        let subjects = commits
+            .iter()
+            .map(|c| format!("- {} {}", c.hash, c.subject))
+            .collect::<Vec<_>>()
+            .join("
+");
+        let diff = git::git(
+            cwd,
+            &[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-renames",
+                "-U3",
+                &out.base,
+                &out.head,
+                "--",
+                ".",
+                ":(exclude)*.lock",
+                ":(exclude)**/package-lock.json",
+                ":(exclude)**/pnpm-lock.yaml",
+            ],
+        )
+        .unwrap_or_default();
+        let total = diff.chars().count();
+        let mut diff: String = diff.chars().take(MAX_DIFF).collect();
+        if total > MAX_DIFF {
+            diff.push_str(&format!(
+                "
+
+[… diff tronqué : {} caractères de plus. Lis les fichiers concernés pour la suite.]",
+                total - MAX_DIFF
+            ));
+        }
+        let language = if english {
+            "
+
+Écris `summary` et `text` en anglais."
+        } else {
+            ""
+        };
+        let prompt = format!(
+            "{REVIEW_PROMPT}{language}
+
+Commits :
+{subjects}
+
+Diff :
+{diff}"
+        );
+        Some((key, prompt, files))
+    })();
 
     let Some((key, prompt, files)) = prepared else {
-        return Ok(Review::default());
+        return Review::default();
     };
     if let Some(hit) = held(cache()).get(&key) {
-        return Ok(hit.clone());
+        return hit.clone();
     }
 
     // Allowed to read around the diff, so slower than the grouping: five
     // minutes, and nobody is blocked meanwhile.
-    let handle = app.clone();
-    let cwd_str = cwd.to_string_lossy().to_string();
-    let raw = tauri::async_runtime::spawn_blocking(move || {
-        crate::acp::oneshot(
-            &handle,
-            &cwd_str,
-            "relecture",
-            &prompt,
-            Some("sonnet"),
-            std::time::Duration::from_secs(300),
-        )
-    })
-    .await
-    .map_err(|e| format!("relecture interrompue : {e}"))?;
-
-    let raw = match raw {
+    let raw = match crate::acp::oneshot(
+        app,
+        &cwd.to_string_lossy(),
+        "relecture",
+        &prompt,
+        Some("sonnet"),
+        std::time::Duration::from_secs(300),
+    ) {
         Ok(s) => s,
         Err(e) => {
-            return Ok(Review {
+            return Review {
                 error: e,
                 ..Default::default()
-            })
+            }
         }
     };
     let Some(draft) =
         git::extract_json(&raw).and_then(|j| serde_json::from_str::<Draft>(j).ok())
     else {
-        return Ok(Review {
+        return Review {
             error: format!(
                 "unreadable answer ({} characters)",
                 raw.trim().chars().count()
             ),
             ..Default::default()
-        });
+        };
     };
 
     let review = Review {
@@ -442,7 +450,7 @@ pub async fn git_pending_review(
         }
         c.insert(key, review.clone());
     }
-    Ok(review)
+    review
 }
 
 /// The model has authority over nothing: a file it names must be one that

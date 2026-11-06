@@ -36,6 +36,7 @@ import {
 import Select from "../components/Select";
 import ThreadFiles from "../components/ThreadFiles";
 import PlanCard from "../components/PlanCard";
+import { usePush } from "../store/pushes";
 import PushConfirm, { findingText, findingWhere, type Finding, type Pushed } from "../components/PushConfirm";
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
@@ -408,6 +409,8 @@ function Thread({
      l'encadré au-dessus du champ, et l'agent attend toujours. */
   const pushAsk = s.ask?.push ? s.ask : null;
   const [pushOpen, setPushOpen] = useState(false);
+  // L'envoi part au clic et la fenêtre se ferme : l'encadré dit qu'il court.
+  const pushLive = usePush(projectId, pushAsk?.push?.repo.path ?? "");
   const pushShown = useRef<number | null>(null);
   useEffect(() => {
     if (!pushAsk) return setPushOpen(false);
@@ -1422,7 +1425,13 @@ function Thread({
           </div>
           <div {...cn("choices")}>
             <button {...cn("choice")} onClick={() => setPushOpen(true)}>
-              <span {...cn("clabel")}>{t("conversation.pushOpen")}</span>
+              <span {...cn("clabel")}>
+                {pushLive?.state === "running"
+                  ? t("git.pushRunning")
+                  : pushLive?.state === "refused"
+                    ? t("git.pushRefused")
+                    : t("conversation.pushOpen")}
+              </span>
             </button>
           </div>
           <div {...cn("orelse")}>{t("conversation.orElse")}</div>
@@ -1435,6 +1444,9 @@ function Thread({
           request={{ why: pushAsk.push.why }}
           onClose={() => setPushOpen(false)}
           onPushed={pushed}
+          // L'agent attend toujours : on rouvre, pour que l'humain lise le
+          // refus et décide — réessayer, refuser, ou plus tard.
+          onRefused={() => setPushOpen(true)}
           onDecline={declined}
         />
       )}

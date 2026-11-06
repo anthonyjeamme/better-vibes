@@ -6,6 +6,7 @@ import {
   ChevronRight,
   GitBranch,
   History,
+  LoaderCircle,
   RefreshCw,
   TriangleAlert,
 } from "lucide-react";
@@ -13,6 +14,7 @@ import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { useFold } from "../lib/fold";
 import { useAcpTurn } from "../store/acpStream";
+import { pushOf, usePushes } from "../store/pushes";
 import GitHistory from "./GitHistory";
 import PullConfirm from "./PullConfirm";
 import PushConfirm from "./PushConfirm";
@@ -46,6 +48,9 @@ export default function Git({
   const [pushing, setPushing] = useState<Repo | null>(null);
   const [pulling, setPulling] = useState<Repo | null>(null);
   const [fetching, setFetching] = useState(false);
+  // Les envois partis de n'importe quelle fenêtre de publication de ce projet
+  // — la nôtre ou celle qu'un agent a demandée.
+  const sent = usePushes();
 
   const reload = useCallback(async () => {
     try {
@@ -190,10 +195,7 @@ export default function Git({
           repo={pushing}
           projectId={projectId}
           onClose={() => setPushing(null)}
-          onPushed={() => {
-            setPushing(null);
-            void reload();
-          }}
+          onPushed={() => void reload()}
         />
       )}
 
@@ -237,11 +239,26 @@ export default function Git({
                 {t("git.pull")}
               </button>
             )}
-            {((r.ahead ?? 0) > 0 || (r.unpublished ?? 0) > 0) && (
+            {/* Un envoi en cours, ou qui n'est pas parti, prend la place du
+                bouton : c'est lui qui rouvre la fenêtre, pour voir où il en
+                est ou pourquoi il a échoué. */}
+            {pushOf(sent, projectId, r.path)?.state === "running" ? (
               <button {...cn(":btn", ":sm")} onClick={() => setPushing(r)}>
-                <ArrowUp size={12} strokeWidth={2} />
-                {t("git.push")}
+                <LoaderCircle size={12} strokeWidth={2} {...cn("spin")} />
+                {t("git.pushRunning")}
               </button>
+            ) : pushOf(sent, projectId, r.path)?.state === "refused" ? (
+              <button {...cn(":btn", ":sm", "refused")} onClick={() => setPushing(r)}>
+                <TriangleAlert size={12} strokeWidth={2} />
+                {t("git.pushRefused")}
+              </button>
+            ) : (
+              ((r.ahead ?? 0) > 0 || (r.unpublished ?? 0) > 0) && (
+                <button {...cn(":btn", ":sm")} onClick={() => setPushing(r)}>
+                  <ArrowUp size={12} strokeWidth={2} />
+                  {t("git.push")}
+                </button>
+              )
             )}
           </div>
         </div>

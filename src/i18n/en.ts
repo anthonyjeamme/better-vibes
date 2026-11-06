@@ -495,6 +495,8 @@ const en = {
     unpublished: "{count} to publish · new branch",
     toPull: "{count} to pull",
     push: "Push",
+    pushRunning: "Pushing…",
+    pushRefused: "Push refused",
     pull: "Pull",
     reading: "Reading history…",
     noCommits: "No commits in this repository.",
