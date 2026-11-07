@@ -2204,7 +2204,20 @@ export function streamOf(key: string) {
       // disappears with the question, and on re-reading you no longer know what
       // was settled.
       said(key, { text, question: a.question });
-      void acp.answerAsk(a.askId, text, picked);
+      void acp.answerAsk(a.askId, text, picked).then((delivered) => {
+        if (delivered) return;
+        // **Answered after the agent stopped waiting** (ten minutes, see
+        // `wait_human`): its turn is over, the question was still on screen.
+        // The answer goes out as an ordinary message, saying which question
+        // it settles — queued behind a running turn like any other.
+        const late = `Réponse à ta question « ${a.question} », arrivée après ton délai d'attente :\n\n${text}`;
+        if (stateOf(key).inFlight > 0) {
+          set(key, { queued: [...stateOf(key).queued, late] });
+        } else {
+          // Already in the transcript, just above: no second bubble.
+          void this.prompt(late, { echo: false }).catch(() => {});
+        }
+      });
     },
 
     /**

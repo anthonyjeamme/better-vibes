@@ -80,11 +80,13 @@ impl McpServer {
         held(&self.tokens).get(token).cloned()
     }
 
-    /// Drops off a question's answer. With no recipient we do nothing: the
-    /// question may have expired while we were thinking.
-    pub fn answer(&self, ask_id: u64, text: String) {
-        if let Some(tx) = held(&self.asks).remove(&ask_id) {
-            let _ = tx.send(text);
+    /// Drops off a question's answer. Says whether anyone was still waiting:
+    /// the question may have expired while we were thinking, and then it's up
+    /// to the caller to carry the answer some other way.
+    pub fn answer(&self, ask_id: u64, text: String) -> bool {
+        match held(&self.asks).remove(&ask_id) {
+            Some(tx) => tx.send(text).is_ok(),
+            None => false,
         }
     }
 }
@@ -866,9 +868,17 @@ fn wait_human(
     // task” was one of the choices or an idea of their own.
     match rx.recv_timeout(crate::runs::WAIT_MAX) {
         Ok(answer) => Ok(text_result(answer)),
+        // **Expirer ici ne ferme pas la question à l'écran** : l'humain peut
+        // encore y répondre, et sa réponse arrivera en message ordinaire
+        // (`answerAsk` côté interface). D'où la consigne : ne rien faire
+        // d'ici là, sans quoi un plan pas encore validé serait codé.
         Err(_) => {
             held(&server.asks).remove(&ask_id);
-            Err("pas de réponse — la question est restée sans suite.".into())
+            Err("pas encore de réponse. La question reste ouverte à l'écran : \
+                 la réponse de l'humain t'arrivera plus tard, en message. \
+                 Termine ton tour maintenant, sans rien faire de ce que la \
+                 question attendait."
+                .into())
         }
     }
 }
@@ -1762,19 +1772,22 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
 ///
 /// `picked` is the index of the chosen option, absent when the answer was
 /// written. That difference is what the agent couldn't see.
+///
+/// Rend `false` quand plus personne n'attendait — la question a expiré
+/// (`wait_human`). L'interface envoie alors la réponse en message.
 #[tauri::command]
-pub fn ask_answer(app: AppHandle, ask_id: u64, answer: String, picked: Option<usize>) {
+pub fn ask_answer(app: AppHandle, ask_id: u64, answer: String, picked: Option<usize>) -> bool {
     let payload = json!({
         "answer": answer,
         "picked": picked,
         "free": picked.is_none(),
     });
-    app.state::<McpServer>().answer(ask_id, payload.to_string());
+    app.state::<McpServer>().answer(ask_id, payload.to_string())
 }
 
 /// La réponse de l'interface à une demande qu'on lui a passée (`send_to`).
 /// `text` est le JSON `{ ok, text }` qu'elle a composé.
 #[tauri::command]
 pub fn mcp_reply(app: AppHandle, id: u64, text: String) {
-    app.state::<McpServer>().answer(id, text);
+    let _ = app.state::<McpServer>().answer(id, text);
 }

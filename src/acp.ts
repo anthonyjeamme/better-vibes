@@ -306,8 +306,9 @@ export const acp = {
       cb(e.payload.conversation, e.payload)
     ),
 
+  /** `false` : l'attente de l'agent avait expiré, la réponse n'est pas partie. */
   answerAsk: (askId: number, answer: string, picked: number | null) =>
-    invoke<void>("ask_answer", { askId, answer, picked }),
+    invoke<boolean>("ask_answer", { askId, answer, picked }),
 
   /**
    * A turn has just gone out — from **any** window.
