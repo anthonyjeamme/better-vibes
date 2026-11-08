@@ -276,6 +276,7 @@ pub fn run() {
             links::links_list,
             links::link_write,
             links::link_remove,
+            links::links_reorder,
             favicons::link_favicon,
             attachments::attachment_write,
             attachments::pick_files,

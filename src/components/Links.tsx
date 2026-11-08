@@ -1,5 +1,24 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  restrictToParentElement,
+  restrictToVerticalAxis,
+} from "@dnd-kit/modifiers";
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { Link2, Plus, SquarePen, Trash2 } from "lucide-react";
 import getClassName from "../lib/classname";
 import { openUrl } from "../lib/browser";
@@ -51,6 +70,26 @@ export default function Links({ projectId }: { projectId: string }) {
       .then(setList)
       .catch(reload);
 
+  // Un seuil de mouvement, sinon chaque clic qui ouvre un lien devient un
+  // glissement.
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } })
+  );
+
+  // L'ordre change à l'écran tout de suite, le fichier suit : attendre
+  // l'écriture ferait revenir la ligne à sa place le temps d'un aller-retour.
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    const from = list.findIndex((l) => l.id === active.id);
+    const to = list.findIndex((l) => l.id === over.id);
+    if (from < 0 || to < 0) return;
+    const next = arrayMove(list, from, to);
+    setList(next);
+    void invoke<Link[]>("links_reorder", { projectId, ids: next.map((l) => l.id) })
+      .then(setList)
+      .catch(reload);
+  };
+
   return (
     <div {...cn(":panel", "Links")}>
       <div {...cn(":panel-title", "head")}>
@@ -70,23 +109,40 @@ export default function Links({ projectId }: { projectId: string }) {
         <p {...cn("empty")}>{t("links.empty")}</p>
       )}
 
-      {list.map((l) =>
-        editing === l.id ? (
-          <Editor
-            key={l.id}
-            link={l}
-            onDone={(name, url) => write(l.id, name, url)}
-          />
-        ) : (
-          <Row
-            key={l.id}
-            link={l}
-            onOpen={() => void openUrl(projectId, l.url, l.name)}
-            onEdit={() => setEditing(l.id)}
-            onRemove={() => remove(l.id)}
-          />
-        )
-      )}
+      {/* Les lignes ont leur propre conteneur : le glissement est borné à
+          son rectangle, et le titre comme l'éditeur d'ajout en restent
+          dehors. */}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+        onDragEnd={onDragEnd}
+      >
+        <SortableContext
+          items={list.map((l) => l.id)}
+          strategy={verticalListSortingStrategy}
+        >
+          <div {...cn("list")}>
+            {list.map((l) =>
+              editing === l.id ? (
+                <Editor
+                  key={l.id}
+                  link={l}
+                  onDone={(name, url) => write(l.id, name, url)}
+                />
+              ) : (
+                <Row
+                  key={l.id}
+                  link={l}
+                  onOpen={() => void openUrl(projectId, l.url, l.name)}
+                  onEdit={() => setEditing(l.id)}
+                  onRemove={() => remove(l.id)}
+                />
+              )
+            )}
+          </div>
+        </SortableContext>
+      </DndContext>
 
       {editing === "new" && (
         <Editor
@@ -116,6 +172,10 @@ function Row({
   onRemove: () => void;
 }) {
   const t = useT();
+  // Toute la ligne se glisse : une poignée de quelques pixels demanderait de
+  // viser pour un geste qu'on fait à la volée.
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
+    useSortable({ id: link.id });
   const menu = useContextMenu([
     {
       label: t("common.edit"),
@@ -132,7 +192,14 @@ function Row({
   ]);
 
   return (
-    <div {...cn("row")} onContextMenu={menu.open}>
+    <div
+      ref={setNodeRef}
+      {...cn("row", { dragging: isDragging })}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      {...attributes}
+      {...listeners}
+      onContextMenu={menu.open}
+    >
       <button {...cn("name")} title={link.url} onClick={onOpen}>
         <Favicon url={link.url} name={link.name} />
         <span {...cn("label")}>{link.name}</span>

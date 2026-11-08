@@ -31,12 +31,27 @@
   color: var(--text-faint);
 }
 
+// Le conteneur qui borne le glissement : les lignes seules, rien d'autre.
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .row {
   display: flex;
   border-radius: 6px;
 
   &:hover {
     background: var(--surface-2);
+  }
+
+  // Au-dessus des voisines qu'elle traverse.
+  &.dragging {
+    position: relative;
+    z-index: 1;
+    background: var(--surface-3);
+    box-shadow: 0 6px 18px rgb(0 0 0 / 28%);
   }
 }
 

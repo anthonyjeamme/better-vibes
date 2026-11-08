@@ -95,6 +95,25 @@ pub fn link_remove(
     })
 }
 
+/// L'ordre tel qu'on l'a glissé. Une ligne que l'interface ne connaissait pas
+/// — ajoutée d'ailleurs entre-temps — garde sa place relative, à la fin.
+#[tauri::command(async)]
+pub fn links_reorder(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    ids: Vec<String>,
+) -> Result<Vec<Link>, String> {
+    update(&store, &project_id, |list| reorder(list, &ids))
+}
+
+fn reorder(list: &mut Vec<Link>, ids: &[String]) -> bool {
+    let rank = |l: &Link| ids.iter().position(|i| *i == l.id).unwrap_or(usize::MAX);
+    let before: Vec<String> = list.iter().map(|l| l.id.clone()).collect();
+    // Tri stable : les inconnues, toutes à `MAX`, restent dans leur ordre.
+    list.sort_by_key(rank);
+    list.iter().map(|l| &l.id).ne(before.iter())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +123,15 @@ mod tests {
         assert_eq!(clean_url("supabase.com/dashboard"), "https://supabase.com/dashboard");
         assert_eq!(clean_url(" http://localhost:3000 "), "http://localhost:3000");
         assert_eq!(clean_url("  "), "");
+    }
+
+    #[test]
+    fn un_ordre_glisse_garde_les_inconnues_a_la_fin() {
+        let l = |id: &str| Link { id: id.into(), name: id.into(), url: String::new() };
+        let mut list = vec![l("a"), l("x"), l("b"), l("c")];
+        assert!(reorder(&mut list, &["c".into(), "a".into(), "b".into()]));
+        let ids: Vec<_> = list.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, ["c", "a", "b", "x"]);
+        assert!(!reorder(&mut list, &["c".into(), "a".into(), "b".into()]));
     }
 }
