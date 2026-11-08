@@ -401,6 +401,7 @@ const en = {
     empty: "Nothing yet. The addresses you keep reopening — the Supabase console, a dashboard.",
     namePlaceholder: "name (optional)…",
     urlPlaceholder: "address…",
+    refreshIcon: "Refresh icon",
   },
 
   threads: {

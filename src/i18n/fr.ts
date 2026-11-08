@@ -403,6 +403,7 @@ const fr: Partial_<Catalogue> = {
     empty: "Rien pour l'instant. Les adresses qu'on rouvre tout le temps — la console Supabase, un tableau de bord.",
     namePlaceholder: "nom (au choix)…",
     urlPlaceholder: "adresse…",
+    refreshIcon: "Rafraîchir l'icône",
   },
 
   threads: {

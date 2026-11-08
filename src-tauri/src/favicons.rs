@@ -218,14 +218,24 @@ fn cache_file(app: &tauri::AppHandle, origin: &str) -> Option<PathBuf> {
 
 /// L'icône du site d'une adresse, prête à afficher. `None` quand on n'en a pas
 /// trouvé — l'interface dessine alors l'initiale.
+///
+/// `refresh` passe outre le cache : le site a changé d'icône, ou on a gardé
+/// celle d'une page de connexion. Si la nouvelle recherche échoue, l'ancienne
+/// icône reste — un réseau coupé ne doit pas effacer ce qui marchait.
 #[tauri::command]
-pub async fn link_favicon(app: tauri::AppHandle, url: String) -> Option<String> {
+pub async fn link_favicon(
+    app: tauri::AppHandle,
+    url: String,
+    refresh: Option<bool>,
+) -> Option<String> {
+    let refresh = refresh.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let file = cache_file(&app, origin(&url)?);
-        if let Some(hit) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
-            return Some(hit);
+        let cached = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+        if !refresh && cached.is_some() {
+            return cached;
         }
-        let img = find(&url)?;
+        let Some(img) = find(&url) else { return cached };
         if let Some(f) = file {
             let _ = std::fs::write(f, &img);
         }

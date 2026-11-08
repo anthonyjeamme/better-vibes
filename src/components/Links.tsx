@@ -19,7 +19,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Link2, Plus, SquarePen, Trash2 } from "lucide-react";
+import { Link2, Plus, RefreshCw, SquarePen, Trash2 } from "lucide-react";
 import getClassName from "../lib/classname";
 import { openUrl } from "../lib/browser";
 import { useT } from "../i18n";
@@ -176,11 +176,18 @@ function Row({
   // viser pour un geste qu'on fait à la volée.
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: link.id });
+  /** Chaque demande de rafraîchissement l'incrémente : l'icône repart chercher. */
+  const [refresh, setRefresh] = useState(0);
   const menu = useContextMenu([
     {
       label: t("common.edit"),
       icon: <SquarePen size={13} strokeWidth={1.75} />,
       onSelect: onEdit,
+    },
+    {
+      label: t("links.refreshIcon"),
+      icon: <RefreshCw size={13} strokeWidth={1.75} />,
+      onSelect: () => setRefresh((n) => n + 1),
     },
     "separator",
     {
@@ -201,7 +208,7 @@ function Row({
       onContextMenu={menu.open}
     >
       <button {...cn("name")} title={link.url} onClick={onOpen}>
-        <Favicon url={link.url} name={link.name} />
+        <Favicon url={link.url} name={link.name} refresh={refresh} />
         <span {...cn("label")}>{link.name}</span>
       </button>
       {menu.portal}
@@ -212,20 +219,26 @@ function Row({
 /**
  * L'icône du site, cherchée par `favicons.rs` ; l'initiale du nom tant qu'on
  * ne l'a pas, et pour de bon si le site n'en a pas.
+ *
+ * `refresh` au-dessus de zéro passe outre le cache. L'icône affichée reste
+ * jusqu'à ce que la nouvelle arrive : pas d'initiale le temps de la requête.
  */
-function Favicon({ url, name }: { url: string; name: string }) {
+function Favicon({ url, name, refresh }: { url: string; name: string; refresh: number }) {
   const [src, setSrc] = useState<string | null>(null);
 
   useEffect(() => {
-    let live = true;
     setSrc(null);
-    void invoke<string | null>("link_favicon", { url })
+  }, [url]);
+
+  useEffect(() => {
+    let live = true;
+    void invoke<string | null>("link_favicon", { url, refresh: refresh > 0 })
       .then((s) => live && setSrc(s))
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [url]);
+  }, [url, refresh]);
 
   return src ? (
     <img {...cn("icon")} src={src} alt="" onError={() => setSrc(null)} />
