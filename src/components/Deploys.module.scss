@@ -76,10 +76,21 @@
   align-items: center;
   gap: 2px;
 
-  .log {
+  .log,
+  .relaunch {
     width: 20px;
     height: 20px;
     flex: 0 0 auto;
+  }
+
+  // Armée, elle s'élargit pour dire ce que fera le second clic : une icône
+  // seule qui change de couleur ne se lit pas comme une question.
+  .relaunch.armed {
+    width: auto;
+    padding: 0 6px;
+    gap: 4px;
+    color: var(--accent);
+    font-size: 11px;
   }
 }
 

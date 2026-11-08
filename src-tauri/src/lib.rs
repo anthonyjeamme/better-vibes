@@ -319,6 +319,7 @@ pub fn run() {
             deploys::deploys_fetch,
             deploys::deploys_watching,
             deploys::deploy_log,
+            deploys::deploy_redeploy,
             deploys::deploy_keys_list,
             deploys::deploy_key_add,
             deploys::deploy_key_remove,

@@ -9,6 +9,7 @@ import {
   Plus,
   RefreshCw,
   Rocket,
+  RotateCcw,
   ScrollText,
 } from "lucide-react";
 import getClassName from "../lib/classname";
@@ -449,6 +450,10 @@ export default function Deploys({
   const [fetching, setFetching] = useState(false);
   const [sendingLog, setSendingLog] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  /** La cible dont on a demandé la relance une fois : le second clic part. */
+  const [arming, setArming] = useState<string | null>(null);
+  /** La cible dont la relance est partie et n'a pas encore répondu. */
+  const [relaunching, setRelaunching] = useState<string | null>(null);
 
   // Lue ET écrite par le rafraîchissement : en dépendance elle relancerait
   // l'effet à chaque lecture. Même choix que `installs` dans les services.
@@ -628,6 +633,42 @@ export default function Deploys({
     }
   };
 
+  // Un premier clic arme, et l'armement retombe tout seul : un second clic
+  // trois minutes plus tard n'est plus une confirmation, c'est un autre geste.
+  useEffect(() => {
+    if (!arming) return;
+    const id = window.setTimeout(() => setArming(null), 4_000);
+    return () => window.clearTimeout(id);
+  }, [arming]);
+
+  /**
+   * Relance le dernier déploiement — pour qu'une variable changée chez le
+   * fournisseur, ou poussée par un coffre, atteigne enfin le service.
+   *
+   * **Deux clics, pas un** : c'est une production qui repart, et la ligne
+   * entière est déjà un bouton — un clic glissé à côté ne doit rien lancer.
+   * Une boîte de confirmation dirait la même chose en couvrant l'écran.
+   *
+   * Rien n'est montré d'ici sur la suite : la relecture fait apparaître le
+   * build neuf, et le sondage « tant qu'un build tourne » prend le relais.
+   */
+  const relaunch = async (target: string) => {
+    if (arming !== target) {
+      setArming(target);
+      return;
+    }
+    setArming(null);
+    setRelaunching(target);
+    try {
+      await invoke("deploy_redeploy", { projectId, targetId: target });
+      await refresh();
+    } catch (e) {
+      setErrors([String(e)]);
+    } finally {
+      setRelaunching(null);
+    }
+  };
+
   // Rien tant qu'on ne sait pas s'il y a des cibles : un panneau qui
   // apparaît-disparaît au chargement se lit comme un défaut.
   if (targets === null) return null;
@@ -755,6 +796,24 @@ export default function Deploys({
                       onClick={() => void handLog(d)}
                     >
                       <ScrollText size={12} strokeWidth={1.75} />
+                    </button>
+                  )}
+                  {/* Pas pendant un build : il prendra lui-même les variables
+                      du moment, et un second ferait deux builds pour un. */}
+                  {(d.state === "ready" || d.state === "error" || d.state === "canceled") && (
+                    <button
+                      {...cn(":icon", "relaunch", { armed: arming === target.id })}
+                      title={t(arming === target.id ? "deploys.relaunchConfirm" : "deploys.relaunch")}
+                      aria-label={t("deploys.relaunch")}
+                      disabled={relaunching !== null}
+                      onClick={() => void relaunch(target.id)}
+                    >
+                      <RotateCcw
+                        size={12}
+                        strokeWidth={1.75}
+                        {...cn({ spin: relaunching === target.id })}
+                      />
+                      {arming === target.id && <span>{t("deploys.relaunchShort")}</span>}
                     </button>
                   )}
                 </div>

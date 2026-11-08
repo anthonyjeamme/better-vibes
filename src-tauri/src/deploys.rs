@@ -1,11 +1,16 @@
 //! Les déploiements du projet — ce qui se livre, vu depuis le poste.
 //!
 //! **Pas un service.** Un service est un processus local : un port, un verrou,
-//! un start/stop. Un déploiement est un état **distant**, en lecture seule —
-//! le geste de livraison reste `git push`, l'application regarde ce qu'il en
-//! advient. D'où un module à part, sur le modèle de `bookmarks.rs`, plutôt
-//! qu'une entrée de plus dans `services.json` avec un bouton « démarrer » qui
-//! ne voudrait rien dire.
+//! un start/stop. Un déploiement est un état **distant**, qu'on lit — le geste
+//! de livraison reste `git push`, l'application regarde ce qu'il en advient.
+//! D'où un module à part, sur le modèle de `bookmarks.rs`, plutôt qu'une entrée
+//! de plus dans `services.json` avec un bouton « démarrer » qui ne voudrait
+//! rien dire.
+//!
+//! Un seul geste fait exception : **relancer** le dernier déploiement
+//! ([`deploy_redeploy`]). Il ne livre rien de neuf — même code — mais c'est le
+//! seul moyen de faire prendre à un service une variable changée chez le
+//! fournisseur, puisqu'aucun commit n'est là pour la porter.
 //!
 //! Trois choses vivent à trois endroits, et la frontière est le sujet :
 //!
@@ -233,8 +238,8 @@ pub struct Opened {
 
 /// Ce qu'un fournisseur doit savoir faire, et rien de plus.
 ///
-/// Cinq questions, dont aucune ne suppose comment il range ses affaires. Tout
-/// ce qui lui est propre — REST ou GraphQL, deux identifiants ou trois, une
+/// Cinq questions et un geste, dont aucun ne suppose comment il range ses
+/// affaires. Tout ce qui lui est propre — REST ou GraphQL, deux identifiants ou trois, une
 /// branche ou un service — tient derrière, et notamment dans le contenu de
 /// [`Target::stream`], qu'il est **seul** à écrire et à relire.
 trait Provider: Sync {
@@ -256,6 +261,13 @@ trait Provider: Sync {
 
     /// Le journal de build d'un déploiement.
     fn log(&self, token: &str, target: &Target, deployment: &str) -> Result<String, String>;
+
+    /// Relance ce déploiement, **avec la configuration d'aujourd'hui** : le
+    /// même code, les variables telles qu'elles sont maintenant. C'est tout
+    /// l'intérêt — une variable changée chez le fournisseur (ou poussée par
+    /// un coffre comme Infisical) n'atteint un service qu'au déploiement
+    /// suivant, et il n'y a pas de commit à pousser pour le provoquer.
+    fn redeploy(&self, token: &str, target: &Target, deployment: &Deployment) -> Result<(), String>;
 }
 
 /// La seule frontière. Un troisième fournisseur s'ajoute ici et nulle part
@@ -813,6 +825,43 @@ pub async fn deploy_log(
     .map_err(|e| format!("lecture du journal interrompue : {e}"))?
 }
 
+/// Relance le dernier déploiement d'une cible.
+///
+/// **Le dernier, relu ici, pas celui que l'écran montrait.** L'écran peut avoir
+/// vingt secondes de retard ; relancer un déploiement qu'un push a remplacé
+/// entre-temps remettrait en ligne l'ancien code. On relit, et c'est ce qu'on
+/// vient de lire qui repart.
+///
+/// Un build déjà en cours n'est pas relancé : il prendra lui-même les variables
+/// du moment, et en lancer un second ferait deux builds pour un.
+#[tauri::command]
+pub async fn deploy_redeploy(
+    app: tauri::AppHandle,
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    target_id: String,
+) -> Result<(), String> {
+    let target = load(&store, &project_id)
+        .into_iter()
+        .find(|t| t.id == target_id)
+        .ok_or("cible inconnue")?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let provider = of(&target.provider)?;
+        with_token(&app, &project_id, &target, |token| {
+            let last = provider
+                .latest(token, &target)?
+                .ok_or("aucun déploiement à relancer")?;
+            if !settled(&last.state) {
+                return Err("un déploiement est déjà en cours — il prendra les variables d'aujourd'hui".into());
+            }
+            provider.redeploy(token, &target, &last)
+        })
+    })
+    .await
+    .map_err(|e| format!("relance interrompue : {e}"))?
+}
+
 /// Le dernier déploiement d'une cible. Le seul chemin par lequel on interroge
 /// un fournisseur pour lire un état.
 fn fetch_target(
@@ -1342,11 +1391,12 @@ mod tests {
 
 // -------------------------------------------------------------------- vercel
 //
-// **REST.** Une URL par question, un `GET`, le jeton en `Authorization`.
+// **REST.** Une URL par question, un `GET`, le jeton en `Authorization` — et
+// un seul `POST`, pour relancer.
 
 mod vercel {
     use super::{clip, http, Choice, Deployment, Opened, Provider, Stream, Target, LOG_MAX};
-    use serde_json::Value;
+    use serde_json::{json, Value};
 
     pub struct Vercel;
 
@@ -1543,15 +1593,72 @@ mod vercel {
             }
             Ok(clip(out, LOG_MAX, "[…début du journal coupé]"))
         }
+
+        /// `POST /v13/deployments` avec `deploymentId` : c'est ce que fait le
+        /// bouton « Redeploy » du tableau de bord.
+        ///
+        /// **`target` est obligatoire en pratique.** Absent, Vercel fait une
+        /// préversion — relancer une production sans le dire ne remettrait
+        /// rien en ligne. On le relit sur le déploiement lui-même, avec son
+        /// nom, que l'API exige et que la liste ne nous a pas gardé.
+        ///
+        /// `forceNew=1` : sans lui, Vercel peut reconnaître un build identique
+        /// et ne rien refaire — précisément ce qu'on ne veut pas, puisque ce
+        /// qui a changé (les variables) ne se voit pas dans le code.
+        fn redeploy(&self, token: &str, target: &Target, deployment: &Deployment) -> Result<(), String> {
+            let suffix = scope_suffix(&target.scope);
+            let original = get(
+                token,
+                &format!(
+                    "https://api.vercel.com/v13/deployments/{}?{}",
+                    deployment.id,
+                    suffix.trim_start_matches('&')
+                ),
+            )?;
+            let name = original
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("Vercel ne dit pas le nom de ce déploiement")?;
+            let mut body = json!({
+                "name": name,
+                "project": target.project,
+                "deploymentId": deployment.id,
+            });
+            if let Some(env) = original.get("target").and_then(Value::as_str) {
+                body["target"] = json!(env);
+            }
+            send(
+                token,
+                &format!("https://api.vercel.com/v13/deployments?forceNew=1{suffix}"),
+                &body,
+            )?;
+            Ok(())
+        }
     }
 
     fn get(token: &str, url: &str) -> Result<Value, String> {
-        let mut resp = http()
+        let resp = http()
             .get(url)
             .header("Authorization", &format!("Bearer {token}"))
             .call()
             .map_err(|e| format!("appel impossible : {e}"))?;
+        read(resp)
+    }
 
+    /// Le corps sérialisé à la main, pour la même raison que chez Railway :
+    /// `send_json` demande une option de `ureq` qu'on n'active pas.
+    fn send(token: &str, url: &str, body: &Value) -> Result<Value, String> {
+        let bytes = serde_json::to_vec(body).map_err(|e| format!("requête illisible : {e}"))?;
+        let resp = http()
+            .post(url)
+            .header("Authorization", &format!("Bearer {token}"))
+            .header("Content-Type", "application/json")
+            .send(&bytes[..])
+            .map_err(|e| format!("appel impossible : {e}"))?;
+        read(resp)
+    }
+
+    fn read(mut resp: ureq::http::Response<ureq::Body>) -> Result<Value, String> {
         let status = resp.status();
         let text = resp
             .body_mut()
@@ -1945,7 +2052,35 @@ mod railway {
                 last
             })
         }
+
+        /// **`serviceInstanceDeployV2`, pas `deploymentRedeploy`.** Le second
+        /// rejoue un déploiement existant, et rien dans la documentation ne dit
+        /// s'il en garde les variables ; le premier en crée un neuf à partir de
+        /// la configuration actuelle du service — variables comprises, ce qui
+        /// est toute la question. Le service repart de sa source : le dernier
+        /// commit de sa branche, qui est celui qu'il avait déjà quand rien n'a
+        /// été poussé depuis.
+        ///
+        /// Sans flux — une cible d'avant, qui suivait le projet entier — il n'y
+        /// a pas de service à nommer : on retombe sur la relance du déploiement.
+        fn redeploy(&self, token: &str, target: &Target, deployment: &Deployment) -> Result<(), String> {
+            let (service, env, _) = parse(&target.stream);
+            if service.is_empty() || env.is_empty() {
+                call(token, REDEPLOY, json!({ "id": deployment.id }))?;
+            } else {
+                call(token, DEPLOY, json!({ "serviceId": service, "environmentId": env }))?;
+            }
+            Ok(())
+        }
     }
+
+    const DEPLOY: &str = "mutation deploy($serviceId: String!, $environmentId: String!) {
+        serviceInstanceDeployV2(serviceId: $serviceId, environmentId: $environmentId)
+    }";
+
+    const REDEPLOY: &str = "mutation redeploy($id: String!) {
+        deploymentRedeploy(id: $id) { id }
+    }";
 
     const PROJECTS: &str = "query { projects { edges { node { id name } } } }";
 
