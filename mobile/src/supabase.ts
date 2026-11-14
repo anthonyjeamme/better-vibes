@@ -71,8 +71,20 @@ export interface Item {
 export interface AskOption {
   id: string;
   label: string;
-  /** Le genre ACP : `allow_once`, `allow_always`, `reject_once`… */
+  /** Le genre ACP : `allow_once`, `allow_always`, `reject_once`… — ou une
+   *  question de nos outils : `ask`, `plan`, `push` (`store/bridge.ts`). */
   kind: string;
+  hint?: string;
+  /** `kind: "plan"` : le plan proposé. */
+  plan?: Plan;
+  /** `kind: "push"` : ce que la publication livre. */
+  push?: { why: string };
+}
+
+export interface Plan {
+  steps: string[];
+  skip: string[];
+  choices: { question: string; options: string[] }[];
 }
 
 export interface Ask {

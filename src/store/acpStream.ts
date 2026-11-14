@@ -1717,6 +1717,11 @@ function wire(): Promise<unknown> {
   );
   on(acp.onRedirect((key, r) => set(key, { redirect: r })));
   on(acp.onAsk((key, a) => set(key, { ask: a })));
+  on(
+    acp.onAskDone((key, id) => {
+      if (stateOf(key).ask?.askId === id) set(key, { ask: null });
+    })
+  );
 
   on(
     acp.onTurnStart((key) => {
@@ -2204,6 +2209,7 @@ export function streamOf(key: string) {
       // disappears with the question, and on re-reading you no longer know what
       // was settled.
       said(key, { text, question: a.question });
+      void acp.askDone(key, a.askId);
       void acp.answerAsk(a.askId, text, picked).then((delivered) => {
         if (delivered) return;
         // **Answered after the agent stopped waiting** (ten minutes, see

@@ -204,6 +204,14 @@ export async function answer(ask: Ask, optionId: string): Promise<string | null>
   return error?.message ?? null;
 }
 
+/**
+ * Répond à une question de l'agent — une question, un plan, une publication.
+ * Le texte part tel quel à l'agent ; `picked`, l'option prise s'il y en a une.
+ */
+export async function reply(ask: Ask, text: string, picked: number | null = null) {
+  return answer(ask, JSON.stringify({ text, picked }));
+}
+
 /** Le plus grand côté d'une image envoyée. Au-delà, l'agent n'y voit pas plus,
  *  et un envoi en 4G attend pour rien. */
 const MAX_SIDE = 2048;

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { acp, type PermissionRequest } from "../acp";
+import { acp, type Ask, type PermissionRequest } from "../acp";
 import { links, projectRows, remote } from "./remote";
 import * as thread from "./thread";
 import * as work from "./work";
@@ -192,6 +192,8 @@ async function done(conversation: string, requestId: number) {
 /** Le téléphone a choisi : on rend la réponse à l'agent. */
 function answered(row: string, answer: string | null) {
   if (!answer) return;
+  const q = [...questions.values()].find((x) => x.row === row);
+  if (q) return void answerQuestion(q, answer);
   const p = [...pending.values()].find((x) => x.row === row);
   if (!p) return;
   void invoke("acp_respond_permission", {
@@ -200,6 +202,108 @@ function answered(row: string, answer: string | null) {
     requestId: p.requestId,
     optionId: answer,
   }).catch((e) => console.warn("[bridge] respond", e));
+}
+
+/**
+ * Les questions de nos outils — `ask`, `plan`, `push` —, portées au téléphone
+ * dans la même table que les permissions. Ce qui les distingue voyage dans
+ * `options` : une permission y a ses choix ACP, une question les siens avec
+ * `kind: "ask"`, un plan une seule entrée `kind: "plan"` qui le porte, une
+ * publication une entrée `kind: "push"`. Pas de colonne de plus : une base
+ * sans migration les reçoit telles quelles.
+ *
+ * Le téléphone répond en JSON, `{ text, picked }` : ce qui part à l'agent, et
+ * l'option prise s'il en a pris une — la même réponse qu'un clic sur le PC.
+ */
+interface Question {
+  row: string;
+  project: string;
+  conversation: string;
+  askId: number;
+  question: string;
+}
+const questions = new Map<string, Question>();
+const qkey = (conversation: string, askId: number) => `${conversation}?${askId}`;
+
+function optionsOf(a: Ask) {
+  if (a.plan) return [{ id: "plan", label: "Valider", kind: "plan", plan: a.plan }];
+  if (a.push)
+    return [{ id: "push", label: a.push.repo.name, kind: "push", push: { why: a.push.why } }];
+  return a.options.map((o, i) => ({
+    id: String(i),
+    label: o.label,
+    kind: "ask",
+    ...(o.hint ? { hint: o.hint } : {}),
+  }));
+}
+
+async function relayAsk(conversation: string, a: Ask) {
+  const c = remote.client();
+  const l = await link(conversation);
+  if (!c || !l) return;
+  const r = await c
+    .from("asks")
+    .insert({ conversation_id: l.row, question: a.question, options: optionsOf(a) })
+    .select("id")
+    .single();
+  if (r.error) {
+    console.warn("[bridge] ask", r.error.message);
+    return;
+  }
+  questions.set(qkey(conversation, a.askId), {
+    row: r.data.id,
+    project: l.project,
+    conversation,
+    askId: a.askId,
+    question: a.question,
+  });
+  await setState(conversation, "waiting");
+}
+
+/** Tranchée — sur le PC ou d'ici : la ligne n'a plus rien à attendre. */
+async function askDone(conversation: string, askId: number) {
+  const k = qkey(conversation, askId);
+  const q = questions.get(k);
+  if (!q) return;
+  questions.delete(k);
+  const c = remote.client();
+  if (!c) return;
+  const r = await c.from("asks").delete().eq("id", q.row);
+  if (r.error) console.warn("[bridge] ask", r.error.message);
+  await setState(conversation, "running");
+}
+
+/**
+ * La réponse du téléphone, rendue comme un clic sur le PC (`answerAsk` dans
+ * `acpStream.ts`) : elle entre dans le fil, l'encadré se retire partout, et
+ * l'agent la reçoit. Arrivée après son délai d'attente, elle part en message.
+ */
+async function answerQuestion(q: Question, raw: string) {
+  let text = raw;
+  let picked: number | null = null;
+  try {
+    const v = JSON.parse(raw) as { text?: unknown; picked?: unknown };
+    if (typeof v.text === "string") text = v.text;
+    if (typeof v.picked === "number") picked = v.picked;
+  } catch {
+    // Une réponse en texte brut reste une réponse.
+  }
+  if (!text.trim()) return;
+  await emit("acp://said", {
+    conversation: q.conversation,
+    from: "phone",
+    said: { text, phone: true, question: q.question },
+  });
+  await acp.askDone(q.conversation, q.askId);
+  const delivered = await acp.answerAsk(q.askId, text, picked).catch(() => false);
+  if (delivered) return;
+  const late = `Réponse à ta question « ${q.question} », arrivée après ton délai d'attente :\n\n${text}`;
+  await invoke("acp_prompt", {
+    projectId: q.project,
+    conversation: q.conversation,
+    text: late,
+    origin: "phone",
+  }).catch((e) => console.warn("[bridge] late answer", e));
 }
 
 interface Request {
@@ -497,6 +601,8 @@ export function startBridge() {
     });
     void acp.onPermission((conversation, p) => void ask(conversation, p));
     void acp.onPermissionDone((conversation, id) => void done(conversation, id));
+    void acp.onAsk((conversation, a) => void relayAsk(conversation, a));
+    void acp.onAskDone((conversation, id) => void askDone(conversation, id));
     listenAnswers();
     work.startWork();
     void reset();

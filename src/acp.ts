@@ -311,6 +311,20 @@ export const acp = {
     invoke<boolean>("ask_answer", { askId, answer, picked }),
 
   /**
+   * Une question tranchée — ici, dans une autre fenêtre, ou au téléphone.
+   * Chaque fenêtre retire son encadré, et le pont efface la ligne de `asks`.
+   * Sans l'étiquette d'`acp.said` : celle qui répond s'entend aussi, et c'est
+   * sans conséquence — l'encadré est déjà parti.
+   */
+  askDone: (conversation: string, askId: number) =>
+    emit("acp://ask-done", { conversation, askId }),
+
+  onAskDone: (cb: (conversation: string, askId: number) => void): Promise<UnlistenFn> =>
+    listen<{ conversation: string; askId: number }>("acp://ask-done", (e) =>
+      cb(e.payload.conversation, e.payload.askId)
+    ),
+
+  /**
    * A turn has just gone out — from **any** window.
    *
    * The end was already broadcast; the start wasn't, so a second webview on

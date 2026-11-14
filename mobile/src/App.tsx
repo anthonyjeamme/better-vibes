@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { Check, ChevronDown, Paperclip, Plus, Send, Smartphone, X } from "lucide-react";
+import { Check, ChevronDown, ListChecks, Paperclip, Plus, Send, Smartphone, X } from "lucide-react";
 import {
   supabase,
   type Ask,
@@ -14,9 +14,10 @@ import {
   type Conversation,
   type Item,
   type Knob,
+  type Plan,
   type Step,
 } from "./supabase";
-import { answer, dismiss, freshId, send, useData, useThread, type Data } from "./data";
+import { answer, reply, dismiss, freshId, send, useData, useThread, type Data } from "./data";
 import Markdown from "./Markdown";
 import {
   ChainBody,
@@ -635,9 +636,14 @@ function ThreadBody({ data, conv }: { data: Data; conv: Conversation }) {
 
       {conv.state === "running" && <Working steps={steps} />}
 
-      {asks.map((a) => (
-        <Permission key={a.id} ask={a} />
-      ))}
+      {asks.map((a) => {
+        const first = a.options[0];
+        if (first?.kind === "plan" && first.plan)
+          return <PlanAsk key={a.id} ask={a} plan={first.plan} />;
+        if (first?.kind === "push") return <PushAsk key={a.id} ask={a} />;
+        if (!first || first.kind === "ask") return <Question key={a.id} ask={a} />;
+        return <Permission key={a.id} ask={a} />;
+      })}
       <div ref={end} />
     </div>
   );
@@ -916,6 +922,189 @@ function Permission({ ask }: { ask: Ask }) {
             </button>
           ))}
         </div>
+      )}
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
+/**
+ * Écrire sa propre réponse, sous une question ou un plan. Le champ du bas est
+ * fermé tant que l'agent attend : c'est ici qu'on lui répond.
+ */
+function Answer({ ask, label }: { ask: Ask; label: string }) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setError(await reply(ask, text.trim()));
+  };
+  return (
+    <form className="ask-free" onSubmit={submit}>
+      <textarea
+        rows={2}
+        placeholder={label}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      {text.trim() && (
+        <button type="submit" className="opt reject">
+          Envoyer
+        </button>
+      )}
+      {error && <p className="error">{error}</p>}
+    </form>
+  );
+}
+
+/** Une question de l'agent : ses options, ou ta réponse à toi. */
+function Question({ ask }: { ask: Ask }) {
+  const [error, setError] = useState<string | null>(null);
+  const sent = ask.answer !== null;
+  return (
+    <section className="card ask">
+      <p className="ask-label">L'agent te demande</p>
+      <p className="ask-question">{ask.question}</p>
+      {sent ? (
+        <p className="meta">Réponse envoyée au poste…</p>
+      ) : (
+        <>
+          <div className="ask-options">
+            {ask.options.map((o, i) => (
+              <button
+                key={o.id}
+                className="opt"
+                onClick={async () => setError(await reply(ask, o.label, i))}
+              >
+                {o.label}
+                {o.hint && <span className="opt-hint">{o.hint}</span>}
+              </button>
+            ))}
+          </div>
+          <Answer ask={ask} label="…ou écris ta propre réponse" />
+        </>
+      )}
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
+/**
+ * Le plan que l'agent propose, comme l'encadré du PC (`PlanCard`) : ce qu'il
+ * va faire, ce qu'il laisse, et chaque décision avec ses options — la première
+ * est sa recommandation. « Valider » envoie tes choix ; écrire corrige.
+ */
+function PlanAsk({ ask, plan }: { ask: Ask; plan: Plan }) {
+  const [picked, setPicked] = useState<number[]>(() => plan.choices.map(() => 0));
+  const [error, setError] = useState<string | null>(null);
+  const sent = ask.answer !== null;
+
+  const validate = async () => {
+    const lines = plan.choices.map(
+      (c, i) => `- ${c.question} → ${c.options[picked[i]] ?? c.options[0] ?? ""}`
+    );
+    setError(
+      await reply(ask, lines.length ? `Validé.\nChoix :\n${lines.join("\n")}` : "Validé.")
+    );
+  };
+
+  return (
+    <section className="card ask">
+      <p className="ask-label">
+        <ListChecks size={13} strokeWidth={1.75} /> Plan à valider
+      </p>
+      <p className="ask-question plan-title">{ask.question}</p>
+      <ol className="plan-steps">
+        {plan.steps.map((s, i) => (
+          <li key={i}>{s}</li>
+        ))}
+      </ol>
+      {plan.skip.length > 0 && (
+        <>
+          <p className="plan-label">Ce que je ne fais pas</p>
+          <ul className="plan-skip">
+            {plan.skip.map((s, i) => (
+              <li key={i}>{s}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {plan.choices.map((c, i) => (
+        <div key={i} className="plan-choice">
+          <p className="plan-label">{c.question}</p>
+          <div className="plan-options">
+            {c.options.map((o, j) => (
+              <button
+                key={j}
+                className={picked[i] === j ? "plan-option on" : "plan-option"}
+                disabled={sent}
+                onClick={() => setPicked((p) => p.map((v, k) => (k === i ? j : v)))}
+              >
+                {o}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {sent ? (
+        <p className="meta">Réponse envoyée au poste…</p>
+      ) : (
+        <>
+          <div className="ask-options">
+            <button className="opt" onClick={() => void validate()}>
+              <Check size={14} strokeWidth={2} /> Valider
+            </button>
+          </div>
+          <Answer ask={ask} label="…ou écris ta correction" />
+        </>
+      )}
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
+/**
+ * Une publication demandée. La relecture et l'envoi vivent sur le PC ; d'ici,
+ * on peut la laisser partir **en autonome** — les mêmes vérifications
+ * tournent, et rien ne part si elles relèvent quoi que ce soit — ou refuser.
+ */
+function PushAsk({ ask }: { ask: Ask }) {
+  const [error, setError] = useState<string | null>(null);
+  const sent = ask.answer !== null;
+  const why = ask.options[0]?.push?.why;
+  const say = async (text: string) => setError(await reply(ask, text));
+  return (
+    <section className="card ask">
+      <p className="ask-label">Publication demandée</p>
+      <p className="ask-question">
+        {ask.question}
+        {why && <> — {why}</>}
+      </p>
+      {sent ? (
+        <p className="meta">Réponse envoyée au poste…</p>
+      ) : (
+        <>
+          <div className="ask-options">
+            <button
+              className="opt"
+              onClick={() =>
+                void say(
+                  "Pas poussé : l'humain répond depuis son téléphone, sans la relecture sous les yeux. Rappelle `push` avec `autonome` à vrai : ça partira si la relecture ne relève rien de bloquant."
+                )
+              }
+            >
+              Pousser après relecture auto
+            </button>
+            <button
+              className="opt reject"
+              onClick={() => void say("Pas poussé : l'humain a refusé. Rien n'est parti.")}
+            >
+              Ne pas pousser
+            </button>
+          </div>
+          <Answer ask={ask} label="…ou écris ta réponse" />
+        </>
       )}
       {error && <p className="error">{error}</p>}
     </section>

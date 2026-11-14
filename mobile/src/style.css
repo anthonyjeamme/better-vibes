@@ -524,6 +524,78 @@ button {
   font-weight: 600;
 }
 
+.opt-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+.ask-free {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ask-label svg {
+  vertical-align: -2px;
+}
+
+.plan-title {
+  font-weight: 600;
+}
+
+.plan-steps,
+.plan-skip {
+  margin: 0 0 12px;
+  padding-left: 20px;
+  line-height: 1.45;
+}
+
+.plan-steps li,
+.plan-skip li {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.plan-skip {
+  color: var(--muted);
+}
+
+.plan-label {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.plan-choice {
+  margin-bottom: 12px;
+}
+
+.plan-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.plan-option {
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+
+.plan-option.on {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--bg);
+}
+
 .opt.reject {
   border: 1px solid var(--border-strong);
   background: none;
