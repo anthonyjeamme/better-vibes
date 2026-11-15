@@ -224,6 +224,8 @@ interface Question {
 }
 const questions = new Map<string, Question>();
 const qkey = (conversation: string, askId: number) => `${conversation}?${askId}`;
+/** Tranchées avant que leur ligne existe (`relayAsk`). */
+const early = new Set<string>();
 
 function optionsOf(a: Ask) {
   if (a.plan) return [{ id: "plan", label: "Valider", kind: "plan", plan: a.plan }];
@@ -250,6 +252,12 @@ async function relayAsk(conversation: string, a: Ask) {
     console.warn("[bridge] ask", r.error.message);
     return;
   }
+  // Tranchée sur le PC pendant que la ligne s'écrivait : elle repart aussitôt,
+  // sans quoi le téléphone garderait une question que plus personne n'attend.
+  if (early.delete(qkey(conversation, a.askId))) {
+    await c.from("asks").delete().eq("id", r.data.id);
+    return;
+  }
   questions.set(qkey(conversation, a.askId), {
     row: r.data.id,
     project: l.project,
@@ -264,7 +272,10 @@ async function relayAsk(conversation: string, a: Ask) {
 async function askDone(conversation: string, askId: number) {
   const k = qkey(conversation, askId);
   const q = questions.get(k);
-  if (!q) return;
+  if (!q) {
+    early.add(k);
+    return;
+  }
   questions.delete(k);
   const c = remote.client();
   if (!c) return;
