@@ -35,6 +35,16 @@ export const RENAME: Command = {
   hint: "commands.rename",
 };
 
+/**
+ * Resend a message at a regular interval. Ours, and it wins over Claude Code's
+ * own `/loop`: that one waits for a wake-up the CLI schedules for itself, and
+ * nothing delivers it through ACP — see `store/loop`.
+ */
+export const LOOP: Command = {
+  name: "/loop",
+  hint: "commands.loop",
+};
+
 /** What the agent announces it can do, as it announces it. */
 export interface Announced {
   name: string;

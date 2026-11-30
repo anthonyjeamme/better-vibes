@@ -1032,9 +1032,9 @@
     font: inherit;
     font-size: 12.5px;
     line-height: 1.45;
-    // La place des deux boutons est réservée dans le champ : sans elle le
+    // La place des trois boutons est réservée dans le champ : sans elle le
     // texte passerait dessous dès la première ligne un peu longue.
-    padding: 7px 56px 7px 9px;
+    padding: 7px 80px 7px 9px;
     // `outline` : déclaré par l'éditeur (`Composer.module.scss`), pas ici.
     user-select: text;
     // A path pasted whole must not push the column wider than the frame.
@@ -1053,6 +1053,10 @@
     // La trombone se range juste à gauche du micro, dans le même alignement.
     &.clip {
       right: 29px;
+    }
+    // La boucle, à gauche de la trombone. Allumée tant qu'elle tourne.
+    &.loop {
+      right: 53px;
     }
     bottom: 5px;
     display: flex;

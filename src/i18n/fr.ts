@@ -765,6 +765,7 @@ const fr: Partial_<Catalogue> = {
   },
 
   commands: {
+    loop: "renvoyer un message à intervalle régulier",
     clear: "repartir de zéro — session neuve",
     rename: "renommer cette conversation",
   },
@@ -1022,6 +1023,7 @@ const fr: Partial_<Catalogue> = {
     attach: "Joindre des fichiers",
     write: "Écris…",
     stopTurn: "Arrêter",
+    loop: "Boucle : renvoyer un message à intervalle régulier",
     mention: "Le nommer dans le message",
     mentionHint: "Clic pour le nommer là où tu écris",
     expand: "Remettre le texte dans le message",
@@ -1029,6 +1031,30 @@ const fr: Partial_<Catalogue> = {
     detach: "Retirer",
     pasted: "texte collé",
     lines: "{n} lignes",
+  },
+
+  loop: {
+    title: "Boucle",
+    subtitle: "Le même message renvoyé à l'agent, à intervalle régulier.",
+    message: "Message",
+    messageHint: "Vérifie la CI et corrige ce qui casse.",
+    every: "Toutes les",
+    minutes: "min",
+    atMost: "Au plus",
+    turns: "tours",
+    until: "S'arrêter quand la réponse contient",
+    untilHint: "Facultatif — par exemple : fini",
+    note: "Le délai repart de la fin de chaque tour : rien ne part tant que l'agent travaille ou attend ta réponse. Fermer better-vibes arrête la boucle.",
+    start: "Lancer la boucle",
+    update: "Mettre à jour",
+    stop: "Arrêter la boucle",
+    edit: "Modifier la boucle",
+    turn: "tour {n}",
+    turnOf: "tour {n}/{max}",
+    running: "tour en cours",
+    waiting: "attend que l'agent finisse",
+    now: "part maintenant",
+    next: "prochaine dans {in}",
   },
 };
 

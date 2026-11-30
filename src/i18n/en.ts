@@ -764,6 +764,7 @@ const en = {
   },
 
   commands: {
+    loop: "resend a message at a regular interval",
     clear: "start over — fresh session",
     rename: "rename this conversation",
   },
@@ -1027,6 +1028,7 @@ const en = {
     attach: "Attach files",
     write: "Write…",
     stopTurn: "Stop",
+    loop: "Loop: resend a message at a regular interval",
     mention: "Name it in the message",
     mentionHint: "Click to name it where you're writing",
     expand: "Put the text back in the message",
@@ -1034,6 +1036,30 @@ const en = {
     detach: "Remove",
     pasted: "pasted text",
     lines: "{n} lines",
+  },
+
+  loop: {
+    title: "Loop",
+    subtitle: "The same message sent back to the agent, at a regular interval.",
+    message: "Message",
+    messageHint: "Check CI and fix whatever breaks.",
+    every: "Every",
+    minutes: "min",
+    atMost: "At most",
+    turns: "turns",
+    until: "Stop when the answer contains",
+    untilHint: "Optional — for example: done",
+    note: "The delay restarts at the end of each turn: nothing goes out while the agent works or waits for your answer. Closing better-vibes stops the loop.",
+    start: "Start the loop",
+    update: "Update",
+    stop: "Stop the loop",
+    edit: "Edit the loop",
+    turn: "turn {n}",
+    turnOf: "turn {n}/{max}",
+    running: "turn running",
+    waiting: "waiting for the agent to finish",
+    now: "going now",
+    next: "next in {in}",
   },
 };
 

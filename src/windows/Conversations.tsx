@@ -24,7 +24,7 @@ import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ChevronDown, ChevronUp, Columns2, Copy, CornerUpLeft, FileText, Hash, List, ListChecks, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Send, Square, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Columns2, Copy, CornerUpLeft, FileText, Hash, List, ListChecks, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Repeat, Send, Square, X } from "lucide-react";
 import ColdNotice from "../components/ColdNotice";
 import ContextRing from "../components/ContextRing";
 import Elicitation from "../components/Elicitation";
@@ -50,7 +50,9 @@ import { niceName } from "../lib/path";
 import Composer, { type ComposerHandle } from "../components/composer/Composer";
 import { useRefMenu } from "../components/composer/refMenu";
 import { translate, useT } from "../i18n";
-import { all, CLEAR, RENAME, route, suggest } from "../lib/commands";
+import { all, CLEAR, LOOP, RENAME, route, suggest } from "../lib/commands";
+import { LoopBar, LoopDialog } from "../components/Loop";
+import { loop, useLoop } from "../store/loop";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { bottom } from "../store/bottom";
 import { subscribe } from "../lib/subscribe";
@@ -58,6 +60,7 @@ import {
   endRun,
   briefFork,
   linkFork,
+  peek,
   spawnFork,
   startRun,
   streamOf,
@@ -199,7 +202,7 @@ function Chip({
  * it **announces** it can do — routing and suggestions are in `lib/commands`,
  * so the two surfaces can no longer diverge.
  */
-const LOCAL = [RENAME, CLEAR];
+const LOCAL = [RENAME, CLEAR, LOOP];
 
 /**
  * Un message sur une ligne, pour une liste.
@@ -401,8 +404,37 @@ function Thread({
   useEffect(() => {
     if (s.handed === handedAt.current) return;
     handedAt.current = s.handed;
+    // Une boucle qui continue n'attend pas l'humain : sonner à chaque tour
+    // serait du bruit. Celle qui vient de s'arrêter, si.
+    loop.handed(conv.id, s.lastTurnText);
+    if (loop.peek(conv.id)) return;
     if (!(visible && looking())) raise(conv.id, "done");
   }, [s.handed, visible, conv.id]);
+
+  /* **La boucle.** Le minuteur est ici, pas chez Claude Code (voir
+     `store/loop`). Un tour dû ne part que si l'agent est libre : ni tour en
+     vol, ni question, ni permission en attente — sinon il attend, et le
+     décompte suivant repart de la fin de ce qui l'occupait. */
+  const looped = useLoop(conv.id);
+  const [loopOpen, setLoopOpen] = useState(false);
+  const [loopDraft, setLoopDraft] = useState("");
+  const looping = !!looped;
+  useEffect(() => {
+    if (!looping) return;
+    const tick = () => {
+      const l = loop.peek(conv.id);
+      if (!l || l.due === null || Date.now() < l.due) return;
+      const st = peek(conv.id);
+      if (st.inFlight > 0 || st.ask || st.permission || st.elicitation) return;
+      if (st.status === "starting" || st.status === "dead") return;
+      loop.sent(conv.id);
+      void api.prompt(l.text).catch(() => loop.stop(conv.id));
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [looping, conv.id]);
+
 
   /* **Une demande de publication s'ouvre d'elle-même**, une fois, quand le fil
      est sous les yeux. Refermée (« Plus tard »), elle reste en attente dans
@@ -1013,6 +1045,9 @@ function Thread({
       keepDraft("");
       if (where.name === RENAME.name) {
         if (where.arg) onRename(where.arg);
+      } else if (where.name === LOOP.name) {
+        setLoopDraft(where.arg);
+        setLoopOpen(true);
       } else {
         void api.clear();
       }
@@ -1639,6 +1674,26 @@ function Thread({
         </div>
       )}
 
+      {looped && (
+        <LoopBar
+          convId={conv.id}
+          current={looped}
+          busy={s.inFlight > 0}
+          onOpen={() => {
+            setLoopDraft("");
+            setLoopOpen(true);
+          }}
+        />
+      )}
+      {loopOpen && (
+        <LoopDialog
+          convId={conv.id}
+          current={looped}
+          draft={loopDraft}
+          onClose={() => setLoopOpen(false)}
+        />
+      )}
+
       {/* What will go out at the end of the turn. Visible, removable — or you
           don't know whether the message went, nor what the agent read. */}
       {s.queued.length > 0 && (
@@ -1690,6 +1745,16 @@ function Thread({
             }
           >
             <Paperclip size={13} strokeWidth={1.75} />
+          </button>
+          <button
+            {...cn("mic", "loop", { listening: looping })}
+            title={t("conversation.loop")}
+            onClick={() => {
+              setLoopDraft(composer.current?.read().text.trim() ?? "");
+              setLoopOpen(true);
+            }}
+          >
+            <Repeat size={13} strokeWidth={1.75} />
           </button>
           <button
             {...cn("mic", { listening })}
