@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { acp, type Ask, type PermissionRequest } from "../acp";
-import { links, projectRows, remote } from "./remote";
+import { links, onLinked, projectRows, remote } from "./remote";
 import * as thread from "./thread";
 import * as work from "./work";
 
@@ -615,6 +615,12 @@ export function startBridge() {
     void acp.onAsk((conversation, a) => void relayAsk(conversation, a));
     void acp.onAskDone((conversation, id) => void askDone(conversation, id));
     listenAnswers();
+    // Une conversation qui apparaît après le démarrage — projet coché, compte
+    // changé — part avec son fil, pas vide jusqu'au prochain tour.
+    onLinked((added) => {
+      for (const conversation of added)
+        if (links.get(conversation)?.kind === "") void thread.seed(conversation);
+    });
     work.startWork();
     void reset();
     // Une session qui expire ou qu'on rouvre : l'écoute suit le client.

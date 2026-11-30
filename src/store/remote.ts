@@ -29,6 +29,10 @@ export const ANON_KEY = "remoteKey";
 /** Ce poste, pour la base : un identifiant tiré une fois, et un nom. */
 export const MACHINE_ID = "remoteMachine";
 export const MACHINE_NAME = "remoteMachineName";
+/** Le compte à qui l'identifiant appartient dans la base. Un autre compte ne
+ *  peut pas réécrire la ligne d'un poste qui n'est pas le sien : changer de
+ *  compte, c'est tirer un nouvel identifiant. */
+const MACHINE_OWNER = "remoteMachineOwner";
 /** Les projets en remote control : une liste d'identifiants, en JSON. Du
  *  poste et de la personne — un collègue qui clone le dépôt ne doit pas se
  *  retrouver pilotable. */
@@ -115,18 +119,29 @@ async function machineName(p: Record<string, string>): Promise<string> {
 }
 
 /**
- * L'identifiant du poste, tiré à la première annonce.
+ * L'identifiant du poste pour ce compte, tiré à la première annonce, et à
+ * nouveau quand le compte change ou que la base refuse l'ancien (`fresh`).
  *
  * Sous verrou : deux fenêtres qui s'annoncent ensemble en tireraient deux, et
  * le poste apparaîtrait en double sur le téléphone.
  */
-async function machineId(): Promise<string> {
+async function machineId(owner: string, fresh = false): Promise<string> {
   return navigator.locks.request("better-vibes.remote.id", async () => {
     await prefs.settled();
     const p = await invoke<Record<string, string>>("prefs_read");
-    if (p[MACHINE_ID]) return p[MACHINE_ID];
+    const known = p[MACHINE_ID];
+    // Un identifiant d'avant `MACHINE_OWNER` est adopté : si la base le
+    // refuse, `fresh` en tirera un autre.
+    if (known && !fresh && (!p[MACHINE_OWNER] || p[MACHINE_OWNER] === owner)) {
+      if (!p[MACHINE_OWNER]) {
+        prefs.write(MACHINE_OWNER, owner);
+        await prefs.settled();
+      }
+      return known;
+    }
     const id = crypto.randomUUID();
     prefs.write(MACHINE_ID, id);
+    prefs.write(MACHINE_OWNER, owner);
     await prefs.settled();
     return id;
   });
@@ -147,13 +162,19 @@ async function sync(): Promise<void> {
   // dans une autre.
   await prefs.settled();
   const p = await invoke<Record<string, string>>("prefs_read");
-  const id = await machineId();
+  const owner = data.session.user.id;
+  let id = await machineId(owner);
 
-  const machine = await c.from("machines").upsert({
-    id,
-    name: await machineName(p),
-    last_seen: new Date().toISOString(),
-  });
+  const name = await machineName(p);
+  const announce = () =>
+    c.from("machines").upsert({ id, name, last_seen: new Date().toISOString() });
+  let machine = await announce();
+  // 42501 : la ligne existe sous un autre compte, que les règles nous
+  // interdisent de réécrire. Ce poste repart sous un nouvel identifiant.
+  if (machine.error?.code === "42501") {
+    id = await machineId(owner, true);
+    machine = await announce();
+  }
   if (machine.error) {
     console.warn("[remote] machine", machine.error.message);
     return;
@@ -315,8 +336,18 @@ async function syncConversations(c: SupabaseClient, machine: string) {
     if (del.error) console.warn("[remote] conversations", del.error.message);
   }
 
+  const added = [...next.keys()].filter((k) => !links.has(k));
   links.clear();
   next.forEach((v, k) => links.set(k, v));
+  if (added.length) linkedListeners.forEach((l) => l(added));
+}
+
+const linkedListeners = new Set<(added: string[]) => void>();
+/** Les conversations qui viennent d'entrer dans `links`, à chaque synchronisation
+ *  de cette fenêtre. */
+export function onLinked(l: (added: string[]) => void): () => void {
+  linkedListeners.add(l);
+  return () => void linkedListeners.delete(l);
 }
 
 /** La présence : un battement par minute, `last_seen` repoussé. */

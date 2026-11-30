@@ -103,11 +103,17 @@ export async function replied(conversation: string, text: string) {
   await publish(conversation);
 }
 
+/** Les fils déjà publiés depuis le disque : une fois suffit, ensuite chaque
+ *  tour les tient à jour. */
+const seeded = new Set<string>();
+
 /** Le fil entier, publié tel qu'il est sur le disque — à l'ouverture du pont,
- *  pour que le téléphone ne commence pas sur une page blanche. */
+ *  et pour une conversation qui apparaît ensuite (projet coché, compte
+ *  changé), pour que le téléphone ne commence pas sur une page blanche. */
 export async function seed(conversation: string) {
   const l = links.get(conversation);
-  if (!l) return;
+  if (!l || seeded.has(conversation)) return;
+  seeded.add(conversation);
   threads.delete(conversation);
   await load(conversation, l.project);
   await publish(conversation);
