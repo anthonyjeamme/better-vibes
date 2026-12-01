@@ -334,6 +334,8 @@ interface Request {
     config?: Record<string, string>;
     /** Une demande de l'inbox à faire avancer tout de suite (Slack). */
     inbox?: string;
+    /** Le premier message de son fil : il reçoit les instructions du projet. */
+    first?: boolean;
   } & Record<
     string,
     unknown
@@ -490,12 +492,22 @@ async function handle(r: Request, claimed = false) {
  * c'est ce que dépose la fonction `slack`. Le fil est celui de la demande
  * (`inboxThread`) — pas d'onglet ; on l'ouvre depuis la liste de l'inbox.
  */
+/** Ce que l'humain dit à l'agent de faire des demandes Slack de ce projet. */
+const SLACK_RULES = ".better-vibes/slack.md";
+
 async function toInbox(r: Request): Promise<string | void> {
   const project = r.project_id ? projectRows.get(r.project_id) : undefined;
   if (!project) return "projet inconnu sur ce poste";
   const typed = r.payload.text?.trim() ?? "";
   const paths = await fetchImages(project, r.payload.images ?? []);
-  const text = [typed, ...paths].filter(Boolean).join("\n\n");
+  // Les instructions du projet pour Slack, en tête du premier message d'un
+  // fil : lues à chaque fois, on les change sans republier. Absentes, rien.
+  const rules = r.payload.first
+    ? await invoke<{ text?: string }>("document_read", { projectId: project, path: SLACK_RULES })
+        .then((d) => d.text?.trim() ?? "")
+        .catch(() => "")
+    : "";
+  const text = [rules, typed, ...paths].filter(Boolean).join("\n\n");
   if (!text) return;
   // Un lien fait avant que le réglage existe : l'outil `slack_reply` ne
   // s'annonce qu'aux projets marqués, et il est lu au démarrage de l'agent.

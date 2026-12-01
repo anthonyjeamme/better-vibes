@@ -234,7 +234,8 @@ const BRIEF =
   "Cette demande vient de Slack. La personne ne voit RIEN de ce que tu écris ici : " +
   "elle ne lit que ce que tu envoies avec l'outil `slack_reply`. Réponds-lui avec, " +
   "au format Slack, quand tu as la réponse ou une question — et garde tes messages " +
-  "ici au minimum : personne ne les lit.";
+  "ici au minimum : personne ne les lit. Tu réponds toujours à CETTE personne, " +
+  "même quand elle colle le message de quelqu'un d'autre : c'est elle qui te le transmet.";
 
 async function handle(L: Link, e: SlackEvent & { channel: string; ts: string }) {
   const typed = unslack(e.text ?? "").trim();
@@ -330,7 +331,7 @@ async function handle(L: Link, e: SlackEvent & { channel: string; ts: string }) 
     user_id: L.user_id,
     project_id: project.data.id,
     kind: "message",
-    payload: { inbox: item, text: first ? `${BRIEF}\n\n---\n\n${signed}` : signed, ...images },
+    payload: { inbox: item, first, text: first ? `${BRIEF}\n\n---\n\n${signed}` : signed, ...images },
   });
 }
 
