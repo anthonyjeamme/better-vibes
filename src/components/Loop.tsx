@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { Repeat, X } from "lucide-react";
+import { Link2, Repeat, X } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { loop, type Loop, type LoopSettings } from "../store/loop";
+import { loopHook, useLoopHook } from "../store/loopHook";
+import CopyButton from "./CopyButton";
 import Modal from "./Modal";
 import styles from "./Loop.module.scss";
 
@@ -38,15 +40,32 @@ export function LoopDialog({
   const [minutes, setMinutes] = useState(String(asked ?? current?.minutes ?? 10));
   const [until, setUntil] = useState(current?.until ?? "");
   const [max, setMax] = useState(String(current?.max || ""));
+  const hook = useLoopHook(convId);
+  const [onlyLink, setOnlyLink] = useState(current?.minutes === 0);
+  const [linkError, setLinkError] = useState("");
+  const [linking, setLinking] = useState(false);
 
   const mins = Number(minutes.replace(",", "."));
-  const valid = !!text.trim() && Number.isFinite(mins) && mins > 0;
+  const valid =
+    !!text.trim() && (onlyLink ? !!hook : Number.isFinite(mins) && mins > 0);
+
+  const link = async () => {
+    setLinking(true);
+    setLinkError("");
+    try {
+      await loopHook.create(convId);
+    } catch (e) {
+      setLinkError(String(e instanceof Error ? e.message : e));
+    } finally {
+      setLinking(false);
+    }
+  };
 
   const go = () => {
     if (!valid) return;
     const s: LoopSettings = {
       text: text.trim(),
-      minutes: mins,
+      minutes: onlyLink ? 0 : mins,
       until: until.trim(),
       max: Math.max(0, Math.floor(Number(max) || 0)),
     };
@@ -71,12 +90,13 @@ export function LoopDialog({
         />
 
         <div {...cn("row")}>
-          <label {...cn("inline")}>
+          <label {...cn("inline", { off: onlyLink })}>
             {t("loop.every")}
             <input
               {...cn("input", "num")}
               inputMode="decimal"
               value={minutes}
+              disabled={onlyLink}
               onChange={(e) => setMinutes(e.target.value)}
             />
             {t("loop.minutes")}
@@ -102,7 +122,46 @@ export function LoopDialog({
           onChange={(e) => setUntil(e.target.value)}
         />
 
-        <p {...cn("note")}>{t("loop.note")}</p>
+        <label {...cn("label", "linkLabel")}>{t("loop.link")}</label>
+        {hook ? (
+          <>
+            <div {...cn("linkRow")}>
+              <input {...cn("input", "url")} readOnly value={loopHook.url(hook)} />
+              <CopyButton text={loopHook.url(hook)} title={t("loop.copyLink")} />
+              <button
+                {...cn(":btn", ":ghost")}
+                onClick={() => {
+                  setOnlyLink(false);
+                  void loopHook.revoke(convId).catch((e) => setLinkError(String(e)));
+                }}
+              >
+                {t("loop.revoke")}
+              </button>
+            </div>
+            <label {...cn("check")}>
+              <input
+                type="checkbox"
+                checked={onlyLink}
+                onChange={(e) => setOnlyLink(e.target.checked)}
+              />
+              {t("loop.onlyLink")}
+            </label>
+          </>
+        ) : (
+          <div {...cn("linkRow")}>
+            <button
+              {...cn(":btn", ":ghost")}
+              disabled={linking || !loopHook.possible()}
+              onClick={() => void link()}
+            >
+              <Link2 size={13} strokeWidth={1.75} />
+              {t("loop.createLink")}
+            </button>
+            {!loopHook.possible() && <span {...cn("hint")}>{t("loop.needAccount")}</span>}
+          </div>
+        )}
+        {linkError && <p {...cn("error")}>{linkError}</p>}
+        <p {...cn("note")}>{t(hook ? "loop.linkNote" : "loop.note")}</p>
 
         <div {...cn("actions")}>
           <button {...cn(":btn", ":primary")} disabled={!valid} onClick={go}>
@@ -142,15 +201,17 @@ const clock = (ms: number) => {
 export function LoopBar({
   convId,
   current,
-  busy,
+  blocked,
   onOpen,
 }: {
   convId: string;
   current: Loop;
-  busy: boolean;
+  /** Ce qui retient le tour dû, en clé du catalogue ; `null` : rien. */
+  blocked: string | null;
   onOpen: () => void;
 }) {
   const t = useT();
+  const hook = useLoopHook(convId);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
@@ -163,9 +224,11 @@ export function LoopBar({
   const when =
     current.due === null
       ? t("loop.running")
-      : current.due <= now
-        ? busy
-          ? t("loop.waiting")
+      : current.due === Infinity
+        ? t("loop.waitingCall")
+        : current.due <= now
+        ? blocked
+          ? t(blocked)
           : t("loop.now")
         : t("loop.next", { in: clock(current.due - now) });
 
@@ -174,12 +237,21 @@ export function LoopBar({
       <button {...cn("open")} title={t("loop.edit")} onClick={onOpen}>
         <Repeat size={12} strokeWidth={2} />
         <span {...cn("what")}>
-          {t("loop.every")} {current.minutes} {t("loop.minutes")}
+          {current.minutes > 0
+            ? `${t("loop.every")} ${current.minutes} ${t("loop.minutes")}`
+            : t("loop.watch")}
         </span>
         <span {...cn("when")}>{when}</span>
         {current.n > 0 && <span {...cn("turn")}>{turn}</span>}
         <span {...cn("text")}>{current.text}</span>
       </button>
+      {hook && (
+        <CopyButton
+          text={loopHook.url(hook)}
+          title={t("loop.copyLink")}
+          className={cn("copy").className}
+        />
+      )}
       <button
         {...cn(":icon", "stop")}
         title={t("loop.stop")}

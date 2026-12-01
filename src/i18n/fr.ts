@@ -1055,6 +1055,18 @@ const fr: Partial_<Catalogue> = {
     waiting: "attend que l'agent finisse",
     now: "part maintenant",
     next: "prochaine dans {in}",
+    blockAsk: "attend ta réponse à une question",
+    blockPermission: "attend une permission",
+    blockStarting: "l'agent démarre",
+    watch: "Surveillance",
+    waitingCall: "attend un appel du lien",
+    link: "Lien",
+    createLink: "Créer un lien",
+    copyLink: "Copier le lien",
+    revoke: "Révoquer",
+    onlyLink: "Uniquement quand on appelle le lien — rien ne part tout seul",
+    needAccount: "Connecte-toi à ton compte dans les réglages pour créer un lien.",
+    linkNote: "Appeler ce lien fait partir le tour tout de suite, ou à la fin de celui en cours. Il reste valable jusqu'à ce que tu le révoques ; sans boucle en cours ou better-vibes fermé, l'appel est refusé. Garde-le secret : il suffit à lancer l'agent.",
   },
 };
 

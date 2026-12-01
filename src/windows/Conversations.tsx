@@ -53,6 +53,8 @@ import { translate, useT } from "../i18n";
 import { all, CLEAR, LOOP, RENAME, route, suggest } from "../lib/commands";
 import { LoopBar, LoopDialog } from "../components/Loop";
 import { loop, useLoop } from "../store/loop";
+import { loopHook, useLoopHook } from "../store/loopHook";
+import { useRemote } from "../store/remote";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { bottom } from "../store/bottom";
 import { subscribe } from "../lib/subscribe";
@@ -203,6 +205,23 @@ function Chip({
  * so the two surfaces can no longer diverge.
  */
 const LOCAL = [RENAME, CLEAR, LOOP];
+
+/**
+ * Ce qui retient un tour de boucle dû, ou `null` s'il peut partir.
+ *
+ * **Un agent mort ne retient rien.** Au repos, le poste recycle les agents
+ * (`acp.rs`, après quelques minutes) : le fil passe à `dead`, et un message le
+ * rallume comme si de rien n'était. Le compter comme un obstacle bloquait la
+ * boucle après son premier tour, dès que l'intervalle dépassait le délai de
+ * recyclage.
+ */
+function loopBlock(st: ReturnType<typeof peek>): string | null {
+  if (st.inFlight > 0) return "loop.waiting";
+  if (st.ask) return "loop.blockAsk";
+  if (st.permission || st.elicitation) return "loop.blockPermission";
+  if (st.status === "starting") return "loop.blockStarting";
+  return null;
+}
 
 /**
  * Un message sur une ligne, pour une liste.
@@ -405,8 +424,8 @@ function Thread({
     if (s.handed === handedAt.current) return;
     handedAt.current = s.handed;
     // Une boucle qui continue n'attend pas l'humain : sonner à chaque tour
-    // serait du bruit. Celle qui vient de s'arrêter, si.
-    loop.handed(conv.id, s.lastTurnText);
+    // serait du bruit. Celle qui vient de s'arrêter, si — c'est le minuteur
+    // plus bas qui la clôt, et qui sonne.
     if (loop.peek(conv.id)) return;
     if (!(visible && looking())) raise(conv.id, "done");
   }, [s.handed, visible, conv.id]);
@@ -419,14 +438,28 @@ function Thread({
   const [loopOpen, setLoopOpen] = useState(false);
   const [loopDraft, setLoopDraft] = useState("");
   const looping = !!looped;
+  // Hors de l'effet : il se relance quand la boucle naît ou meurt, et une fin
+  // de tour tombée entre deux relances ne doit pas se perdre.
+  const loopSeen = useRef(s.turnSeq);
+  const loopVisible = useRef(visible);
+  loopVisible.current = visible;
   useEffect(() => {
     if (!looping) return;
+    /* **La fin d'un tour se lit sur `turnSeq`, pas sur `handed`.** `handed`
+       ne bouge pas quand une relance, une file ou une reconstruction prend la
+       suite : la boucle restait alors sur « tour en cours » pour toujours.
+       `turnSeq` bouge à chaque fin de tour ; un tour fini **et** plus rien en
+       vol, c'est le moment de compter. */
     const tick = () => {
+      const st = peek(conv.id);
+      if (st.turnSeq !== loopSeen.current && st.inFlight === 0) {
+        loopSeen.current = st.turnSeq;
+        if (loop.handed(conv.id, st.lastTurnText) && !(loopVisible.current && looking()))
+          raise(conv.id, "done");
+      }
       const l = loop.peek(conv.id);
       if (!l || l.due === null || Date.now() < l.due) return;
-      const st = peek(conv.id);
-      if (st.inFlight > 0 || st.ask || st.permission || st.elicitation) return;
-      if (st.status === "starting" || st.status === "dead") return;
+      if (loopBlock(st)) return;
       loop.sent(conv.id);
       void api.prompt(l.text).catch(() => loop.stop(conv.id));
     };
@@ -434,6 +467,21 @@ function Thread({
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
   }, [looping, conv.id]);
+
+  /* **Le lien de la boucle.** Le poste dit à la base si une boucle tourne et
+     si l'agent est occupé — c'est ce que l'appelant se voit répondre — et
+     écoute les appels. Un appel sans boucle ne lance rien : la base l'a déjà
+     refusé. */
+  const hook = useLoopHook(conv.id);
+  const { email } = useRemote();
+  const hookState = !looped ? "off" : s.inFlight > 0 ? "busy" : "idle";
+  useEffect(() => {
+    if (hook) void loopHook.publish(hook, hookState);
+  }, [hook, hookState, email]);
+  useEffect(() => {
+    if (!hook) return;
+    return loopHook.listen(hook, () => loop.fire(conv.id));
+  }, [hook, conv.id, email]);
 
 
   /* **Une demande de publication s'ouvre d'elle-même**, une fois, quand le fil
@@ -1678,7 +1726,7 @@ function Thread({
         <LoopBar
           convId={conv.id}
           current={looped}
-          busy={s.inFlight > 0}
+          blocked={loopBlock(s)}
           onOpen={() => {
             setLoopDraft("");
             setLoopOpen(true);

@@ -51,4 +51,23 @@ check("sans limite", loop.peek(K)?.n === 20);
 loop.stop(K);
 check("arrêtée", loop.peek(K) === null);
 
+// Surveillance : sans intervalle, seul le lien fait partir un tour.
+loop.start(K, { text: "x", minutes: 0, until: "", max: 0 });
+check("sans intervalle, rien au lancement", loop.peek(K)?.due === Infinity);
+loop.handed(K, "un tour à la main");
+check("un tour à la main ne programme rien", loop.peek(K)?.due === Infinity);
+check("le lien fait partir", loop.fire(K) && (loop.peek(K)?.due ?? Infinity) <= Date.now());
+loop.sent(K);
+loop.fire(K);
+loop.fire(K);
+loop.fire(K);
+check("trois appels pendant un tour : un seul en attente", loop.peek(K)?.again === true && loop.peek(K)?.due === null);
+loop.handed(K, "");
+check("le tour suivant part à la fin", (loop.peek(K)?.due ?? Infinity) <= Date.now() && loop.peek(K)?.again === false);
+loop.sent(K);
+loop.handed(K, "");
+check("puis on attend de nouveau le lien", loop.peek(K)?.due === Infinity && loop.peek(K)?.n === 2);
+loop.stop(K);
+check("sans boucle, le lien ne lance rien", loop.fire(K) === false);
+
 if (bad) process.exit(1);

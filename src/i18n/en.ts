@@ -1060,6 +1060,18 @@ const en = {
     waiting: "waiting for the agent to finish",
     now: "going now",
     next: "next in {in}",
+    blockAsk: "waiting for your answer to a question",
+    blockPermission: "waiting for a permission",
+    blockStarting: "the agent is starting",
+    watch: "Watch",
+    waitingCall: "waiting for a call to the link",
+    link: "Link",
+    createLink: "Create a link",
+    copyLink: "Copy the link",
+    revoke: "Revoke",
+    onlyLink: "Only when the link is called — nothing goes out on its own",
+    needAccount: "Sign in to your account in the settings to create a link.",
+    linkNote: "Calling this link sends the turn right away, or at the end of the running one. It stays valid until you revoke it; with no loop running or better-vibes closed, the call is refused. Keep it secret: it is enough to start the agent.",
   },
 };
 
