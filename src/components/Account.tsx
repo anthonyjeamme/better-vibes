@@ -20,6 +20,7 @@ import {
 import { ipc } from "../ipc";
 import { startBridge } from "../store/bridge";
 import { senders, type Sender } from "../store/inbox";
+import { slackLinks, type SlackLink } from "../store/slack";
 import { orgs, startOrgSend, useOrgs, type Org } from "../store/orgs";
 import type { Project } from "../types";
 import styles from "./Account.module.scss";
@@ -130,6 +131,7 @@ function AccountModal({ onClose }: { onClose: () => void }) {
           <Machine />
           <RemoteProjects />
           <Senders />
+          <Slack />
           <Orgs />
 
           <button
@@ -366,6 +368,124 @@ function ProjectSenders({ project }: { project: Project }) {
             <CopyButton text={url} />
           </div>
         </div>
+      )}
+      {error && <p {...cn("error")}>{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * Slack : un message dans le canal d'une app Slack ouvre une conversation sur
+ * ce projet, et la réponse de l'agent revient dans le fil du message. Les deux
+ * clés de l'app d'abord — Slack vérifie l'URL dès qu'on la colle, et c'est le
+ * signing secret qui permet de lui répondre.
+ */
+function Slack() {
+  const t = useT();
+  const p = usePrefs();
+  const on = enabledProjects(p[PROJECTS]);
+  const [projects, setProjects] = useState<Project[]>([]);
+
+  useEffect(() => {
+    void ipc.listProjects().then(setProjects).catch(() => {});
+  }, []);
+
+  const shown = projects.filter((x) => !x.missing && on.includes(x.id));
+  if (!shown.length) return null;
+
+  return (
+    <>
+      <label {...cn("label")}>{t("slack.title")}</label>
+      <p {...cn("hint")}>{t("slack.hint")}</p>
+      {shown.map((x) => (
+        <ProjectSlack key={x.id} project={x} />
+      ))}
+    </>
+  );
+}
+
+function ProjectSlack({ project }: { project: Project }) {
+  const t = useT();
+  const [link, setLink] = useState<SlackLink | null>(null);
+  const [secret, setSecret] = useState("");
+  const [token, setToken] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void slackLinks.get(project.id).then(setLink);
+  }, [project.id]);
+
+  const attempt = async (go: () => Promise<void>) => {
+    setError(null);
+    try {
+      await go();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const ready = !!secret.trim() && token.trim().startsWith("xoxb-");
+  const add = () =>
+    attempt(async () => {
+      setLink(await slackLinks.set(project.id, secret, token));
+      setSecret("");
+      setToken("");
+    });
+
+  return (
+    <div {...cn("senders")}>
+      <div {...cn("sendersOf")}>{project.name}</div>
+      {link ? (
+        <>
+          <div {...cn("url")}>
+            <span>{t("slack.urlHint")}</span>
+            <div {...cn("urlLine")}>
+              <code>{slackLinks.url(link.id)}</code>
+              <CopyButton text={slackLinks.url(link.id)} />
+            </div>
+          </div>
+          <div {...cn("sender")}>
+            <span>{t("slack.linked")}</span>
+            <button
+              {...cn(":btn", ":sm")}
+              onClick={() =>
+                void attempt(async () => {
+                  await slackLinks.remove(link.id);
+                  setLink(null);
+                })
+              }
+            >
+              {t("slack.remove")}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div {...cn("field")}>
+            <input
+              type="password"
+              spellCheck={false}
+              autoComplete="off"
+              placeholder={t("slack.secret")}
+              value={secret}
+              onChange={(e) => setSecret(e.target.value)}
+            />
+          </div>
+          <div {...cn("field")}>
+            <input
+              type="password"
+              spellCheck={false}
+              autoComplete="off"
+              placeholder={t("slack.token")}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && ready && void add()}
+            />
+            <button {...cn(":btn", ":sm")} disabled={!ready} onClick={() => void add()}>
+              {t("slack.add")}
+            </button>
+          </div>
+        </>
       )}
       {error && <p {...cn("error")}>{error}</p>}
     </div>

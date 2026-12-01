@@ -209,6 +209,18 @@ const fr: Partial_<Catalogue> = {
     urlOnce: "Copie cette URL maintenant, elle ne sera plus affichée :",
   },
 
+  slack: {
+    title: "Slack",
+    hint:
+      "Un message dans le canal ouvre une conversation sur ce projet, et la réponse de l'agent revient dans le fil. Colle d'abord les deux clés de ton app Slack, puis l'URL dans « Event Subscriptions ».",
+    secret: "Signing secret (Basic Information)",
+    token: "Bot token, xoxb-… (OAuth & Permissions)",
+    add: "Relier",
+    urlHint: "À coller dans « Event Subscriptions › Request URL » de l'app Slack :",
+    linked: "Relié à Slack",
+    remove: "Retirer",
+  },
+
   plan: {
     stale: "non relu",
     title: "Forfait",

@@ -211,6 +211,18 @@ const en = {
     urlOnce: "Copy this URL now, it won't be shown again:",
   },
 
+  slack: {
+    title: "Slack",
+    hint:
+      "A message in the channel opens a conversation on this project, and the agent's reply comes back in the thread. Paste your Slack app's two keys first, then the URL into “Event Subscriptions”.",
+    secret: "Signing secret (Basic Information)",
+    token: "Bot token, xoxb-… (OAuth & Permissions)",
+    add: "Link",
+    urlHint: "Paste into the Slack app's “Event Subscriptions › Request URL”:",
+    linked: "Linked to Slack",
+    remove: "Remove",
+  },
+
   plan: {
     stale: "not refreshed",
     title: "Plan",

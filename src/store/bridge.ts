@@ -3,6 +3,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { acp, type Ask, type PermissionRequest } from "../acp";
 import { links, onLinked, projectRows, remote } from "./remote";
+import { startSlack } from "./slack";
 import * as thread from "./thread";
 import * as work from "./work";
 
@@ -622,6 +623,7 @@ export function startBridge() {
         if (links.get(conversation)?.kind === "") void thread.seed(conversation);
     });
     work.startWork();
+    startSlack();
     void reset();
     // Une session qui expire ou qu'on rouvre : l'écoute suit le client.
     setInterval(() => {
