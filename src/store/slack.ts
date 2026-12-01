@@ -1,19 +1,22 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { acp } from "../acp";
+import { inbox } from "./inbox";
 import { prefs } from "./prefs";
 import { MACHINE_ID, remote } from "./remote";
 
 /**
  * **Slack**, côté poste.
  *
- * Un message dans le canal d'une app Slack ouvre une conversation sur ce poste
- * — par le même chemin qu'un fil ouvert depuis le téléphone (`requests`, voir
- * `bridge.ts`). La fonction `supabase/functions/slack` l'y dépose, et retient
- * quel fil Slack va avec quelle conversation (`slack_threads`).
+ * Un message dans le canal d'une app Slack devient une demande de l'inbox du
+ * projet, **qui part seule** : la fonction `supabase/functions/slack` la crée
+ * et dépose son texte dans `requests` ; le pont l'envoie à l'agent sur le fil
+ * de la demande (`bridge.ts`, `toInbox`). Pas d'onglet : on l'ouvre depuis la
+ * liste de l'inbox. `slack_threads` retient quel fil Slack va avec quelle
+ * demande.
  *
- * Ici, le retour : à la fin de chaque tour d'une de ces conversations, le
- * dernier message de l'agent — ce qu'il a écrit après son dernier outil — part
- * en réponse dans le fil. C'est la fonction qui poste : le bot token ne
- * redescend pas sur le poste.
+ * Ici, le retour : l'agent écrit dans le fil Slack par son outil. C'est la
+ * fonction qui poste : le bot token ne redescend pas sur le poste.
  */
 
 export interface SlackLink {
@@ -42,6 +45,8 @@ export const slackLinks = {
     return (r.data as SlackLink | null) ?? null;
   },
 
+  /** `slack = on` dans les réglages du projet : c'est ce qui donne à ses
+   *  agents l'outil `slack_reply` (`mcp.rs`). */
   async set(projectId: string, signingSecret: string, botToken: string): Promise<SlackLink> {
     const c = remote.client();
     const m = machine();
@@ -60,12 +65,14 @@ export const slackLinks = {
       .select("id,local_id,created_at")
       .single();
     if (r.error) throw new Error(r.error.message);
+    await invoke("settings_write", { projectId, key: "slack", value: "on" });
     return r.data as SlackLink;
   },
 
-  async remove(id: string) {
+  async remove(projectId: string, id: string) {
     const r = await remote.client()?.from("slack_links").delete().eq("id", id);
     if (r?.error) throw new Error(r.error.message);
+    await invoke("settings_write", { projectId, key: "slack", value: "" });
   },
 };
 
@@ -73,7 +80,7 @@ export const slackLinks = {
  *  change pas de fil, et son fil existe avant elle. */
 const threads = new Map<string, string | null>();
 async function threadOf(conversation: string): Promise<string | null> {
-  if (threads.has(conversation)) return threads.get(conversation)!;
+  if (threads.get(conversation)) return threads.get(conversation)!;
   const c = remote.client();
   const m = machine();
   if (!c || !m) return null;
@@ -83,47 +90,54 @@ async function threadOf(conversation: string): Promise<string | null> {
     .eq("machine_id", m)
     .eq("conversation", conversation)
     .maybeSingle();
-  // Une erreur (table absente, réseau) ne se retient pas.
   if (r.error) return null;
   const id = (r.data as { id: string } | null)?.id ?? null;
-  threads.set(conversation, id);
+  if (id) threads.set(conversation, id);
   return id;
 }
 
-/** Ce que l'agent écrit depuis son dernier outil, par conversation. */
-const last = new Map<string, string>();
-/** Un outil est passé : le prochain morceau de texte ouvre un nouveau message. */
-const cut = new Set<string>();
-
-async function send(conversation: string, text: string) {
+async function reply(conversation: string, text: string): Promise<string> {
   const thread = await threadOf(conversation);
+  if (!thread) throw new Error("Cette conversation ne vient pas de Slack : il n'y a pas de fil où répondre.");
   const c = remote.client();
-  if (!thread || !c) return;
+  if (!c) throw new Error("Pas connecté.");
   const r = await c.functions.invoke("slack", { body: { reply: { thread, text } } });
-  if (r.error) console.warn("[slack] reply", r.error.message);
+  if (r.error) throw new Error(`Slack a refusé : ${r.error.message}`);
+  return "Envoyé dans le fil Slack.";
 }
 
-/** Appelé une fois, par la fenêtre qui porte le pont (`startBridge`). */
+/** Les fils qui ont répondu sur Slack pendant leur tour. */
+const replied = new Set<string>();
+
+/**
+ * Appelé une fois, par la fenêtre qui porte le pont (`startBridge`).
+ *
+ * L'agent répond par son outil `slack_reply` (côté Rust), qu'on prend ici.
+ * Rien ne part tout seul en fin de tour : ce qu'il écrit dans le fil reste sur
+ * le poste. Une demande de l'inbox à laquelle il a répondu quitte la liste à
+ * la fin de son tour ; un nouveau message dans le fil Slack l'y ramène (c'est
+ * la fonction qui la repasse « en cours »).
+ */
 export function startSlack() {
-  void acp.onTurnStart((conversation) => {
-    last.set(conversation, "");
-    cut.delete(conversation);
-  });
-  void acp.onNotification((conversation, n) => {
-    const u = n.params.update as
-      | { sessionUpdate?: string; content?: { text?: string } }
-      | undefined;
-    if (u?.sessionUpdate === "tool_call") cut.add(conversation);
-    if (u?.sessionUpdate !== "agent_message_chunk" || !u.content?.text) return;
-    const before = cut.has(conversation) ? "" : (last.get(conversation) ?? "");
-    cut.delete(conversation);
-    last.set(conversation, before + u.content.text);
-  });
-  void acp.onTurnEnd((conversation, t) => {
-    const said = (last.get(conversation) ?? "").trim();
-    last.delete(conversation);
-    cut.delete(conversation);
-    const text = said || (t.ok ? "" : "⚠️ Le tour s'est arrêté sur une erreur, sans réponse.");
-    if (text) void send(conversation, text);
+  void listen<{ replyId: number; conversation: string; text: string }>(
+    "slack://reply",
+    async (e) => {
+      const { replyId, conversation, text } = e.payload;
+      const out = await reply(conversation, text)
+        .then((text) => {
+          replied.add(conversation);
+          return { ok: true, text };
+        })
+        .catch((err) => ({ ok: false, text: err instanceof Error ? err.message : String(err) }));
+      await invoke("mcp_reply", { id: replyId, text: JSON.stringify(out) });
+    }
+  );
+  void acp.onTurnEnd((conversation) => {
+    if (!replied.delete(conversation)) return;
+    if (conversation.startsWith("inbox:")) {
+      void inbox.done(conversation.slice("inbox:".length)).catch((e) =>
+        console.warn("[slack] done", e)
+      );
+    }
   });
 }

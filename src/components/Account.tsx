@@ -450,7 +450,7 @@ function ProjectSlack({ project }: { project: Project }) {
               {...cn(":btn", ":sm")}
               onClick={() =>
                 void attempt(async () => {
-                  await slackLinks.remove(link.id);
+                  await slackLinks.remove(project.id, link.id);
                   setLink(null);
                 })
               }

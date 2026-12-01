@@ -1,10 +1,12 @@
 // Slack ↔ un poste. Deux appelants :
 //
-// - **Slack** (Events API), sur `?l=<id du lien>` : un message du canal ouvre
-//   une conversation sur le poste, ou s'ajoute à celle de son fil. Signé avec
-//   le signing secret du lien — c'est la seule preuve qu'on demande.
+// - **Slack** (Events API), sur `?l=<id du lien>` : un message du canal devient
+//   une demande de l'inbox du projet, qui part seule vers l'agent ; une réponse
+//   dans son fil s'y ajoute. Signé avec le signing secret du lien — c'est la
+//   seule preuve qu'on demande. Ses fichiers sont rapatriés (droit `files:read`).
 // - **Le poste**, avec la session de l'humain : `{ reply: { thread, text } }`
-//   poste la réponse de l'agent dans le fil Slack, avec le bot token du lien.
+//   poste ce que l'agent écrit avec son outil `slack_reply`, avec le bot token
+//   du lien. Le texte est déjà au format Slack : on n'y touche pas.
 //
 // Déployé sans vérification de JWT — Slack n'a pas de compte :
 //
@@ -60,25 +62,6 @@ function same(a: string, b: string) {
 const unslack = (s: string) =>
   s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
-/** Le Markdown de l'agent, dans le dialecte de Slack (mrkdwn). */
-function toSlack(md: string) {
-  const blocks = md.split(/(```[\s\S]*?```)/g);
-  return blocks
-    .map((b, i) => {
-      if (i % 2) return b.replace(/^```[^\n]*\n/, "```\n");
-      return b
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/^#{1,6}\s+(.+)$/gm, "*$1*")
-        .replace(/\*\*(.+?)\*\*/g, "*$1*")
-        .replace(/__(.+?)__/g, "*$1*")
-        .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, "<$2|$1>")
-        .replace(/^(\s*)[-*]\s+/gm, "$1• ");
-    })
-    .join("");
-}
-
 async function postToSlack(token: string, channel: string, thread_ts: string, text: string) {
   const r = await fetch("https://slack.com/api/chat.postMessage", {
     method: "POST",
@@ -112,7 +95,7 @@ async function fromMachine(req: Request, body: { reply?: { thread?: string; text
   if (!l.data) return reply(404, { error: "unknown link" });
 
   try {
-    await postToSlack(l.data.bot_token, t.data.channel, t.data.thread_ts, toSlack(text));
+    await postToSlack(l.data.bot_token, t.data.channel, t.data.thread_ts, text);
   } catch (e) {
     return reply(502, { error: String(e) });
   }
@@ -130,18 +113,54 @@ interface SlackEvent {
   channel?: string;
   ts?: string;
   thread_ts?: string;
+  files?: { name?: string; mimetype?: string; size?: number; url_private_download?: string }[];
+  user_profile?: { display_name?: string; real_name?: string };
+}
+
+/** Au-delà, un fichier n'est pas rapatrié : le message le dit à l'agent. */
+const FILE_MAX = 20 * 1024 * 1024;
+
+/**
+ * Les fichiers joints au message, déposés dans le seau `attachments` sous le
+ * dossier du compte — là où le poste prend les images du téléphone
+ * (`fetchImages` dans `bridge.ts`), qui les rapatrie dans le projet.
+ * Demande le droit `files:read` à l'app Slack.
+ */
+async function files(e: SlackEvent, token: string, user: string) {
+  const paths: string[] = [];
+  const skipped: string[] = [];
+  for (const f of e.files ?? []) {
+    const name = (f.name || "fichier").replace(/[^A-Za-z0-9.-]/g, "-");
+    if (!f.url_private_download || (f.size ?? 0) > FILE_MAX) {
+      skipped.push(name);
+      continue;
+    }
+    const r = await fetch(f.url_private_download, { headers: { authorization: `Bearer ${token}` } });
+    // Sans `files:read`, Slack rend une page de connexion au lieu du fichier.
+    if (!r.ok || (r.headers.get("content-type") ?? "").startsWith("text/html")) {
+      skipped.push(name);
+      continue;
+    }
+    const path = `${user}/slack-${crypto.randomUUID()}-${name}`;
+    const up = await db.storage
+      .from("attachments")
+      .upload(path, await r.arrayBuffer(), { contentType: f.mimetype ?? "application/octet-stream" });
+    if (up.error) skipped.push(name);
+    else paths.push(path);
+  }
+  return { paths, skipped };
 }
 
 /** Ce qui est écrit par quelqu'un. Le reste — édition, suppression, bot, et
  *  nos propres réponses — ne lance rien. */
 const PEOPLE = new Set([undefined, "thread_broadcast", "file_share"]);
 
-async function fromSlack(req: Request, url: URL, raw: string) {
+async function fromSlack(req: Request, url: URL, raw: string): Promise<Response> {
   const id = url.searchParams.get("l") ?? "";
   if (!/^[0-9a-f-]{36}$/i.test(id)) return reply(404, { error: "unknown link" });
   const link = await db
     .from("slack_links")
-    .select("id,user_id,machine_id,local_id,signing_secret")
+    .select("id,user_id,machine_id,local_id,signing_secret,bot_token")
     .eq("id", id)
     .maybeSingle();
   if (!link.data) return reply(404, { error: "unknown link" });
@@ -162,8 +181,63 @@ async function fromSlack(req: Request, url: URL, raw: string) {
 
   const e = (body.event ?? {}) as SlackEvent;
   if (e.type !== "message" || e.bot_id || !PEOPLE.has(e.subtype)) return reply(200, { ok: true });
-  const text = unslack(e.text ?? "").trim();
-  if (!text || !e.channel || !e.ts) return reply(200, { ok: true });
+  if (!e.channel || !e.ts) return reply(200, { ok: true });
+  if (!unslack(e.text ?? "").trim() && !e.files?.length) return reply(200, { ok: true });
+
+  // Slack veut sa réponse en moins de 3 s, et rapatrier un fichier peut
+  // prendre plus : on acquitte tout de suite, le reste se fait derrière.
+  const work = handle(L, { ...e, channel: e.channel, ts: e.ts }).catch((err) => console.error("[slack]", err));
+  // deno-lint-ignore no-explicit-any
+  const rt = (globalThis as any).EdgeRuntime;
+  if (rt?.waitUntil) rt.waitUntil(work);
+  else await work;
+  return reply(200, { ok: true });
+}
+
+interface Link {
+  id: string;
+  user_id: string;
+  machine_id: string;
+  local_id: string;
+  bot_token: string;
+}
+
+/** L'expéditeur « Slack » du projet, dans `inbox_senders` : une demande de
+ *  l'inbox en a un. Créé au premier message ; son jeton ne sert à rien (on
+ *  passe par la signature de Slack), on n'en garde qu'une empreinte au hasard. */
+async function senderOf(L: Link): Promise<string> {
+  const found = await db
+    .from("inbox_senders")
+    .select("id")
+    .eq("machine_id", L.machine_id)
+    .eq("local_id", L.local_id)
+    .eq("name", "Slack")
+    .maybeSingle();
+  if (found.data) return found.data.id;
+  const made = await db
+    .from("inbox_senders")
+    .insert({
+      user_id: L.user_id,
+      machine_id: L.machine_id,
+      local_id: L.local_id,
+      name: "Slack",
+      token_hash: crypto.randomUUID() + crypto.randomUUID(),
+    })
+    .select("id")
+    .single();
+  if (made.error) throw new Error(`sender: ${made.error.message}`);
+  return made.data.id;
+}
+
+/** Ce que l'agent lit en tête du premier message d'un fil. */
+const BRIEF =
+  "Cette demande vient de Slack. La personne ne voit RIEN de ce que tu écris ici : " +
+  "elle ne lit que ce que tu envoies avec l'outil `slack_reply`. Réponds-lui avec, " +
+  "au format Slack, quand tu as la réponse ou une question — et garde tes messages " +
+  "ici au minimum : personne ne les lit.";
+
+async function handle(L: Link, e: SlackEvent & { channel: string; ts: string }) {
+  const typed = unslack(e.text ?? "").trim();
 
   const project = await db
     .from("projects")
@@ -172,7 +246,19 @@ async function fromSlack(req: Request, url: URL, raw: string) {
     .eq("local_id", L.local_id)
     .maybeSingle();
   // Le projet n'a plus l'accès téléphone : le poste n'écoute pas.
-  if (!project.data) return reply(200, { ok: true });
+  if (!project.data) return;
+
+  const got = await files(e, L.bot_token, L.user_id);
+  const n = got.skipped.length;
+  const notes = n
+    ? [`(Fichier${n > 1 ? "s" : ""} joint${n > 1 ? "s" : ""} sur Slack mais non récupéré${n > 1 ? "s" : ""} : ${got.skipped.join(", ")}.)`]
+    : [];
+  const text = [typed || (got.paths.length ? "Fichier envoyé sur Slack." : ""), ...notes]
+    .filter(Boolean)
+    .join("\n\n");
+  const who = e.user_profile?.display_name || e.user_profile?.real_name || "";
+  const signed = `${text}\n\n— ${who || `<@${e.user}>`} sur Slack`;
+  const images = got.paths.length ? { images: got.paths } : {};
 
   const root = e.thread_ts ?? e.ts;
   const known = await db
@@ -183,50 +269,69 @@ async function fromSlack(req: Request, url: URL, raw: string) {
     .eq("thread_ts", root)
     .maybeSingle();
 
-  if (known.data) {
+  let item: string;
+  let first = false;
+  if (known.data?.conversation.startsWith("inbox:")) {
+    item = known.data.conversation.slice("inbox:".length);
+    // Une demande close revient dans la liste : il y a du nouveau.
+    await db
+      .from("inbox")
+      .update({ status: "accepted", updated_at: new Date().toISOString() })
+      .eq("id", item);
+  } else if (known.data) {
+    // Un fil ouvert avant l'inbox, en onglet : il y reste.
     const conv = await db
       .from("conversations")
       .select("id")
       .eq("project_id", project.data.id)
       .eq("local_id", known.data.conversation)
       .maybeSingle();
-    // Le poste n'a pas encore ouvert la conversation du premier message.
-    if (!conv.data) return reply(200, { ok: true });
+    if (!conv.data) return;
     await db.from("requests").insert({
       user_id: L.user_id,
       project_id: project.data.id,
       conversation_id: conv.data.id,
       kind: "message",
-      payload: { text: `${text}\n\n— <@${e.user}> sur Slack` },
+      payload: { text: signed, ...images },
     });
-    return reply(200, { ok: true });
+    return;
+  } else {
+    const made = await db
+      .from("inbox")
+      .insert({
+        user_id: L.user_id,
+        sender_id: await senderOf(L),
+        machine_id: L.machine_id,
+        local_id: L.local_id,
+        sender: who ? `${who} · Slack` : "Slack",
+        external_id: `slack:${e.channel}:${root}`,
+        kind: "task",
+        title: (text.split("\n")[0] || "Message Slack").slice(0, 120),
+        body: text,
+        status: "accepted",
+      })
+      .select("id")
+      .single();
+    if (made.error) throw new Error(`inbox: ${made.error.message}`);
+    item = made.data.id;
+    first = true;
+    const ins = await db.from("slack_threads").insert({
+      user_id: L.user_id,
+      link_id: L.id,
+      machine_id: L.machine_id,
+      channel: e.channel,
+      thread_ts: root,
+      conversation: `inbox:${item}`,
+    });
+    if (ins.error) throw new Error(`thread: ${ins.error.message}`);
   }
 
-  // Un nouveau fil : une nouvelle conversation, que le poste ouvre comme
-  // depuis le téléphone. Son id vient d'ici pour qu'on retrouve le fil.
-  const conversation = `c${Date.now().toString(36)}s`;
-  const ins = await db.from("slack_threads").insert({
-    user_id: L.user_id,
-    link_id: L.id,
-    machine_id: L.machine_id,
-    channel: e.channel,
-    thread_ts: root,
-    conversation,
-  });
-  if (ins.error) return reply(200, { ok: true });
   await db.from("requests").insert({
     user_id: L.user_id,
     project_id: project.data.id,
     kind: "message",
-    payload: {
-      fresh: true,
-      id: conversation,
-      text:
-        `${text}\n\n— Demande de <@${e.user}> sur Slack. Ton dernier message de chaque tour ` +
-        `part tel quel en réponse dans le fil Slack : c'est lui que cette personne lira.`,
-    },
+    payload: { inbox: item, text: first ? `${BRIEF}\n\n---\n\n${signed}` : signed, ...images },
   });
-  return reply(200, { ok: true });
 }
 
 Deno.serve(async (req) => {

@@ -3,6 +3,8 @@ import { emit, listen } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { acp, type Ask, type PermissionRequest } from "../acp";
 import { links, onLinked, projectRows, remote } from "./remote";
+import { streamOf } from "./acpStream";
+import { inboxThread } from "./inbox";
 import { startSlack } from "./slack";
 import * as thread from "./thread";
 import * as work from "./work";
@@ -330,6 +332,8 @@ interface Request {
     id?: string;
     /** Le modèle, l'effort choisis au téléphone pour ce message. */
     config?: Record<string, string>;
+    /** Une demande de l'inbox à faire avancer tout de suite (Slack). */
+    inbox?: string;
   } & Record<
     string,
     unknown
@@ -421,6 +425,16 @@ async function handle(r: Request, claimed = false) {
   }
 
   if (r.kind !== "message") return;
+  if (r.payload.inbox) {
+    if (!ours(r) || !(await claim(r))) return;
+    const failed = await toInbox(r).catch((e) => String(e));
+    if (failed) {
+      await c.from("requests").update({ status: "failed", result: { error: failed } }).eq("id", r.id);
+    } else {
+      await c.from("requests").delete().eq("id", r.id);
+    }
+    return;
+  }
   if (r.payload.fresh) {
     if (!ours(r) || !(await claim(r))) return;
     return open(r);
@@ -469,6 +483,27 @@ async function handle(r: Request, claimed = false) {
       })
       .eq("id", r.id);
   }
+}
+
+/**
+ * Un message pour une demande de l'inbox, qui part **sans attendre l'humain** :
+ * c'est ce que dépose la fonction `slack`. Le fil est celui de la demande
+ * (`inboxThread`) — pas d'onglet ; on l'ouvre depuis la liste de l'inbox.
+ */
+async function toInbox(r: Request): Promise<string | void> {
+  const project = r.project_id ? projectRows.get(r.project_id) : undefined;
+  if (!project) return "projet inconnu sur ce poste";
+  const typed = r.payload.text?.trim() ?? "";
+  const paths = await fetchImages(project, r.payload.images ?? []);
+  const text = [typed, ...paths].filter(Boolean).join("\n\n");
+  if (!text) return;
+  // Un lien fait avant que le réglage existe : l'outil `slack_reply` ne
+  // s'annonce qu'aux projets marqués, et il est lu au démarrage de l'agent.
+  await invoke("settings_write", { projectId: project, key: "slack", value: "on" });
+  const st = streamOf(inboxThread(r.payload.inbox!));
+  await st.start(project);
+  if (running.has(inboxThread(r.payload.inbox!))) await st.steer(text);
+  else await st.prompt(text);
 }
 
 /**

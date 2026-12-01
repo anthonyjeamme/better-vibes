@@ -65,7 +65,8 @@ pub fn settings_write(
     // On ne coupe pas d'ici : une conversation en plein tour perdrait son
     // travail. On annonce, et l'interface reconstruit ses agents au moment où
     // ils ne font rien.
-    let retool = key == "tasks" && map.get(&key).map(String::as_str).unwrap_or("") != value;
+    // `slack` aussi : il donne l'outil `slack_reply` (`mcp.rs`).
+    let retool = (key == "tasks" || key == "slack") && map.get(&key).map(String::as_str).unwrap_or("") != value;
 
     if value.is_empty() {
         map.remove(&key);

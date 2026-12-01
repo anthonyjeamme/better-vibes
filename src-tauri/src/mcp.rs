@@ -387,7 +387,16 @@ fn level(app: &AppHandle, project_id: &str) -> String {
         .unwrap_or_default()
 }
 
-fn tools(with_tasks: bool, with_forks: bool, with_deploys: bool) -> Value {
+/// Is this project linked to Slack? The interface writes `slack = on` in its
+/// settings when the link is made (`Account.tsx`), and removes it with the link.
+fn slack_enabled(app: &AppHandle, project_id: &str) -> bool {
+    let store = app.state::<crate::projects::SharedStore>();
+    crate::settings::settings_read(store, project_id.to_string())
+        .get("slack")
+        .is_some_and(|v| v.trim() == "on")
+}
+
+fn tools(with_tasks: bool, with_forks: bool, with_deploys: bool, with_slack: bool) -> Value {
     let all = all_tools();
     let Some(list) = all.as_array() else {
         return all;
@@ -402,6 +411,7 @@ fn tools(with_tasks: bool, with_forks: bool, with_deploys: bool) -> Value {
                 n if n.starts_with("task") => with_tasks,
                 "fork" => with_forks,
                 n if n.starts_with("deploy") => with_deploys,
+                "slack_reply" => with_slack,
                 _ => true,
             }
         })
@@ -537,6 +547,17 @@ fn all_tools() -> Value {
                     "message": { "type": "string", "description": "le message complet, en markdown, compréhensible sans cette conversation" }
                 },
                 "required": ["to", "title", "message"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "slack_reply",
+            "description": "Écrit dans le fil Slack d'où vient cette conversation. C'est LE SEUL moyen pour la personne de te lire : elle ne voit ni tes messages ici, ni tes outils. Appelle-le quand tu as la réponse, quand tu dois lui poser une question, ou pour dire que c'est en cours si le travail est long. Écris pour elle : court, sans jargon de code si elle n'est pas développeuse, et dans le format de Slack (mrkdwn) — *gras* avec une étoile, _italique_, `code`, ```bloc```, <https://url|texte> pour un lien, des puces avec •. Pas de titres #, pas de **double étoile**, pas de tableaux. Refusé hors d'une conversation venue de Slack.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "le message, en mrkdwn Slack, tel que la personne le lira" }
+                },
+                "required": ["text"], "additionalProperties": false
             }
         },
         {
@@ -718,7 +739,11 @@ fn dispatch(app: &AppHandle, caller: &Caller, method: &str, params: Value) -> Re
             // demande.
             let store = app.state::<crate::projects::SharedStore>();
             let with_deploys = !crate::deploys::load(&store, &caller.project_id).is_empty();
-            Ok(json!({ "tools": tools(with_tasks, with_forks, with_deploys) }))
+            // Par projet, comme les cibles : un projet relié à Slack le montre
+            // à tous ses fils, Slack ou non — le préfixe de cache reste le même
+            // pour un fil et ses forks. L'appel, lui, refuse hors d'un fil Slack.
+            let with_slack = slack_enabled(app, &caller.project_id);
+            Ok(json!({ "tools": tools(with_tasks, with_forks, with_deploys, with_slack) }))
         }
         "tools/call" => {
             let name = params
@@ -1456,6 +1481,51 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 Err(_) => {
                     held(&server.asks).remove(&id);
                     Err("personne n'a pris l'envoi : Better Vibes n'est pas connecté à un compte sur ce poste.".into())
+                }
+            }
+        }
+
+        // --- Slack
+        //
+        // Le poste sait quel fil Slack va avec quelle conversation
+        // (`slack_threads`, dans Supabase) : on lui passe la main, comme pour
+        // `send_to`, et c'est la fonction `slack` qui poste avec le bot token.
+        "slack_reply" => {
+            let text = args
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or("paramètre `text` manquant")?
+                .to_string();
+            let server = app.state::<McpServer>();
+            let id = server
+                .next_ask
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            held(&server.asks).insert(id, tx);
+            let _ = app.emit(
+                "slack://reply",
+                json!({
+                    "replyId": id,
+                    "projectId": caller.project_id,
+                    "conversation": caller.conversation,
+                    "text": text,
+                }),
+            );
+            match rx.recv_timeout(std::time::Duration::from_secs(30)) {
+                Ok(reply) => {
+                    let v: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+                    let text = v.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+                    if v.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+                        Ok(text_result(text))
+                    } else {
+                        Err(text)
+                    }
+                }
+                Err(_) => {
+                    held(&server.asks).remove(&id);
+                    Err("personne n'a pris la réponse : Better Vibes n'est pas connecté à un compte sur ce poste.".into())
                 }
             }
         }
