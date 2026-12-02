@@ -16,7 +16,7 @@
 //
 //   supabase functions deploy voice --no-verify-jwt
 //
-// Peu d'outils, exprès : en vocal, l'app Claude n'en montre qu'une partie
+// Peu d'outils (cinq), exprès : en vocal, l'app Claude n'en montre qu'une partie
 // quand un connecteur en a beaucoup. Et chaque appel rend la main vite : elle
 // abandonne un outil au bout d'une trentaine de secondes.
 //
@@ -63,6 +63,7 @@ const INSTRUCTIONS = `Better Vibes fait travailler des agents de code sur les PC
 
 - Avant d'envoyer, regarde les conversations (voir_conversations) et choisis celle qui parle du même sujet. Dis-lui à voix haute où tu envoies (« je mets ça dans la conversation sur le login ») avant d'appeler envoyer. Si deux conversations conviennent, ou aucune, demande-lui : une nouvelle, ou laquelle.
 - Le texte envoyé est lu par un agent de code qui n'a pas entendu votre échange : reformule en une demande claire et complète, sans perdre de détail, sans en inventer.
+- Une nouvelle conversation reçoit un titre court qui dit son sujet (titre) : c'est à lui qu'on la retrouvera.
 - Ne lis jamais d'identifiant à voix haute. Parle des conversations par leur titre, des projets par leur nom.
 - Pour dire où en est une conversation, résume en une ou deux phrases ; il peut demander le détail.
 - Une permission ou un plan à valider ne se valide pas d'ici : dis-lui qu'il le fasse depuis l'app mobile Better Vibes ou le PC.`;
@@ -115,8 +116,26 @@ const TOOLS = [
           type: "string",
           description: "pour ouvrir une nouvelle conversation dans ce projet (sans conversation_id)",
         },
+        titre: {
+          type: "string",
+          description:
+            "pour une nouvelle conversation : son titre, trois à six mots qui disent le sujet",
+        },
       },
       required: ["texte"],
+    },
+  },
+  {
+    name: "renommer",
+    title: "Renommer une conversation",
+    description: "Change le titre d'une conversation, tel qu'il apparaît sur le PC et dans l'app mobile.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        conversation_id: { type: "string" },
+        titre: { type: "string", description: "le nouveau titre, court" },
+      },
+      required: ["conversation_id", "titre"],
     },
   },
   {
@@ -294,7 +313,7 @@ async function readConversation(user: string, args: { conversation_id?: string }
  *  une fois transmise, la marque `failed` s'il n'a pas pu. */
 async function send(
   user: string,
-  args: { texte?: string; conversation_id?: string; projet_id?: string }
+  args: { texte?: string; conversation_id?: string; projet_id?: string; titre?: string }
 ) {
   const text = args.texte?.trim();
   if (!text) throw new Error("texte vide.");
@@ -316,8 +335,16 @@ async function send(
   } else if (args.projet_id) {
     project = await projectOf(user, args.projet_id);
     // Le suffixe dit d'où vient le fil ; le téléphone met `m`, le poste `p`.
-    row = { payload: { text: text + SIGNED, fresh: true, id: `c${Date.now().toString(36)}v` } };
-    where = "une nouvelle conversation";
+    const title = args.titre?.trim().slice(0, 60);
+    row = {
+      payload: {
+        text: text + SIGNED,
+        fresh: true,
+        id: `c${Date.now().toString(36)}v`,
+        ...(title ? { title } : {}),
+      },
+    };
+    where = title ? `une nouvelle conversation, « ${title} »,` : "une nouvelle conversation";
   } else {
     throw new Error("Il faut conversation_id, ou projet_id pour une nouvelle conversation.");
   }
@@ -330,21 +357,66 @@ async function send(
     .single();
   if (ins.error) throw new Error(ins.error.message);
 
+  return await settle(user, ins.data.id, project, {
+    done: `Transmis à ${where} du projet « ${project.name} ». L'agent s'y met.`,
+    offline: `Déposé pour ${where} du projet « ${project.name} », mais le PC est éteint ou better-vibes est fermé : ça partira à sa réouverture.`,
+    late: `Déposé pour ${where} du projet « ${project.name} ». Le PC ne l'a pas encore pris : il la prendra dès qu'il pourra.`,
+  });
+}
+
+/** Attend un peu que le poste prenne la demande : il l'efface une fois faite,
+ *  la marque `failed` s'il n'a pas pu. */
+async function settle(
+  user: string,
+  id: string,
+  project: Project,
+  say: { done: string; offline: string; late: string }
+) {
   const machines = await machinesOf(user);
-  if (!alive(machines.get(project.machine_id))) {
-    return `Déposé pour ${where} du projet « ${project.name} », mais le PC est éteint ou better-vibes est fermé : ça partira à sa réouverture.`;
-  }
+  if (!alive(machines.get(project.machine_id))) return say.offline;
   const until = Date.now() + WAIT_MS;
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 1000));
-    const r = await db.from("requests").select("status,result").eq("id", ins.data.id).maybeSingle();
-    if (!r.data) return `Transmis à ${where} du projet « ${project.name} ». L'agent s'y met.`;
+    const r = await db.from("requests").select("status,result").eq("id", id).maybeSingle();
+    if (!r.data) return say.done;
     if (r.data.status === "failed") {
       const why = (r.data.result as { error?: string } | null)?.error ?? "raison inconnue";
       throw new Error(`Le PC a refusé : ${why}`);
     }
   }
-  return `Déposé pour ${where} du projet « ${project.name} ». Le PC ne l'a pas encore pris : il la prendra dès qu'il pourra.`;
+  return say.late;
+}
+
+async function rename(user: string, args: { conversation_id?: string; titre?: string }) {
+  const title = args.titre?.trim().slice(0, 60);
+  if (!title) throw new Error("titre vide.");
+  const c = await db
+    .from("conversations")
+    .select("id,project_id,title")
+    .eq("user_id", user)
+    .eq("id", args.conversation_id ?? "")
+    .maybeSingle();
+  if (!c.data) throw new Error("Conversation introuvable : relis voir_conversations.");
+  const project = await projectOf(user, c.data.project_id);
+  if (!project) throw new Error("Projet introuvable : relis voir_conversations.");
+  const ins = await db
+    .from("requests")
+    .insert({
+      user_id: user,
+      project_id: project.id,
+      conversation_id: c.data.id,
+      kind: "rename",
+      payload: { title },
+    })
+    .select("id")
+    .single();
+  if (ins.error) throw new Error(ins.error.message);
+  const from = c.data.title || "Sans titre";
+  return await settle(user, ins.data.id, project, {
+    done: `« ${from} » s'appelle maintenant « ${title} ».`,
+    offline: `Renommage déposé, mais le PC est éteint ou better-vibes est fermé : ça se fera à sa réouverture.`,
+    late: `Renommage déposé, pas encore fait. Si ça dure, better-vibes sur le PC n'est peut-être pas à jour.`,
+  });
 }
 
 async function note(user: string, args: { projet_id?: string; texte?: string }) {
@@ -376,6 +448,8 @@ async function call(user: string, name: string, args: Record<string, unknown>) {
       return readConversation(user, args);
     case "envoyer":
       return send(user, args);
+    case "renommer":
+      return rename(user, args);
     case "noter":
       return note(user, args);
     default:

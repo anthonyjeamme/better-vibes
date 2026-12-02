@@ -336,6 +336,8 @@ interface Request {
     inbox?: string;
     /** Le premier message de son fil : il reçoit les instructions du projet. */
     first?: boolean;
+    /** Le titre d'un fil ouvert (`fresh`), ou le nouveau nom (`kind: "rename"`). */
+    title?: string;
   } & Record<
     string,
     unknown
@@ -426,6 +428,7 @@ async function handle(r: Request, claimed = false) {
     return;
   }
 
+  if (r.kind === "rename") return rename(r);
   if (r.kind !== "message") return;
   if (r.payload.inbox) {
     if (!ours(r) || !(await claim(r))) return;
@@ -519,6 +522,31 @@ async function toInbox(r: Request): Promise<string | void> {
 }
 
 /**
+ * Un fil renommé de loin (le connecteur vocal) : comme un double-clic sur
+ * l'onglet, puis on republie pour que le nom revienne au téléphone.
+ */
+async function rename(r: Request) {
+  const c = remote.client();
+  // Pas un fil de ce poste : un autre PC du même compte s'en charge.
+  const found = [...links.entries()].find(([, l]) => l.row === r.conversation_id);
+  if (!c || !found || !(await claim(r))) return;
+  const [conversation, l] = found;
+  const title = r.payload.title?.trim().slice(0, 60) ?? "";
+  try {
+    if (!title) throw new Error("titre vide");
+    await invoke("conversation_rename", { projectId: l.project, id: conversation, title });
+    await emit("conversations://changed", { projectId: l.project });
+    await remote.sync();
+    await c.from("requests").delete().eq("id", r.id);
+  } catch (e) {
+    await c
+      .from("requests")
+      .update({ status: "failed", result: { error: String(e) } })
+      .eq("id", r.id);
+  }
+}
+
+/**
  * Un fil ouvert depuis le téléphone : l'onglet naît sur le PC comme si on y
  * avait cliqué « + », puis le premier message part comme n'importe quel autre.
  *
@@ -529,7 +557,10 @@ async function open(r: Request) {
   // Pas un projet de ce poste : un autre PC du même compte s'en charge.
   if (!c || !project) return;
   const typed = r.payload.text?.trim() ?? "";
-  const title = typed.split("\n")[0].slice(0, 48) || "Depuis le téléphone";
+  const title =
+    r.payload.title?.trim().slice(0, 60) ||
+    typed.split("\n")[0].slice(0, 48) ||
+    "Depuis le téléphone";
   // L'identifiant vient du téléphone : c'est à lui qu'il reconnaîtra le fil
   // une fois publié, pour s'y rendre.
   const id = r.payload.id?.match(/^[a-z0-9]+$/) ? r.payload.id : `c${Date.now().toString(36)}p`;
