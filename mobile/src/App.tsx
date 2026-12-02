@@ -19,6 +19,7 @@ import {
 } from "./supabase";
 import { answer, reply, dismiss, freshId, send, useData, useThread, type Data } from "./data";
 import Markdown from "./Markdown";
+import Consent, { isConsent } from "./Consent";
 import {
   ChainBody,
   ChainComposer,
@@ -38,7 +39,10 @@ export default function App() {
   }, []);
 
   if (session === undefined) return null;
-  return session ? <Signed email={session.user.email ?? ""} /> : <SignIn />;
+  if (!session) return <SignIn />;
+  // Le connecteur vocal demande l'autorisation : connecté d'abord, puis ici.
+  if (isConsent()) return <Consent />;
+  return <Signed email={session.user.email ?? ""} />;
 }
 
 function SignIn() {

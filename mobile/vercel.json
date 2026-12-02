@@ -4,6 +4,7 @@
   "installCommand": "pnpm install",
   "buildCommand": "pnpm build",
   "outputDirectory": "dist",
+  "rewrites": [{ "source": "/oauth/consent", "destination": "/index.html" }],
   "headers": [
     {
       "source": "/sw.js",
