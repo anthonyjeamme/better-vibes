@@ -792,6 +792,35 @@ async function send(
     (row.payload as Record<string, unknown>).config = { model: model.value };
   }
 
+  // **La même demande, déjà déposée et pas encore prise, ne repart pas.** Sur
+  // un PC lent on répond « pas encore pris » ; l'assistant la renvoyait, et
+  // c'étaient deux fils pour un seul travail, ou deux fois le même message.
+  if (text) {
+    const waiting = await db
+      .from("requests")
+      .select("conversation_id,payload,created_at")
+      .eq("user_id", user)
+      .eq("project_id", project.id)
+      .eq("kind", "message")
+      .eq("status", "pending")
+      .order("created_at", { ascending: false })
+      .limit(50);
+    const twin = ((waiting.data ?? []) as {
+      conversation_id: string | null;
+      payload: { text?: string; id?: string; source?: string } | null;
+      created_at: string;
+    }[]).find(
+      (x) =>
+        (x.payload?.text ?? "").trim() === text &&
+        (args.conversation_id
+          ? x.conversation_id === args.conversation_id
+          : x.payload?.source === SOURCE && !!x.payload?.id)
+    );
+    if (twin) {
+      return `Déjà déposée ${ago(twin.created_at)} pour ${where} du projet « ${project.name} » : le PC ne l'a pas encore prise. Rien n'a été renvoyé, elle partira dès qu'il pourra.`;
+    }
+  }
+
   const ins = await db
     .from("requests")
     .insert({ user_id: user, project_id: project.id, kind: "message", ...row })
@@ -811,7 +840,7 @@ async function send(
   return await settle(user, ins.data.id, project, {
     done: `Transmis à ${where} du projet « ${project.name} »${on}. L'agent s'y met.`,
     offline: `Déposé pour ${where} du projet « ${project.name} »${on}, mais le PC est éteint ou better-vibes est fermé : ça partira à sa réouverture.`,
-    late: `Déposé pour ${where} du projet « ${project.name} »${on}. Le PC ne l'a pas encore pris : il la prendra dès qu'il pourra.`,
+    late: `Déposé pour ${where} du projet « ${project.name} »${on}. Le PC ne l'a pas encore pris : il la prendra dès qu'il pourra. Ne la renvoie pas, elle partirait en double.`,
   });
 }
 

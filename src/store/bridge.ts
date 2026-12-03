@@ -88,6 +88,8 @@ interface Knob {
   options: { value: string; name: string }[];
 }
 const KNOBS = ["model", "effort"];
+/** L'attente avant de reposer un réglage que l'agent n'a pas pris. */
+const RETRY_MS = 3_000;
 const knobs = new Map<string, Knob[]>();
 
 function readKnobs(raw: unknown): Knob[] {
@@ -152,12 +154,21 @@ async function applyKnobs(project: string, conversation: string, wanted: Record<
     if (typeof value !== "string" || !value) continue;
     const now = knobs.get(conversation)?.find((k) => k.id === id)?.currentValue;
     if (now === value) continue;
-    try {
-      const res = await invoke<{ configOptions?: unknown }>("acp_set_config", {
+    const set = () =>
+      invoke<{ configOptions?: unknown }>("acp_set_config", {
         projectId: project,
         conversation,
         configId: id,
         value,
+      });
+    try {
+      // **Deux essais.** Poser un réglage sur un fil neuf, c'est d'abord
+      // démarrer son agent, et sur un poste chargé ce démarrage peut dépasser
+      // son délai. Renoncer au premier échec laissait un fil ouvert et vide,
+      // son message jamais envoyé.
+      const res = await set().catch(async () => {
+        await new Promise((r) => setTimeout(r, RETRY_MS));
+        return set();
       });
       await setKnobs(conversation, res?.configOptions);
     } catch (e) {
@@ -680,16 +691,57 @@ async function open(r: Request) {
   }
 }
 
-/** Ce qui attendait pendant que le poste était fermé : envoyé dans l'ordre. */
+/**
+ * Ce qui attend : envoyé dans l'ordre.
+ *
+ * Au démarrage, ce qui est arrivé pendant que le poste était fermé. **Et
+ * ensuite toutes les demi-minutes** (`SWEEP_MS`) : le direct n'annonce une
+ * demande qu'une fois, et celle qui tombait pendant une coupure du canal, ou
+ * pour un fil pas encore relié, restait posée jusqu'au prochain lancement de
+ * l'application. La réservation (`claim`) écarte celles qu'on traite déjà.
+ */
+let sweeping = false;
 async function backlog() {
   const c = remote.client();
+  if (!c || sweeping) return;
+  sweeping = true;
+  try {
+    const r = await c
+      .from("requests")
+      .select("id,project_id,conversation_id,kind,payload,status")
+      .eq("status", "pending")
+      .is("handled_at", null)
+      .order("created_at");
+    for (const x of (r.data ?? []) as Request[]) await handle(x).catch(() => {});
+  } finally {
+    sweeping = false;
+  }
+}
+const SWEEP_MS = 30_000;
+
+/**
+ * Les demandes qu'une vie précédente du pont avait réservées sans les finir :
+ * l'application fermée, ou mise à jour, pendant que l'agent du fil démarrait.
+ * Réservées, plus personne ne les reprenait ; elles restaient « en attente »
+ * pour toujours, et le fil ouvert pour elles restait vide. Le pont n'a qu'un
+ * porteur à la fois : à son démarrage, ce qui est réservé ne l'est plus par
+ * personne de vivant.
+ */
+async function release() {
+  const c = remote.client();
   if (!c) return;
-  const r = await c
-    .from("requests")
-    .select("id,project_id,conversation_id,kind,payload,status")
-    .eq("status", "pending")
-    .order("created_at");
-  for (const x of (r.data ?? []) as Request[]) await handle(x);
+  const stale = () =>
+    c.from("requests").update({ handled_at: null }).eq("status", "pending").not("handled_at", "is", null);
+  const projects = [...projectRows.keys()];
+  const rows = [...links.values()].map((l) => l.row);
+  if (projects.length) {
+    const r = await stale().in("project_id", projects);
+    if (r.error) console.warn("[bridge] release", r.error.message);
+  }
+  if (rows.length) {
+    const r = await stale().in("conversation_id", rows);
+    if (r.error) console.warn("[bridge] release", r.error.message);
+  }
 }
 
 let channel: RealtimeChannel | null = null;
@@ -742,7 +794,9 @@ async function reset() {
   // Le fil de chaque conversation, pour que le téléphone ait de quoi lire
   // avant le prochain tour.
   for (const [conversation, l] of links) if (l.kind === "") await thread.seed(conversation);
+  await release();
   await backlog();
+  setInterval(() => void backlog(), SWEEP_MS);
 }
 
 /**

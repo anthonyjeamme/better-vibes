@@ -10,13 +10,13 @@
 //! thread and its end reaches the UI through the `acp://turn-end` event.
 //! Otherwise the command would stay open for minutes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -329,6 +329,7 @@ fn kept(previous: Option<&Value>, session_id: &str, kind: &str) -> Value {
 /// `dir` à `None` garde celui qui était écrit : l'adoption ne le connaît pas,
 /// c'est l'ouverture qui le lira dans la session.
 fn remember_session(app: &AppHandle, key: &str, session_id: &str, kind: &str, dir: Option<&str>) {
+    let _one = held(&POINTERS);
     let mut entry = kept(pointer(app, key).as_ref(), session_id, kind);
     if let Some(dir) = dir {
         entry["dir"] = Value::String(dir.to_string());
@@ -422,6 +423,7 @@ fn remembered_config(app: &AppHandle, key: &str) -> Vec<(String, String)> {
 /// qu'il faut savoir pour rouvrir cette conversation-là », et la durée de vie
 /// est exactement la même — l'entrée disparaît avec le fil.
 fn remember_config(app: &AppHandle, key: &str, config_id: &str, value: &str) {
+    let _one = held(&POINTERS);
     let mut entry = pointer(app, key).unwrap_or_else(|| json!({}));
     // Un pointeur de l'ancienne forme est une simple chaîne : on ne peut rien y
     // ranger, et l'ouverture suivante le remettra en objet.
@@ -479,6 +481,7 @@ fn announce_config(app: &AppHandle, conversation: &str, options: Option<&Value>)
 /// écrit l'intention, et c'est le processus de l'enfant qui la réalise, une
 /// fois, chez lui.
 fn remember_fork(app: &AppHandle, key: &str, parent_session: &str) {
+    let _one = held(&POINTERS);
     write_pointer(
         app,
         key,
@@ -486,6 +489,17 @@ fn remember_fork(app: &AppHandle, key: &str, parent_session: &str) {
     );
 }
 
+/// **Un seul écrivain à la fois sur le fichier des pointeurs.**
+///
+/// Chaque écriture relit tout le fichier, change une entrée et le réécrit. Deux
+/// fils qui s'ouvrent ensemble — quatre colonnes au lancement, ou une rafale de
+/// fils ouverts par l'assistant vocal — lisaient le même état, et le second à
+/// écrire effaçait ce que le premier venait de poser : un pointeur de session,
+/// ou le modèle choisi. Le fil perdait alors sa mémoire, ou revenait au modèle
+/// d'usine, au prochain rallumage. À tenir de la lecture à l'écriture.
+static POINTERS: Mutex<()> = Mutex::new(());
+
+/// À appeler en tenant `POINTERS`.
 fn write_pointer(app: &AppHandle, key: &str, entry: Value) {
     let Some(path) = sessions_file(app) else { return };
     let mut map = std::fs::read_to_string(&path)
@@ -572,6 +586,7 @@ pub fn session_kinds(app: &AppHandle) -> HashMap<String, String> {
 /// On oublie la session, **pas le dossier** : repartir à zéro dans `research/`
 /// ne veut pas dire repartir à la racine.
 fn forget_session(app: &AppHandle, key: &str, dir: &str) {
+    let _one = held(&POINTERS);
     let Some(path) = sessions_file(app) else { return };
     let mut map = std::fs::read_to_string(&path)
         .ok()
@@ -1641,6 +1656,39 @@ fn reboot(app: &AppHandle, project_id: &str, conversation: &str) -> Result<Value
     boot(app, project_id, conversation, &kind, root, cwd)
 }
 
+/// Les fils en train de démarrer leur agent, et de quoi attendre son tour.
+static BOOTING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static BOOTED: Condvar = Condvar::new();
+
+/// Le tour d'un démarrage : rendu, il laisse passer le suivant.
+struct Turn(String);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if let Some(set) = held(&BOOTING).as_mut() {
+            set.remove(&self.0);
+        }
+        BOOTED.notify_all();
+    }
+}
+
+/// **Un seul démarrage à la fois par fil.**
+///
+/// Un fil ouvert par l'assistant vocal avec un modèle démarrait deux fois : la
+/// fenêtre ouvre l'onglet pendant que le pont rallume l'agent pour poser le
+/// modèle. Les deux lançaient node et le moteur, l'un des deux était tué à
+/// l'arrivée — le double de travail sur une machine déjà chargée, et toute une
+/// famille de courses entre le gagnant et le perdant. Le second attend ici que
+/// le premier ait fini, puis trouve son agent déjà là.
+fn take_turn(key: &str) -> Turn {
+    let mut guard = held(&BOOTING);
+    while guard.as_ref().is_some_and(|set| set.contains(key)) {
+        guard = BOOTED.wait(guard).unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    guard.get_or_insert_with(HashSet::new).insert(key.to_string());
+    Turn(key.to_string())
+}
+
 /// `root` est la limite des fichiers servis à l'agent, `cwd` le dossier où il
 /// est lancé — le même, ou un sous-dossier (`cwd_for`).
 fn boot(
@@ -1653,6 +1701,7 @@ fn boot(
 ) -> Result<Value, String> {
     let state = app.state::<AcpState>();
     let key = format!("{project_id}/{conversation}");
+    let _turn = take_turn(&key);
 
     // **The lock is taken twice, and never held across the boot.**
     //
@@ -1945,6 +1994,11 @@ fn boot(
             kill_tree_detached(stale.child);
         }
         guard.insert(key.clone(), agent);
+        // Annoncé **sous le verrou** : un réglage posé sur cet agent s'écrit
+        // sous le même verrou (`acp_set_config`), donc son annonce ne peut que
+        // suivre celle-ci. Dehors, le modèle d'usine pouvait encore arriver
+        // après celui qu'on venait de poser.
+        announce_config(app, conversation, session.get("configOptions"));
     }
 
     // **Seul le gagnant écrit et annonce.** Les deux se faisaient avant la
@@ -1955,7 +2009,6 @@ fn boot(
     // chaque fil ouvert par l'assistant vocal avec un modèle : le pont rallume
     // l'agent pour le poser pendant que la fenêtre ouvre l'onglet.
     remember_session(app, &key, &session_id, kind, Some(&dir));
-    announce_config(app, conversation, session.get("configOptions"));
 
     // Un de plus : c'est le moment de regarder combien il y en a. Après
     // l'insertion et hors du verrou, parce que celui qu'on vient d'ouvrir est
@@ -2677,6 +2730,7 @@ pub fn acp_set_dir(
     if let Some(agent) = held(&state.0).remove(&key) {
         kill_tree_detached(agent.child);
     }
+    let _one = held(&POINTERS);
     let mut entry = pointer(&app, &key).unwrap_or_else(|| json!({}));
     if !entry.is_object() {
         entry = json!({ "id": entry });
