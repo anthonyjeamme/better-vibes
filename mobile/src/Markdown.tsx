@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkKeepUnderscores from "./underscores";
 
 /**
  * Ce que l'agent écrit, rendu comme sur le PC (`src/components/Markdown.tsx`) :
@@ -12,7 +13,7 @@ export default function Markdown({ children }: { children: string }) {
   return (
     <div className="markdown">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkKeepUnderscores]}
         components={{
           a: ({ href, children }) => (
             <a href={href} target="_blank" rel="noreferrer">

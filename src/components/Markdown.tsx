@@ -1,6 +1,7 @@
 import { isValidElement, memo, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkKeepUnderscores from "../lib/underscores";
 import { invoke } from "@tauri-apps/api/core";
 import getClassName from "../lib/classname";
 import { codeKind } from "../lib/codekind";
@@ -70,7 +71,7 @@ function MarkdownBase({
   return (
     <div {...cn("Markdown")}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkKeepUnderscores]}
         urlTransform={keepDrive}
         components={{
           // A table can be wider than the column it lands in, and the only

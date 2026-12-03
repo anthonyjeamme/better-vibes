@@ -270,7 +270,10 @@ const STATE: Record<Conv["state"], string> = {
 function plain(s: string, max = Infinity) {
   const t = s
     .replace(/```\w*\n?/g, " ")
-    .replace(/[#*_`>|]/g, "")
+    // Pas le `_` : chez un agent il fait partie d'un nom, pas d'une emphase.
+    // `STATIC_MAPS_TOKEN` arrivait à l'agent vocal en `STATICMAPSTOKEN`, et
+    // `__init__.py` en `init.py`.
+    .replace(/[#*`>|]/g, "")
     .replace(/\s+/g, " ")
     .trim();
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
