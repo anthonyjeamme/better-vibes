@@ -3,5 +3,11 @@
   "framework": null,
   "installCommand": "",
   "buildCommand": "",
-  "outputDirectory": "site"
+  "outputDirectory": "site",
+  "rewrites": [
+    {
+      "source": "/releases/history.json",
+      "destination": "https://dl.bettervibes.app/releases/history.json"
+    }
+  ]
 }

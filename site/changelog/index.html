@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Changelog — Better Vibes</title>
+    <meta name="description" content="Every Better Vibes release, newest first." />
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <style>
+      main > .log { padding-top: 80px; max-width: 760px; }
+      .log h1 { font-size: 40px; margin: 0 0 48px; }
+      .log ol { list-style: none; margin: 0; padding: 0; }
+      .log li { padding: 22px 0; border-top: 1px solid var(--line); }
+      .log .head { display: flex; gap: 14px; align-items: baseline; font-variant-numeric: tabular-nums; }
+      .log .v { color: var(--text); font-weight: 600; }
+      .log time { color: var(--faint); font-size: 13px; }
+      .log p { margin: 6px 0 0; white-space: pre-line; }
+      .log .empty { color: var(--faint); }
+    </style>
+  </head>
+  <body>
+    <div class="glow" aria-hidden="true"></div>
+
+    <header class="bar">
+      <a class="brand" href="/">
+        <img src="/logo.svg" alt="" width="24" height="24" />
+        <span>Better Vibes</span>
+      </a>
+      <nav class="nav">
+        <a href="/">Home</a>
+        <a class="button small download" href="https://dl.bettervibes.app/releases/latest/better-vibes_x64-setup.exe">Download</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="wrap log">
+        <p class="eyebrow">Changelog</p>
+        <h1>What changed, version by version.</h1>
+        <ol id="log"><li class="empty">Loading…</li></ol>
+      </section>
+    </main>
+
+    <script>
+      /* Le fil est celui que la publication écrit déjà (scripts/release.ps1) :
+         rien à tenir à jour ici. On le lit par /releases/, que vercel.json
+         relaie vers dl.bettervibes.app — ce domaine n'envoie pas d'en-tête
+         CORS, un fetch direct serait bloqué par le navigateur. */
+
+      // Des notes ont été publiées décodées deux fois (« Ã© » pour « é »).
+      // On les répare à l'affichage ; une note saine ne contient pas « Ã ».
+      function fix(s) {
+        if (!/Ã|Â/.test(s)) return s;
+        try { return decodeURIComponent(escape(s)); } catch { return s; }
+      }
+
+      const list = document.getElementById("log");
+      const day = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
+
+      fetch("/releases/history.json", { cache: "no-cache" })
+        .then((r) => (r.ok ? r.json() : Promise.reject()))
+        .then((h) => {
+          list.replaceChildren(
+            ...[].concat(h).map((e) => {
+              const li = document.createElement("li");
+              const head = document.createElement("div");
+              head.className = "head";
+              const v = document.createElement("span");
+              v.className = "v";
+              v.textContent = "v" + e.version;
+              head.append(v);
+              const d = new Date(e.date);
+              if (!isNaN(d)) {
+                const t = document.createElement("time");
+                t.dateTime = e.date;
+                t.textContent = day.format(d);
+                head.append(t);
+              }
+              const p = document.createElement("p");
+              p.textContent = fix(e.notes || "");
+              li.append(head, p);
+              return li;
+            })
+          );
+        })
+        .catch(() => {
+          list.innerHTML = '<li class="empty">The changelog could not be loaded right now.</li>';
+        });
+    </script>
+  </body>
+</html>
