@@ -56,6 +56,21 @@ qu'il ne fait pas, chaque décision et ses options numérotées), ou la question
 et ses options. `repondre` y répond comme l'app mobile : il remplit `answer`
 dans `asks`, le poste l'applique et efface la ligne. Rien de neuf côté PC.
 
+## Le modèle
+
+`voir_conversations` dit le modèle de chaque conversation et, par projet, les
+modèles disponibles avec leur identifiant exact (`claude-fable-5-2`…). La
+liste vient de l'agent : le poste la publie dans `conversations.config` dès
+qu'une conversation s'ouvre — tant qu'aucune ne l'a fait, elle est inconnue.
+
+`envoyer` prend un `modele` facultatif : pour une nouvelle conversation, ou
+pour changer celui d'une conversation existante. Sans `texte`, dans une
+conversation existante, il change seulement le modèle. Le connecteur
+reconnaît « Claude Fable 5.2 » comme `claude-fable-5-2`, et refuse un modèle
+qui n'est pas dans la liste : rien ne part. Le poste le pose avant le message
+(`bridge.ts`, `applyKnobs`), comme un choix fait sur l'app mobile ; le
+changement sans message demande better-vibes 0.4.92.
+
 ## Les commandes d'un projet
 
 Un projet peut déclarer de petites commandes — des gestes qui s'exécutent sur

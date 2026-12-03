@@ -68,6 +68,7 @@ const INSTRUCTIONS = `Better Vibes fait travailler des agents de code sur les PC
 - Pour dire où en est une conversation, résume en une ou deux phrases ; il peut demander le détail.
 - Quand une conversation attend sa réponse (un plan, une question, une permission, une publication), lire_conversation en rend le contenu : lis-le-lui, en entier pour un plan, puis demande ce qu'il décide. Ne réponds avec repondre qu'après sa décision dite à voix haute, jamais de toi-même — même pour un choix qui te paraît évident.
 - Pour un plan : redis-lui chaque décision et l'option recommandée (la première) ; s'il ne dit rien sur une décision, c'est la recommandation qui part.
+- Le modèle : chaque conversation a le sien, listé par voir_conversations avec les modèles disponibles et leur identifiant exact. S'il demande un modèle précis (« avec Fable 5.2 »), passe modele à envoyer : pour une nouvelle conversation, ou pour en changer dans une existante (sans texte, ça change le modèle sans rien demander à l'agent). Sans demande de sa part, ne mets pas modele : c'est le modèle par défaut de l'app, ou celui déjà en place, qui travaille.
 - Un projet peut déclarer des commandes (« volet », « état des volets »…) : de petits gestes qui s'exécutent sur le PC et rendent un résultat, sans agent. voir_commandes les liste avec leurs paramètres ; lancer_commande en exécute une et rend sa sortie. Pour un geste concret qu'une commande couvre, lance-la plutôt que d'écrire à un agent.`;
 
 const TOOLS = [
@@ -75,7 +76,7 @@ const TOOLS = [
     name: "voir_conversations",
     title: "Voir les conversations",
     description:
-      "Les projets de l'humain et leurs conversations récentes : titre, état (en cours, prête, attend sa réponse), dernière réponse de l'agent, et si le PC est allumé. À appeler avant d'envoyer, pour choisir la conversation. Rend les identifiants à passer aux autres outils.",
+      "Les projets de l'humain et leurs conversations récentes : titre, état (en cours, prête, attend sa réponse), modèle, dernière réponse de l'agent, et si le PC est allumé ; pour chaque projet, les modèles disponibles avec leur identifiant exact. À appeler avant d'envoyer, pour choisir la conversation. Rend les identifiants à passer aux autres outils.",
     inputSchema: {
       type: "object",
       properties: {
@@ -105,7 +106,7 @@ const TOOLS = [
     name: "envoyer",
     title: "Envoyer une demande",
     description:
-      "Envoie une demande à un agent : dans une conversation existante (conversation_id), ou dans une nouvelle conversation d'un projet (projet_id, sans conversation_id). Si l'agent est en plein travail, la demande se glisse dans son tour. Rend vite : « transmis », ou que le PC ne l'a pas encore prise.",
+      "Envoie une demande à un agent : dans une conversation existante (conversation_id), ou dans une nouvelle conversation d'un projet (projet_id, sans conversation_id). Si l'agent est en plein travail, la demande se glisse dans son tour. Avec modele, la conversation passe sur ce modèle avant la demande ; dans une conversation existante, modele sans texte change seulement le modèle. Rend vite : « transmis », ou que le PC ne l'a pas encore prise.",
     inputSchema: {
       type: "object",
       properties: {
@@ -123,8 +124,12 @@ const TOOLS = [
           description:
             "pour une nouvelle conversation : son titre, trois à six mots qui disent le sujet",
         },
+        modele: {
+          type: "string",
+          description:
+            "facultatif, seulement si l'humain demande un modèle : l'identifiant exact listé par voir_conversations (ex. claude-fable-5-2). Absent : le modèle par défaut de l'app, ou celui déjà en place.",
+        },
       },
-      required: ["texte"],
     },
   },
   {
@@ -238,6 +243,16 @@ interface Conv {
   state: "running" | "ready" | "waiting";
   last_reply: string | null;
   updated_at: string;
+  config?: Knob[] | null;
+}
+
+/** Un réglage tel que le poste le publie (`bridge.ts`, `setKnobs`) : annoncé
+ *  par l'agent, jamais deviné ici. */
+interface Knob {
+  id: string;
+  name: string;
+  currentValue?: string;
+  options: { value: string; name: string }[];
 }
 
 const STATE: Record<Conv["state"], string> = {
@@ -299,17 +314,84 @@ async function projectOf(user: string, id: string): Promise<Project | null> {
   return (r.data as Project | null) ?? null;
 }
 
+/** Les conversations, avec leurs réglages — sans `supabase/config.sql`, la
+ *  colonne n'existe pas : on relit sans, et les modèles manquent, c'est tout. */
+async function convsOf(user: string) {
+  const q = (cols: string) =>
+    db
+      .from("conversations")
+      .select(cols)
+      .eq("user_id", user)
+      .eq("kind", "")
+      .order("updated_at", { ascending: false })
+      .limit(200);
+  const base = "id,project_id,title,state,last_reply,updated_at";
+  const r = await q(`${base},config`);
+  return r.error ? await q(base) : r;
+}
+
+// ─── Le modèle ───────────────────────────────────────────────────────────────
+//
+// La liste vient de l'agent, par le poste (`conversations.config`) : chaque
+// conversation ouverte publie les modèles qu'on lui propose. Pour un projet,
+// on prend la plus récente qui en publie ; à défaut, celle d'un autre projet
+// du même PC, puis de n'importe lequel — c'est le même agent.
+
+const modelKnob = (c: { config?: Knob[] | null }) =>
+  (Array.isArray(c.config) ? c.config : []).find((k) => k?.id === "model" && Array.isArray(k.options));
+
+function modelsFor(project: Project, projects: Project[], convs: Conv[]) {
+  const machineOf = new Map(projects.map((p) => [p.id, p.machine_id]));
+  const pick = (ok: (c: Conv) => boolean) =>
+    convs.find((c) => ok(c) && modelKnob(c)?.options.length);
+  const c =
+    pick((c) => c.project_id === project.id) ??
+    pick((c) => machineOf.get(c.project_id) === project.machine_id) ??
+    pick(() => true);
+  return c ? modelKnob(c)!.options : null;
+}
+
+/** « Claude Fable 5.2 », « fable 5-2 », « claude-fable-5-2 » : la même chose. */
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\bclaude\b/g, "")
+    .replace(/[^a-z0-9]/g, "");
+
+/** L'identifiant exact du modèle demandé, ou une erreur qui dit lesquels existent. */
+function resolveModel(asked: string, options: { value: string; name: string }[] | null) {
+  const want = asked.trim();
+  if (!options?.length) {
+    throw new Error(
+      "Je ne connais pas encore les modèles de ce PC : aucune conversation ne les a publiés. Ouvre ou relance une conversation sans modele, puis relis voir_conversations."
+    );
+  }
+  const exact = options.find((o) => o.value === want);
+  if (exact) return exact;
+  const n = norm(want);
+  const hits = options.filter((o) => norm(o.value) === n || norm(o.name) === n);
+  if (hits.length === 1) return hits[0];
+  const list = options.map((o) => `${plain(o.name)} [modele: ${o.value}]`).join(", ");
+  throw new Error(
+    hits.length
+      ? `Modèle « ${want} » ambigu. Précise l'identifiant parmi : ${list}.`
+      : `Modèle « ${want} » inconnu : rien n'est parti. Modèles disponibles : ${list}.`
+  );
+}
+
+const modelName = (c: Conv) => {
+  const k = modelKnob(c);
+  if (!k?.currentValue) return null;
+  return plain(k.options.find((o) => o.value === k.currentValue)?.name ?? k.currentValue);
+};
+
 async function seeConversations(user: string, args: { projet?: string }) {
   const [machines, p, c] = await Promise.all([
     machinesOf(user),
     db.from("projects").select("id,machine_id,name").eq("user_id", user).order("name"),
-    db
-      .from("conversations")
-      .select("id,project_id,title,state,last_reply,updated_at")
-      .eq("user_id", user)
-      .eq("kind", "")
-      .order("updated_at", { ascending: false })
-      .limit(200),
+    convsOf(user),
   ]);
   if (p.error || c.error) throw new Error((p.error ?? c.error)!.message);
   const filter = args.projet?.trim().toLowerCase();
@@ -321,7 +403,7 @@ async function seeConversations(user: string, args: { projet?: string }) {
       ? `Aucun projet dont le nom contient « ${args.projet} ».`
       : "Aucun projet n'est relié : sur le PC, il faut activer l'accès téléphone d'un projet.";
   }
-  const convs = c.data as Conv[];
+  const convs = c.data as unknown as Conv[];
   const out: string[] = [];
   for (const pr of projects) {
     const m = machines.get(pr.machine_id);
@@ -331,14 +413,21 @@ async function seeConversations(user: string, args: { projet?: string }) {
         : `PC « ${m.name} » éteint ou better-vibes fermé (vu ${ago(m.last_seen)}) : ce qu'on envoie attendra`
       : "PC inconnu";
     out.push(`Projet « ${pr.name} » [projet_id: ${pr.id}] — ${pc}`);
+    const models = modelsFor(pr, p.data as Project[], convs);
+    out.push(
+      models?.length
+        ? `  Modèles disponibles : ${models.map((o) => `${plain(o.name)} [modele: ${o.value}]`).join(", ")}`
+        : "  Modèles disponibles : pas encore connus (aucune conversation ne les a publiés)"
+    );
     const mine = convs.filter((x) => x.project_id === pr.id).slice(0, 12);
     if (!mine.length) out.push("  (aucune conversation)");
     for (const x of mine) {
       // La fin de la réponse, pas son début : une liste de douze réponses
       // entières serait trop longue à dire. Le tout se lit par lire_conversation.
       const last = x.last_reply ? ` Fin de la dernière réponse : « ${tail(x.last_reply, 400)} »` : "";
+      const model = modelName(x);
       out.push(
-        `  - « ${x.title || "Sans titre"} » [conversation_id: ${x.id}] — ${STATE[x.state] ?? x.state}, ${ago(x.updated_at)}.${last}`
+        `  - « ${x.title || "Sans titre"} » [conversation_id: ${x.id}] — ${STATE[x.state] ?? x.state}, ${ago(x.updated_at)}${model ? `, modèle ${model}` : ""}.${last}`
       );
     }
   }
@@ -641,14 +730,18 @@ async function readConversation(user: string, args: { conversation_id?: string }
  *  une fois transmise, la marque `failed` s'il n'a pas pu. */
 async function send(
   user: string,
-  args: { texte?: string; conversation_id?: string; projet_id?: string; titre?: string }
+  args: { texte?: string; conversation_id?: string; projet_id?: string; titre?: string; modele?: string }
 ) {
-  const text = args.texte?.trim();
-  if (!text) throw new Error("texte vide.");
+  const text = args.texte?.trim() ?? "";
+  const asked = args.modele?.trim() ?? "";
+  if (!text && !(asked && args.conversation_id)) {
+    throw new Error("texte vide (seul un changement de modèle dans une conversation existante se passe de texte).");
+  }
 
   let project: Project | null;
   let row: Record<string, unknown>;
   let where: string;
+  let current: string | undefined;
   if (args.conversation_id) {
     const c = await db
       .from("conversations")
@@ -658,7 +751,7 @@ async function send(
       .maybeSingle();
     if (!c.data) throw new Error("Conversation introuvable : relis voir_conversations.");
     project = await projectOf(user, c.data.project_id);
-    row = { conversation_id: c.data.id, payload: { text: text + SIGNED } };
+    row = { conversation_id: c.data.id, payload: text ? { text: text + SIGNED } : {} };
     where = `la conversation « ${c.data.title || "Sans titre"} »`;
   } else if (args.projet_id) {
     project = await projectOf(user, args.projet_id);
@@ -678,6 +771,24 @@ async function send(
   }
   if (!project) throw new Error("Projet introuvable : relis voir_conversations.");
 
+  // Le modèle, vérifié ici contre ce que l'agent propose : un nom inconnu ne
+  // part pas. Le poste le pose avant le message (`bridge.ts`, `applyKnobs`),
+  // comme un choix fait sur l'app mobile.
+  let model: { value: string; name: string } | null = null;
+  if (asked) {
+    const [p, c] = await Promise.all([
+      db.from("projects").select("id,machine_id,name").eq("user_id", user),
+      convsOf(user),
+    ]);
+    const convs = (c.data ?? []) as unknown as Conv[];
+    model = resolveModel(asked, modelsFor(project, (p.data ?? []) as Project[], convs));
+    if (args.conversation_id) {
+      const here = convs.find((x) => x.id === args.conversation_id);
+      current = here ? modelKnob(here)?.currentValue : undefined;
+    }
+    (row.payload as Record<string, unknown>).config = { model: model.value };
+  }
+
   const ins = await db
     .from("requests")
     .insert({ user_id: user, project_id: project.id, kind: "message", ...row })
@@ -685,10 +796,19 @@ async function send(
     .single();
   if (ins.error) throw new Error(ins.error.message);
 
+  const on = model ? `, avec ${plain(model.name)}` : "";
+  if (!text) {
+    const already = current === model!.value ? " (c'était déjà lui)" : "";
+    return await settle(user, ins.data.id, project, {
+      done: `${where[0].toUpperCase()}${where.slice(1)} passe sur ${plain(model!.name)}${already}.`,
+      offline: `Changement de modèle déposé pour ${where}, mais le PC est éteint ou better-vibes est fermé : il se fera à sa réouverture.`,
+      late: `Changement de modèle déposé pour ${where}, pas encore fait. Si ça dure, better-vibes sur le PC n'est peut-être pas à jour.`,
+    });
+  }
   return await settle(user, ins.data.id, project, {
-    done: `Transmis à ${where} du projet « ${project.name} ». L'agent s'y met.`,
-    offline: `Déposé pour ${where} du projet « ${project.name} », mais le PC est éteint ou better-vibes est fermé : ça partira à sa réouverture.`,
-    late: `Déposé pour ${where} du projet « ${project.name} ». Le PC ne l'a pas encore pris : il la prendra dès qu'il pourra.`,
+    done: `Transmis à ${where} du projet « ${project.name} »${on}. L'agent s'y met.`,
+    offline: `Déposé pour ${where} du projet « ${project.name} »${on}, mais le PC est éteint ou better-vibes est fermé : ça partira à sa réouverture.`,
+    late: `Déposé pour ${where} du projet « ${project.name} »${on}. Le PC ne l'a pas encore pris : il la prendra dès qu'il pourra.`,
   });
 }
 

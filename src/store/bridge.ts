@@ -452,12 +452,14 @@ async function handle(r: Request, claimed = false) {
   const [conversation, l] = found;
   const typed = r.payload.text?.trim() ?? "";
   const images = r.payload.images ?? [];
-  if (!typed && !images.length) {
-    await c.from("requests").delete().eq("id", r.id);
-    return;
-  }
   try {
     if (r.payload.config) await applyKnobs(l.project, conversation, r.payload.config);
+    // Un changement de modèle seul (le connecteur vocal) : posé, rien à dire
+    // à l'agent.
+    if (!typed && !images.length) {
+      await c.from("requests").delete().eq("id", r.id);
+      return;
+    }
     // Les chemins à la suite du texte, une ligne chacun : c'est ainsi qu'une
     // image collée sur le PC est donnée à l'agent.
     const paths = await fetchImages(l.project, images);
