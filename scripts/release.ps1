@@ -135,6 +135,47 @@ $Product = $Conf.productName
 if (-not $NoUpload -and -not $Notes) {
     throw "Notes de version absentes : -Notes `"...`" (elles paraissent dans l'application)"
 }
+
+# **Des accents passés deux fois au décodeur.** La 0.4.102 est partie avec
+# « dÃ©sormais » : le texte était arrivé en UTF-8 et avait été relu en
+# Windows-1252 par ce qui a lancé le script. Le motif est sans ambiguïté — un
+# « Ã » ou un « Â » suivi d'un octet de continuation n'apparaît dans aucune
+# phrase française — donc on le répare au lieu de refuser, et on le dit.
+# Tout en codes de caractères : ce fichier est relu par PowerShell 5.1, pour
+# qui un guillemet typographique dans une chaîne en ferme une autre.
+$Mangled = "[$([char]0xC3)$([char]0xC2)]"
+$Replacement = [string][char]0xFFFD
+if ($Notes -match $Mangled) {
+    $cp1252 = [Text.Encoding]::GetEncoding(1252)
+    $repaired = [Text.Encoding]::UTF8.GetString($cp1252.GetBytes($Notes))
+    # Relue d'un coup, une note saine perd ses accents en caractères de
+    # remplacement ; une note abîmée retrouve les siens et n'a plus de « Ã ».
+    if ($repaired.Contains($Replacement) -or $repaired -match $Mangled) {
+        throw "Notes mal encodées et irréparables : $Notes"
+    }
+    Write-Host "Notes ré-encodées (UTF-8 relu en Windows-1252) : $repaired" -ForegroundColor Yellow
+    $Notes = $repaired
+}
+if ($Notes.Contains($Replacement)) { throw "Notes mal encodées (caractère de remplacement) : $Notes" }
+
+# **Un seul mot, c'est une citation perdue.** De la 0.4.11 à la 0.4.19, le fil
+# a reçu `"Les`, `"La`, `"Reconstruction` : le filet `$Rest` plus haut rattrape
+# le cas où le shell coupe, pas celui où le lanceur jette le reste. Une vraie
+# note dit au moins sujet, verbe, complément.
+if ($Notes -and (($Notes -split '\s+') | Where-Object { $_ }).Count -lt 3) {
+    throw "Notes trop courtes, citation probablement perdue : « $Notes »"
+}
+
+# **Les notes sont en français**, comme le reste du fil : le changelog du site
+# et l'application les affichent telles quelles, l'une à côté de l'autre. On
+# compte les petits mots les plus fréquents de chaque langue ; une note qui en
+# a plus d'anglais que de français est presque toujours écrite en anglais.
+$words = ($Notes.ToLowerInvariant() -split "[^\p{L}']+") | Where-Object { $_ }
+$en = @($words | Where-Object { $_ -in @('the','and','is','are','now','with','for','no','longer','when','from','to','of','in','it','its','be','can','your','you') }).Count
+$fr = @($words | Where-Object { $_ -in @('le','la','les','et','est','sont','un','une','des','du','de','plus','quand','dans','sur','pour','au','aux','ne','se') }).Count
+if ($en -gt $fr) {
+    throw "Notes en anglais ? Elles s'écrivent en français : « $Notes »"
+}
 Write-Host "Notes : $Notes" -ForegroundColor DarkGray
 
 # ---- secrets -----------------------------------------------------------------

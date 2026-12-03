@@ -762,6 +762,7 @@ const en = {
     /** The line name, not a sentence: the check itself speaks in `about.rs`. */
     account: "Claude account",
     whatChanged: "What changed",
+    noNotes: "No notes",
   },
 
   ask: {

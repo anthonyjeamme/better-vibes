@@ -763,6 +763,7 @@ const fr: Partial_<Catalogue> = {
     requirements: "Prérequis",
     account: "Compte Claude",
     whatChanged: "Ce qui a changé",
+    noNotes: "Pas de notes",
   },
 
   ask: {

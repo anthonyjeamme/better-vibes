@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="fr">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Changelog — Better Vibes</title>
-    <meta name="description" content="Every Better Vibes release, newest first." />
+    <title>Nouveautés — Better Vibes</title>
+    <meta name="description" content="Toutes les versions de Better Vibes, de la plus récente à la plus ancienne." />
     <link rel="icon" href="/logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/style.css" />
     <style>
@@ -28,16 +28,16 @@
         <span>Better Vibes</span>
       </a>
       <nav class="nav">
-        <a href="/">Home</a>
-        <a class="button small download" href="https://dl.bettervibes.app/releases/latest/better-vibes_x64-setup.exe">Download</a>
+        <a href="/">Accueil</a>
+        <a class="button small download" href="https://dl.bettervibes.app/releases/latest/better-vibes_x64-setup.exe">Télécharger</a>
       </nav>
     </header>
 
     <main>
       <section class="wrap log">
-        <p class="eyebrow">Changelog</p>
-        <h1>What changed, version by version.</h1>
-        <ol id="log"><li class="empty">Loading…</li></ol>
+        <p class="eyebrow">Nouveautés</p>
+        <h1>Ce qui a changé, version par version.</h1>
+        <ol id="log"><li class="empty">Chargement…</li></ol>
       </section>
     </main>
 
@@ -55,7 +55,7 @@
       }
 
       const list = document.getElementById("log");
-      const day = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
+      const day = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long" });
 
       fetch("/releases/history.json", { cache: "no-cache" })
         .then((r) => (r.ok ? r.json() : Promise.reject()))
@@ -77,14 +77,17 @@
                 head.append(t);
               }
               const p = document.createElement("p");
-              p.textContent = fix(e.notes || "");
+              // Une version publiée sans notes le dit, plutôt qu'une ligne vide.
+              const notes = fix(typeof e.notes === "string" ? e.notes.trim() : "");
+              p.textContent = notes || "Pas de notes";
+              if (!notes) p.className = "empty";
               li.append(head, p);
               return li;
             })
           );
         })
         .catch(() => {
-          list.innerHTML = '<li class="empty">The changelog could not be loaded right now.</li>';
+          list.innerHTML = '<li class="empty">Impossible de charger l’historique pour le moment.</li>';
         });
     </script>
   </body>

@@ -205,7 +205,7 @@ export default function About({ onClose }: { onClose: () => void }) {
                   <span {...cn("relVersion")}>{r.version}</span>
                   <span {...cn("relDate")}>{r.date.slice(0, 10)}</span>
                 </div>
-                <p {...cn("relNotes")}>{r.notes}</p>
+                <p {...cn("relNotes")}>{r.notes?.trim() || t("about.noNotes")}</p>
               </div>
             ))}
           </section>
