@@ -31,7 +31,12 @@ export default function Consent() {
       return;
     }
     void supabase.auth.oauth.getAuthorizationDetails(id).then(({ data, error }) => {
-      if (error || !data) {
+      if (error?.name === "AuthSessionMissingError") {
+        // L'app se croyait connectée mais le client n'a plus de session
+        // utilisable : on la ferme localement, `App` remontre la connexion sur
+        // cette même adresse, et on revient ici une fois reconnecté.
+        void supabase.auth.signOut({ scope: "local" });
+      } else if (error || !data) {
         setView({ k: "error", text: error?.message ?? "Demande introuvable." });
       } else if ("authorization_id" in data) {
         setView({

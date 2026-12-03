@@ -1,3 +1,15 @@
+
+
+- Rechercher dans les conversations
+- Faire des groupes de conversations
+
+
+
+------
+
+
+
+
 - Fichiers ?
 - edit sur deploiements pour éditer
 - refresh est décentré ![](attachments/1787049778591-image.png) 
@@ -190,3 +202,11 @@ pas le correctif.
 Au passage : le bug est dans `platform_impl/windows/`. Un poste macOS ne peut pas
 l'avoir.
 """
+
+À terme : nettoyer proprement les images envoyées dans Supabase Storage pour l'app mobile (purge des images anciennes ou des conversations supprimées), pour ne pas accumuler.
+
+_— depuis le téléphone_
+
+Perf : les fenêtres/viewers de Better Vibes consomment environ 2 Go de RAM chacun (constaté le 03/12 avec ~13 conversations actives). Pas normal pour une interface texte : vérifier fuite mémoire, historiques complets gardés en mémoire, rendu de longues conversations (virtualisation de la liste), images, etc.
+
+_— depuis le téléphone_
