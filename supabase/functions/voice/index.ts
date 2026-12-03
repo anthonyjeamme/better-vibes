@@ -148,9 +148,9 @@ const TOOLS = [
       type: "object",
       properties: {
         conversation_id: { type: "string" },
-        demande: {
-          type: "integer",
-          description: "facultatif : le numéro de la demande rendu par lire_conversation, s'il y en a plusieurs",
+        demande_id: {
+          type: "string",
+          description: "facultatif : l'identifiant de la demande rendu par lire_conversation, s'il y en a plusieurs",
         },
         valider: { type: "boolean", description: "plan : vrai pour valider, faux pour refuser" },
         choix: {
@@ -340,7 +340,10 @@ interface AskRow {
 type Genre = "plan" | "push" | "question" | "permission";
 function genreOf(q: AskRow): Genre {
   const k = q.options[0]?.kind;
-  if (k === "plan" && q.options[0].plan) return "plan";
+  if (k === "plan") {
+    // Un plan sans son contenu se répond comme une question : en texte.
+    return q.options[0].plan ? "plan" : "question";
+  }
   if (k === "push") return "push";
   if (k === "ask" || !q.options.length) return "question";
   return "permission";
@@ -356,8 +359,8 @@ const PUSH = [
 ];
 
 /** Ce que l'agent attend, en entier : c'est de quoi décider à voix haute. */
-function describe(q: AskRow, n: number) {
-  const num = n ? ` [demande ${n}]` : "";
+function describe(q: AskRow, several: boolean) {
+  const num = several ? ` [demande_id: ${q.id}]` : "";
   const out: string[] = [];
   switch (genreOf(q)) {
     case "plan": {
@@ -387,10 +390,11 @@ function describe(q: AskRow, n: number) {
       break;
     case "question":
       out.push(`Il pose une question${num} : « ${plain(q.question)} ».`);
-      q.options.forEach((o, i) =>
+      const opts = q.options.filter((o) => o.kind === "ask");
+      opts.forEach((o, i) =>
         out.push(`  ${i + 1}. ${plain(o.label)}${o.hint ? ` (${plain(o.hint)})` : ""}`)
       );
-      out.push(q.options.length ? "Ou une réponse libre." : "Réponse libre.");
+      out.push(opts.length ? "Ou une réponse libre." : "Réponse libre.");
       break;
     case "permission":
       out.push(`Il demande une permission${num} : « ${plain(q.question)} ».`);
@@ -442,6 +446,7 @@ function answerOf(
         if (!free) throw new Error("Il faut option ou texte pour répondre à la question.");
         return { raw: reply(free + SIGNED, null), said: "Réponse envoyée" };
       }
+      if (q.options.some((o) => o.kind !== "ask")) throw new Error("Cette demande attend une réponse libre : texte.");
       const i = pick(q.options.length);
       const label = q.options[i].label;
       return {
@@ -460,7 +465,7 @@ async function respond(
   user: string,
   args: {
     conversation_id?: string;
-    demande?: number;
+    demande_id?: string;
     valider?: boolean;
     choix?: number[];
     option?: number;
@@ -488,11 +493,14 @@ async function respond(
   const asks = (a.data ?? []) as AskRow[];
   if (!asks.length) throw new Error("Rien n'attend de réponse dans cette conversation : c'est peut-être déjà tranché.");
   let q: AskRow;
-  if (args.demande !== undefined && args.demande !== null) {
-    q = asks[Number(args.demande) - 1];
-    if (!q) throw new Error(`demande : un numéro entre 1 et ${asks.length}.`);
+  if (args.demande_id) {
+    // Par identifiant, pas par rang : une autre demande tranchée entre-temps
+    // décalerait les rangs.
+    const found = asks.find((x) => x.id === args.demande_id);
+    if (!found) throw new Error("Cette demande n'attend plus : déjà tranchée, relis lire_conversation.");
+    q = found;
   } else if (asks.length > 1) {
-    throw new Error("Plusieurs demandes attendent : précise demande (relis lire_conversation).");
+    throw new Error("Plusieurs demandes attendent : précise demande_id (relis lire_conversation).");
   } else {
     q = asks[0];
   }
@@ -571,7 +579,7 @@ async function readConversation(user: string, args: { conversation_id?: string }
     out.push(`En ce moment : ${steps.map((s) => plain(s.title, 80)).join(" ; ")}.`);
   }
   const asks = (a.data ?? []) as AskRow[];
-  asks.forEach((q, n) => out.push(describe(q, asks.length > 1 ? n + 1 : 0)));
+  asks.forEach((q) => out.push(describe(q, asks.length > 1)));
   const items = (x.transcript ?? []).slice(-6);
   if (items.length) {
     // Les WHOLE derniers messages de l'agent, entiers ; avant, 600 caractères.
