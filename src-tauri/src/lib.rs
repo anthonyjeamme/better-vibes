@@ -5,6 +5,7 @@ mod avatar;
 mod bookmarks;
 mod captures;
 mod claude;
+mod commands;
 mod conversations;
 mod deploys;
 mod documents;
@@ -330,6 +331,8 @@ pub fn run() {
             tasks::captures_resolve,
             notes::read_notes,
             notes::write_notes,
+            commands::commands_read,
+            commands::command_run,
             services::services_read,
             services::services_write,
             services::services_analyze,

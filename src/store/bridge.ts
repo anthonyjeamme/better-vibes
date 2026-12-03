@@ -429,6 +429,7 @@ async function handle(r: Request, claimed = false) {
   }
 
   if (r.kind === "rename") return rename(r);
+  if (r.kind === "command") return command(r);
   if (r.kind !== "message") return;
   if (r.payload.inbox) {
     if (!ours(r) || !(await claim(r))) return;
@@ -543,6 +544,37 @@ async function rename(r: Request) {
       .from("requests")
       .update({ status: "failed", result: { error: String(e) } })
       .eq("id", r.id);
+  }
+}
+
+/**
+ * Une commande déclarée du projet (`.better-vibes/commands.json`), lancée de
+ * loin (le connecteur vocal). On ne transmet que son identifiant et ses
+ * valeurs : la ligne lancée est relue dans le fichier, les valeurs validées
+ * contre leurs types, sans shell (`commands.rs`). Le résultat revient dans la
+ * ligne (`status: "done"`), le connecteur le lit puis l'efface.
+ *
+ * Une demande périmée n'est pas exécutée : un volet qui bouge seul à la
+ * réouverture du PC, des heures après l'avoir demandé, serait pire que rien.
+ */
+async function command(r: Request) {
+  const c = remote.client();
+  const project = r.project_id ? projectRows.get(r.project_id) : undefined;
+  if (!c || !project || !(await claim(r))) return;
+  const fail = (error: string) =>
+    c.from("requests").update({ status: "failed", result: { error } }).eq("id", r.id);
+  const expires = Date.parse(String(r.payload.expires ?? ""));
+  if (!Number.isFinite(expires) || Date.now() > expires) {
+    await fail("demande périmée : pas exécutée");
+    return;
+  }
+  const id = String(r.payload.command ?? "");
+  const args = (r.payload.args ?? {}) as Record<string, unknown>;
+  try {
+    const out = await invoke<unknown>("command_run", { projectId: project, id, args });
+    await c.from("requests").update({ status: "done", result: out }).eq("id", r.id);
+  } catch (e) {
+    await fail(String(e));
   }
 }
 

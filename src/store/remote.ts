@@ -330,6 +330,18 @@ async function syncConversations(c: SupabaseClient, machine: string) {
       );
     }
 
+    // Les commandes déclarées (`.better-vibes/commands.json`) : le connecteur
+    // vocal les liste, même PC éteint. Ce n'est qu'un affichage : le poste
+    // relit le fichier avant d'en lancer une.
+    const commands = await invoke<unknown[]>("commands_read", { projectId: p.local_id }).catch(
+      () => null
+    );
+    if (commands !== null) {
+      await publishOnce(`commands:${p.id}`, JSON.stringify(commands), () =>
+        c.from("projects").update({ commands }).eq("id", p.id)
+      );
+    }
+
     let gone = c.from("conversations").delete().eq("project_id", p.id);
     if (rows.length) gone = gone.not("local_id", "in", inList(rows.map((r) => r.local_id)));
     const del = await gone;

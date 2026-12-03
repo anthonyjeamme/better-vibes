@@ -56,6 +56,52 @@ qu'il ne fait pas, chaque décision et ses options numérotées), ou la question
 et ses options. `repondre` y répond comme l'app mobile : il remplit `answer`
 dans `asks`, le poste l'applique et efface la ligne. Rien de neuf côté PC.
 
+## Les commandes d'un projet
+
+Un projet peut déclarer de petites commandes — des gestes qui s'exécutent sur
+le PC et rendent un résultat, sans agent : « mets le volet de la porte à
+40 % », « où en sont les volets ». `voir_commandes` les liste avec leurs
+paramètres, `lancer_commande` en exécute une, attend la fin et rend la sortie
+et le code de retour.
+
+Elles se déclarent dans `.better-vibes/commands.json` :
+
+```json
+{
+  "commands": [
+    {
+      "id": "volet",
+      "name": "Volet",
+      "description": "…",
+      "run": ["python", "scripts/volets.py", "aller", "{volet}", "{position}"],
+      "params": [
+        { "name": "volet", "type": "enum", "values": ["porte", "fenetre"] },
+        { "name": "position", "type": "int", "min": 0, "max": 100 }
+      ],
+      "timeoutSecs": 15
+    }
+  ]
+}
+```
+
+- `run` est le programme et ses arguments, lancé **sans shell** depuis la
+  racine du projet (ou `dir`). Un `{nom}` dans un argument reçoit la valeur du
+  paramètre ; le programme lui-même n'en prend pas. Un `.cmd` ou `.bat`
+  passe par `cmd` sous Windows : préférer un vrai exécutable (`python`,
+  `node`, `powershell`).
+- Types : `enum` (`values`), `int` (`min`, `max`), `text` (`maxLength`, 200
+  par défaut, sans caractère de contrôle). `default` rend un paramètre
+  facultatif.
+- `timeoutSecs` : 20 par défaut, 120 au plus ; au-delà, l'arbre est tué.
+
+Ce qui passe par Supabase n'est qu'un identifiant et des valeurs. Le
+connecteur les vérifie contre la liste publiée ; le PC relit son fichier et
+revalide avant de lancer (`src-tauri/src/commands.rs`). Une commande non
+déclarée, un paramètre inconnu, manquant ou hors bornes : rien ne part.
+
+PC éteint, rien n'est lancé ni mis en attente : le connecteur le dit. Une
+demande que le PC n'a pas prise dans la minute n'est plus exécutée.
+
 Ce que le connecteur ne fait pas : prévenir quand c'est terminé.
 
 ## Limites connues de l'app Claude

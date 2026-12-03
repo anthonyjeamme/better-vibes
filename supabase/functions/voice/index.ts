@@ -16,7 +16,7 @@
 //
 //   supabase functions deploy voice --no-verify-jwt
 //
-// Peu d'outils (six), exprès : en vocal, l'app Claude n'en montre qu'une partie
+// Peu d'outils (huit), exprès : en vocal, l'app Claude n'en montre qu'une partie
 // quand un connecteur en a beaucoup. Et chaque appel rend la main vite : elle
 // abandonne un outil au bout d'une trentaine de secondes.
 //
@@ -67,7 +67,8 @@ const INSTRUCTIONS = `Better Vibes fait travailler des agents de code sur les PC
 - Ne lis jamais d'identifiant à voix haute. Parle des conversations par leur titre, des projets par leur nom.
 - Pour dire où en est une conversation, résume en une ou deux phrases ; il peut demander le détail.
 - Quand une conversation attend sa réponse (un plan, une question, une permission, une publication), lire_conversation en rend le contenu : lis-le-lui, en entier pour un plan, puis demande ce qu'il décide. Ne réponds avec repondre qu'après sa décision dite à voix haute, jamais de toi-même — même pour un choix qui te paraît évident.
-- Pour un plan : redis-lui chaque décision et l'option recommandée (la première) ; s'il ne dit rien sur une décision, c'est la recommandation qui part.`;
+- Pour un plan : redis-lui chaque décision et l'option recommandée (la première) ; s'il ne dit rien sur une décision, c'est la recommandation qui part.
+- Un projet peut déclarer des commandes (« volet », « état des volets »…) : de petits gestes qui s'exécutent sur le PC et rendent un résultat, sans agent. voir_commandes les liste avec leurs paramètres ; lancer_commande en exécute une et rend sa sortie. Pour un geste concret qu'une commande couvre, lance-la plutôt que d'écrire à un agent.`;
 
 const TOOLS = [
   {
@@ -165,6 +166,41 @@ const TOOLS = [
         },
       },
       required: ["conversation_id"],
+    },
+  },
+  {
+    name: "voir_commandes",
+    title: "Voir les commandes",
+    description:
+      "Les commandes déclarées des projets : des gestes courts exécutés sur le PC (piloter un volet, lire un état…), avec leurs paramètres et les valeurs permises. À appeler avant lancer_commande.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projet: {
+          type: "string",
+          description: "facultatif : une partie du nom du projet, pour ne voir que lui",
+        },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "lancer_commande",
+    title: "Lancer une commande",
+    description:
+      "Exécute sur le PC une commande déclarée du projet, avec ses paramètres, attend la fin et rend sa sortie et son code de retour. Seules les commandes listées par voir_commandes existent. Si le PC est éteint, rien n'est lancé.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projet_id: { type: "string" },
+        commande: { type: "string", description: "l'identifiant de la commande, rendu par voir_commandes" },
+        parametres: {
+          type: "object",
+          description: "les valeurs, par nom de paramètre : { \"volet\": \"porte\", \"position\": 40 }",
+          additionalProperties: true,
+        },
+      },
+      required: ["projet_id", "commande"],
     },
   },
   {
@@ -723,6 +759,192 @@ async function note(user: string, args: { projet_id?: string; texte?: string }) 
   return `Noté dans les notes de « ${project.name} ».`;
 }
 
+// ─── Les commandes déclarées ─────────────────────────────────────────────────
+//
+// Le poste publie `.better-vibes/commands.json` dans `projects.commands`. On
+// valide ici pour répondre vite et clairement ; le poste relit son fichier et
+// revalide avant de lancer quoi que ce soit (`src-tauri/src/commands.rs`) :
+// ce qui passe par ici n'est qu'un identifiant et des valeurs, jamais une
+// ligne de commande.
+
+interface CmdParam {
+  name: string;
+  description?: string;
+  type: "enum" | "int" | "text";
+  values?: string[];
+  min?: number | null;
+  max?: number | null;
+  maxLength?: number | null;
+  default?: unknown;
+}
+interface Cmd {
+  id: string;
+  name: string;
+  description?: string;
+  params?: CmdParam[];
+  timeoutSecs?: number | null;
+}
+
+/** Ce qu'on attend au plus le résultat : l'app Claude abandonne vers 30 s. */
+const RUN_WAIT_MS = 25_000;
+/** Une demande que le poste n'a pas prise d'ici là ne sera pas exécutée. */
+const RUN_EXPIRES_MS = 60_000;
+
+function paramLine(p: CmdParam) {
+  let t: string;
+  if (p.type === "enum") t = `une valeur parmi : ${(p.values ?? []).join(", ")}`;
+  else if (p.type === "int") {
+    const lo = p.min ?? null;
+    const hi = p.max ?? null;
+    t = lo !== null && hi !== null ? `entier de ${lo} à ${hi}` : lo !== null ? `entier ≥ ${lo}` : hi !== null ? `entier ≤ ${hi}` : "entier";
+  } else t = `texte${p.maxLength ? `, ${p.maxLength} caractères au plus` : ""}`;
+  const opt = p.default !== undefined && p.default !== null ? ` (facultatif, ${JSON.stringify(p.default)} par défaut)` : "";
+  return `    · ${p.name} : ${t}${opt}${p.description ? ` — ${plain(p.description)}` : ""}`;
+}
+
+async function seeCommands(user: string, args: { projet?: string }) {
+  const [machines, p] = await Promise.all([
+    machinesOf(user),
+    db.from("projects").select("id,machine_id,name,commands").eq("user_id", user).order("name"),
+  ]);
+  if (p.error) throw new Error(p.error.message);
+  const filter = args.projet?.trim().toLowerCase();
+  const rows = (p.data as (Project & { commands: Cmd[] | null })[]).filter(
+    (x) => !filter || x.name.toLowerCase().includes(filter)
+  );
+  const out: string[] = [];
+  for (const pr of rows) {
+    const list = pr.commands ?? [];
+    if (!list.length) continue;
+    const m = machines.get(pr.machine_id);
+    const pc = alive(m) ? "PC allumé" : "PC éteint ou better-vibes fermé : rien ne peut être lancé";
+    out.push(`Projet « ${pr.name} » [projet_id: ${pr.id}] — ${pc}`);
+    for (const c of list) {
+      out.push(`  - « ${c.name} » [commande: ${c.id}]${c.description ? ` — ${plain(c.description)}` : ""}`);
+      const ps = c.params ?? [];
+      if (ps.length) {
+        out.push("    Paramètres :");
+        ps.forEach((x) => out.push(paramLine(x)));
+      } else out.push("    Sans paramètre.");
+    }
+  }
+  if (out.length) return out.join("\n");
+  return filter
+    ? `Aucune commande déclarée dans un projet dont le nom contient « ${args.projet} ».`
+    : "Aucun projet relié ne déclare de commande.";
+}
+
+/** Les valeurs, vérifiées contre la déclaration publiée. */
+function checkArgs(c: Cmd, given: Record<string, unknown>) {
+  const ps = c.params ?? [];
+  for (const k of Object.keys(given)) {
+    if (!ps.some((p) => p.name === k)) throw new Error(`Paramètre inconnu : ${k}. Attendus : ${ps.map((p) => p.name).join(", ") || "aucun"}.`);
+  }
+  const out: Record<string, unknown> = {};
+  for (const p of ps) {
+    let v = given[p.name];
+    if (v === undefined || v === null || v === "") {
+      if (p.default !== undefined && p.default !== null) continue;
+      throw new Error(`Paramètre manquant : ${p.name} (${paramLine(p).trim().slice(2)}).`);
+    }
+    if (p.type === "enum") {
+      // Une dictée met parfois une majuscule ou un accent de trop.
+      const s = String(v).trim();
+      const hit = (p.values ?? []).find(
+        (x) => x === s || x.localeCompare(s, "fr", { sensitivity: "base" }) === 0
+      );
+      if (!hit) throw new Error(`${p.name} : « ${s} » n'existe pas. Valeurs : ${(p.values ?? []).join(", ")}.`);
+      v = hit;
+    } else if (p.type === "int") {
+      const n = typeof v === "number" ? v : Number(String(v).trim().replace(/\s*%$/, ""));
+      if (!Number.isInteger(n)) throw new Error(`${p.name} : un nombre entier.`);
+      if ((p.min ?? null) !== null && n < p.min!) throw new Error(`${p.name} : ${p.min} au moins.`);
+      if ((p.max ?? null) !== null && n > p.max!) throw new Error(`${p.name} : ${p.max} au plus.`);
+      v = n;
+    } else {
+      if (typeof v !== "string") throw new Error(`${p.name} : du texte.`);
+    }
+    out[p.name] = v;
+  }
+  return out;
+}
+
+async function runCommand(
+  user: string,
+  args: { projet_id?: string; commande?: string; parametres?: Record<string, unknown> }
+) {
+  const p = await db
+    .from("projects")
+    .select("id,machine_id,name,commands")
+    .eq("user_id", user)
+    .eq("id", /^[0-9a-f-]{36}$/i.test(args.projet_id ?? "") ? args.projet_id! : "00000000-0000-0000-0000-000000000000")
+    .maybeSingle();
+  if (!p.data) throw new Error("Projet introuvable : relis voir_commandes.");
+  const project = p.data as Project & { commands: Cmd[] | null };
+  const c = (project.commands ?? []).find((x) => x.id === args.commande);
+  if (!c) throw new Error(`Pas de commande « ${args.commande} » dans « ${project.name} » : relis voir_commandes.`);
+  const given = args.parametres && typeof args.parametres === "object" ? args.parametres : {};
+  const values = checkArgs(c, given);
+
+  const machines = await machinesOf(user);
+  const m = machines.get(project.machine_id);
+  if (!alive(m)) {
+    throw new Error(
+      `Pas lancé : le PC${m ? ` « ${m.name} »` : ""} est éteint ou better-vibes y est fermé${m ? ` (vu ${ago(m.last_seen)})` : ""}. Une commande ne s'exécute que PC allumé, rien n'est mis en attente.`
+    );
+  }
+
+  const ins = await db
+    .from("requests")
+    .insert({
+      user_id: user,
+      project_id: project.id,
+      kind: "command",
+      payload: {
+        command: c.id,
+        args: values,
+        expires: new Date(Date.now() + RUN_EXPIRES_MS).toISOString(),
+      },
+    })
+    .select("id")
+    .single();
+  if (ins.error) throw new Error(ins.error.message);
+  const id = ins.data.id;
+
+  const until = Date.now() + RUN_WAIT_MS;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 700));
+    const r = await db.from("requests").select("status,result,handled_at").eq("id", id).maybeSingle();
+    if (!r.data) throw new Error("La demande a disparu sans résultat.");
+    if (r.data.status === "pending") continue;
+    await db.from("requests").delete().eq("id", id);
+    if (r.data.status === "failed") {
+      const why = (r.data.result as { error?: string } | null)?.error ?? "raison inconnue";
+      throw new Error(`« ${c.name} » refusée par le PC : ${why}`);
+    }
+    const o = r.data.result as { code: number | null; stdout: string; stderr: string; timedOut: boolean; ms: number };
+    const said: string[] = [];
+    if (o.timedOut) said.push(`« ${c.name} » arrêtée au bout de son délai (${Math.round(o.ms / 1000)} s).`);
+    else if (o.code === 0) said.push(`« ${c.name} » terminée (${(o.ms / 1000).toFixed(1)} s).`);
+    else said.push(`« ${c.name} » a échoué, code ${o.code}.`);
+    const outText = o.stdout?.trim();
+    if (outText) said.push(`Sortie :\n${outText.slice(-3000)}`);
+    const errText = o.stderr?.trim();
+    if (errText && o.code !== 0) said.push(`Erreurs :\n${errText.slice(-1500)}`);
+    if (!outText && !(errText && o.code !== 0)) said.push("Aucune sortie.");
+    return said.join("\n");
+  }
+  // Le poste l'a peut-être prise : elle finira, mais on ne saura pas ici.
+  const r = await db.from("requests").select("handled_at").eq("id", id).maybeSingle();
+  if (!r.data?.handled_at) {
+    await db.from("requests").delete().eq("id", id).is("handled_at", null);
+    throw new Error(
+      "Pas lancé : le PC n'a pas pris la demande. better-vibes y est peut-être trop ancien (les commandes demandent la dernière version), ou le projet n'y est pas ouvert à l'accès téléphone."
+    );
+  }
+  return `« ${c.name} » est lancée sur le PC mais n'a pas fini en ${RUN_WAIT_MS / 1000} s : son résultat ne reviendra pas ici.`;
+}
+
 // ─── Le protocole ────────────────────────────────────────────────────────────
 
 interface Rpc {
@@ -746,6 +968,10 @@ async function call(user: string, name: string, args: Record<string, unknown>) {
       return respond(user, args);
     case "noter":
       return note(user, args);
+    case "voir_commandes":
+      return seeCommands(user, args);
+    case "lancer_commande":
+      return runCommand(user, args);
     default:
       throw new Error(`outil inconnu : ${name}`);
   }

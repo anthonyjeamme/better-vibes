@@ -18,8 +18,13 @@ alter table public.projects add column if not exists live boolean not null defau
 -- Les notes du projet (`.better-vibes/notes.md`), en lecture.
 alter table public.projects add column if not exists notes text;
 
--- Trois demandes de plus : ajouter une note, agir sur un enchaînement,
--- renommer une conversation (le connecteur vocal, `functions/voice`).
+-- Les commandes déclarées du projet (`.better-vibes/commands.json`), en
+-- lecture : le connecteur vocal les liste.
+alter table public.projects add column if not exists commands jsonb;
+
+-- Quatre demandes de plus : ajouter une note, agir sur un enchaînement,
+-- renommer une conversation, lancer une commande déclarée (le connecteur
+-- vocal, `functions/voice`).
 alter table public.requests drop constraint if exists requests_kind_check;
 alter table public.requests add constraint requests_kind_check
-  check (kind in ('message', 'task', 'note', 'chain', 'rename'));
+  check (kind in ('message', 'task', 'note', 'chain', 'rename', 'command'));

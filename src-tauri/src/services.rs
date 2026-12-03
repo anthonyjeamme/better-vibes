@@ -1128,7 +1128,7 @@ fn prepare_log_file(root: &Path, service_id: &str) -> Option<Arc<Mutex<std::fs::
 /// Killing the parent isn't enough: a `pnpm dev` starts vite, which starts node.
 /// Without the whole tree you accumulate ghost servers squatting ports — we've
 /// lived it three times while building this app.
-fn kill_tree(child: &mut Child) {
+pub(crate) fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
