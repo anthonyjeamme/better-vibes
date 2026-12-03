@@ -1,8 +1,9 @@
 # Piloter better-vibes à la voix
 
 L'app Claude, en mode vocal sur le téléphone, peut envoyer des demandes aux
-conversations de better-vibes, en ouvrir et en renommer, lire où elles en sont
-et ajouter des notes. Elle passe par un connecteur : la fonction Supabase `voice`
+conversations de better-vibes, en ouvrir et en renommer, lire où elles en sont,
+répondre à ce qu'un agent attend (plan, question, permission, publication) et
+ajouter des notes. Elle passe par un connecteur : la fonction Supabase `voice`
 (`supabase/functions/voice`), qui fait comme l'app mobile — elle lit ce que les
 postes publient et dépose des demandes que le poste exécute.
 
@@ -30,8 +31,10 @@ doit être déployée avant de brancher le connecteur.
    ci-dessus.
 2. **Se connecter** : on arrive sur l'app mobile, connecté avec son compte
    Better Vibes, et on clique « Autoriser ».
-3. Dans le connecteur, mettre les cinq outils sur **Toujours autoriser** :
+3. Dans le connecteur, mettre les outils sur **Toujours autoriser** :
    sinon, en vocal, Claude demande la permission à voix haute à chaque appel.
+   `repondre` peut rester sur **Demander** : chaque validation passe alors
+   par une confirmation dans l'app Claude.
 
 Le connecteur suit le compte Claude : il apparaît dans l'app du téléphone.
 
@@ -48,8 +51,12 @@ Renommer, et le titre choisi à la création, demandent un better-vibes publié
 après 0.4.88 sur le PC : un poste plus ancien laisse le renommage en attente,
 et titre la nouvelle conversation avec le début du message.
 
-Ce que le connecteur ne fait pas : valider une permission ou un plan (depuis
-l'app mobile ou le PC), et prévenir quand c'est terminé.
+Quand un agent attend, `lire_conversation` rend le plan en entier (étapes, ce
+qu'il ne fait pas, chaque décision et ses options numérotées), ou la question
+et ses options. `repondre` y répond comme l'app mobile : il remplit `answer`
+dans `asks`, le poste l'applique et efface la ligne. Rien de neuf côté PC.
+
+Ce que le connecteur ne fait pas : prévenir quand c'est terminé.
 
 ## Limites connues de l'app Claude
 

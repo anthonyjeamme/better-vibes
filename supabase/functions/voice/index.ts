@@ -16,7 +16,7 @@
 //
 //   supabase functions deploy voice --no-verify-jwt
 //
-// Peu d'outils (cinq), exprès : en vocal, l'app Claude n'en montre qu'une partie
+// Peu d'outils (six), exprès : en vocal, l'app Claude n'en montre qu'une partie
 // quand un connecteur en a beaucoup. Et chaque appel rend la main vite : elle
 // abandonne un outil au bout d'une trentaine de secondes.
 //
@@ -66,7 +66,8 @@ const INSTRUCTIONS = `Better Vibes fait travailler des agents de code sur les PC
 - Une nouvelle conversation reçoit un titre court qui dit son sujet (titre) : c'est à lui qu'on la retrouvera.
 - Ne lis jamais d'identifiant à voix haute. Parle des conversations par leur titre, des projets par leur nom.
 - Pour dire où en est une conversation, résume en une ou deux phrases ; il peut demander le détail.
-- Une permission ou un plan à valider ne se valide pas d'ici : dis-lui qu'il le fasse depuis l'app mobile Better Vibes ou le PC.`;
+- Quand une conversation attend sa réponse (un plan, une question, une permission, une publication), lire_conversation en rend le contenu : lis-le-lui, en entier pour un plan, puis demande ce qu'il décide. Ne réponds avec repondre qu'après sa décision dite à voix haute, jamais de toi-même — même pour un choix qui te paraît évident.
+- Pour un plan : redis-lui chaque décision et l'option recommandée (la première) ; s'il ne dit rien sur une décision, c'est la recommandation qui part.`;
 
 const TOOLS = [
   {
@@ -89,7 +90,7 @@ const TOOLS = [
     name: "lire_conversation",
     title: "Lire une conversation",
     description:
-      "Où en est une conversation : son état, ce que l'agent fait en ce moment, la question qu'il attend, et les derniers messages échangés.",
+      "Où en est une conversation : son état, ce que l'agent fait en ce moment, ce qu'il attend de l'humain — le plan en entier, ou la question et ses options numérotées —, et les derniers messages échangés.",
     inputSchema: {
       type: "object",
       properties: {
@@ -136,6 +137,34 @@ const TOOLS = [
         titre: { type: "string", description: "le nouveau titre, court" },
       },
       required: ["conversation_id", "titre"],
+    },
+  },
+  {
+    name: "repondre",
+    title: "Répondre à l'agent",
+    description:
+      "Répond à ce qu'un agent attend — plan, question, permission, publication — exactement comme l'app mobile. Uniquement après que l'humain a dit sa décision. Plan : valider (vrai/faux), choix (le numéro d'option pris pour chaque décision, dans l'ordre ; absent = la recommandation), texte = commentaire ou correction. Question : option (son numéro) et/ou texte pour une réponse libre. Permission ou publication : option (son numéro).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        conversation_id: { type: "string" },
+        demande: {
+          type: "integer",
+          description: "facultatif : le numéro de la demande rendu par lire_conversation, s'il y en a plusieurs",
+        },
+        valider: { type: "boolean", description: "plan : vrai pour valider, faux pour refuser" },
+        choix: {
+          type: "array",
+          items: { type: "integer" },
+          description: "plan : pour chaque décision, le numéro de l'option prise (1 = la recommandation)",
+        },
+        option: { type: "integer", description: "question, permission ou publication : le numéro de l'option" },
+        texte: {
+          type: "string",
+          description: "réponse libre à une question, ou commentaire / correction d'un plan, tel qu'il l'a dit",
+        },
+      },
+      required: ["conversation_id"],
     },
   },
   {
@@ -280,6 +309,235 @@ async function seeConversations(user: string, args: { projet?: string }) {
   return out.join("\n");
 }
 
+// ─── Ce que l'agent attend ───────────────────────────────────────────────────
+//
+// Une ligne de `asks` porte quatre genres de demandes, distingués par
+// `options` (voir `src/store/bridge.ts`, `optionsOf`) : une permission ACP
+// (ses choix), une question de nos outils (`kind: "ask"`), un plan (une seule
+// entrée `kind: "plan"` qui le porte), une publication (`kind: "push"`).
+// On y répond comme le téléphone (`mobile/src/data.ts`, `answer`/`reply`) :
+// en remplissant `answer`, que le poste applique puis efface la ligne.
+
+interface Plan {
+  steps: string[];
+  skip: string[];
+  choices: { question: string; options: string[] }[];
+}
+interface AskOption {
+  id: string;
+  label: string;
+  kind: string;
+  hint?: string;
+  plan?: Plan;
+  push?: { why: string };
+}
+interface AskRow {
+  id: string;
+  question: string;
+  options: AskOption[];
+}
+
+type Genre = "plan" | "push" | "question" | "permission";
+function genreOf(q: AskRow): Genre {
+  const k = q.options[0]?.kind;
+  if (k === "plan" && q.options[0].plan) return "plan";
+  if (k === "push") return "push";
+  if (k === "ask" || !q.options.length) return "question";
+  return "permission";
+}
+
+/** Les deux réponses que le téléphone offre à une publication. */
+const PUSH = [
+  {
+    label: "Pousser après relecture automatique",
+    text: "Pas poussé : l'humain répond depuis son téléphone, sans la relecture sous les yeux. Rappelle `push` avec `autonome` à vrai : ça partira si la relecture ne relève rien de bloquant.",
+  },
+  { label: "Ne pas pousser", text: "Pas poussé : l'humain a refusé. Rien n'est parti." },
+];
+
+/** Ce que l'agent attend, en entier : c'est de quoi décider à voix haute. */
+function describe(q: AskRow, n: number) {
+  const num = n ? ` [demande ${n}]` : "";
+  const out: string[] = [];
+  switch (genreOf(q)) {
+    case "plan": {
+      const p = q.options[0].plan!;
+      out.push(`Il attend la validation d'un plan${num} : « ${plain(q.question)} ».`);
+      out.push("Ce qu'il va faire :");
+      p.steps.forEach((s, i) => out.push(`  ${i + 1}. ${plain(s)}`));
+      if (p.skip?.length) {
+        out.push("Ce qu'il ne fait pas :");
+        p.skip.forEach((s) => out.push(`  - ${plain(s)}`));
+      }
+      if (p.choices?.length) {
+        out.push("Décisions à prendre (l'option 1 est sa recommandation) :");
+        p.choices.forEach((c, i) => {
+          out.push(`  Décision ${i + 1} : ${plain(c.question)}`);
+          c.options.forEach((o, j) => out.push(`    ${j + 1}. ${plain(o)}`));
+        });
+      }
+      out.push("Réponse possible : valider (avec ses choix et un commentaire), ou refuser en disant quoi changer.");
+      break;
+    }
+    case "push":
+      out.push(
+        `Il demande à publier${num} : « ${plain(q.question)} »${q.options[0].push?.why ? ` — ${plain(q.options[0].push.why)}` : ""}.`
+      );
+      PUSH.forEach((o, i) => out.push(`  ${i + 1}. ${o.label}`));
+      break;
+    case "question":
+      out.push(`Il pose une question${num} : « ${plain(q.question)} ».`);
+      q.options.forEach((o, i) =>
+        out.push(`  ${i + 1}. ${plain(o.label)}${o.hint ? ` (${plain(o.hint)})` : ""}`)
+      );
+      out.push(q.options.length ? "Ou une réponse libre." : "Réponse libre.");
+      break;
+    case "permission":
+      out.push(`Il demande une permission${num} : « ${plain(q.question)} ».`);
+      q.options.forEach((o, i) => out.push(`  ${i + 1}. ${plain(o.label)}`));
+      break;
+  }
+  return out.join("\n");
+}
+
+/** La réponse, telle que le téléphone l'écrirait dans `answer`. */
+function answerOf(
+  q: AskRow,
+  args: { valider?: boolean; choix?: number[]; option?: number; texte?: string }
+): { raw: string; said: string } {
+  const free = args.texte?.trim() ?? "";
+  const pick = (max: number) => {
+    const o = Number(args.option);
+    if (!Number.isInteger(o) || o < 1 || o > max) {
+      throw new Error(`option : un numéro entre 1 et ${max}.`);
+    }
+    return o - 1;
+  };
+  const reply = (text: string, picked: number | null) => JSON.stringify({ text, picked });
+  switch (genreOf(q)) {
+    case "plan": {
+      if (typeof args.valider !== "boolean") throw new Error("valider : vrai ou faux, pour un plan.");
+      if (!args.valider) {
+        return {
+          raw: reply(free ? `Refusé.\n${free}${SIGNED}` : "Refusé.", null),
+          said: "Plan refusé",
+        };
+      }
+      const p = q.options[0].plan!;
+      const lines = (p.choices ?? []).map((c, i) => {
+        const want = args.choix?.[i];
+        const j = Number.isInteger(want) && want! >= 1 && want! <= c.options.length ? want! - 1 : 0;
+        return `- ${c.question} → ${c.options[j] ?? ""}`;
+      });
+      let text = lines.length ? `Validé.\nChoix :\n${lines.join("\n")}` : "Validé.";
+      if (free) text += `\nRemarque : ${free}${SIGNED}`;
+      return { raw: reply(text, null), said: "Plan validé" };
+    }
+    case "push": {
+      const i = pick(PUSH.length);
+      return { raw: reply(PUSH[i].text, null), said: `Publication : ${PUSH[i].label.toLowerCase()}` };
+    }
+    case "question": {
+      if (args.option === undefined || args.option === null) {
+        if (!free) throw new Error("Il faut option ou texte pour répondre à la question.");
+        return { raw: reply(free + SIGNED, null), said: "Réponse envoyée" };
+      }
+      const i = pick(q.options.length);
+      const label = q.options[i].label;
+      return {
+        raw: reply(free ? `${label}\n${free}${SIGNED}` : label, i),
+        said: `Réponse « ${label} » envoyée`,
+      };
+    }
+    case "permission": {
+      const i = pick(q.options.length);
+      return { raw: q.options[i].id, said: `Permission : « ${q.options[i].label} »` };
+    }
+  }
+}
+
+async function respond(
+  user: string,
+  args: {
+    conversation_id?: string;
+    demande?: number;
+    valider?: boolean;
+    choix?: number[];
+    option?: number;
+    texte?: string;
+  }
+) {
+  const id = args.conversation_id ?? "";
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("conversation_id manquant ou invalide.");
+  const [c, a] = await Promise.all([
+    db
+      .from("conversations")
+      .select("id,project_id,title")
+      .eq("user_id", user)
+      .eq("id", id)
+      .maybeSingle(),
+    db
+      .from("asks")
+      .select("id,question,options")
+      .eq("user_id", user)
+      .eq("conversation_id", id)
+      .is("answer", null)
+      .order("created_at"),
+  ]);
+  if (!c.data) throw new Error("Conversation introuvable : relis voir_conversations.");
+  const asks = (a.data ?? []) as AskRow[];
+  if (!asks.length) throw new Error("Rien n'attend de réponse dans cette conversation : c'est peut-être déjà tranché.");
+  let q: AskRow;
+  if (args.demande !== undefined && args.demande !== null) {
+    q = asks[Number(args.demande) - 1];
+    if (!q) throw new Error(`demande : un numéro entre 1 et ${asks.length}.`);
+  } else if (asks.length > 1) {
+    throw new Error("Plusieurs demandes attendent : précise demande (relis lire_conversation).");
+  } else {
+    q = asks[0];
+  }
+  const project = await projectOf(user, c.data.project_id);
+  if (!project) throw new Error("Projet introuvable : relis voir_conversations.");
+
+  const { raw, said } = answerOf(q, args);
+  // `answer is null` : si quelqu'un a tranché entre-temps (le PC, le
+  // téléphone), on ne répond pas une seconde fois.
+  const up = await db
+    .from("asks")
+    .update({ answer: raw, answered_at: new Date().toISOString() })
+    .eq("user_id", user)
+    .eq("id", q.id)
+    .is("answer", null)
+    .select("id");
+  if (up.error) throw new Error(up.error.message);
+  if (!up.data?.length) throw new Error("Déjà tranché ailleurs, entre-temps : rien n'est parti.");
+
+  const where = `« ${c.data.title || "Sans titre"} »`;
+  return await settleAsk(q.id, project, user, {
+    done: `${said} dans ${where}. L'agent reprend.`,
+    offline: `${said}, posé pour ${where}, mais le PC est éteint ou better-vibes est fermé : l'agent ne l'attend sans doute plus.`,
+    late: `${said}, posé pour ${where}. Le PC ne l'a pas encore appliqué.`,
+  });
+}
+
+/** Le poste efface la ligne une fois la réponse rendue à l'agent. */
+async function settleAsk(
+  id: string,
+  project: Project,
+  user: string,
+  say: { done: string; offline: string; late: string }
+) {
+  const machines = await machinesOf(user);
+  if (!alive(machines.get(project.machine_id))) return say.offline;
+  const until = Date.now() + WAIT_MS;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const r = await db.from("asks").select("id").eq("id", id).maybeSingle();
+    if (!r.data) return say.done;
+  }
+  return say.late;
+}
+
 async function readConversation(user: string, args: { conversation_id?: string }) {
   const id = args.conversation_id ?? "";
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("conversation_id manquant ou invalide.");
@@ -292,10 +550,11 @@ async function readConversation(user: string, args: { conversation_id?: string }
       .maybeSingle(),
     db
       .from("asks")
-      .select("question")
+      .select("id,question,options")
       .eq("user_id", user)
       .eq("conversation_id", id)
-      .is("answer", null),
+      .is("answer", null)
+      .order("created_at"),
   ]);
   if (!c.data) throw new Error("Conversation introuvable.");
   const x = c.data as {
@@ -311,11 +570,8 @@ async function readConversation(user: string, args: { conversation_id?: string }
   if (x.state === "running" && steps.length) {
     out.push(`En ce moment : ${steps.map((s) => plain(s.title, 80)).join(" ; ")}.`);
   }
-  for (const q of (a.data ?? []) as { question: string }[]) {
-    out.push(
-      `Il attend une réponse : « ${plain(q.question)} ». À valider depuis l'app mobile Better Vibes ou le PC.`
-    );
-  }
+  const asks = (a.data ?? []) as AskRow[];
+  asks.forEach((q, n) => out.push(describe(q, asks.length > 1 ? n + 1 : 0)));
   const items = (x.transcript ?? []).slice(-6);
   if (items.length) {
     // Les WHOLE derniers messages de l'agent, entiers ; avant, 600 caractères.
@@ -478,6 +734,8 @@ async function call(user: string, name: string, args: Record<string, unknown>) {
       return send(user, args);
     case "renommer":
       return rename(user, args);
+    case "repondre":
+      return respond(user, args);
     case "noter":
       return note(user, args);
     default:
