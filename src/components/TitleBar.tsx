@@ -26,6 +26,7 @@ export default function TitleBar({
   onPrefs,
   minimal = false,
   center,
+  view,
   right,
 }: {
   title: string;
@@ -67,6 +68,8 @@ export default function TitleBar({
    * to the content, so it may as well carry something.
    */
   center?: ReactNode;
+  /** Juste avant le compte : la bascule colonnes / grille des conversations. */
+  view?: ReactNode;
   /** Stuck to the system buttons: the mode switch lives there. */
   right?: ReactNode;
 }) {
@@ -315,6 +318,8 @@ export default function TitleBar({
 
       {/* Le compte, collé à ce qu'on y range à droite : il n'appartient à
           aucun projet, il se voit donc aussi depuis la liste. */}
+      {view}
+
       {!minimal && <Account />}
 
       {right}

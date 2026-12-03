@@ -76,6 +76,8 @@ import { useOpenConversation } from "../store/openConversation";
 import { useOpenDoc } from "../store/openDoc";
 import { useOpenTaskTab } from "../store/openTaskTab";
 import Document from "../components/Document";
+import ConvGrid from "./ConvGrid";
+import { useConvView } from "../store/convView";
 import styles from "./Conversations.module.scss";
 
 const cn = getClassName(styles);
@@ -2161,6 +2163,21 @@ export default function Conversations({
   const [list, setList] = useState<Conversation[]>([]);
 
   /**
+   * En grille, la conversation ouverte par-dessus — `null` : on regarde les
+   * tuiles. Les gestes qui « vont à » un onglet (une note, un fichier, une
+   * tâche) l'ouvrent ici aussi : sans ça, ils changeraient l'onglet actif
+   * d'une colonne que personne ne voit.
+   */
+  const view = useConvView();
+  const [opened, setOpened] = useState<string | null>(null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const reveal = useCallback((id: string) => {
+    if (viewRef.current === "grid") setOpened(id);
+  }, []);
+  const closeGrid = useCallback(() => setOpened(null), []);
+
+  /**
    * **Fermer un enchaînement arrête ce qu'il a envoyé**, et on le dit avant.
    *
    * Seulement s'il reste quelque chose en jeu : un onglet dont tout est fini se
@@ -2322,6 +2339,7 @@ export default function Conversations({
         const already = list.find((c) => c.kind === "doc" && c.doc === doc.path);
         if (already) {
           setActive((a) => ({ ...a, [paneOf(already)]: already.id }));
+          reveal(already.id);
           return;
         }
         setList((l) =>
@@ -2603,9 +2621,12 @@ export default function Conversations({
     useCallback(
       (id: string) => {
         const found = list.find((c) => c.id === id);
-        if (found) setActive((a) => ({ ...a, [paneOf(found)]: id }));
+        if (found) {
+          setActive((a) => ({ ...a, [paneOf(found)]: id }));
+          reveal(id);
+        }
       },
-      [list]
+      [list, reveal]
     )
   );
 
@@ -2636,6 +2657,7 @@ export default function Conversations({
             );
             if (already) {
               setActive((a) => ({ ...a, [paneOf(already)]: already.id }));
+              reveal(already.id);
               return;
             }
             const here = list.find((c) => c.id === active[paneOf(c)]);
@@ -2653,6 +2675,7 @@ export default function Conversations({
             };
             setList((l) => [...l, fresh]);
             setActive((a) => ({ ...a, [fresh.pane]: id }));
+            reveal(id);
             void invoke("conversation_create", {
               projectId,
               id,
@@ -2677,7 +2700,7 @@ export default function Conversations({
           // seul, surtout pas pour dire non.
           .catch(() => {});
       },
-      [projectId, list, active]
+      [projectId, list, active, reveal]
     )
   );
 
@@ -2689,6 +2712,7 @@ export default function Conversations({
         const already = list.find((c) => c.kind === "task" && c.doc === task);
         if (already) {
           setActive((a) => ({ ...a, [paneOf(already)]: already.id }));
+          reveal(already.id);
           return;
         }
         const here = list.find((c) => c.id === active[paneOf(c)]);
@@ -2706,6 +2730,7 @@ export default function Conversations({
         };
         setList((l) => [...l, fresh]);
         setActive((a) => ({ ...a, [fresh.pane]: id }));
+        reveal(id);
         void invoke("conversation_create", {
           projectId,
           id,
@@ -2719,7 +2744,7 @@ export default function Conversations({
           )
           .catch(() => {});
       },
-      [projectId, list, active]
+      [projectId, list, active, reveal]
     )
   );
 
@@ -2917,6 +2942,100 @@ export default function Conversations({
    */
   const cold = useCold(list.map((c) => c.id));
   const attention = useAttention();
+
+  // Fermer un enchaînement qui tourne : demandé avant, en colonnes comme en
+  // grille.
+  const closingModal = closing && (
+        <Modal
+          title={t("chain.closeTitle")}
+          subtitle={t("chain.stake", {
+            running: String(closing.running),
+            waiting: String(closing.waiting),
+          })}
+          onClose={() => setClosing(null)}
+        >
+          <p {...cn("closeHint")}>{t("chain.closeHint")}</p>
+          <div {...cn("closeActions")}>
+            <button
+              {...cn(":btn", ":primary")}
+              data-autofocus
+              onClick={() => setClosing(null)}
+            >
+              {t("chain.keepOpen")}
+            </button>
+            <button
+              {...cn(":btn")}
+              onClick={() => {
+                const { chains, go } = closing;
+                setClosing(null);
+                void (async () => {
+                  for (const id of chains) await chainAct?.halt(id);
+                  go();
+                })();
+              }}
+            >
+              {t("chain.stopAndClose")}
+            </button>
+          </div>
+        </Modal>
+      );
+
+  /* La grille : les mêmes fils, montés de la même façon, posés dans une
+     modale plutôt que dans des cadres. Avant le retour « rien d'ouvert » : la
+     grille vide a déjà sa tuile pour commencer. */
+  if (view === "grid") {
+    const rename = (id: string, title: string) => {
+      setList((l) =>
+        l.map((c) => (c.id === id ? { ...c, title: title.trim() } : c))
+      );
+      void invoke("conversation_rename", { projectId, id, title }).catch(
+        () => {}
+      );
+    };
+    const drop = (id: string) => {
+      setList((l) => l.filter((c) => c.id !== id));
+      setOpened((o) => (o === id ? null : o));
+      void streamOf(id).stop();
+      void invoke("conversation_delete", { projectId, id }).catch(() => {});
+    };
+    const shown = opened && list.some((c) => c.id === opened) ? opened : null;
+    return (
+      <>
+        <ConvGrid
+          projectId={projectId}
+          tiles={list}
+          opened={shown}
+          attention={attention}
+          hexOf={hexOf}
+          onOpen={setOpened}
+          onClose={closeGrid}
+          onCreate={() => setOpened(create({ ask: true }))}
+          onRemove={(id) =>
+            guard(
+              list.filter((c) => c.id === id),
+              () => drop(id)
+            )
+          }
+          threads={list.map((c) => (
+            <Thread
+              key={c.id}
+              projectId={projectId}
+              conv={c}
+              visible={c.id === shown}
+              pending={c.pending}
+              onRename={(title) => rename(c.id, title)}
+              onChoose={(resume, kind, doc, dir) =>
+                choose(c.id, resume, kind, doc, dir)
+              }
+              renderTask={renderTask}
+              onDrop={() => drop(c.id)}
+            />
+          ))}
+        />
+        {closingModal}
+      </>
+    );
+  }
 
   // Closing the last tab closes the frame — a frame exists only through its
   // tabs. When none are left, the screen has nothing to show: it offers to start
@@ -3139,40 +3258,7 @@ export default function Conversations({
       <Gap at={panes.length} live={!!carried} edge />
     </div>
 
-      {closing && (
-        <Modal
-          title={t("chain.closeTitle")}
-          subtitle={t("chain.stake", {
-            running: String(closing.running),
-            waiting: String(closing.waiting),
-          })}
-          onClose={() => setClosing(null)}
-        >
-          <p {...cn("closeHint")}>{t("chain.closeHint")}</p>
-          <div {...cn("closeActions")}>
-            <button
-              {...cn(":btn", ":primary")}
-              data-autofocus
-              onClick={() => setClosing(null)}
-            >
-              {t("chain.keepOpen")}
-            </button>
-            <button
-              {...cn(":btn")}
-              onClick={() => {
-                const { chains, go } = closing;
-                setClosing(null);
-                void (async () => {
-                  for (const id of chains) await chainAct?.halt(id);
-                  go();
-                })();
-              }}
-            >
-              {t("chain.stopAndClose")}
-            </button>
-          </div>
-        </Modal>
-      )}
+      {closingModal}
 
       {/* Ce qu'on porte, dessiné hors de tout découpage. */}
       <DragOverlay dropAnimation={null}>

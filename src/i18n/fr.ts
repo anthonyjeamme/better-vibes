@@ -1081,6 +1081,30 @@ const fr: Partial_<Catalogue> = {
     needAccount: "Connecte-toi à ton compte dans les réglages pour créer un lien.",
     linkNote: "Appeler ce lien fait partir le tour tout de suite, ou à la fin de celui en cours. Il reste valable jusqu'à ce que tu le révoques ; sans boucle en cours ou better-vibes fermé, l'appel est refusé. Garde-le secret : il suffit à lancer l'agent.",
   },
+
+  grid: {
+    columns: "Colonnes",
+    grid: "Grille",
+    switch: "Disposition des conversations",
+    count: "{n} conversations",
+    working: "Au travail",
+    done: "Terminé",
+    unseen: "Terminé — pas encore lu",
+    idle: "Pas commencée",
+    dead: "Agent arrêté",
+    question: "Une question pour toi",
+    plan: "Plan à valider",
+    permission: "Permission demandée",
+    push: "Publication à valider",
+    form: "Formulaire à remplir",
+    newTab: "Nouvelle",
+    notes: "Notes",
+    doc: "Document",
+    task: "Tâche",
+    chain: "Enchaînement",
+    remove: "Fermer cette conversation",
+    close: "Revenir à la grille",
+  },
 };
 
 export default fr;

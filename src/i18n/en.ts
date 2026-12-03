@@ -1086,6 +1086,30 @@ const en = {
     needAccount: "Sign in to your account in the settings to create a link.",
     linkNote: "Calling this link sends the turn right away, or at the end of the running one. It stays valid until you revoke it; with no loop running or better-vibes closed, the call is refused. Keep it secret: it is enough to start the agent.",
   },
+
+  grid: {
+    columns: "Columns",
+    grid: "Grid",
+    switch: "How conversations are laid out",
+    count: "{n} conversations",
+    working: "Working",
+    done: "Done",
+    unseen: "Done — not seen yet",
+    idle: "Not started",
+    dead: "Agent stopped",
+    question: "Question for you",
+    plan: "Plan to approve",
+    permission: "Permission requested",
+    push: "Push to approve",
+    form: "Form to fill",
+    newTab: "New",
+    notes: "Notes",
+    doc: "Document",
+    task: "Task",
+    chain: "Chain",
+    remove: "Close this conversation",
+    close: "Back to the grid",
+  },
 };
 
 export default en;
