@@ -513,6 +513,27 @@ function Thread({
       `Poussé : ${done.hashes.length} commit${done.hashes.length > 1 ? "s" : ""} vers ${done.target}` +
         (done.hashes.length ? ` (${done.hashes.join(", ")}).` : ".")
     );
+  /* **Un push qui échoue répond à l'agent**, tout de suite : il attendait,
+     et l'humain n'avait qu'une capture d'écran pour lui montrer l'erreur.
+     Il lit pourquoi, corrige, et redemande `push` lui-même. */
+  const notPushed = (done: Pushed | null, error: string | null, lines: string[]) => {
+    const why =
+      done?.status === "moved"
+        ? "Pas poussé : la branche a bougé pendant la relecture. Rien n'est parti ; redemande `push`."
+        : done?.status === "behind"
+          ? `Pas poussé : ${done.target} a des commits que tu n'as pas. Rien n'est parti ; récupère-les (pull), puis redemande \`push\`.`
+          : `Pas poussé : git a échoué. Rien n'est parti.\n\n${(error ?? done?.message ?? "").trim()}`;
+    // Ce que git a écrit avant, quand l'erreur ne le reprend pas déjà.
+    const said = lines.slice(-15).filter((l) => !why.includes(l));
+    answerPush(
+      [
+        why,
+        ...(said.length ? ["", "Dernières lignes de git :", ...said] : []),
+        "",
+        "Corrige ce qui doit l'être (un hook pre-push qui échoue se lance aussi à la main), commite, puis redemande avec `push`.",
+      ].join("\n")
+    );
+  };
   const declined = (findings: Finding[]) =>
     answerPush(
       [
@@ -1529,9 +1550,7 @@ function Thread({
           request={{ why: pushAsk.push.why }}
           onClose={() => setPushOpen(false)}
           onPushed={pushed}
-          // L'agent attend toujours : on rouvre, pour que l'humain lise le
-          // refus et décide — réessayer, refuser, ou plus tard.
-          onRefused={() => setPushOpen(true)}
+          onRefused={notPushed}
           onDecline={declined}
         />
       )}

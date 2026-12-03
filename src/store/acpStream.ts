@@ -1232,6 +1232,27 @@ function said(key: string, s: Said) {
 }
 
 /**
+ * Les erreurs rouges du fil que l'agent n'a pas encore lues.
+ *
+ * Elles s'affichent pour l'humain, et l'agent n'en savait rien : il fallait
+ * lui en faire une capture. Elles partent avec le prochain message — jamais
+ * seules : une erreur ne doit pas lancer un tour que personne n'a demandé.
+ */
+const unseen = new Map<string, string[]>();
+const UNSEEN_MAX = 5;
+
+/** Le message tel que l'agent le reçoit : les erreurs d'abord, s'il y en a. */
+export function withUnseen(errors: readonly string[], text: string): string {
+  if (!errors.length) return text;
+  return [
+    "[Ce que l'écran a affiché en erreur depuis ton dernier tour — l'humain l'a vu, toi non :]",
+    ...errors.map((e) => `- ${e.trim().replace(/\n/g, "\n  ")}`),
+    "",
+    text,
+  ].join("\n");
+}
+
+/**
  * Un fil déclaré mort qui parle encore n'est pas mort.
  *
  * Le filet sous `onClosed` : si une fin de processus a encore été lue à tort,
@@ -1268,6 +1289,9 @@ function revive(key: string) {
 
 /** Merges successive chunks of the same kind. */
 function push(key: string, e: Entry) {
+  if (e.kind === "error") {
+    unseen.set(key, [...(unseen.get(key) ?? []), e.text].slice(-UNSEEN_MAX));
+  }
   const state = stateOf(key);
   const last = state.entries[state.entries.length - 1];
   if (
@@ -2094,7 +2118,11 @@ export function streamOf(key: string) {
       // the `invoke` resolves.
       localStarts.set(key, (localStarts.get(key) ?? 0) + 1);
       try {
-        await acp.prompt(projectId, key, text, !!opts.command);
+        // Une commande (`/compact`…) part telle quelle : on n'y colle rien.
+        const errors = opts.command ? [] : (unseen.get(key) ?? []);
+        await acp.prompt(projectId, key, withUnseen(errors, text), !!opts.command);
+        // Seulement celles qui sont parties : le tour a pu en afficher d'autres.
+        if (errors.length) unseen.set(key, (unseen.get(key) ?? []).slice(errors.length));
       } catch (e) {
         // The send failed before a turn existed: Rust emitted nothing, the
         // ledger entry will never be consumed — take it back.

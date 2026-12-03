@@ -148,8 +148,9 @@ export default function PushConfirm({
   onClose: () => void;
   /** Called at the real end of the push — the screen is long closed by then. */
   onPushed: (done: Pushed) => void;
-  /** The push ended without leaving: refused by the remote, or git failed. */
-  onRefused?: () => void;
+  /** The push ended without leaving: refused by the remote, or git failed.
+   *  `lines` is what git wrote, for whoever has to understand why. */
+  onRefused?: (done: Pushed | null, error: string | null, lines: string[]) => void;
   /** What the human saw, handed back to the agent so it can fix it. */
   onDecline?: (findings: Finding[]) => void;
 }) {
@@ -308,9 +309,9 @@ export default function PushConfirm({
   const push = () => {
     if (!pending) return;
     setError(null);
-    startPush(projectId, repo.path, pending.head, (done) => {
+    startPush(projectId, repo.path, pending.head, (done, err, lines) => {
       if (done?.status === "pushed") onPushed(done);
-      else onRefused?.();
+      else onRefused?.(done, err, lines);
     });
     onClose();
   };

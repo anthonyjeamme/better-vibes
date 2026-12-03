@@ -56,7 +56,7 @@ export function startPush(
   projectId: string,
   repo: string,
   head: string,
-  onDone?: (done: Pushed | null, error: string | null) => void
+  onDone?: (done: Pushed | null, error: string | null, lines: string[]) => void
 ) {
   const key = keyOf(projectId, repo);
   if (pushes.get(key)?.state === "running") return;
@@ -70,12 +70,12 @@ export function startPush(
         const lines = pushes.get(key)?.lines ?? [];
         put(key, { state: "refused", lines, outcome: done, error: null });
       }
-      onDone?.(done, null);
+      onDone?.(done, null, pushes.get(key)?.lines ?? []);
     })
     .catch((e) => {
       const lines = pushes.get(key)?.lines ?? [];
       put(key, { state: "refused", lines, outcome: null, error: String(e) });
-      onDone?.(null, String(e));
+      onDone?.(null, String(e), lines);
     });
 }
 

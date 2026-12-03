@@ -1073,6 +1073,55 @@ pub async fn git_push(
 /// a network that no longer answers. It used to wait forever.
 const PUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
+/// When the repository runs a `pre-push` hook, the push waits for it: lint and
+/// typecheck of a monorepo take minutes, more on a loaded machine. Three
+/// minutes cut a push that was only checking itself (V3, turbo).
+const PUSH_HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// How many of git's last lines an expired push hands back.
+const PUSH_TAIL: usize = 10;
+
+/// The `pre-push` hook git will run, if there is one. `--git-path` follows
+/// `core.hooksPath` — husky's `.husky/_` included.
+fn pre_push_hook(cwd: &Path) -> Option<std::path::PathBuf> {
+    let p = git(cwd, &["rev-parse", "--git-path", "hooks/pre-push"]).ok()?;
+    let p = cwd.join(p.trim());
+    p.is_file().then_some(p)
+}
+
+/// Stops git **and what it launched**. Killing git alone left the hook's lint
+/// and typecheck running on Windows, loading a machine that was already
+/// too loaded to finish them.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .status();
+    }
+    let _ = child.kill();
+}
+
+/// Why a push was stopped, in words the human and the agent can act on.
+fn push_expired(limit: std::time::Duration, hook: bool, said: &[String]) -> String {
+    let secs = limit.as_secs();
+    let who = if hook {
+        format!("git n'a pas fini en {secs} s — arrêté. Ce dépôt lance un hook pre-push avant d'envoyer (lint, vérifications…) : c'est lui qui tournait, rien n'est parti.")
+    } else {
+        format!("git n'a pas fini en {secs} s — arrêté, rien n'est parti. Sans hook pre-push, c'est le réseau ou une demande d'identifiants que personne ne voit.")
+    };
+    if said.is_empty() {
+        return format!("{who}\nIl n'a rien écrit pendant ces {secs} s.");
+    }
+    let tail = &said[said.len().saturating_sub(PUSH_TAIL)..];
+    format!("{who}\nSes dernières lignes :\n{}", tail.join("\n"))
+}
+
 /// `git push`, with its progress read as it comes and a time limit.
 ///
 /// `--progress` because git only writes it to a terminal otherwise; and it
@@ -1093,6 +1142,8 @@ fn push_streamed(cwd: &Path, args: &[&str], on_line: &dyn Fn(&str)) -> Result<St
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
+    let hook = pre_push_hook(cwd).is_some();
+    let limit = if hook { PUSH_HOOK_TIMEOUT } else { PUSH_TIMEOUT };
     let mut child = cmd.spawn().map_err(|e| format!("git introuvable : {e}"))?;
 
     let mut stderr = child.stderr.take().ok_or("git sans sortie d'erreur")?;
@@ -1129,14 +1180,10 @@ fn push_streamed(cwd: &Path, args: &[&str], on_line: &dyn Fn(&str)) -> Result<St
         }
         match child.try_wait() {
             Ok(Some(s)) => break s,
-            Ok(None) if started.elapsed() > PUSH_TIMEOUT => {
-                let _ = child.kill();
+            Ok(None) if started.elapsed() > limit => {
+                kill_tree(&mut child);
                 let _ = child.wait();
-                let last = said.last().map(String::as_str).unwrap_or("rien");
-                return Err(format!(
-                    "git n'a pas fini en {} s — arrêté. Dernière chose qu'il a dite : {last}",
-                    PUSH_TIMEOUT.as_secs()
-                ));
+                return Err(push_expired(limit, hook, &said));
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
             Err(e) => return Err(format!("push interrompu : {e}")),
@@ -1538,6 +1585,34 @@ mod moves_tests {
 #[cfg(test)]
 mod push_tests {
     use super::*;
+
+    /// A `pre-push` hook is found where git looks, `core.hooksPath` included.
+    #[test]
+    fn voit_le_hook_pre_push() {
+        let d = std::env::temp_dir().join(format!("bv-hook-{}", now()));
+        std::fs::create_dir_all(&d).unwrap();
+        run(&d, &["init"]);
+        assert!(pre_push_hook(&d).is_none());
+        std::fs::create_dir_all(d.join(".husky/_")).unwrap();
+        std::fs::write(d.join(".husky/_/pre-push"), "#!/bin/sh\n").unwrap();
+        run(&d, &["config", "core.hooksPath", ".husky/_"]);
+        assert!(pre_push_hook(&d).is_some());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// An expired push says who was running and its last lines — not « rien ».
+    #[test]
+    fn un_push_expire_dit_ce_qui_tournait() {
+        let limit = std::time::Duration::from_secs(600);
+        let silent = push_expired(limit, true, &[]);
+        assert!(silent.contains("hook pre-push"));
+        assert!(silent.contains("rien écrit pendant ces 600 s"));
+        let lines: Vec<String> = (0..15).map(|i| format!("ligne {i}")).collect();
+        let said = push_expired(PUSH_TIMEOUT, false, &lines);
+        assert!(said.contains("ligne 14") && said.contains("ligne 5"));
+        assert!(!said.contains("ligne 4\n"));
+        assert!(said.contains("identifiants"));
+    }
 
     fn run(dir: &Path, args: &[&str]) {
         git(dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
