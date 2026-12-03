@@ -2122,7 +2122,12 @@ export function streamOf(key: string) {
         const errors = opts.command ? [] : (unseen.get(key) ?? []);
         await acp.prompt(projectId, key, withUnseen(errors, text), !!opts.command);
         // Seulement celles qui sont parties : le tour a pu en afficher d'autres.
-        if (errors.length) unseen.set(key, (unseen.get(key) ?? []).slice(errors.length));
+        // Retirées par identité, pas par position : le plafond a pu en
+        // éjecter pendant l'envoi.
+        if (errors.length) {
+          const sent = new Set(errors);
+          unseen.set(key, (unseen.get(key) ?? []).filter((e) => !sent.has(e)));
+        }
       } catch (e) {
         // The send failed before a turn existed: Rust emitted nothing, the
         // ledger entry will never be consumed — take it back.
