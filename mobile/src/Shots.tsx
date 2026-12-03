@@ -51,7 +51,16 @@ export default function Shots({ img }: { img: { p: string; s?: string; far?: tru
     const paths = img.map((i) => i.s).filter((s): s is string => !!s);
     if (!paths.length) return;
     let alive = true;
-    void sign(paths).then((u) => alive && setUrls(u));
+    // Une adresse refusée (effacée du seau, session expirée) : la vignette
+    // dit « introuvable » au lieu d'attendre pour toujours.
+    void sign(paths)
+      .catch(() => ({}) as Record<string, string>)
+      .then((u) => {
+        if (!alive) return;
+        setUrls(u);
+        const lost = paths.filter((p) => !u[p]);
+        if (lost.length) setBroken((b) => new Set([...b, ...lost]));
+      });
     return () => {
       alive = false;
     };
@@ -64,7 +73,7 @@ export default function Shots({ img }: { img: { p: string; s?: string; far?: tru
     <div className="shots">
       {img.map((i) => {
         const url = i.s ? urls[i.s] : undefined;
-        if (!i.s || (url && broken.has(i.s))) {
+        if (!i.s || broken.has(i.s)) {
           return (
             <div key={i.p} className="shot-lost">
               <ImageOff size={13} strokeWidth={1.75} />
