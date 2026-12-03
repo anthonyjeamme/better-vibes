@@ -106,19 +106,39 @@ function readKnobs(raw: unknown): Knob[] {
     }));
 }
 
-/** Publiés quand ils changent seulement : chaque écriture réveille le téléphone. */
-async function setKnobs(conversation: string, raw: unknown) {
+/** Ce qui est écrit dans la base, par fil — pas ce qu'on a seulement appris. */
+const published = new Map<string, string>();
+/** L'écriture en cours de chaque fil : la suivante attend derrière. */
+const publishing = new Map<string, Promise<void>>();
+
+/**
+ * Publiés quand ils changent seulement : chaque écriture réveille le téléphone.
+ *
+ * **Une écriture à la fois par fil, et la dernière annonce gagne.** Deux
+ * annonces à la suite — le modèle d'usine à l'ouverture, puis celui qu'on
+ * vient de poser — partaient en deux écritures que rien n'ordonnait : la base
+ * pouvait garder la première. Et un fil pas encore relié retenait l'annonce
+ * comme déjà publiée, donc ne la publiait jamais.
+ */
+function setKnobs(conversation: string, raw: unknown): Promise<void> {
   const next = readKnobs(raw);
-  if (!next.length) return;
-  if (JSON.stringify(knobs.get(conversation)) === JSON.stringify(next)) return;
+  if (!next.length) return Promise.resolve();
   knobs.set(conversation, next);
-  const c = remote.client();
-  const l = await link(conversation);
-  if (!c || !l) return;
-  // Sans `supabase/config.sql`, la colonne n'existe pas : le téléphone n'offre
-  // pas de choix, et rien d'autre ne tombe.
-  const r = await c.from("conversations").update({ config: next }).eq("id", l.row);
-  if (r.error) console.warn("[bridge] config", r.error.message);
+  const run = (publishing.get(conversation) ?? Promise.resolve()).then(async () => {
+    const now = knobs.get(conversation);
+    const text = JSON.stringify(now);
+    if (!now || published.get(conversation) === text) return;
+    const c = remote.client();
+    const l = await link(conversation);
+    if (!c || !l) return;
+    // Sans `supabase/config.sql`, la colonne n'existe pas : le téléphone
+    // n'offre pas de choix, et rien d'autre ne tombe.
+    const r = await c.from("conversations").update({ config: now }).eq("id", l.row);
+    if (r.error) console.warn("[bridge] config", r.error.message);
+    else published.set(conversation, text);
+  });
+  publishing.set(conversation, run);
+  return run;
 }
 
 /**
@@ -764,8 +784,12 @@ export function startBridge() {
     // Une conversation qui apparaît après le démarrage — projet coché, compte
     // changé — part avec son fil, pas vide jusqu'au prochain tour.
     onLinked((added) => {
-      for (const conversation of added)
+      for (const conversation of added) {
         if (links.get(conversation)?.kind === "") void thread.seed(conversation);
+        // Ses réglages annoncés avant qu'il soit relié : c'est maintenant
+        // qu'ils peuvent partir.
+        void setKnobs(conversation, knobs.get(conversation));
+      }
     });
     work.startWork();
     startSlack();

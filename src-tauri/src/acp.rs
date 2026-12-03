@@ -443,6 +443,25 @@ fn remember_config(app: &AppHandle, key: &str, config_id: &str, value: &str) {
 /// dans une *réponse*, que seul l'appelant lit. Or le pont du téléphone
 /// (`bridge.ts`) doit les connaître pour les publier, et la fenêtre du fil doit
 /// voir un modèle choisi depuis le téléphone.
+/// Les réglages rendus par l'agent, rangés dans ce que `boot` rend à qui
+/// arrive après.
+///
+/// `info` date de l'ouverture : une fenêtre qui rouvre l'onglet, ou qui perd la
+/// course du démarrage, le reçoit tel quel. Sans cette mise à jour elle
+/// affichait le modèle d'usine sur une session passée à un autre.
+fn refresh_info(app: &AppHandle, key: &str, options: Option<&Value>) {
+    let Some(options) = options else { return };
+    let state = app.state::<AcpState>();
+    let mut guard = held(&state.0);
+    if let Some(session) = guard
+        .get_mut(key)
+        .and_then(|a| a.info.get_mut("session"))
+        .and_then(Value::as_object_mut)
+    {
+        session.insert("configOptions".into(), options.clone());
+    }
+}
+
 fn announce_config(app: &AppHandle, conversation: &str, options: Option<&Value>) {
     if let Some(options) = options {
         let _ = app.emit(
@@ -1122,8 +1141,12 @@ pub fn apply_mode(app: &AppHandle, project_id: &str, mode: &str) {
         let pending = agent.pending.clone();
         let mode = mode.to_string();
         let conversation = key.split_once('/').map_or(key.as_str(), |(_, c)| c).to_string();
+        let key = key.clone();
         std::thread::spawn(move || match rx.recv_timeout(REQUEST_TIMEOUT) {
-            Ok(Ok(v)) => announce_config(&app, &conversation, v.get("configOptions")),
+            Ok(Ok(v)) => {
+                refresh_info(&app, &key, v.get("configOptions"));
+                announce_config(&app, &conversation, v.get("configOptions"))
+            }
             Ok(Err(e)) => log::warn!("[acp] mode `{mode}` refusé sur {conversation} : {e}"),
             Err(_) => {
                 held(&pending).remove(&id);
@@ -1862,7 +1885,6 @@ fn boot(
         .to_string();
 
     let dir = crate::sessions::relative(Path::new(&root), Path::new(&cwd)).unwrap_or_default();
-    remember_session(&app, &key, &session_id, &kind, Some(&dir));
     agent.session_id = session_id;
 
     /*
@@ -1904,7 +1926,7 @@ fn boot(
     let info =
         json!({ "initialize": init, "session": session, "resumed": resumed, "epoch": epoch, "dir": dir });
     agent.info = info.clone();
-    announce_config(app, conversation, session.get("configOptions"));
+    let session_id = agent.session_id.clone();
 
     // Nobody held the lock during the boot, so someone else may have booted the
     // same conversation meanwhile — two effects firing on the same mount, for
@@ -1924,6 +1946,16 @@ fn boot(
         }
         guard.insert(key.clone(), agent);
     }
+
+    // **Seul le gagnant écrit et annonce.** Les deux se faisaient avant la
+    // course, et le perdant passait après : le pointeur gardait la session
+    // qu'il venait de tuer — au redémarrage le fil ne retrouvait plus sa
+    // mémoire —, et son annonce remettait à l'écran et au téléphone le modèle
+    // d'usine, par-dessus celui qu'on venait de poser sur le gagnant. Vu sur
+    // chaque fil ouvert par l'assistant vocal avec un modèle : le pont rallume
+    // l'agent pour le poser pendant que la fenêtre ouvre l'onglet.
+    remember_session(app, &key, &session_id, kind, Some(&dir));
+    announce_config(app, conversation, session.get("configOptions"));
 
     // Un de plus : c'est le moment de regarder combien il y en a. Après
     // l'insertion et hors du verrou, parce que celui qu'on vient d'ouvrir est
@@ -2496,6 +2528,7 @@ pub async fn acp_set_config(
             // n'est pas un réglage, et le retenir le ferait revenir à chaque
             // ouverture pour être refusé à chaque fois.
             remember_config(&app, &key, &config_id, &value);
+            refresh_info(&app, &key, v.get("configOptions"));
             announce_config(&app, &conversation, v.get("configOptions"));
             Ok(v)
         }
