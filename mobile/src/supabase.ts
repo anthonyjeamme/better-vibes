@@ -65,6 +65,8 @@ export interface Item {
   k: "user" | "agent";
   t: string;
   phone?: boolean;
+  /** Déposé par l'assistant vocal (le connecteur), qui reformule. */
+  voice?: boolean;
   steering?: boolean;
 }
 

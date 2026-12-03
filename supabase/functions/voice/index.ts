@@ -41,8 +41,9 @@ const ALIVE_MS = 3 * 60_000;
 /** Ce qu'on attend qu'un poste prenne une demande avant de rendre la main. */
 const WAIT_MS = 10_000;
 
-/** Ce que l'agent lit sous un message dicté. */
-const SIGNED = "\n\n— dicté à l'oral (app Claude, vocal) : un mot peut avoir été mal transcrit.";
+/** D'où vient ce qu'on dépose : le poste en fait un badge pour l'humain et
+ *  une ligne pour l'agent (`bridge.ts`, `VOICE_NOTE`) — rien dans le texte. */
+const SOURCE = "voice";
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -542,13 +543,14 @@ function answerOf(
     }
     return o - 1;
   };
-  const reply = (text: string, picked: number | null) => JSON.stringify({ text, picked });
+  const reply = (text: string, picked: number | null) =>
+    JSON.stringify({ text, picked, source: SOURCE });
   switch (genreOf(q)) {
     case "plan": {
       if (typeof args.valider !== "boolean") throw new Error("valider : vrai ou faux, pour un plan.");
       if (!args.valider) {
         return {
-          raw: reply(free ? `Refusé.\n${free}${SIGNED}` : "Refusé.", null),
+          raw: reply(free ? `Refusé.\n${free}` : "Refusé.", null),
           said: "Plan refusé",
         };
       }
@@ -559,7 +561,7 @@ function answerOf(
         return `- ${c.question} → ${c.options[j] ?? ""}`;
       });
       let text = lines.length ? `Validé.\nChoix :\n${lines.join("\n")}` : "Validé.";
-      if (free) text += `\nRemarque : ${free}${SIGNED}`;
+      if (free) text += `\nRemarque : ${free}`;
       return { raw: reply(text, null), said: "Plan validé" };
     }
     case "push": {
@@ -569,13 +571,13 @@ function answerOf(
     case "question": {
       if (args.option === undefined || args.option === null) {
         if (!free) throw new Error("Il faut option ou texte pour répondre à la question.");
-        return { raw: reply(free + SIGNED, null), said: "Réponse envoyée" };
+        return { raw: reply(free, null), said: "Réponse envoyée" };
       }
       if (q.options.some((o) => o.kind !== "ask")) throw new Error("Cette demande attend une réponse libre : texte.");
       const i = pick(q.options.length);
       const label = q.options[i].label;
       return {
-        raw: reply(free ? `${label}\n${free}${SIGNED}` : label, i),
+        raw: reply(free ? `${label}\n${free}` : label, i),
         said: `Réponse « ${label} » envoyée`,
       };
     }
@@ -751,7 +753,7 @@ async function send(
       .maybeSingle();
     if (!c.data) throw new Error("Conversation introuvable : relis voir_conversations.");
     project = await projectOf(user, c.data.project_id);
-    row = { conversation_id: c.data.id, payload: text ? { text: text + SIGNED } : {} };
+    row = { conversation_id: c.data.id, payload: text ? { text, source: SOURCE } : {} };
     where = `la conversation « ${c.data.title || "Sans titre"} »`;
   } else if (args.projet_id) {
     project = await projectOf(user, args.projet_id);
@@ -759,7 +761,8 @@ async function send(
     const title = args.titre?.trim().slice(0, 60);
     row = {
       payload: {
-        text: text + SIGNED,
+        text,
+        source: SOURCE,
         fresh: true,
         id: `c${Date.now().toString(36)}v`,
         ...(title ? { title } : {}),

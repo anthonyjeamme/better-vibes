@@ -201,6 +201,17 @@
   color: var(--ok);
 }
 
+// Déposé par l'assistant vocal : une étiquette, pas une phrase dans le message.
+.via {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 15px;
+  color: var(--text-faint);
+}
+
 .agent {
   position: relative;
   padding: 2px 0 6px;

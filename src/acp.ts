@@ -162,6 +162,8 @@ export interface Said {
   steering?: boolean;
   /** Tapé sur le téléphone, et arrivé par le pont (`store/bridge.ts`). */
   phone?: boolean;
+  /** Déposé par l'assistant vocal (`supabase/functions/voice`), qui reformule. */
+  voice?: boolean;
   question?: string;
   command?: string;
 }

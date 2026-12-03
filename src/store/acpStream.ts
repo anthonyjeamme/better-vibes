@@ -49,6 +49,8 @@ export type Entry =
       /** Écrit depuis le téléphone. Pas relu depuis le disque : le signe ne
        *  vit que le temps de la session. */
       phone?: boolean;
+      /** Déposé par l'assistant vocal : un badge, rien dans le texte. */
+      voice?: boolean;
       /**
        * The question this message answers, when it is an answer to one.
        *

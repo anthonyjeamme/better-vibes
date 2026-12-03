@@ -624,9 +624,10 @@ function ThreadBody({ data, conv }: { data: Data; conv: Conversation }) {
         m.k === "user" ? (
           <div key={i} className={m.steering ? "msg user steering" : "msg user"}>
             <div className="bubble">{m.t}</div>
-            {(m.phone || m.steering) && (
+            {(m.phone || m.voice || m.steering) && (
               <div className="msg-meta">
                 {m.phone && <Smartphone size={11} strokeWidth={1.75} />}
+                {m.voice && <span className="via">via assistant vocal</span>}
                 {m.steering && "glissé en cours de route"}
               </div>
             )}

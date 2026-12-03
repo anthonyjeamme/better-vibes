@@ -913,6 +913,9 @@ function EntryViewBase({
           {e.phone && (
             <Smartphone {...cn("phone")} size={11} strokeWidth={1.75} aria-label="depuis le téléphone" />
           )}
+          {/* Reformulé par l'assistant vocal, pas tapé : dit ici, pas dans
+              le texte (l'agent, lui, l'apprend par sa situation). */}
+          {e.voice && <span {...cn("via")}>via assistant vocal</span>}
         </div>
         {/* The question asked disappears with its widget: without it, “the
             second one” on its own means nothing when you re-read. */}

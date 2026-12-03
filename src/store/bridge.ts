@@ -295,10 +295,12 @@ async function askDone(conversation: string, askId: number) {
 async function answerQuestion(q: Question, raw: string) {
   let text = raw;
   let picked: number | null = null;
+  let voice = false;
   try {
-    const v = JSON.parse(raw) as { text?: unknown; picked?: unknown };
+    const v = JSON.parse(raw) as { text?: unknown; picked?: unknown; source?: unknown };
     if (typeof v.text === "string") text = v.text;
     if (typeof v.picked === "number") picked = v.picked;
+    voice = v.source === "voice";
   } catch {
     // Une réponse en texte brut reste une réponse.
   }
@@ -306,18 +308,33 @@ async function answerQuestion(q: Question, raw: string) {
   await emit("acp://said", {
     conversation: q.conversation,
     from: "phone",
-    said: { text, phone: true, question: q.question },
+    said: { text, phone: true, question: q.question, ...(voice ? { voice: true } : {}) },
   });
   await acp.askDone(q.conversation, q.askId);
-  const delivered = await acp.answerAsk(q.askId, text, picked).catch(() => false);
+  const told = forAgent(text, voice);
+  const delivered = await acp.answerAsk(q.askId, told, picked).catch(() => false);
   if (delivered) return;
-  const late = `Réponse à ta question « ${q.question} », arrivée après ton délai d'attente :\n\n${text}`;
+  const late = `Réponse à ta question « ${q.question} », arrivée après ton délai d'attente :\n\n${told}`;
   await invoke("acp_prompt", {
     projectId: q.project,
     conversation: q.conversation,
     text: late,
     origin: "phone",
   }).catch((e) => console.warn("[bridge] late answer", e));
+}
+
+/**
+ * Ce que l'agent lit sous un message venu de l'assistant vocal (le connecteur
+ * `supabase/functions/voice`) quand il n'a pas de situation où le dire : une
+ * réponse à sa question, un message glissé en cours de tour. Un tour neuf le
+ * reçoit dans la situation (`acp.rs`, `VOICE`). Pas une dictée : l'assistant a
+ * compris la demande et l'a reformulée. L'humain, lui, voit un badge.
+ */
+const VOICE_NOTE =
+  "(Message reformulé par l'assistant vocal à partir d'une conversation orale ; les noms propres peuvent être approximatifs.)";
+
+function forAgent(text: string, voice: boolean) {
+  return voice ? `${text}\n\n${VOICE_NOTE}` : text;
 }
 
 interface Request {
@@ -338,6 +355,8 @@ interface Request {
     first?: boolean;
     /** Le titre d'un fil ouvert (`fresh`), ou le nouveau nom (`kind: "rename"`). */
     title?: string;
+    /** `voice` : déposé par l'assistant vocal, qui reformule ; pas tapé. */
+    source?: string;
   } & Record<
     string,
     unknown
@@ -464,21 +483,35 @@ async function handle(r: Request, claimed = false) {
     // image collée sur le PC est donnée à l'agent.
     const paths = await fetchImages(l.project, images);
     const text = [typed, ...paths].filter(Boolean).join("\n\n");
+    const voice = r.payload.source === "voice";
+    const told = forAgent(text, voice);
     // Un tour en cours : le message s'y glisse, entre deux outils, comme depuis
     // le PC. S'il vient de finir, l'agent le refuse (`promptRequired`) et on
     // l'envoie normalement.
     const steered =
       running.has(conversation) &&
-      (await invoke<unknown>("acp_steer", { projectId: l.project, conversation, text })
+      (await invoke<unknown>("acp_steer", { projectId: l.project, conversation, text: told })
         .then((r) => JSON.stringify(r).includes("injected"))
         .catch(() => false));
     await emit("acp://said", {
       conversation,
       from: "phone",
-      said: { text, phone: true, ...(steered ? { steering: true } : {}) },
+      said: {
+        text,
+        phone: true,
+        ...(voice ? { voice: true } : {}),
+        ...(steered ? { steering: true } : {}),
+      },
     });
     if (!steered) {
-      await invoke("acp_prompt", { projectId: l.project, conversation, text, origin: "phone" });
+      // Un tour neuf : l'indication part dans la situation (`acp.rs`, `VOICE`),
+      // le message reste tel qu'il a été déposé.
+      await invoke("acp_prompt", {
+        projectId: l.project,
+        conversation,
+        text,
+        origin: voice ? "voice" : "phone",
+      });
     }
     await c.from("requests").delete().eq("id", r.id);
   } catch (e) {

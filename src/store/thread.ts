@@ -18,6 +18,8 @@ interface Item {
   k: "user" | "agent";
   t: string;
   phone?: boolean;
+  /** Déposé par l'assistant vocal. */
+  voice?: boolean;
   steering?: boolean;
 }
 
@@ -78,7 +80,7 @@ async function publish(conversation: string) {
 /** Quelqu'un vient de parler dans le fil — ici, dans une autre vue, ou au téléphone. */
 export async function said(
   conversation: string,
-  s: { text: string; phone?: boolean; steering?: boolean }
+  s: { text: string; phone?: boolean; voice?: boolean; steering?: boolean }
 ) {
   const l = links.get(conversation);
   if (!l) return;
@@ -87,6 +89,7 @@ export async function said(
     k: "user",
     t: s.text,
     ...(s.phone ? { phone: true } : {}),
+    ...(s.voice ? { voice: true } : {}),
     ...(s.steering ? { steering: true } : {}),
   });
   await publish(conversation);

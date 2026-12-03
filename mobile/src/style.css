@@ -947,6 +947,15 @@ button {
   font-size: 11px;
 }
 
+/* Déposé par l'assistant vocal : une étiquette, pas une phrase dans le message. */
+.msg-meta .via {
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 15px;
+}
+
 .msg.agent {
   min-width: 0;
 }
