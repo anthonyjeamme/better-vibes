@@ -1,8 +1,24 @@
 diff --git a/dist/acp-agent.js b/dist/acp-agent.js
-index a8a1e197ea80e040b834ff257a978bc28a4b495c..670de9de19859c3b1c672a86e7db6c93e820d1fa 100644
+index a8a1e197ea80e040b834ff257a978bc28a4b495c..e0c0cbe736cd72d944666c87bb4b9c90da27d646 100644
 --- a/dist/acp-agent.js
 +++ b/dist/acp-agent.js
-@@ -56,11 +56,18 @@ const TURN_NO_RESULT_MESSAGE = "The turn ended without a result: the agent went
+@@ -31,7 +31,14 @@ const ZERO_USAGE = Object.freeze({
+     cache_read_input_tokens: 0,
+     cache_creation_input_tokens: 0,
+ });
+-const DEFAULT_CONTEXT_WINDOW = 200000;
++/** [better-vibes patch] Upstream says 200000. Every current Claude model runs
++ *  a 1M window (Claude Code 2.1.331: opus, fable, sonnet, haiku and the pinned
++ *  ids all report `modelUsage.contextWindow: 1000000`), and none carries a
++ *  "1m" token any more — so the text heuristic never fires and a fresh session
++ *  announced 200k until its first turn ended. The context gauge then read 80%
++ *  full at 160k, on a session that would not compact before ~950k. The first
++ *  `result.modelUsage` still corrects this guess, either way. */
++const DEFAULT_CONTEXT_WINDOW = 1000000;
+ /** Floor after `session/cancel` before the adapter forces the active prompt
+  *  loop to return "cancelled". `query.interrupt()` normally makes the SDK
+  *  yield a trailing idle within milliseconds, and the loop returns through its
+@@ -56,11 +63,18 @@ const TURN_NO_RESULT_MESSAGE = "The turn ended without a result: the agent went
  const STEER_METHOD = "_session/steering";
  /** How urgently the SDK delivers a steered message relative to the running
   *  turn — an internal Claude implementation detail, not part of the wire
