@@ -28,7 +28,10 @@ async function sign(paths: string[]): Promise<Record<string, string>> {
     else todo.push(p);
   }
   if (todo.length) {
-    const { data } = await supabase.storage.from("attachments").createSignedUrls(todo, TTL);
+    const { data, error } = await supabase.storage.from("attachments").createSignedUrls(todo, TTL);
+    // Toute la demande a échoué (réseau, session) : c'est à retenter, pas un
+    // verdict sur les images. Une image absente, elle, revient sans adresse.
+    if (error) throw error;
     for (const d of data ?? []) {
       if (!d.path || !d.signedUrl) continue;
       signed.set(d.path, { url: d.signedUrl, until: now + TTL * 1000 });
@@ -51,18 +54,25 @@ export default function Shots({ img }: { img: { p: string; s?: string; far?: tru
     const paths = img.map((i) => i.s).filter((s): s is string => !!s);
     if (!paths.length) return;
     let alive = true;
-    // Une adresse refusée (effacée du seau, session expirée) : la vignette
-    // dit « introuvable » au lieu d'attendre pour toujours.
-    void sign(paths)
-      .catch(() => ({}) as Record<string, string>)
-      .then((u) => {
-        if (!alive) return;
-        setUrls(u);
-        const lost = paths.filter((p) => !u[p]);
-        if (lost.length) setBroken((b) => new Set([...b, ...lost]));
-      });
+    // Une adresse refusée par le seau (image effacée depuis) : la vignette dit
+    // « introuvable ». Un échec du réseau, lui, se retente — trois fois, cinq
+    // secondes d'écart — plutôt que de figer l'image en absente.
+    let timer: number | undefined;
+    const attempt = (left: number) =>
+      void sign(paths).then(
+        (u) => {
+          if (!alive) return;
+          setUrls(u);
+          setBroken(new Set(paths.filter((p) => !u[p])));
+        },
+        () => {
+          if (alive && left > 0) timer = window.setTimeout(() => attempt(left - 1), 5000);
+        }
+      );
+    attempt(3);
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
     // `key` résume `img`, qui est un nouveau tableau à chaque lecture du fil.
   }, [key]);
