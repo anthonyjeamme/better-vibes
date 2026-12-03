@@ -356,7 +356,7 @@ export default function TaskDetail({
         {/* Markdown: the agent writes lists, paths, `code`. Rendered as
             plain text, all of that became a slab. */}
         <div {...cn("prose")}>
-          <Markdown projectId={projectId}>{task.result}</Markdown>
+          <Markdown projectId={projectId} images>{task.result}</Markdown>
         </div>
       </section>
     )}

@@ -344,3 +344,16 @@
     opacity: 1;
   }
 }
+
+// Les images que la réponse nomme, en vignettes sous le texte. Elles passent à
+// la ligne : trois captures côte à côte se comparent d'un coup d'œil.
+.shots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+
+  > button {
+    max-width: 220px;
+  }
+}

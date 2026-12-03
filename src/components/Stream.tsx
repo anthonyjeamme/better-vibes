@@ -962,7 +962,7 @@ function EntryViewBase({
 function Answer({ text, projectId }: { text: string; projectId: string }) {
   return (
     <Message className={cn("agent").className} text={text}>
-      <Markdown projectId={projectId}>{text}</Markdown>
+      <Markdown projectId={projectId} images>{text}</Markdown>
     </Message>
   );
 }

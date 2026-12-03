@@ -1,5 +1,5 @@
 import { isValidElement, memo, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { invoke } from "@tauri-apps/api/core";
 import getClassName from "../lib/classname";
@@ -8,6 +8,8 @@ import { looksLikePath } from "../lib/docpath";
 import { openDoc } from "../store/openDoc";
 import CopyButton from "./CopyButton";
 import TaskChip, { TASK_ID } from "./TaskChip";
+import Shot from "./Shot";
+import { imagePaths } from "../lib/agentImages";
 import { translate } from "../i18n";
 import styles from "./Markdown.module.scss";
 
@@ -31,6 +33,17 @@ function textOf(node: ReactNode): string {
 }
 
 /**
+ * Le filtre d'adresses de `react-markdown`, sauf pour un chemin Windows.
+ *
+ * `C:/captures/a.png` commence comme un protocole — `c:` — inconnu, et le
+ * filtre l'effaçait : l'image devenait une adresse vide. Une lettre de lecteur
+ * seule n'est pas un schéma ; le reste passe toujours par le filtre.
+ */
+function keepDrive(url: string): string {
+  return /^[A-Za-z]:[\\/]/.test(url) ? url : defaultUrlTransform(url);
+}
+
+/**
  * Markdown rendering of messages.
  * Links NEVER navigate inside the webview — they go to the system browser,
  * or the application disappears under the page it opened.
@@ -38,16 +51,27 @@ function textOf(node: ReactNode): string {
 function MarkdownBase({
   children,
   projectId,
+  images = false,
 }: {
   children: string;
   /** Without it a task identifier stays an identifier: a chip has to be able
    *  to look the task up, and tasks are per project. */
   projectId?: string;
+  /**
+   * Montrer, sous le texte, les images qu'il nomme — voir `lib/agentImages`.
+   *
+   * Pour ce qu'un agent écrit, pas pour un document : un `.md` du dépôt cite
+   * ses images relativement à **son** dossier, et une galerie sous une note
+   * serait du bruit qu'on n'a pas demandé.
+   */
+  images?: boolean;
 }) {
+  const shots = images ? imagePaths(children, { inPlace: true }) : [];
   return (
     <div {...cn("Markdown")}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        urlTransform={keepDrive}
         components={{
           // A table can be wider than the column it lands in, and the only
           // honest answer is to let it scroll on its own rather than squeeze
@@ -75,6 +99,21 @@ function MarkdownBase({
               />
             </div>
           ),
+          /* Une image Markdown qui pointe dans le projet : la vignette, là où
+           * elle est écrite. Le `<img>` nu chargeait un chemin relatif depuis
+           * l'adresse de l'appli — c'est-à-dire nulle part. Une adresse web,
+           * elle, garde le rendu ordinaire. */
+          img: ({ src, alt }) => {
+            const url = typeof src === "string" ? src : "";
+            if (!url || /^(https?:|data:|blob:)/i.test(url)) return <img src={url} alt={alt} />;
+            let path = url;
+            try {
+              path = decodeURI(url);
+            } catch {
+              /* écrit tel quel : on le garde tel quel */
+            }
+            return <Shot path={path} projectId={projectId} />;
+          },
           table: ({ children }) => (
             <div {...cn("tableWrap")}>
               <table>{children}</table>
@@ -153,6 +192,13 @@ function MarkdownBase({
       >
         {children}
       </ReactMarkdown>
+      {shots.length > 0 && (
+        <div {...cn("shots")}>
+          {shots.map((p) => (
+            <Shot key={p} path={p} projectId={projectId} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

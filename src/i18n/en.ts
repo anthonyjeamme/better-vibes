@@ -343,6 +343,7 @@ const en = {
 
   shot: {
     copy: "Copy",
+    missing: "Image not found",
   },
 
   bottom: {

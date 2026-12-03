@@ -126,12 +126,175 @@ pub(crate) fn thumb(path: &std::path::Path, max: Option<u32>) -> Result<String, 
 /// The full-size view asks for more, and it's the same path rather than a
 /// second command: one decoder, one list of formats, one place to be wrong.
 #[tauri::command]
-pub async fn file_thumb(path: String, max: Option<u32>) -> Result<String, String> {
-    if !showable(std::path::Path::new(&path)) {
+pub async fn file_thumb(
+    store: tauri::State<'_, SharedStore>,
+    path: String,
+    max: Option<u32>,
+    project_id: Option<String>,
+) -> Result<String, String> {
+    let path = resolve(&store, project_id.as_deref(), &path)?;
+    if !showable(&path) {
         return Err("not an image".into());
     }
+    if !path.is_file() {
+        return Err(MISSING.into());
+    }
 
-    tauri::async_runtime::spawn_blocking(move || thumb(std::path::Path::new(&path), max))
+    tauri::async_runtime::spawn_blocking(move || thumb(&path, max))
         .await
         .map_err(|e| format!("thumbnail interrupted: {e}"))?
+}
+
+/// Ce que rend une image absente — un mot que la page reconnaît, pour dessiner
+/// « introuvable » plutôt qu'un lien mort.
+const MISSING: &str = "missing";
+
+/// Un chemin tel qu'un agent l'écrit, ramené à un fichier.
+///
+/// L'agent écrit `captures/rive2/apres.png` : relatif à **son** dossier, qui
+/// est la racine du projet. Sans le projet, un chemin relatif ne désigne rien
+/// — on le rend tel quel, et c'est le disque qui dira qu'il n'existe pas.
+/// `file://` est toléré : certains agents l'écrivent pour faire « lien ».
+pub(crate) fn resolve(
+    store: &SharedStore,
+    project_id: Option<&str>,
+    raw: &str,
+) -> Result<std::path::PathBuf, String> {
+    let mut s = raw.trim();
+    if let Some(rest) = s.strip_prefix("file:///") {
+        s = rest;
+    } else if let Some(rest) = s.strip_prefix("file://") {
+        s = rest;
+    }
+    let p = std::path::PathBuf::from(s);
+    if p.is_absolute() {
+        return Ok(p);
+    }
+    match project_id {
+        Some(id) => Ok(crate::projects::root_of(store, id)?.join(s.trim_start_matches("./"))),
+        None => Ok(p),
+    }
+}
+
+/// Une image du projet, prête à partir vers le téléphone.
+#[derive(serde::Serialize)]
+pub struct PhoneImage {
+    /// Stable tant que le fichier ne change pas : le même nom dans le seau,
+    /// donc pas de second envoi pour une image déjà partie.
+    key: String,
+    /// Le JPEG, en base64 — un tableau d'octets en JSON pèse quatre fois plus.
+    /// Vide quand on n'a demandé que la clé.
+    data: String,
+}
+
+/// Le côté le plus long qu'on envoie : assez pour lire une capture d'écran sur
+/// un téléphone, sans en faire un téléchargement.
+const PHONE_SIDE: u32 = 1280;
+const PHONE_QUALITY: u8 = 70;
+
+/// La clé d'une image (et, si `bytes`, l'image elle-même, réduite et compressée).
+///
+/// `None` : le fichier n'existe pas. La clé hache le chemin, la taille et la
+/// date : relire une capture refaite au même endroit l'envoie de nouveau, et
+/// relire le même fil cent fois ne l'envoie qu'une.
+#[tauri::command]
+pub async fn image_for_phone(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    path: String,
+    bytes: bool,
+) -> Result<Option<PhoneImage>, String> {
+    let path = resolve(&store, Some(&project_id), &path)?;
+    if !showable(&path) {
+        return Err("not an image".into());
+    }
+    let Some(key) = phone_key(&path) else {
+        return Ok(None);
+    };
+    if !bytes {
+        return Ok(Some(PhoneImage { key, data: String::new() }));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(Some(PhoneImage {
+            key,
+            data: crate::captures::base64(&phone_jpeg(&path)?),
+        }))
+    })
+    .await
+    .map_err(|e| format!("image interrupted: {e}"))?
+}
+
+/// La clé d'un fichier, `None` s'il n'existe pas.
+///
+/// FNV-1a sur chemin, taille et date : stable d'une version de Rust à l'autre,
+/// contrairement au `DefaultHasher` — une clé qui changerait à la mise à jour
+/// renverrait toutes les images.
+pub(crate) fn phone_key(path: &std::path::Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let stamp = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in format!("{}|{}|{}", path.to_string_lossy(), meta.len(), stamp).bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    Some(format!("{h:016x}"))
+}
+
+/// L'image réduite à `PHONE_SIDE` et ré-encodée en JPEG.
+pub(crate) fn phone_jpeg(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let img = image::open(path).map_err(|e| format!("unreadable image: {e}"))?;
+    let small = img.thumbnail(PHONE_SIDE, PHONE_SIDE).to_rgb8();
+    let mut buf = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, PHONE_QUALITY)
+        .encode_image(&small)
+        .map_err(|e| format!("cannot encode: {e}"))?;
+    Ok(buf.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phone_copy_is_smaller_and_keyed() {
+        let dir = std::env::temp_dir().join(format!("bv-phone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shot.png");
+        image::RgbaImage::from_fn(3000, 2000, |x, y| {
+            image::Rgba([(x % 256) as u8, (y % 256) as u8, 128, 255])
+        })
+        .save(&path)
+        .unwrap();
+
+        let key = phone_key(&path).expect("present");
+        assert_eq!(key.len(), 16);
+        assert_eq!(phone_key(&path), Some(key));
+        assert_eq!(phone_key(&dir.join("absent.png")), None);
+
+        let jpeg = phone_jpeg(&path).unwrap();
+        let back = image::load_from_memory(&jpeg).unwrap();
+        assert_eq!((back.width(), back.height()), (1280, 853));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Les vraies captures d'un projet, quand on en désigne un :
+    /// `BV_REAL_SHOTS=C:/…/captures/rive2 cargo test real_shots -- --nocapture`.
+    #[test]
+    fn real_shots() {
+        let Ok(dir) = std::env::var("BV_REAL_SHOTS") else { return };
+        for e in std::fs::read_dir(dir).unwrap().flatten().take(4) {
+            let p = e.path();
+            if !showable(&p) {
+                continue;
+            }
+            let before = std::fs::metadata(&p).unwrap().len();
+            let jpeg = phone_jpeg(&p).unwrap();
+            println!("{} : {} Ko -> {} Ko", p.display(), before / 1024, jpeg.len() / 1024);
+        }
+    }
 }

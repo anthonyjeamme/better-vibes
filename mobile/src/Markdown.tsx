@@ -19,6 +19,11 @@ export default function Markdown({ children }: { children: string }) {
               {children}
             </a>
           ),
+          // Une image du projet n'a pas d'adresse ici : le poste en envoie une
+          // copie, montrée sous le message (`Shots.tsx`). Seule une adresse web
+          // s'affiche sur place.
+          img: ({ src, alt }) =>
+            typeof src === "string" && /^https?:/i.test(src) ? <img src={src} alt={alt} /> : null,
           // Un tableau plus large que l'écran défile seul, sans pousser la page.
           table: ({ children }) => (
             <div className="table-wrap">

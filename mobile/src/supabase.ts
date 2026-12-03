@@ -68,6 +68,9 @@ export interface Item {
   /** Déposé par l'assistant vocal (le connecteur), qui reformule. */
   voice?: boolean;
   steering?: boolean;
+  /** Les images que l'agent nomme : le chemin écrit, et sa copie dans le seau
+   *  `attachments` — absente quand le fichier n'existe pas sur le poste. */
+  img?: { p: string; s?: string }[];
 }
 
 export interface AskOption {

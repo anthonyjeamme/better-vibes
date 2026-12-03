@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Copy, X } from "lucide-react";
+import { Copy, ImageOff, X } from "lucide-react";
 import { createPortal } from "react-dom";
 import getClassName from "../lib/classname";
 import { useContextMenu } from "./ContextMenu";
@@ -19,11 +19,16 @@ const cn = getClassName(styles);
  */
 const cache = new Map<string, Promise<string>>();
 
-function load(path: string, max: number): Promise<string> {
-  const key = `${max}|${path}`;
+/**
+ * `projectId` : un chemin relatif — celui qu'un agent écrit, `captures/a.png` —
+ * se lit depuis la racine de ce projet. Sans lui, seul un chemin absolu mène
+ * quelque part.
+ */
+function load(path: string, max: number, projectId?: string): Promise<string> {
+  const key = `${max}|${projectId ?? ""}|${path}`;
   let p = cache.get(key);
   if (!p) {
-    p = invoke<string>("file_thumb", { path, max });
+    p = invoke<string>("file_thumb", { path, max, projectId });
     cache.set(key, p);
     // A failure isn't kept: the file may appear later, and a poisoned entry
     // would make it invisible for the rest of the session.
@@ -61,19 +66,27 @@ const PEEK = 900;
  * — an image's size isn't known before it is decoded, so nothing can be
  * computed in advance.
  */
-function Peek({ path, from }: { path: string; from: DOMRect }) {
+function Peek({
+  path,
+  from,
+  projectId,
+}: {
+  path: string;
+  from: DOMRect;
+  projectId?: string;
+}) {
   const [src, setSrc] = useState("");
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let dead = false;
-    void load(path, PEEK)
+    void load(path, PEEK, projectId)
       .then((d) => !dead && setSrc(d))
       .catch(() => {});
     return () => {
       dead = true;
     };
-  }, [path]);
+  }, [path, projectId]);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -130,8 +143,11 @@ export default function Shot({
   path,
   inline = false,
   onRemove,
+  projectId,
 }: {
   path: string;
+  /** Pour lire un chemin relatif depuis la racine du projet — voir `load`. */
+  projectId?: string;
   /**
    * Named inside a sentence rather than standing on its own line.
    *
@@ -150,6 +166,8 @@ export default function Shot({
   onRemove?: () => void;
 }) {
   const [src, setSrc] = useState("");
+  /** Le fichier n'a pas pu être lu : absent, ou pas une image. */
+  const [lost, setLost] = useState(false);
   const [full, setFull] = useState("");
   const [open, setOpen] = useState(false);
 
@@ -220,7 +238,7 @@ export default function Shot({
    * dans un `ClipboardItem`. On a exactement ce qu'il faut sous la main.
    */
   const copy = async () => {
-    const url = await load(path, 2000);
+    const url = await load(path, 2000, projectId);
     const pixels = await (await fetch(url)).blob();
     await navigator.clipboard.write([
       new ClipboardItem({
@@ -240,24 +258,25 @@ export default function Shot({
 
   useEffect(() => {
     let dead = false;
-    void load(path, 300)
+    setLost(false);
+    void load(path, 300, projectId)
       .then((d) => !dead && setSrc(d))
-      .catch(() => {});
+      .catch(() => !dead && setLost(true));
     return () => {
       dead = true;
     };
-  }, [path]);
+  }, [path, projectId]);
 
   useEffect(() => {
     if (!open || full) return;
     let dead = false;
-    void load(path, 2000)
+    void load(path, 2000, projectId)
       .then((d) => !dead && setFull(d))
       .catch(() => {});
     return () => {
       dead = true;
     };
-  }, [open, full, path]);
+  }, [open, full, path, projectId]);
 
   // Nothing while it decodes: a broken frame that then fills in is worse than a
   // beat of nothing, and the beat is short.
@@ -265,6 +284,19 @@ export default function Shot({
   // **Inline is the exception**, and it has to be: the pill stands in the middle
   // of a sentence. Vanishing there would take a word out of what was written —
   // so it shows its name, with or without the picture.
+  //
+  // **Un fichier absent se dit**, lui : un agent annonce une capture qu'il n'a
+  // pas écrite, ou l'a effacée depuis — rien du tout ferait croire qu'elle
+  // charge encore, un lien mort ferait cliquer pour rien.
+  if (lost && !inline) {
+    return (
+      <span {...cn("lost")} title={path}>
+        <ImageOff size={13} strokeWidth={1.75} />
+        <span>{translate("shot.missing")}</span>
+        <code>{niceName(path)}</code>
+      </span>
+    );
+  }
   if (!src && !inline) return null;
 
   return (
@@ -305,7 +337,7 @@ export default function Shot({
       )}
       {menu.portal}
 
-      {at && !open && <Peek path={path} from={at} />}
+      {at && !open && <Peek path={path} from={at} projectId={projectId} />}
 
       {open &&
         createPortal(

@@ -360,6 +360,7 @@ pub fn run() {
             mcp::ask_answer,
             mcp::mcp_reply,
             attachments::file_thumb,
+            attachments::image_for_phone,
             icon::project_icon,
             icon::project_pick_icon,
             icon::project_clear_icon,

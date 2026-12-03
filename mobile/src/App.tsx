@@ -19,6 +19,7 @@ import {
 } from "./supabase";
 import { answer, reply, dismiss, freshId, send, useData, useThread, type Data } from "./data";
 import Markdown from "./Markdown";
+import Shots from "./Shots";
 import Consent, { isConsent } from "./Consent";
 import {
   ChainBody,
@@ -635,6 +636,7 @@ function ThreadBody({ data, conv }: { data: Data; conv: Conversation }) {
         ) : (
           <div key={i} className="msg agent">
             <Markdown>{m.t}</Markdown>
+            {m.img && <Shots img={m.img} />}
           </div>
         )
       )}

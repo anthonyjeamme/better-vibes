@@ -216,3 +216,23 @@
   font-size: 10.5px;
   color: var(--text-faint);
 }
+
+// Une image annoncée mais absente : une ligne qui le dit, à la place de la
+// vignette. Discrète — c'est un constat, pas une alerte.
+.lost {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 7px;
+  color: var(--text-muted);
+  font-size: 0.9em;
+
+  code {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

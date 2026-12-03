@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { links, remote } from "./remote";
+import { imagePaths } from "../lib/agentImages";
 
 /**
  * Le fil d'une conversation, et ce qui s'y passe, portés au téléphone.
@@ -62,15 +63,149 @@ async function load(conversation: string, project: string): Promise<Item[]> {
   return items;
 }
 
-async function publish(conversation: string) {
+/**
+ * Une image nommée par l'agent, telle que le téléphone la reçoit : le chemin
+ * écrit (`p`), et sa copie dans le seau (`s`). Sans `s`, le fichier n'existe
+ * pas sur le poste — le téléphone le dit au lieu d'afficher un lien mort.
+ */
+interface Img {
+  p: string;
+  s?: string;
+}
+
+/**
+ * Les images d'une conversation, envoyées au téléphone.
+ *
+ * Le téléphone ne voit pas le disque du PC : un chemin n'y mène nulle part. On
+ * envoie donc une copie — réduite à 1280 pixels, en JPEG, par
+ * `image_for_phone` — dans le seau privé `attachments`, sous
+ * `<compte>/out/<conversation>/<clé>.jpg`. Les règles du seau (voir
+ * `supabase/attachments.sql`) ne laissent lire ce dossier qu'au compte qui
+ * l'a écrit ; le téléphone y accède par une adresse signée, de courte durée.
+ *
+ * La clé suit le fichier (chemin, taille, date) : republier le fil ne renvoie
+ * rien de ce qui est déjà parti. Et ce que le fil ne nomme plus est effacé —
+ * le seau ne garde que les images des quarante derniers messages.
+ */
+const uploaded = new Map<string, Set<string>>();
+
+async function folderOf(): Promise<string | null> {
+  const c = remote.client();
+  if (!c) return null;
+  const { data } = await c.auth.getSession();
+  return data.session ? `${data.session.user.id}/out` : null;
+}
+
+function bytesOf(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function images(
+  project: string,
+  row: string,
+  items: Item[]
+): Promise<Map<Item, Img[]>> {
+  const out = new Map<Item, Img[]>();
+  const c = remote.client();
+  const root = await folderOf();
+  if (!c || !root) return out;
+  const dir = `${root}/${row}`;
+  const bucket = c.storage.from("attachments");
+
+  let have = uploaded.get(row);
+  if (!have) {
+    const l = await bucket.list(dir, { limit: 1000 });
+    have = new Set((l.data ?? []).map((f) => f.name));
+    uploaded.set(row, have);
+  }
+
+  const used = new Set<string>();
+  for (const item of items) {
+    if (item.k !== "agent") continue;
+    const paths = imagePaths(item.t);
+    if (!paths.length) continue;
+    const list: Img[] = [];
+    for (const p of paths) {
+      try {
+        const meta = await invoke<{ key: string } | null>("image_for_phone", {
+          projectId: project,
+          path: p,
+          bytes: false,
+        });
+        if (!meta) {
+          list.push({ p });
+          continue;
+        }
+        const name = `${meta.key}.jpg`;
+        if (!have.has(name)) {
+          const img = await invoke<{ data: string } | null>("image_for_phone", {
+            projectId: project,
+            path: p,
+            bytes: true,
+          });
+          if (!img) {
+            list.push({ p });
+            continue;
+          }
+          const up = await bucket.upload(`${dir}/${name}`, bytesOf(img.data), {
+            contentType: "image/jpeg",
+          });
+          // Déjà là (un autre poste, une vie précédente) : c'est ce qu'on voulait.
+          if (up.error && !/exist|duplicate/i.test(up.error.message)) throw up.error;
+          have.add(name);
+        }
+        used.add(name);
+        list.push({ p, s: `${dir}/${name}` });
+      } catch (e) {
+        // Illisible, ou le seau a refusé : le message part sans cette image,
+        // et dit qu'elle manque plutôt que de bloquer tout le fil.
+        console.warn("[thread] image", p, e);
+        list.push({ p });
+      }
+    }
+    out.set(item, list);
+  }
+
+  const stale = [...have].filter((n) => !used.has(n));
+  if (stale.length) {
+    const r = await bucket.remove(stale.map((n) => `${dir}/${n}`));
+    if (!r.error) for (const n of stale) have.delete(n);
+  }
+  return out;
+}
+
+/** Une publication à la fois par fil : deux envois d'image croisés écriraient
+ *  le fil dans le désordre, et le plus ancien gagnerait. */
+const publishing = new Map<string, Promise<void>>();
+
+function publish(conversation: string): Promise<void> {
+  const next = (publishing.get(conversation) ?? Promise.resolve())
+    .then(() => write(conversation))
+    .catch((e) => console.warn("[thread] publish", e));
+  publishing.set(conversation, next);
+  return next;
+}
+
+async function write(conversation: string) {
   const c = remote.client();
   const l = links.get(conversation);
   const items = threads.get(conversation);
   if (!c || !l || !items) return;
+  const shown = items.slice(-KEEP);
+  const imgs = await images(l.project, l.row, shown).catch((e) => {
+    console.warn("[thread] images", e);
+    return new Map<Item, Img[]>();
+  });
   const r = await c
     .from("conversations")
     .update({
-      transcript: items.slice(-KEEP).map((i) => ({ ...i, t: i.t.slice(0, ITEM_MAX) })),
+      transcript: shown.map((i) => {
+        const img = imgs.get(i);
+        return { ...i, t: i.t.slice(0, ITEM_MAX), ...(img?.length ? { img } : {}) };
+      }),
       updated_at: new Date().toISOString(),
     })
     .eq("id", l.row);

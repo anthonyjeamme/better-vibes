@@ -709,6 +709,19 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
          sa réponse ; tu ne codes qu'après un « validé ».\n",
     );
 
+    // --- montrer une image
+    //
+    // Le fil reconnaît les chemins d'images qu'un agent écrit et les montre en
+    // vignettes, au PC et au téléphone (`lib/agentImages`). Encore faut-il
+    // qu'il les écrive : sans cette ligne, il décrit la capture qu'il vient de
+    // prendre au lieu de la donner.
+    out.push_str(
+        "\nPour montrer une image à l'humain (capture, rendu), écris son chemin dans\n\
+         ton message — relatif au projet ou absolu, entre guillemets obliques, ou\n\
+         `![légende](chemin)`. Le fil l'affiche en vignette, au PC comme au\n\
+         téléphone ; inutile de la décrire en plus.\n",
+    );
+
     // --- comment on parle ici
     //
     // **Une contrainte d'affichage, dite comme telle.** Le fil replie tout ce
