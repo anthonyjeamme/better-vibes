@@ -56,7 +56,7 @@ export default function Shots({ img }: { img: { p: string; s?: string; far?: tru
     let alive = true;
     // Une adresse refusée par le seau (image effacée depuis) : la vignette dit
     // « introuvable ». Un échec du réseau, lui, se retente — trois fois, cinq
-    // secondes d'écart — plutôt que de figer l'image en absente.
+    // secondes d'écart — avant de la dire introuvable.
     let timer: number | undefined;
     const attempt = (left: number) =>
       void sign(paths).then(
@@ -66,7 +66,11 @@ export default function Shots({ img }: { img: { p: string; s?: string; far?: tru
           setBroken(new Set(paths.filter((p) => !u[p])));
         },
         () => {
-          if (alive && left > 0) timer = window.setTimeout(() => attempt(left - 1), 5000);
+          if (!alive) return;
+          if (left > 0) timer = window.setTimeout(() => attempt(left - 1), 5000);
+          // Les essais épuisés : on le dit plutôt que d'attendre sans fin. Le
+          // prochain changement du fil (ou sa réouverture) retentera.
+          else setBroken(new Set(paths));
         }
       );
     attempt(3);
