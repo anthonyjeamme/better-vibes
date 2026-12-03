@@ -181,15 +181,30 @@ const STATE: Record<Conv["state"], string> = {
   waiting: "attend sa réponse",
 };
 
-/** Une ligne à dire, pas du markdown : sans titres, sans blocs, sans retours. */
-function plain(s: string, max: number) {
+/**
+ * Une ligne à dire, pas du markdown : sans titres, sans balises, sans retours.
+ * Le contenu des blocs de code reste : c'est souvent là que sont les chiffres.
+ * Sans `max`, rien n'est coupé.
+ */
+function plain(s: string, max = Infinity) {
   const t = s
-    .replace(/```[\s\S]*?```/g, " (code) ")
+    .replace(/```\w*\n?/g, " ")
     .replace(/[#*_`>|]/g, "")
     .replace(/\s+/g, " ")
     .trim();
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
+
+/** La fin seulement : c'est là qu'un agent conclut, donne ses chiffres, pose
+ *  sa question. */
+function tail(s: string, max: number) {
+  const t = plain(s);
+  return t.length > max ? `…${t.slice(-(max - 1))}` : t;
+}
+
+/** Les messages de l'agent rendus en entier, en partant du dernier. Les plus
+ *  anciens sont coupés : ils situent, les derniers disent où on en est. */
+const WHOLE = 2;
 
 function ago(iso: string) {
   const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
@@ -254,7 +269,9 @@ async function seeConversations(user: string, args: { projet?: string }) {
     const mine = convs.filter((x) => x.project_id === pr.id).slice(0, 12);
     if (!mine.length) out.push("  (aucune conversation)");
     for (const x of mine) {
-      const last = x.last_reply ? ` Dernière réponse : « ${plain(x.last_reply, 180)} »` : "";
+      // La fin de la réponse, pas son début : une liste de douze réponses
+      // entières serait trop longue à dire. Le tout se lit par lire_conversation.
+      const last = x.last_reply ? ` Fin de la dernière réponse : « ${tail(x.last_reply, 400)} »` : "";
       out.push(
         `  - « ${x.title || "Sans titre"} » [conversation_id: ${x.id}] — ${STATE[x.state] ?? x.state}, ${ago(x.updated_at)}.${last}`
       );
@@ -296,15 +313,26 @@ async function readConversation(user: string, args: { conversation_id?: string }
   }
   for (const q of (a.data ?? []) as { question: string }[]) {
     out.push(
-      `Il attend une réponse : « ${plain(q.question, 300)} ». À valider depuis l'app mobile Better Vibes ou le PC.`
+      `Il attend une réponse : « ${plain(q.question)} ». À valider depuis l'app mobile Better Vibes ou le PC.`
     );
   }
   const items = (x.transcript ?? []).slice(-6);
   if (items.length) {
+    // Les WHOLE derniers messages de l'agent, entiers ; avant, 600 caractères.
+    let agents = 0;
+    const whole = new Set<number>();
+    for (let n = items.length - 1; n >= 0 && agents < WHOLE; n--) {
+      if (items[n].k === "agent") {
+        whole.add(n);
+        agents++;
+      }
+    }
     out.push("Derniers messages :");
-    for (const i of items) out.push(`${i.k === "user" ? "Lui" : "Agent"} : ${plain(i.t, 600)}`);
+    items.forEach((i, n) =>
+      out.push(`${i.k === "user" ? "Lui" : "Agent"} : ${whole.has(n) ? plain(i.t) : plain(i.t, 600)}`)
+    );
   } else if (x.last_reply) {
-    out.push(`Dernière réponse : ${plain(x.last_reply, 1200)}`);
+    out.push(`Dernière réponse : ${plain(x.last_reply)}`);
   }
   return out.join("\n");
 }
