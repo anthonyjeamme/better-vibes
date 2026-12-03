@@ -40,7 +40,7 @@ async function sign(paths: string[]): Promise<Record<string, string>> {
 
 const nameOf = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
 
-export default function Shots({ img }: { img: { p: string; s?: string }[] }) {
+export default function Shots({ img }: { img: { p: string; s?: string; far?: true }[] }) {
   const [urls, setUrls] = useState<Record<string, string>>({});
   /** Échec de chargement d'une adresse : effacée depuis, ou pas encore là. */
   const [broken, setBroken] = useState<Set<string>>(new Set());
@@ -68,7 +68,8 @@ export default function Shots({ img }: { img: { p: string; s?: string }[] }) {
           return (
             <div key={i.p} className="shot-lost">
               <ImageOff size={13} strokeWidth={1.75} />
-              <span>Image introuvable</span>
+              {/* Hors du projet, le poste ne l'envoie pas : elle reste sur le PC. */}
+              <span>{i.far ? "Hors du projet — visible sur le PC" : "Image introuvable"}</span>
               <code>{nameOf(i.p)}</code>
             </div>
           );

@@ -71,6 +71,8 @@ async function load(conversation: string, project: string): Promise<Item[]> {
 interface Img {
   p: string;
   s?: string;
+  /** Hors du projet : jamais envoyée — voir `inside`, côté Rust. */
+  far?: true;
 }
 
 /**
@@ -160,6 +162,10 @@ async function images(
         used.add(name);
         list.push({ p, s: `${dir}/${name}` });
       } catch (e) {
+        if (String(e).includes("outside project")) {
+          list.push({ p, far: true });
+          continue;
+        }
         // Illisible, ou le seau a refusé : le message part sans cette image,
         // et dit qu'elle manque plutôt que de bloquer tout le fil.
         console.warn("[thread] image", p, e);

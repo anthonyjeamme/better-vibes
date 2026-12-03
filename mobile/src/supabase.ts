@@ -70,7 +70,7 @@ export interface Item {
   steering?: boolean;
   /** Les images que l'agent nomme : le chemin écrit, et sa copie dans le seau
    *  `attachments` — absente quand le fichier n'existe pas sur le poste. */
-  img?: { p: string; s?: string }[];
+  img?: { p: string; s?: string; far?: true }[];
 }
 
 export interface AskOption {

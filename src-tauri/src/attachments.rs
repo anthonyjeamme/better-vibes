@@ -211,6 +211,10 @@ pub async fn image_for_phone(
     let Some(key) = phone_key(&path) else {
         return Ok(None);
     };
+    let root = crate::projects::root_of(&store, &project_id)?;
+    if !inside(&root, &path) {
+        return Err(OUTSIDE.into());
+    }
     if !bytes {
         return Ok(Some(PhoneImage { key, data: String::new() }));
     }
@@ -222,6 +226,23 @@ pub async fn image_for_phone(
     })
     .await
     .map_err(|e| format!("image interrupted: {e}"))?
+}
+
+/// Ce que rend une image hors du projet : elle ne part pas vers le téléphone.
+const OUTSIDE: &str = "outside project";
+
+/// Le fichier est-il dans le projet — liens et `..` résolus ?
+///
+/// **La seule porte vers le seau.** L'agent nomme ce qu'il veut, et un texte
+/// piégé peut lui faire écrire le chemin d'un scan dans le dossier personnel.
+/// Au PC, la vignette ne sort pas de la machine ; vers le téléphone, elle
+/// partirait sur Supabase sans que personne l'ait décidé. On n'envoie donc que
+/// ce qui est déjà dans le dépôt.
+pub(crate) fn inside(root: &std::path::Path, path: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(root), std::fs::canonicalize(path)) {
+        (Ok(r), Ok(p)) => p.starts_with(r),
+        _ => false,
+    }
 }
 
 /// La clé d'un fichier, `None` s'il n'existe pas.
@@ -275,6 +296,12 @@ mod tests {
         assert_eq!(key.len(), 16);
         assert_eq!(phone_key(&path), Some(key));
         assert_eq!(phone_key(&dir.join("absent.png")), None);
+        assert!(inside(&dir, &path));
+        assert!(!inside(&dir.join("sub"), &path));
+        let outside = std::env::temp_dir().join(format!("bv-out-{}.png", std::process::id()));
+        std::fs::copy(&path, &outside).unwrap();
+        assert!(!inside(&dir, &dir.join("..").join(outside.file_name().unwrap())));
+        std::fs::remove_file(&outside).ok();
 
         let jpeg = phone_jpeg(&path).unwrap();
         let back = image::load_from_memory(&jpeg).unwrap();
