@@ -1231,6 +1231,41 @@ function said(key: string, s: Said) {
   void acp.said(key, s).catch(() => {});
 }
 
+/**
+ * Un fil déclaré mort qui parle encore n'est pas mort.
+ *
+ * Le filet sous `onClosed` : si une fin de processus a encore été lue à tort,
+ * la première ligne de l'agent la dément. On retire le bandeau « arrêté en
+ * plein tour » s'il est le dernier avertissement du fil, et on rouvre le tour
+ * — sa vraie fin le refermera, `onTurnEnd` ne descend jamais sous zéro.
+ */
+const TURN_UPDATES = new Set([
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+  "plan",
+]);
+
+function revive(key: string) {
+  const st = stateOf(key);
+  if (st.status !== "dead") return;
+  const died = translate("conversation.died");
+  let at = st.entries.length - 1;
+  while (at >= 0 && st.entries[at].kind !== "error") at--;
+  const entries =
+    at >= 0 && (st.entries[at] as { text?: string }).text === died
+      ? [...st.entries.slice(0, at), ...st.entries.slice(at + 1)]
+      : st.entries;
+  set(key, {
+    status: "busy",
+    error: null,
+    inFlight: Math.max(1, st.inFlight),
+    busySince: st.busySince || Date.now(),
+    entries,
+  });
+}
+
 /** Merges successive chunks of the same kind. */
 function push(key: string, e: Entry) {
   const state = stateOf(key);
@@ -1357,6 +1392,9 @@ function wire(): Promise<unknown> {
       const u = n.params.update as Record<string, never> & {
         sessionUpdate: string;
       };
+      // Seulement ce qui est un tour en train de se faire : une annonce de
+      // commandes ou de réglages arrive aussi d'un agent qui n'a pas démarré.
+      if (TURN_UPDATES.has(u.sessionUpdate)) revive(key);
 
       switch (u.sessionUpdate) {
         case "agent_message_chunk": {
@@ -1750,14 +1788,21 @@ function wire(): Promise<unknown> {
   );
 
   on(
-    acp.onClosed((key, epoch) => {
+    acp.onClosed((key, epoch, current) => {
       // **Un processus qu'on a déjà remplacé n'a plus le droit de parler pour
       // le fil.** Deux fenêtres qui ouvrent la même conversation démarrent
       // chacune un agent ; le second à finir se voit tué sur place, et sa
       // sortie se referme pendant que le premier répond. Sans ce filtre, sa
       // fin de tuyau tuait un fil vivant — voir `epochs`.
+      //
+      // Rust a le dernier mot quand il le donne : un agent recyclé que le
+      // message suivant a rallumé là-bas porte un numéro que cette fenêtre n'a
+      // jamais appris, et c'est la fin — lente, sur une machine chargée — de
+      // l'ancien qui arrivait ici sous le numéro connu.
+      if (current === false) return;
       const mine = epochs.get(key);
-      if (mine !== undefined && epoch !== 0 && epoch !== mine) return;
+      if (current === undefined && mine !== undefined && epoch !== 0 && epoch !== mine)
+        return;
       const before = stateOf(key);
       // Une mort qu'on a demandée n'est pas une panne : `rebuild` tient l'état
       // de bout en bout, et laisser passer ça ici afficherait « morte » au

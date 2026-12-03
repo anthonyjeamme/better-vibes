@@ -84,6 +84,29 @@ pub struct Agent {
 /// pas se faire passer pour le bon.
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 
+/// Le dernier processus **retenu** pour chaque fil (`projet/conversation`).
+///
+/// L'interface ne peut pas le savoir seule. Quand l'agent a été recyclé, le
+/// message suivant le rallume ici même (`reboot`), sans que la fenêtre ait
+/// rien demandé : elle garde l'ancien numéro. Or sur une machine chargée le
+/// recyclé met des secondes à mourir — sa fin arrivait pendant que le nouveau
+/// travaillait, portait le numéro que la fenêtre connaissait, et le bandeau
+/// « l'agent s'est arrêté en plein tour » couvrait un agent qui répondait.
+///
+/// Écrit à l'insertion dans `AcpState`, jamais effacé : un agent recyclé
+/// qu'on n'a pas remplacé reste le dernier retenu, et sa mort compte. Un
+/// verrou à part et non celui des conversations : la fin du fil de lecture ne
+/// doit attendre personne.
+static CURRENT: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+
+/// Ce processus est-il encore celui qui parle pour son fil ?
+fn is_current(key: &str, epoch: u64) -> bool {
+    held(&CURRENT)
+        .as_ref()
+        .and_then(|m| m.get(key))
+        .is_none_or(|e| *e == epoch)
+}
+
 /// One agent **per conversation**.
 ///
 /// A conversation starts from several places and stays local (charter §2): so
@@ -1004,7 +1027,14 @@ fn spawn_reader(
         }
         // Avec son numéro : la fin de *ce* tuyau-là, pas la fin de la
         // conversation. Voir `Agent::epoch`.
-        let _ = app.emit("acp://closed", json!({ "conversation": key, "epoch": epoch }));
+        //
+        // Et s'il parle encore pour le fil : seul Rust sait qu'un autre l'a
+        // remplacé, voir `CURRENT`.
+        let current = is_current(&format!("{project_id}/{key}"), epoch);
+        let _ = app.emit(
+            "acp://closed",
+            json!({ "conversation": key, "epoch": epoch, "current": current }),
+        );
     });
 }
 
@@ -1993,6 +2023,9 @@ fn boot(
             let stale = guard.remove(&key).unwrap();
             kill_tree_detached(stale.child);
         }
+        held(&CURRENT)
+            .get_or_insert_with(HashMap::new)
+            .insert(key.clone(), epoch);
         guard.insert(key.clone(), agent);
         // Annoncé **sous le verrou** : un réglage posé sur cet agent s'écrit
         // sous le même verrou (`acp_set_config`), donc son annonce ne peut que

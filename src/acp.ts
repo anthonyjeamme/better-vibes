@@ -352,12 +352,15 @@ export const acp = {
    * `epoch` le nomme, lui, et pas la conversation : voir `Agent::epoch` côté
    * Rust. Un fil en voit plusieurs, et celui qui meurt n'est pas toujours celui
    * qui parle — l'appelant compare avec le numéro que `start` lui a rendu.
+   * `current` tranche mieux encore quand il est là : Rust sait si ce processus
+   * avait déjà été remplacé, la fenêtre pas toujours (voir `CURRENT`).
    */
   onClosed: (
-    cb: (conversation: string, epoch: number) => void
+    cb: (conversation: string, epoch: number, current?: boolean) => void
   ): Promise<UnlistenFn> =>
-    listen<{ conversation: string; epoch?: number }>("acp://closed", (e) =>
-      cb(e.payload.conversation, e.payload.epoch ?? 0)
+    listen<{ conversation: string; epoch?: number; current?: boolean }>(
+      "acp://closed",
+      (e) => cb(e.payload.conversation, e.payload.epoch ?? 0, e.payload.current)
     ),
 
   /**
