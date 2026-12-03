@@ -20,6 +20,9 @@ const cases: [string, string, string[], boolean?][] = [
   ["not an image", "`src/lib/path.ts`", []],
   ["png.ts not an image", "src/x.png.ts", []],
   ["list", "- captures/1.png\n- captures/2.jpeg", ["captures/1.png", "captures/2.jpeg"]],
+  ["french quotes glued", "Rendu :\n\n«captures/pics/ru-source-v2.png»\n\nfin", ["captures/pics/ru-source-v2.png"]],
+  ["french quotes spaced", "voir « captures/a b.png » ici", ["captures/a b.png"]],
+  ["curly quotes", "“captures/c.png”", ["captures/c.png"]],
   ["sentence end", "Capture : captures/fin.png.", ["captures/fin.png"]],
 ];
 

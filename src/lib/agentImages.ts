@@ -20,10 +20,20 @@
 /** `![légende](chemin)` — rendu sur place par le Markdown, pas en plus. */
 export const MD_IMAGE = /!\[[^\]\n]*\]\(\s*<?([^)\n>]+?)>?(?:\s+"[^"]*")?\s*\)/g;
 
-/** Entre guillemets obliques ou chevrons : les espaces y sont permises. */
-const QUOTED = /[`<]([^`<>\n]+?\.(?:png|jpe?g|webp|gif))[`>]/gi;
+/**
+ * Entre guillemets obliques, chevrons ou guillemets français : les espaces y
+ * sont permises.
+ *
+ * **Les guillemets français, parce que la consigne les a fait naître.** « Entre
+ * guillemets obliques » voulait dire `…` ; un agent qui écrit en français l'a
+ * lu « … », collé au chemin : `«captures/pics/ru-source-v2.png»`. La recherche
+ * à nu prenait le « avec le chemin, et le fichier, bien présent, était dit
+ * introuvable — au PC comme au téléphone.
+ */
+const QUOTED =
+  /[`<]([^`<>\n]+?\.(?:png|jpe?g|webp|gif))[`>]|«[\s  ]*([^«»\n]+?\.(?:png|jpe?g|webp|gif))[\s  ]*»/gi;
 /** À nu dans la prose : pas d'espace, pas de ponctuation qui l'entoure. */
-const BARE = /[^\s`'"()<>[\]*|]+\.(?:png|jpe?g|webp|gif)(?!\w|\.\w)/gi;
+const BARE = /[^\s`'"()<>[\]*|«»“”‘’]+\.(?:png|jpe?g|webp|gif)(?!\w|\.\w)/gi;
 
 const WEB = /^[a-z][a-z0-9+.-]*:\/\//i;
 
@@ -68,7 +78,7 @@ export function imagePaths(text: string, { inPlace = false } = {}): string[] {
   let rest = text.replace(MD_IMAGE, " ");
   // Les chemins entre guillemets ensuite, ôtés aussi : un chemin à espaces
   // serait sinon repris en morceaux par la recherche à nu.
-  for (const m of rest.matchAll(QUOTED)) add(m[1]);
+  for (const m of rest.matchAll(QUOTED)) add(m[1] ?? m[2]);
   rest = rest.replace(QUOTED, " ");
   for (const m of rest.matchAll(BARE)) add(m[0]);
   return out.slice(0, MAX);
