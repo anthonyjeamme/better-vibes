@@ -129,8 +129,11 @@
   justify-content: center;
   gap: 10px;
   padding: 40px;
+  padding-inline: 72px;
   background: rgb(0 0 0 / 82%);
   cursor: zoom-out;
+  // Le doigt balaie : le navigateur ne doit pas en faire un défilement.
+  touch-action: pinch-zoom;
 
   img {
     max-width: 100%;
@@ -164,6 +167,36 @@
   &:hover {
     background: rgb(255 255 255 / 16%);
   }
+}
+
+// Précédent / suivant, sur les bords : des cibles hautes, qu'on atteint sans
+// viser, et qui ne couvrent pas l'image.
+.nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 72px;
+  border: 0;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 8%);
+  color: var(--n-100);
+  cursor: pointer;
+
+  &:hover {
+    background: rgb(255 255 255 / 16%);
+  }
+}
+
+.prev {
+  left: 14px;
+}
+
+.next {
+  right: 14px;
 }
 
 /* L'aperçu au survol.

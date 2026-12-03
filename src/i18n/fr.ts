@@ -345,6 +345,8 @@ const fr: Partial_<Catalogue> = {
   shot: {
     copy: "Copier",
     missing: "Image introuvable",
+    prev: "Image précédente — ←",
+    next: "Image suivante — →",
   },
 
   bottom: {

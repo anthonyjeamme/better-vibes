@@ -1315,6 +1315,32 @@ button.small.danger {
   color: #fff;
 }
 
+/* Précédente / suivante : discrètes sur les bords, le balayage reste le geste
+ * principal au doigt. */
+.lightbox-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.lightbox-nav.prev {
+  left: 6px;
+}
+
+.lightbox-nav.next {
+  right: 6px;
+}
+
 .lightbox-name {
   color: var(--muted);
   font-size: 12px;

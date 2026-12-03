@@ -344,6 +344,8 @@ const en = {
   shot: {
     copy: "Copy",
     missing: "Image not found",
+    prev: "Previous image — ←",
+    next: "Next image — →",
   },
 
   bottom: {

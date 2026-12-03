@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Copy, ImageOff, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, ImageOff, X } from "lucide-react";
 import { createPortal } from "react-dom";
 import getClassName from "../lib/classname";
 import { useContextMenu } from "./ContextMenu";
@@ -131,6 +131,164 @@ function Peek({
   );
 }
 
+
+/** Une image de la visionneuse : ce qu'il faut pour la relire. */
+type Pic = { path: string; projectId?: string };
+
+/**
+ * Le défilant qui contient la vignette — le fil, ou sa case dans la grille.
+ *
+ * C'est lui qui borne « les images de la conversation » : deux fils côte à
+ * côte ont chacun le leur, et la visionneuse ne passe pas de l'un à l'autre.
+ */
+function scopeOf(el: Element): ParentNode {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if (o === "auto" || o === "scroll") return p;
+  }
+  return document;
+}
+
+/**
+ * Les images voisines, dans l'ordre où on les lit, lues **dans la page** au
+ * moment du geste plutôt que tenues dans un registre : ce qui est affiché est
+ * exactement ce qu'on peut parcourir, ni plus ni moins. Un même fichier montré
+ * deux fois (pastille puis vignette) ne compte qu'une fois.
+ */
+function galleryFrom(el: Element, self: Pic): { pics: Pic[]; at: number } {
+  const seen = new Set<string>();
+  const pics: Pic[] = [];
+  for (const n of scopeOf(el).querySelectorAll<HTMLElement>("[data-shot]")) {
+    const path = n.dataset.shot!;
+    if (seen.has(path)) continue;
+    seen.add(path);
+    pics.push({ path, projectId: n.dataset.shotProject || undefined });
+  }
+  const at = pics.findIndex((p) => p.path === self.path);
+  return at < 0 ? { pics: [self], at: 0 } : { pics, at };
+}
+
+/** Un balayage, c'est au moins ça en largeur — et plus large que haut. */
+const SWIPE = 50;
+
+/**
+ * La visionneuse : l'image en grand, et ses voisines du fil à portée de main.
+ *
+ * Précédent / suivant par les boutons sur les bords, les flèches du clavier,
+ * ou un balayage du doigt. Échap ou un clic sur le fond referme.
+ */
+function Viewer({ pics, start, onClose }: { pics: Pic[]; start: number; onClose: () => void }) {
+  const [at, setAt] = useState(start);
+  const [shown, setShown] = useState<{ path: string; src: string } | null>(null);
+  const pic = pics[at];
+  const many = pics.length > 1;
+  const step = (d: number) => setAt((i) => (i + d + pics.length) % pics.length);
+
+  useEffect(() => {
+    let dead = false;
+    // La vignette d'abord si elle est là (déjà en cache), la pleine taille ensuite.
+    void load(pic.path, 300, pic.projectId)
+      .then((d) => !dead && setShown((s) => (s?.path === pic.path ? s : { path: pic.path, src: d })))
+      .catch(() => {});
+    void load(pic.path, 2000, pic.projectId)
+      .then((d) => !dead && setShown({ path: pic.path, src: d }))
+      .catch(() => {});
+    // Les voisines se préparent pendant qu'on regarde celle-ci.
+    if (many) {
+      for (const d of [1, -1]) {
+        const n = pics[(at + d + pics.length) % pics.length];
+        void load(n.path, 2000, n.projectId).catch(() => {});
+      }
+    }
+    return () => {
+      dead = true;
+    };
+  }, [at, pic.path, pic.projectId]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowLeft" && many) step(-1);
+      else if (e.key === "ArrowRight" && many) step(1);
+      else return;
+      // Capturées ici : la flèche ne doit pas déplacer le curseur du champ
+      // dessous, ni Échap fermer la fenêtre qui porte le fil.
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [many, onClose]);
+
+  const touch = useRef<{ x: number; y: number } | null>(null);
+  /** Un balayage vient de finir : le clic qui le suit ne referme pas. */
+  const swiped = useRef(false);
+
+  const img = shown?.path === pic.path ? shown.src : "";
+
+  return createPortal(
+    <div
+      {...cn("lightbox")}
+      onClick={() => {
+        if (swiped.current) swiped.current = false;
+        else onClose();
+      }}
+      onTouchStart={(e) => {
+        const t = e.touches[0];
+        touch.current = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+      }}
+      onTouchEnd={(e) => {
+        const from = touch.current;
+        touch.current = null;
+        if (!from || !many) return;
+        const t = e.changedTouches[0];
+        const dx = t.clientX - from.x;
+        const dy = t.clientY - from.y;
+        if (Math.abs(dx) < SWIPE || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+        swiped.current = true;
+        // Le clic synthétique ne suit pas toujours un balayage : on ne garde
+        // pas la marque au-delà de ce geste.
+        window.setTimeout(() => (swiped.current = false), 400);
+        step(dx < 0 ? 1 : -1);
+      }}
+    >
+      <button {...cn("shut")} aria-label={translate("common.close")}>
+        <X size={16} strokeWidth={2} />
+      </button>
+      {many && (
+        <>
+          <button
+            {...cn("nav", { prev: true })}
+            aria-label={translate("shot.prev")}
+            onClick={(e) => {
+              e.stopPropagation();
+              step(-1);
+            }}
+          >
+            <ChevronLeft size={22} strokeWidth={2} />
+          </button>
+          <button
+            {...cn("nav", { next: true })}
+            aria-label={translate("shot.next")}
+            onClick={(e) => {
+              e.stopPropagation();
+              step(1);
+            }}
+          >
+            <ChevronRight size={22} strokeWidth={2} />
+          </button>
+        </>
+      )}
+      {img && <img src={img} alt={baseName(pic.path)} />}
+      <span {...cn("name")}>
+        {baseName(pic.path)}
+        {many && ` · ${at + 1} / ${pics.length}`}
+      </span>
+    </div>,
+    document.body
+  );
+}
+
 /**
  * An attached image, in the transcript.
  *
@@ -168,8 +326,9 @@ export default function Shot({
   const [src, setSrc] = useState("");
   /** Le fichier n'a pas pu être lu : absent, ou pas une image. */
   const [lost, setLost] = useState(false);
-  const [full, setFull] = useState("");
-  const [open, setOpen] = useState(false);
+  /** La visionneuse ouverte depuis cette vignette, et ce qu'elle parcourt. */
+  const [gallery, setGallery] = useState<{ pics: Pic[]; at: number } | null>(null);
+  const open = !!gallery;
 
   /**
    * Where the pointer is resting, when it is.
@@ -213,9 +372,9 @@ export default function Shot({
   useEffect(() => () => window.clearTimeout(waiting.current), []);
 
   /** The full size takes over: two pictures of the same thing is one too many. */
-  const enlarge = () => {
+  const enlarge = (e: React.MouseEvent) => {
     leave();
-    setOpen(true);
+    setGallery(galleryFrom(e.currentTarget, { path, projectId }));
   };
 
   /**
@@ -267,17 +426,6 @@ export default function Shot({
     };
   }, [path, projectId]);
 
-  useEffect(() => {
-    if (!open || full) return;
-    let dead = false;
-    void load(path, 2000, projectId)
-      .then((d) => !dead && setFull(d))
-      .catch(() => {});
-    return () => {
-      dead = true;
-    };
-  }, [open, full, path, projectId]);
-
   // Nothing while it decodes: a broken frame that then fills in is worse than a
   // beat of nothing, and the beat is short.
   //
@@ -311,6 +459,8 @@ export default function Shot({
         <span {...cn("pill", { removable: !!onRemove })} onContextMenu={menu.open}>
           <button
             {...cn("pillBody")}
+            data-shot={path}
+            data-shot-project={projectId}
             onClick={enlarge}
             onPointerEnter={rest}
             onPointerLeave={leave}
@@ -327,6 +477,8 @@ export default function Shot({
       ) : (
         <button
           {...cn("Shot")}
+          data-shot={path}
+          data-shot-project={projectId}
           onClick={enlarge}
           onContextMenu={menu.open}
           onPointerEnter={rest}
@@ -339,20 +491,9 @@ export default function Shot({
 
       {at && !open && <Peek path={path} from={at} projectId={projectId} />}
 
-      {open &&
-        createPortal(
-          // Its own layer rather than the shared modal: an image doesn't want a
-          // title bar and padding, it wants the room. Click anywhere to close —
-          // there is nothing else to do here.
-          <div {...cn("lightbox")} onClick={() => setOpen(false)}>
-            <button {...cn("shut")} aria-label={translate("common.close")}>
-              <X size={16} strokeWidth={2} />
-            </button>
-            {(full || src) && <img src={full || src} alt={baseName(path)} />}
-            <span {...cn("name")}>{baseName(path)}</span>
-          </div>,
-          document.body
-        )}
+      {gallery && (
+        <Viewer pics={gallery.pics} start={gallery.at} onClose={() => setGallery(null)} />
+      )}
     </>
   );
 }
