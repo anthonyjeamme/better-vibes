@@ -114,3 +114,6 @@ Quand quelqu'un pilotait la machine d'un autre avec son compte :
     node scripts/e2e/access.e2e.mjs          # API, direct, images, vocal, appairage — vrai Supabase local
     pnpm tauri build --debug --no-bundle --config scripts/e2e/tauri.e2e.conf.json
     node scripts/e2e/desktop.e2e.mjs --agent # la vraie application, sans fenêtre, pilotée par une invitée
+    # Avec playwright-core installé hors du dépôt (PW = son chemin) :
+    node scripts/e2e/windows.e2e.cjs         # fenêtres et service : quitter, rester, démarrer sans fenêtre
+    node scripts/e2e/account.e2e.cjs         # « Ton compte » connecté : ouvertures, rôles
