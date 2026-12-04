@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { Check, ChevronDown, ListChecks, Paperclip, Plus, Send, Smartphone, X } from "lucide-react";
+import { Check, ChevronDown, ListChecks, Paperclip, Plus, Send, Smartphone, Users, X } from "lucide-react";
 import {
   supabase,
   type Ask,
@@ -17,7 +17,23 @@ import {
   type Plan,
   type Step,
 } from "./supabase";
-import { answer, reply, dismiss, freshId, send, useData, useThread, type Data } from "./data";
+import {
+  ago,
+  answer,
+  canDecide,
+  canWrite,
+  dismiss,
+  freshId,
+  holderOf,
+  managed,
+  ONLINE,
+  reply,
+  send,
+  tagOf,
+  useData,
+  useThread,
+  type Data,
+} from "./data";
 import Markdown from "./Markdown";
 import Shots from "./Shots";
 import Consent, { isConsent } from "./Consent";
@@ -28,7 +44,9 @@ import {
   KindIcon,
   NotesBody,
   NotesComposer,
+  ReadOnly,
 } from "./Work";
+import { MyProjects, OrgScreen, Orgs } from "./Admin";
 
 export default function App() {
   /** `undefined` : la session gardée n'a pas encore été relue. */
@@ -100,7 +118,10 @@ type Route =
   | { screen: "project"; id: string }
   | { screen: "conv"; id: string }
   | { screen: "new"; project: string }
-  | { screen: "notes"; project: string };
+  | { screen: "notes"; project: string }
+  | { screen: "orgs" }
+  | { screen: "org"; id: string }
+  | { screen: "shares" };
 
 function useRoute(): [Route, (r: Route, replace?: boolean) => void] {
   const [route, setRoute] = useState<Route>(
@@ -131,7 +152,7 @@ interface Screen {
 }
 
 function Signed({ email }: { email: string }) {
-  const { data, error, now } = useData();
+  const { data, error, now, reload } = useData();
   const [route, go] = useRoute();
   const [menu, setMenu] = useState(false);
 
@@ -153,7 +174,12 @@ function Signed({ email }: { email: string }) {
   }
   if (route.screen === "new") {
     const project = data.projects.find((p) => p.id === route.project);
-    if (project) screen = newScreen(data, project.id, project.name, go);
+    // Sans le droit d'écrire, pas de brouillon : on retombe sur le projet.
+    if (project) {
+      screen = canWrite(data, project.id)
+        ? newScreen(data, project.id, project.name, go)
+        : projectScreen(data, project.id, project.name, navigate);
+    }
   }
   if (route.screen === "notes") {
     const project = data.projects.find((p) => p.id === route.project);
@@ -162,9 +188,53 @@ function Signed({ email }: { email: string }) {
         title: "Notes",
         subtitle: project.name,
         body: <NotesBody data={data} project={project} />,
-        footer: <NotesComposer data={data} project={project} />,
+        footer: canWrite(data, project.id) ? (
+          <NotesComposer data={data} project={project} />
+        ) : (
+          <ReadOnly />
+        ),
       };
     }
+  }
+  if (route.screen === "orgs") {
+    screen = {
+      title: "Organisations",
+      subtitle: email,
+      body: (
+        <Orgs
+          data={data}
+          reload={reload}
+          onOpen={(id) => navigate({ screen: "org", id })}
+          onShares={() => navigate({ screen: "shares" })}
+        />
+      ),
+    };
+  }
+  if (route.screen === "org") {
+    const org = data.orgs.find((o) => o.id === route.id);
+    if (org) {
+      screen = {
+        title: org.name,
+        subtitle: "Organisation",
+        body: (
+          <OrgScreen
+            data={data}
+            org={org}
+            now={now}
+            reload={reload}
+            // Partie : l'écran n'a plus de sens, la liste le remplace.
+            onLeft={() => go({ screen: "orgs" }, true)}
+          />
+        ),
+      };
+    }
+  }
+  if (route.screen === "shares") {
+    screen = {
+      title: "Mes projets",
+      subtitle: "Ce que tu ouvres aux organisations",
+      body: <MyProjects data={data} reload={reload} onOrgs={() => navigate({ screen: "orgs" })} />,
+    };
   }
   screen ??= homeScreen(data, email, error, now, navigate);
 
@@ -200,20 +270,6 @@ function Signed({ email }: { email: string }) {
       )}
     </div>
   );
-}
-
-/** En ligne si le poste s'est signalé il y a moins de deux minutes : il le
- *  fait chaque minute. */
-const ONLINE = 2 * 60_000;
-
-function ago(iso: string, now: number): string {
-  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
-  if (s < 60) return "à l'instant";
-  const m = Math.round(s / 60);
-  if (m < 60) return `il y a ${m} min`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `il y a ${h} h`;
-  return `il y a ${Math.round(h / 24)} j`;
 }
 
 /** Ce qui t'attend dans un projet : les fils bloqués sur une permission. */
@@ -328,14 +384,17 @@ function Drawer(props: {
                   const mine = data.projects.filter((p) => p.machine_id === m.id);
                   if (!mine.length) return null;
                   const online = now - Date.parse(m.last_seen) < ONLINE;
+                  const holder = holderOf(data, m);
                   return (
                     <div key={m.id}>
                       <div className="picker-group">
                         <span className={online ? "dot on" : "dot"} />
                         {m.name}
+                        {holder && ` · ${holder}`}
                       </div>
                       {mine.map((p) => {
                         const waiting = waitingIn(data, p.id);
+                        const tag = tagOf(data, p.id);
                         return (
                           <button
                             key={p.id}
@@ -343,6 +402,7 @@ function Drawer(props: {
                             onClick={() => choose(p.id)}
                           >
                             <span className="row-title">{p.name}</span>
+                            {tag && <span className="tag">{tag}</span>}
                             {waiting > 0 && <span className="badge">{waiting}</span>}
                             {p.id === focus && <Check size={15} strokeWidth={2} />}
                           </button>
@@ -357,7 +417,7 @@ function Drawer(props: {
         )}
 
         <div className="drawer-list">
-          {project && (
+          {project && canWrite(data, project.id) && (
             <button
               className="drawer-new"
               onClick={() => go({ screen: "new", project: project.id })}
@@ -401,6 +461,18 @@ function Drawer(props: {
             ))}
         </div>
 
+        <button
+          className={
+            route.screen === "orgs" || route.screen === "org" || route.screen === "shares"
+              ? "drawer-new drawer-orgs on"
+              : "drawer-new drawer-orgs"
+          }
+          onClick={() => go({ screen: "orgs" })}
+        >
+          <Users size={16} strokeWidth={1.75} />
+          Organisations
+        </button>
+
         <div className="drawer-foot">
           <span>{props.email}</span>
           <button className="link" onClick={() => void supabase.auth.signOut()}>
@@ -436,18 +508,23 @@ function homeScreen(
         {data.machines.map((m) => {
           const online = now - Date.parse(m.last_seen) < ONLINE;
           const mine = data.projects.filter((p) => p.machine_id === m.id);
+          const holder = holderOf(data, m);
           return (
             <section key={m.id} className="card">
               <div className="card-head">
                 <span className={online ? "dot on" : "dot"} />
                 <span className="card-title">{m.name}</span>
-                <span className="meta">{online ? "en ligne" : ago(m.last_seen, now)}</span>
+                <span className="meta">
+                  {holder && `${holder} · `}
+                  {online ? "en ligne" : ago(m.last_seen, now)}
+                </span>
               </div>
               {mine.length === 0 ? (
                 <p className="none">Aucun projet en remote control.</p>
               ) : (
                 mine.map((p) => {
                   const waiting = waitingIn(data, p.id);
+                  const tag = tagOf(data, p.id);
                   return (
                     <button
                       key={p.id}
@@ -455,6 +532,7 @@ function homeScreen(
                       onClick={() => go({ screen: "project", id: p.id })}
                     >
                       <span className="row-title">{p.name}</span>
+                      {tag && <span className="tag">{tag}</span>}
                       {waiting > 0 && <span className="badge">{waiting}</span>}
                       <span className="chevron">›</span>
                     </button>
@@ -464,6 +542,27 @@ function homeScreen(
             </section>
           );
         })}
+
+        {/* Avec qui l'on travaille, et ce qu'on leur ouvre. */}
+        <section className="card list">
+          <button className="row" onClick={() => go({ screen: "orgs" })}>
+            <span className="lead">
+              <Users size={14} strokeWidth={1.75} />
+            </span>
+            <span className="row-title">Organisations</span>
+            <span className="chevron">›</span>
+          </button>
+          {managed(data).length > 0 && (
+            <button className="row" onClick={() => go({ screen: "shares" })}>
+              <span className="lead">
+                <KindIcon kind="doc" size={14} />
+              </span>
+              <span className="row-title">Mes projets</span>
+              <span className="meta">droits</span>
+              <span className="chevron">›</span>
+            </button>
+          )}
+        </section>
       </>
     ),
   };
@@ -476,15 +575,18 @@ function projectScreen(
   go: (r: Route) => void
 ): Screen {
   const convs = convsOf(data, id);
+  const write = canWrite(data, id);
   return {
     title: name,
     body: (
       <>
         <div className="project-actions">
-          <button className="new-conv" onClick={() => go({ screen: "new", project: id })}>
-            <Plus size={16} strokeWidth={2} />
-            Nouvelle conversation
-          </button>
+          {write && (
+            <button className="new-conv" onClick={() => go({ screen: "new", project: id })}>
+              <Plus size={16} strokeWidth={2} />
+              Nouvelle conversation
+            </button>
+          )}
           <button className="new-conv" onClick={() => go({ screen: "notes", project: id })}>
             <KindIcon kind="notes" size={16} />
             Notes
@@ -506,6 +608,7 @@ function projectScreen(
         )}
       </>
     ),
+    footer: write ? undefined : <ReadOnly />,
   };
 }
 
@@ -567,7 +670,11 @@ function threadScreen(data: Data, conv: Conversation): Screen {
         </>
       ),
       body: <ChainBody data={data} conv={conv} project={project} />,
-      footer: <ChainComposer data={data} conv={conv} project={project} />,
+      footer: canWrite(data, project.id) ? (
+        <ChainComposer data={data} conv={conv} project={project} />
+      ) : (
+        <ReadOnly />
+      ),
     };
   }
   if (conv.kind === "doc") {
@@ -589,7 +696,11 @@ function threadScreen(data: Data, conv: Conversation): Screen {
       </>
     ),
     body: <ThreadBody data={data} conv={conv} />,
-    footer: <Composer data={data} project={conv.project_id} conv={conv} />,
+    footer: canWrite(data, conv.project_id) ? (
+      <Composer data={data} project={conv.project_id} conv={conv} />
+    ) : (
+      <ReadOnly />
+    ),
   };
 }
 
@@ -603,6 +714,9 @@ function ThreadBody({ data, conv }: { data: Data; conv: Conversation }) {
   const items = useThread(conv.id, conv.updated_at);
   const end = useRef<HTMLDivElement>(null);
   const steps = conv.activity ?? [];
+  // Répondre à ce que l'agent attend, c'est « décider » : sans ce droit, on
+  // voit la question, pas ses boutons.
+  const can = canDecide(data, conv.project_id);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -625,8 +739,9 @@ function ThreadBody({ data, conv }: { data: Data; conv: Conversation }) {
         m.k === "user" ? (
           <div key={i} className={m.steering ? "msg user steering" : "msg user"}>
             <div className="bubble">{m.t}</div>
-            {(m.phone || m.voice || m.steering) && (
+            {(m.phone || m.voice || m.steering || m.by) && (
               <div className="msg-meta">
+                {m.by && <span className="via">{m.by}</span>}
                 {m.phone && <Smartphone size={11} strokeWidth={1.75} />}
                 {m.voice && <span className="via">via assistant vocal</span>}
                 {m.steering && "glissé en cours de route"}
@@ -646,10 +761,10 @@ function ThreadBody({ data, conv }: { data: Data; conv: Conversation }) {
       {asks.map((a) => {
         const first = a.options[0];
         if (first?.kind === "plan" && first.plan)
-          return <PlanAsk key={a.id} ask={a} plan={first.plan} />;
-        if (first?.kind === "push") return <PushAsk key={a.id} ask={a} />;
-        if (!first || first.kind === "ask") return <Question key={a.id} ask={a} />;
-        return <Permission key={a.id} ask={a} />;
+          return <PlanAsk key={a.id} ask={a} plan={first.plan} can={can} />;
+        if (first?.kind === "push") return <PushAsk key={a.id} ask={a} can={can} />;
+        if (!first || first.kind === "ask") return <Question key={a.id} ask={a} can={can} />;
+        return <Permission key={a.id} ask={a} can={can} />;
       })}
       <div ref={end} />
     </div>
@@ -795,7 +910,9 @@ function Composer(props: {
               : conv.state === "running"
                 ? "Glisser un message dans le tour…"
                 : conv.state === "waiting"
-                ? "Réponds d'abord à la permission."
+                ? canDecide(data, project)
+                  ? "Réponds d'abord à la permission."
+                  : "L'agent attend une réponse."
                 : "Écrire à l'agent…"
           }
           value={text}
@@ -902,8 +1019,13 @@ function Thumb({ file, onRemove }: { file: File; onRemove: () => void }) {
   );
 }
 
+/** À la place des boutons, pour qui voit la question sans pouvoir y répondre. */
+function Denied() {
+  return <p className="meta">Tu n'as pas le droit d'y répondre.</p>;
+}
+
 /** Une permission : l'agent attend, sur le PC, que tu choisisses. */
-function Permission({ ask }: { ask: Ask }) {
+function Permission({ ask, can }: { ask: Ask; can: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const sent = ask.answer !== null;
 
@@ -917,6 +1039,8 @@ function Permission({ ask }: { ask: Ask }) {
       <p className="ask-question">{ask.question}</p>
       {sent ? (
         <p className="meta">Réponse envoyée au poste…</p>
+      ) : !can ? (
+        <Denied />
       ) : (
         <div className="ask-options">
           {ask.options.map((o) => (
@@ -966,7 +1090,7 @@ function Answer({ ask, label }: { ask: Ask; label: string }) {
 }
 
 /** Une question de l'agent : ses options, ou ta réponse à toi. */
-function Question({ ask }: { ask: Ask }) {
+function Question({ ask, can }: { ask: Ask; can: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const sent = ask.answer !== null;
   return (
@@ -975,6 +1099,8 @@ function Question({ ask }: { ask: Ask }) {
       <p className="ask-question">{ask.question}</p>
       {sent ? (
         <p className="meta">Réponse envoyée au poste…</p>
+      ) : !can ? (
+        <Denied />
       ) : (
         <>
           <div className="ask-options">
@@ -1002,7 +1128,7 @@ function Question({ ask }: { ask: Ask }) {
  * va faire, ce qu'il laisse, et chaque décision avec ses options — la première
  * est sa recommandation. « Valider » envoie tes choix ; écrire corrige.
  */
-function PlanAsk({ ask, plan }: { ask: Ask; plan: Plan }) {
+function PlanAsk({ ask, plan, can }: { ask: Ask; plan: Plan; can: boolean }) {
   const [picked, setPicked] = useState<number[]>(() => plan.choices.map(() => 0));
   const [error, setError] = useState<string | null>(null);
   const sent = ask.answer !== null;
@@ -1045,7 +1171,7 @@ function PlanAsk({ ask, plan }: { ask: Ask; plan: Plan }) {
               <button
                 key={j}
                 className={picked[i] === j ? "plan-option on" : "plan-option"}
-                disabled={sent}
+                disabled={sent || !can}
                 onClick={() => setPicked((p) => p.map((v, k) => (k === i ? j : v)))}
               >
                 {o}
@@ -1056,6 +1182,8 @@ function PlanAsk({ ask, plan }: { ask: Ask; plan: Plan }) {
       ))}
       {sent ? (
         <p className="meta">Réponse envoyée au poste…</p>
+      ) : !can ? (
+        <Denied />
       ) : (
         <>
           <div className="ask-options">
@@ -1076,7 +1204,7 @@ function PlanAsk({ ask, plan }: { ask: Ask; plan: Plan }) {
  * on peut la laisser partir **en autonome** — les mêmes vérifications
  * tournent, et rien ne part si elles relèvent quoi que ce soit — ou refuser.
  */
-function PushAsk({ ask }: { ask: Ask }) {
+function PushAsk({ ask, can }: { ask: Ask; can: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const sent = ask.answer !== null;
   const why = ask.options[0]?.push?.why;
@@ -1090,6 +1218,8 @@ function PushAsk({ ask }: { ask: Ask }) {
       </p>
       {sent ? (
         <p className="meta">Réponse envoyée au poste…</p>
+      ) : !can ? (
+        <Denied />
       ) : (
         <>
           <div className="ask-options">

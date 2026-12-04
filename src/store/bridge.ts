@@ -66,6 +66,31 @@ async function link(conversation: string) {
  *  que d'attendre derrière. */
 const running = new Set<string>();
 
+/** Aucun tour en cours sur ce poste, à la connaissance du pont. */
+export const idle = () => running.size === 0;
+
+/**
+ * **Un fil que personne n'a ouvert a quand même une mémoire.**
+ *
+ * Le déroulé d'une conversation est tenu par la fenêtre qui la suit, et écrit
+ * sur le disque en fin de tour (`acpStream.ts`, `persist`). Un message du
+ * téléphone pour un projet sans fenêtre — le cas normal d'un poste qui sert —
+ * lançait donc un tour dont rien ne gardait la trace : en rouvrant le projet,
+ * le fil était vide.
+ *
+ * Avant d'envoyer, celui qui porte le pont se met donc à suivre le fil, si
+ * aucune fenêtre ne montre le projet. Dès qu'une fenêtre l'ouvre, c'est elle
+ * qui écrit (`holds_pen`, `acp.rs`).
+ */
+async function follow(project: string, conversation: string) {
+  try {
+    if (await invoke<boolean>("project_held", { projectId: project })) return;
+    await streamOf(conversation).start(project);
+  } catch (e) {
+    console.warn("[bridge] follow", e);
+  }
+}
+
 async function setState(conversation: string, state: State, reply?: string) {
   if (state === "ready") running.delete(conversation);
   else running.add(conversation);
@@ -268,10 +293,10 @@ async function done(conversation: string, requestId: number) {
 }
 
 /** Le téléphone a choisi : on rend la réponse à l'agent. */
-function answered(row: string, answer: string | null) {
+function answered(row: string, answer: string | null, by?: string) {
   if (!answer) return;
   const q = [...questions.values()].find((x) => x.row === row);
-  if (q) return void answerQuestion(q, answer);
+  if (q) return void answerQuestion(q, answer, by);
   const p = [...pending.values()].find((x) => x.row === row);
   if (!p) return;
   if (p.elicitation) {
@@ -378,7 +403,7 @@ async function askDone(conversation: string, askId: number) {
  * `acpStream.ts`) : elle entre dans le fil, l'encadré se retire partout, et
  * l'agent la reçoit. Arrivée après son délai d'attente, elle part en message.
  */
-async function answerQuestion(q: Question, raw: string) {
+async function answerQuestion(q: Question, raw: string, by?: string) {
   let text = raw;
   let picked: number | null = null;
   let voice = false;
@@ -394,10 +419,16 @@ async function answerQuestion(q: Question, raw: string) {
   await emit("acp://said", {
     conversation: q.conversation,
     from: "phone",
-    said: { text, phone: true, question: q.question, ...(voice ? { voice: true } : {}) },
+    said: {
+      text,
+      phone: true,
+      question: q.question,
+      ...(voice ? { voice: true } : {}),
+      ...(by ? { by } : {}),
+    },
   });
   await acp.askDone(q.conversation, q.askId);
-  const told = forAgent(text, voice);
+  const told = forAgent(text, voice, by);
   const delivered = await acp.answerAsk(q.askId, told, picked).catch(() => false);
   if (delivered) return;
   const late = `Réponse à ta question « ${q.question} », arrivée après ton délai d'attente :\n\n${told}`;
@@ -419,15 +450,62 @@ async function answerQuestion(q: Question, raw: string) {
 const VOICE_NOTE =
   "(Message reformulé par l'assistant vocal à partir d'une conversation orale ; les noms propres peuvent être approximatifs.)";
 
-function forAgent(text: string, voice: boolean) {
-  return voice ? `${text}\n\n${VOICE_NOTE}` : text;
+function forAgent(text: string, voice: boolean, by?: string) {
+  const notes = [by ? authorNote(by) : "", voice ? VOICE_NOTE : ""].filter(Boolean);
+  return notes.length ? `${text}\n\n${notes.join("\n")}` : text;
 }
 
-interface Request {
+/**
+ * **Qui parle, quand ce n'est pas la personne de ce poste.**
+ *
+ * Un projet ouvert à une organisation reçoit des demandes de ses membres
+ * (`supabase/access.sql`). La base tamponne chacune avec son auteur ; ici on
+ * le dit — à l'humain par un nom dans le fil, à l'agent par une ligne sous le
+ * message. L'agent tourne avec le compte et l'identité git de la machine,
+ * c'est voulu ; mais il doit savoir à qui il répond.
+ *
+ * Rien quand l'auteur est le compte du poste : c'est le cas de toujours.
+ */
+interface Stamped {
+  user_id?: string | null;
+  actor?: string | null;
+  actor_name?: string | null;
+}
+function authorOf(r: Stamped): string | undefined {
+  if (!r.actor || !r.user_id || r.actor === r.user_id) return undefined;
+  return r.actor_name?.trim() || "un membre de l'organisation";
+}
+const authorNote = (by: string) =>
+  `(Message de ${by}, membre d'une organisation à qui ce projet est ouvert — pas la personne qui tient ce poste.)`;
+
+/**
+ * **La deuxième vérification, côté poste.** La base a déjà refusé ce que le
+ * niveau ne permet pas ; elle joint à chaque demande les droits de son auteur
+ * à l'instant du dépôt (`rights`). On les relit ici : une demande qui
+ * arriverait sans le niveau qu'elle exige — une règle défaite côté base — ne
+ * passe pas pour autant.
+ *
+ * C'est la place d'une vérification indépendante (une liste tenue sur le
+ * poste, une signature) le jour où on en voudra une : tout ce qui arrive du
+ * téléphone passe par ici avant d'être exécuté.
+ *
+ * Une base sans `access.sql` n'envoie pas de droits : rien à vérifier.
+ */
+function refusedHere(r: Request): string | null {
+  if (!r.rights || !authorOf(r)) return null;
+  if (r.kind === "command") {
+    return r.rights.commands ? null : "ce compte n'a pas le droit de lancer des commandes ici";
+  }
+  return (r.rights.level ?? 0) >= 2 ? null : "ce compte n'a pas le droit d'écrire ici";
+}
+
+interface Request extends Stamped {
   id: string;
   conversation_id: string | null;
   kind: string;
   project_id?: string;
+  /** Les droits de l'auteur au moment du dépôt, tamponnés par la base. */
+  rights?: { level?: number; commands?: boolean } | null;
   payload: {
     text?: string;
     images?: string[];
@@ -517,6 +595,13 @@ async function handle(r: Request, claimed = false) {
   const c = remote.client();
   if (!c || r.status !== "pending") return;
 
+  const refused = ours(r) ? refusedHere(r) : null;
+  if (refused) {
+    if (!(await claim(r))) return;
+    await c.from("requests").update({ status: "failed", result: { error: refused } }).eq("id", r.id);
+    return;
+  }
+
   // Une note, un geste sur une file : réglés ailleurs (`work.ts`), rendus ici.
   if (r.kind === "note" || r.kind === "chain") {
     if (!ours(r) || !(await claim(r))) return;
@@ -570,10 +655,12 @@ async function handle(r: Request, claimed = false) {
     const paths = await fetchImages(l.project, images);
     const text = [typed, ...paths].filter(Boolean).join("\n\n");
     const voice = r.payload.source === "voice";
-    const told = forAgent(text, voice);
+    const by = authorOf(r);
+    const told = forAgent(text, voice, by);
     // Un tour en cours : le message s'y glisse, entre deux outils, comme depuis
     // le PC. S'il vient de finir, l'agent le refuse (`promptRequired`) et on
     // l'envoie normalement.
+    await follow(l.project, conversation);
     const steered =
       running.has(conversation) &&
       (await invoke<unknown>("acp_steer", { projectId: l.project, conversation, text: told })
@@ -586,16 +673,18 @@ async function handle(r: Request, claimed = false) {
         text,
         phone: true,
         ...(voice ? { voice: true } : {}),
+        ...(by ? { by } : {}),
         ...(steered ? { steering: true } : {}),
       },
     });
     if (!steered) {
       // Un tour neuf : l'indication part dans la situation (`acp.rs`, `VOICE`),
-      // le message reste tel qu'il a été déposé.
+      // le message reste tel qu'il a été déposé. L'auteur, lui, n'a pas de
+      // place dans la situation : il part sous le message.
       await invoke("acp_prompt", {
         projectId: l.project,
         conversation,
-        text,
+        text: by ? forAgent(text, false, by) : text,
         origin: voice ? "voice" : "phone",
       });
     }
@@ -763,7 +852,7 @@ async function backlog() {
   try {
     const r = await c
       .from("requests")
-      .select("id,project_id,conversation_id,kind,payload,status")
+      .select("*")
       .eq("status", "pending")
       .is("handled_at", null)
       .order("created_at");
@@ -812,7 +901,14 @@ function listenAnswers() {
     .on(
       "postgres_changes",
       { event: "UPDATE", schema: "public", table: "asks" },
-      (e) => answered((e.new as { id: string }).id, (e.new as { answer: string | null }).answer)
+      (e) => {
+        const row = e.new as { id: string; answer: string | null; user_id?: string; answered_by?: string | null; answered_name?: string | null };
+        answered(
+          row.id,
+          row.answer,
+          authorOf({ user_id: row.user_id, actor: row.answered_by, actor_name: row.answered_name })
+        );
+      }
     )
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "requests" }, (e) =>
       void handle(e.new as Request)
@@ -843,9 +939,13 @@ async function reset() {
   const projects = [...projectRows.keys()];
   if (projects.length) await c.from("projects").update({ live: false }).in("id", projects);
 
-  // Les échecs déjà lus n'ont plus rien à dire.
-  const f = await c.from("requests").delete().eq("status", "failed");
-  if (f.error) console.warn("[bridge] reset", f.error.message);
+  // Les échecs déjà lus n'ont plus rien à dire. Ceux de ce poste seulement :
+  // le même compte peut avoir demandé quelque chose à la machine d'un autre,
+  // et cet échec-là attend d'être lu sur son téléphone.
+  if (projects.length) {
+    const f = await c.from("requests").delete().eq("status", "failed").in("project_id", projects);
+    if (f.error) console.warn("[bridge] reset", f.error.message);
+  }
   // Le fil de chaque conversation, pour que le téléphone ait de quoi lire
   // avant le prochain tour.
   for (const [conversation, l] of links) if (l.kind === "") await thread.seed(conversation);
@@ -873,7 +973,7 @@ export function startBridge() {
     // fenêtre a dit, et le pont doit tout entendre, y compris lui-même.
     void listen<{
       conversation: string;
-      said: { text: string; phone?: boolean; steering?: boolean };
+      said: { text: string; phone?: boolean; steering?: boolean; by?: string };
     }>("acp://said", (e) => void thread.said(e.payload.conversation, e.payload.said));
     void acp.onNotification((conversation, n) => {
       if (n.params.update) thread.step(conversation, n.params.update);

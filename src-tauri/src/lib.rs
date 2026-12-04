@@ -33,6 +33,7 @@ mod review;
 mod runs;
 mod scan;
 mod secrets;
+mod service;
 mod services;
 mod sessions;
 mod settings;
@@ -122,6 +123,13 @@ pub fn run() {
         });
     }));
 
+    // Le démarrage avec la session, pour un poste qui reste joignable sans
+    // fenêtre (`service`). Rien n'est inscrit tant qu'on ne l'a pas demandé.
+    let builder = builder.plugin(tauri_plugin_autostart::init(
+        tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+        Some(vec!["--background"]),
+    ));
+
     builder
         // Position and size remembered per window label — so per project.
         // Above all NOT the VISIBLE flag: if the process is killed while the
@@ -201,6 +209,9 @@ pub fn run() {
             let store = projects::Store::load(app.handle())?;
             app.manage(Mutex::new(store));
             app.manage(windows::WindowMap::default());
+            let boot = service::Boot::from_args();
+            let quiet = boot.background;
+            app.manage(boot);
             app.manage(acp::AcpState::default());
             app.manage(services::Supervisor::default());
             app.manage(mcp::start(app.handle().clone())?);
@@ -256,7 +267,20 @@ pub fn run() {
              * tourne encore — voir `purge`. */
             purge::sweep(app.handle());
 
-            windows::open_launcher_window(app.handle(), windows::LAUNCHER)?;
+            /* Le service d'abord : c'est lui qui doit porter le pont vers
+             * l'extérieur, et le premier arrivé prend les verrous. Une erreur
+             * ici n'empêche pas d'ouvrir l'application — une fenêtre visible
+             * reprendra le pont, comme avant qu'il existe. */
+            if let Err(e) = service::open(app.handle()) {
+                log::error!("[service] fenêtre de service refusée : {e}");
+            }
+            service::start(app.handle());
+
+            // `--background` : lancé avec la session, pour travailler, pas pour
+            // être regardé. L'icône de notification ouvre une fenêtre.
+            if !quiet {
+                windows::open_launcher_window(app.handle(), windows::LAUNCHER)?;
+            }
             Ok(())
         })
         .invoke_handler(watched(tauri::generate_handler![
@@ -415,6 +439,11 @@ pub fn run() {
             bookmarks::bookmark_rename,
             bookmarks::bookmark_remove,
             windows::report_boot_error,
+            service::service_boot,
+            service::service_background,
+            service::service_set_background,
+            service::project_held,
+            service::service_alone,
             acp::acp_start,
             acp::transcript_read,
             acp::transcript_write,
@@ -439,6 +468,16 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("erreur au lancement de better-vibes")
         .run(|handle, event| {
+            // La dernière fenêtre visible fermée : on quitte, sauf si le poste
+            // doit rester joignable. La fenêtre de service, elle, ne compte pas.
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } = &event
+            {
+                service::window_closed(handle, label);
+            }
             // An agent must never outlive the application.
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = handle.try_state::<acp::AcpState>() {

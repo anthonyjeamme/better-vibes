@@ -185,6 +185,19 @@ const fr: Partial_<Catalogue> = {
     owner: "propriétaire",
     remove: "Retirer",
     leave: "Quitter",
+    admin: "admin",
+    promote: "Nommer admin",
+    demote: "Retirer admin",
+    shares: "Ouvert aux organisations",
+    sharesHint:
+      "Un projet accessible de l'extérieur ne l'est que pour toi, tant que tu ne l'ouvres pas. Ici tu fixes le plafond de chaque organisation ; un admin donne ensuite son droit à chaque membre, dans l'app web (Organisations).",
+    closed: "Fermé",
+    read: "Lire",
+    write: "Écrire",
+    decide: "Décider",
+    commands: "commandes",
+    commandsHint:
+      "Permet aux admins de donner le droit de lancer les commandes déclarées de ce projet. Elles agissent pour de vrai sur cette machine.",
   },
 
   inbox: {
@@ -558,6 +571,19 @@ const fr: Partial_<Catalogue> = {
     disable: "Ne plus rendre accessible de l'extérieur",
     email: "email",
     password: "mot de passe",
+    background: "Rester joignable sans fenêtre",
+    backgroundHint:
+      "Fermer la dernière fenêtre ne quitte plus Better Vibes : il reste dans la zone de notification, répond au téléphone, et démarre avec la session. Pour un poste qu'on pilote de loin.",
+    pairLink: "Machine d'organisation : entrer un code d'appairage",
+    pairCode: "code d'appairage",
+    pair: "Appairer",
+    pairHint:
+      "Un admin tire ce code dans l'app web (Organisations → Machines). La machine reçoit sa propre identité : elle ne tourne sous le compte de personne, et l'organisation peut la révoquer.",
+    pairedTo: "Machine de l'organisation « {org} »",
+    paired: "Machine d'organisation",
+    pairedHint:
+      "Ce poste a sa propre identité. Ses projets sont ouverts aux membres par les admins de l'organisation, dans l'app web.",
+    unpair: "Détacher cette machine",
   },
 
   trust: {

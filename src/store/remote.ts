@@ -47,6 +47,18 @@ export function enabledProjects(raw: string | undefined): string[] {
   }
 }
 
+/** Le nom de l'organisation à qui ce poste appartient, quand il a été appairé
+ *  (`remote.pair`) : il ne tourne alors sous le compte de personne. */
+export const MACHINE_ORG = "remoteMachineOrg";
+
+/**
+ * Le compte d'une machine d'organisation, créé par l'appairage
+ * (`supabase/functions/pair`). Pas une personne : pas d'organisations à lui,
+ * pas d'inbox, personne à qui écrire.
+ */
+export const isMachineAccount = (address: string | null | undefined) =>
+  !!address && address.endsWith("@machines.better-vibes.invalid");
+
 export const SERVER_URL = "https://slznvxjozohgifivctmm.supabase.co";
 export const SERVER_KEY = "sb_publishable_qA_W5J8dPn5p4NNJsCrvrw_Iat2dVub";
 
@@ -418,8 +430,43 @@ export const remote = {
     if (error) throw error;
   },
 
+  /**
+   * **Faire de ce poste une machine d'organisation.** Un admin tire un code
+   * sur le site ; on le tape ici une fois. La fonction `pair` l'échange contre
+   * un compte propre à la machine, sous lequel elle se connecte : elle ne
+   * dépend plus du compte de personne, et l'organisation peut la révoquer.
+   *
+   * Le mot de passe n'est gardé nulle part : la session se renouvelle seule.
+   * Perdue, on appaire à nouveau — un code neuf, une identité neuve.
+   */
+  pair: async (code: string) => {
+    const c = get();
+    if (!c) throw new Error("Adresse du serveur invalide.");
+    const { url, key } = target(prefs.get(URL_KEY), prefs.get(ANON_KEY));
+    await prefs.settled();
+    const name = await machineName(await invoke<Record<string, string>>("prefs_read"));
+    const res = await fetch(`${url}/functions/v1/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json", apikey: key, authorization: `Bearer ${key}` },
+      body: JSON.stringify({ code: code.trim(), name }),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      email?: string;
+      password?: string;
+      org_name?: string;
+      error?: string;
+    };
+    if (!res.ok || !body.email || !body.password) {
+      throw new Error(body.error ?? `Appairage refusé (${res.status}).`);
+    }
+    prefs.write(MACHINE_ORG, body.org_name ?? "");
+    const { error } = await c.auth.signInWithPassword({ email: body.email, password: body.password });
+    if (error) throw error;
+  },
+
   signOut: async () => {
     await get()?.auth.signOut();
+    prefs.write(MACHINE_ORG, "");
   },
 };
 

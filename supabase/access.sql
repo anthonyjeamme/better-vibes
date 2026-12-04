@@ -589,3 +589,49 @@ create policy "attachments: select guest" on storage.objects for select to authe
   using (bucket_id = 'attachments' and public.may_fetch_from((storage.foldername(name))[1]));
 create policy "attachments: delete guest" on storage.objects for delete to authenticated
   using (bucket_id = 'attachments' and public.may_fetch_from((storage.foldername(name))[1]));
+
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Les captures d'une conversation, pour qui peut la lire
+-- ════════════════════════════════════════════════════════════════════════════
+-- Le poste range les images que l'agent nomme sous
+-- `<compte de la machine>/out/<conversation>/…` (`src/store/thread.ts`). Qui
+-- lit la conversation lit ses images ; les autres dossiers restent fermés —
+-- une capture de la V3 ne se devine pas depuis Site.
+
+create or replace function public.may_see_capture(path text[]) returns boolean
+language sql stable security definer set search_path = public as $$
+  select path[2] = 'out'
+    and path[3] ~ '^[0-9a-fA-F-]{36}$'
+    and exists (
+      select 1 from conversations c
+      where c.id = path[3]::uuid
+        and c.user_id::text = path[1]
+        and public.access_level(auth.uid(), c.project_id) >= 1
+    );
+$$;
+grant execute on function public.may_see_capture(text[]) to authenticated;
+
+drop policy if exists "attachments: select capture" on storage.objects;
+create policy "attachments: select capture" on storage.objects for select to authenticated
+  using (bucket_id = 'attachments' and public.may_see_capture(storage.foldername(name)));
+
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Direct — un droit donné ou retiré se voit tout de suite
+-- ════════════════════════════════════════════════════════════════════════════
+-- Sans ça, celui à qui on ouvre un projet ne le voyait qu'en rouvrant l'appli.
+-- Les règles valent ici aussi : chacun n'apprend que ce qui le concerne.
+
+do $$
+declare t text;
+begin
+  foreach t in array array['project_access', 'project_shares', 'org_members'] loop
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;

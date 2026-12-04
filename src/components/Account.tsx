@@ -10,6 +10,8 @@ import { NAME, prefs, usePrefs } from "../store/prefs";
 import {
   ANON_KEY,
   MACHINE_NAME,
+  MACHINE_ORG,
+  isMachineAccount,
   PROJECTS,
   SERVER_URL,
   URL_KEY,
@@ -19,9 +21,10 @@ import {
 } from "../store/remote";
 import { ipc } from "../ipc";
 import { startBridge } from "../store/bridge";
+import { SERVICE_HEAD_START_MS } from "../store/service";
 import { senders, type Sender } from "../store/inbox";
 import { slackLinks, type SlackLink } from "../store/slack";
-import { orgs, startOrgSend, useOrgs, type Org } from "../store/orgs";
+import { orgs, shares, startOrgSend, useOrgs, type Org, type Share } from "../store/orgs";
 import type { Project } from "../types";
 import styles from "./Account.module.scss";
 
@@ -43,16 +46,23 @@ export default function Account() {
 
   // Le battement de présence part d'ici : ce bouton est dans chaque fenêtre
   // principale, et une seule d'entre elles le portera. Voir `remote.start`.
+  //
+  // Après un délai : la fenêtre de service (`store/service.ts`) est née avant
+  // celle-ci et doit prendre les verrous. Cette fenêtre reste candidate — si
+  // le service manque ou meurt, le pont se retrouve ici, comme avant lui.
   useEffect(() => {
-    remote.start();
-    startBridge();
-    startOrgSend();
+    const id = setTimeout(() => {
+      remote.start();
+      startBridge();
+      startOrgSend();
+    }, SERVICE_HEAD_START_MS);
+    return () => clearTimeout(id);
   }, []);
 
   // Ce que les membres de mes organisations voient de moi, et les invitations
   // faites à mon adresse. À la connexion, et quand le nom change.
   useEffect(() => {
-    if (r.email) void orgs.announce();
+    if (r.email && !isMachineAccount(r.email)) void orgs.announce();
   }, [r.email, p[NAME]]);
 
   // Le bouton attend que la session gardée soit relue : « Se connecter » le
@@ -66,7 +76,9 @@ export default function Account() {
       {waiting ? null : r.email ? (
         <button {...cn("Account", "in")} onClick={() => setOpen(true)} title={r.email}>
           <Avatar size={20} />
-          <span {...cn("who")}>{p[NAME] || r.email}</span>
+          <span {...cn("who")}>
+            {isMachineAccount(r.email) ? p[MACHINE_ORG] || t("remote.paired") : p[NAME] || r.email}
+          </span>
         </button>
       ) : (
         <button {...cn("Account")} onClick={() => setOpen(true)}>
@@ -92,6 +104,25 @@ function AccountModal({ onClose }: { onClose: () => void }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Le champ du code d'appairage, replié : c'est l'exception. */
+  const [pairing, setPairing] = useState(false);
+  const [code, setCode] = useState("");
+
+  const pair = async () => {
+    if (busy || !code.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      prefs.write(URL_KEY, url.trim());
+      prefs.write(ANON_KEY, key.trim());
+      await remote.pair(code);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const signIn = async () => {
     if (busy || !email.trim() || !password) return;
@@ -116,6 +147,31 @@ function AccountModal({ onClose }: { onClose: () => void }) {
     if (e.key === "Enter") void signIn();
   };
 
+  // Une machine d'organisation : pas une personne. Ni organisations à elle,
+  // ni inbox — ses projets, et de quoi la détacher.
+  if (isMachineAccount(r.email)) {
+    return (
+      <Modal title={t("remote.paired")} onClose={onClose}>
+        <div {...cn("body")}>
+          <div {...cn("me")}>
+            <Avatar size={32} />
+            <div>
+              <div {...cn("meName")}>
+                {p[MACHINE_ORG] ? t("remote.pairedTo", { org: p[MACHINE_ORG] }) : t("remote.paired")}
+              </div>
+            </div>
+          </div>
+          <p {...cn("hint")}>{t("remote.pairedHint")}</p>
+          <Machine />
+          <RemoteProjects />
+          <button {...cn(":btn", ":sm")} onClick={() => void remote.signOut().then(onClose)}>
+            {t("remote.unpair")}
+          </button>
+        </div>
+      </Modal>
+    );
+  }
+
   if (r.email) {
     return (
       <Modal title={t("remote.title")} onClose={onClose}>
@@ -130,6 +186,7 @@ function AccountModal({ onClose }: { onClose: () => void }) {
 
           <Machine />
           <RemoteProjects />
+          <Shares />
           <Senders />
           <Slack />
           <Orgs />
@@ -210,6 +267,31 @@ function AccountModal({ onClose }: { onClose: () => void }) {
           {busy ? "…" : t("remote.signIn")}
         </button>
 
+        {/* Une machine d'organisation ne se connecte pas : elle s'appaire. */}
+        {pairing ? (
+          <>
+            <label {...cn("label")}>{t("remote.pairLink")}</label>
+            <p {...cn("hint")}>{t("remote.pairHint")}</p>
+            <div {...cn("field")}>
+              <input
+                spellCheck={false}
+                autoComplete="off"
+                placeholder={t("remote.pairCode")}
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && void pair()}
+              />
+              <button {...cn(":btn", ":sm")} disabled={busy || !code.trim()} onClick={() => void pair()}>
+                {busy ? "…" : t("remote.pair")}
+              </button>
+            </div>
+          </>
+        ) : (
+          <button {...cn("other")} onClick={() => setPairing(true)}>
+            {t("remote.pairLink")}
+          </button>
+        )}
+
         {error && <p {...cn("error")}>{error}</p>}
       </div>
     </Modal>
@@ -240,6 +322,45 @@ function Machine() {
           onBlur={() => void remote.sync()}
         />
       </div>
+      <Background />
+    </>
+  );
+}
+
+/**
+ * Rester joignable sans fenêtre : le réglage d'un poste qui sert — un mini PC
+ * qu'on pilote de loin. Coché, fermer la dernière fenêtre ne quitte plus
+ * l'application, et elle démarre avec la session (`src-tauri/src/service.rs`).
+ */
+function Background() {
+  const t = useT();
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void invoke<boolean>("service_background").then(setOn).catch(() => setOn(false));
+  }, []);
+
+  if (on === null) return null;
+
+  const toggle = async (next: boolean) => {
+    setError(null);
+    try {
+      await invoke("service_set_background", { on: next });
+      setOn(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <>
+      <label {...cn("project")}>
+        <input type="checkbox" checked={on} onChange={(e) => void toggle(e.target.checked)} />
+        {t("remote.background")}
+      </label>
+      <p {...cn("hint")}>{t("remote.backgroundHint")}</p>
+      {error && <p {...cn("error")}>{error}</p>}
     </>
   );
 }
@@ -272,6 +393,98 @@ function RemoteProjects() {
             </label>
           ))}
       </div>
+    </>
+  );
+}
+
+/**
+ * À quelles organisations chaque projet accessible est ouvert, et jusqu'où.
+ *
+ * Ici on ne règle que le plafond : c'est la personne du poste qui décide de
+ * ce qu'une organisation peut obtenir. Le droit de chaque membre se donne
+ * dans l'app web, par un admin. Sans organisation, rien à montrer.
+ */
+function Shares() {
+  const t = useT();
+  const p = usePrefs();
+  const on = enabledProjects(p[PROJECTS]);
+  const { orgs: mine } = useOrgs();
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [rows, setRows] = useState<Record<string, string>>({});
+  const [list, setList] = useState<Share[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void ipc.listProjects().then(setProjects).catch(() => {});
+  }, []);
+
+  const reload = useCallback(() => {
+    void shares
+      .list()
+      .then((r) => {
+        setRows(r.rows);
+        setList(r.shares);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, []);
+  // Un projet tout juste coché n'a sa ligne qu'après la synchronisation.
+  useEffect(() => {
+    const id = setTimeout(reload, 1500);
+    return () => clearTimeout(id);
+  }, [reload, p[PROJECTS]]);
+
+  const shown = projects.filter((x) => !x.missing && on.includes(x.id) && rows[x.id]);
+  if (!mine?.length || !shown.length) return null;
+
+  const set = async (project: string, org: string, level: number, commands: boolean) => {
+    setError(null);
+    try {
+      await shares.set(rows[project], org, level, level > 0 && commands);
+      reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <>
+      <label {...cn("label")}>{t("orgs.shares")}</label>
+      <p {...cn("hint")}>{t("orgs.sharesHint")}</p>
+      {shown.map((x) => (
+        <div key={x.id} {...cn("senders")}>
+          <div {...cn("sendersOf")}>{x.name}</div>
+          {mine.map((o) => {
+            const s = list.find((y) => y.project === x.id && y.org_id === o.id);
+            const level = s?.max_level ?? 0;
+            return (
+              <div key={o.id} {...cn("sender")}>
+                <span>{o.name}</span>
+                <span {...cn("share")}>
+                  <select
+                    value={level}
+                    onChange={(e) => void set(x.id, o.id, Number(e.target.value), !!s?.allow_commands)}
+                  >
+                    <option value={0}>{t("orgs.closed")}</option>
+                    <option value={1}>{t("orgs.read")}</option>
+                    <option value={2}>{t("orgs.write")}</option>
+                    <option value={3}>{t("orgs.decide")}</option>
+                  </select>
+                  <label title={t("orgs.commandsHint")}>
+                    <input
+                      type="checkbox"
+                      disabled={level === 0}
+                      checked={!!s?.allow_commands}
+                      onChange={(e) => void set(x.id, o.id, level, e.target.checked)}
+                    />
+                    {t("orgs.commands")}
+                  </label>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      {error && <p {...cn("error")}>{error}</p>}
     </>
   );
 }
@@ -559,6 +772,8 @@ function OrgBlock({
   const r = useRemote();
   const [email, setEmail] = useState("");
   const owner = org.role === "owner";
+  /** Un admin invite et retire les membres ; nommer un admin reste au propriétaire. */
+  const admin = owner || org.role === "admin";
   const mine = (r.email ?? "").toLowerCase();
 
   const attempt = async (go: () => Promise<void>) => {
@@ -586,19 +801,34 @@ function OrgBlock({
               {m.name && <span {...cn("muted")}> · {m.email}</span>}
               {!m.user_id && <span {...cn("muted")}> · {t("orgs.invited")}</span>}
               {m.role === "owner" && <span {...cn("muted")}> · {t("orgs.owner")}</span>}
+              {m.role === "admin" && <span {...cn("muted")}> · {t("orgs.admin")}</span>}
             </span>
-            {(self ? !owner : owner) && (
-              <button
-                {...cn(":btn", ":sm")}
-                onClick={() => void attempt(() => orgs.remove(org.id, m.email))}
-              >
-                {t(self ? "orgs.leave" : "orgs.remove")}
-              </button>
-            )}
+            <span {...cn("share")}>
+              {owner && !self && m.user_id && m.role !== "owner" && (
+                <button
+                  {...cn(":btn", ":sm")}
+                  onClick={() =>
+                    void attempt(() =>
+                      orgs.setRole(org.id, m.email, m.role === "admin" ? "member" : "admin")
+                    )
+                  }
+                >
+                  {t(m.role === "admin" ? "orgs.demote" : "orgs.promote")}
+                </button>
+              )}
+              {(self ? !owner : owner || (admin && m.role === "member")) && (
+                <button
+                  {...cn(":btn", ":sm")}
+                  onClick={() => void attempt(() => orgs.remove(org.id, m.email))}
+                >
+                  {t(self ? "orgs.leave" : "orgs.remove")}
+                </button>
+              )}
+            </span>
           </div>
         );
       })}
-      {owner && (
+      {admin && (
         <div {...cn("field")}>
           <input
             type="email"

@@ -38,6 +38,12 @@ doit être déployée avant de brancher le connecteur.
 
 Le connecteur suit le compte Claude : il apparaît dans l'app du téléphone.
 
+## Qui voit quoi
+
+Chacun branche le connecteur sur **son** compte. Le connecteur lit la base
+comme celui qui parle : il n'annonce que les projets qui lui sont ouverts, et
+ne laisse partir que ce que son niveau permet — voir `docs/droits.md`.
+
 ## À l'usage
 
 Dans l'app Claude, ouvrir le mode vocal et parler : « Sur Better Vibes,

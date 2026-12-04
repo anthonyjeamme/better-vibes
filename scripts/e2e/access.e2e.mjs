@@ -213,6 +213,23 @@ const path = `${anne.id}/${crypto.randomUUID()}.png`;
   check("et l'efface", !rm.error && (rm.data ?? []).length === 1, rm.error?.message);
 }
 
+// Les captures que le poste envoie : lisibles par qui lit la conversation.
+{
+  const site = `${tony.id}/out/${C.Site}/a.jpg`;
+  const v3 = `${tony.id}/out/${C.V3}/a.jpg`;
+  for (const p of [site, v3]) await tony.c.storage.from("attachments").upload(p, png, { contentType: "image/jpeg" });
+  const ok = await anne.c.storage.from("attachments").createSignedUrls([site, v3], 60);
+  const by = Object.fromEntries((ok.data ?? []).map((d) => [d.path, d.signedUrl]));
+  check("Anne voit les captures de Site", !!by[site], JSON.stringify(ok));
+  check("pas celles de la V3", !by[v3]);
+  const l = await anne.c.storage.from("attachments").list(`${tony.id}/out/${C.V3}`);
+  check("et ne peut pas les lister", (l.data ?? []).length === 0);
+  const z = await zed.c.storage.from("attachments").createSignedUrls([site], 60);
+  check("un inconnu, aucune", !(z.data ?? []).some((d) => d.signedUrl));
+  const rm = await anne.c.storage.from("attachments").remove([site]);
+  check("Anne ne les efface pas", (rm.data ?? []).length === 0);
+}
+
 // ─── Le connecteur vocal ─────────────────────────────────────────────────────
 
 let rpcId = 0;

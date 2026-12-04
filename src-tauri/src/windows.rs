@@ -198,6 +198,13 @@ pub fn project_window_label(id: &str) -> String {
     format!("project:{id}")
 }
 
+/// Une fenêtre montre-t-elle ce projet — dans sa propre fenêtre, ou à la place
+/// d'un accueil ? Voir `service::project_held`.
+pub fn shown(app: &AppHandle, map: &WindowMap, project_id: &str) -> bool {
+    app.get_webview_window(&project_window_label(project_id)).is_some()
+        || map.holder(app, project_id, "").is_some()
+}
+
 /// A new empty window, on the home screen.
 #[tauri::command]
 pub async fn new_window(app: AppHandle) -> Result<(), String> {

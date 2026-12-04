@@ -975,6 +975,9 @@ function EntryViewBase({
           {/* Reformulé par l'assistant vocal, pas tapé : dit ici, pas dans
               le texte (l'agent, lui, l'apprend par sa situation). */}
           {e.voice && <span {...cn("via")}>via assistant vocal</span>}
+          {/* Pas la personne de ce poste : on dit qui, c'est elle qui a fait
+              travailler l'agent. */}
+          {e.by && <span {...cn("via")}>{e.by}</span>}
         </div>
         {/* The question asked disappears with its widget: without it, “the
             second one” on its own means nothing when you re-read. */}

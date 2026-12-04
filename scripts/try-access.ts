@@ -452,6 +452,20 @@ check(
   (await as("bob", "select name from storage.objects")).length === 0
 );
 
+await as("tony", "insert into storage.objects (bucket_id, name) values ('attachments', $1), ('attachments', $2)", [
+  `${ID.tony}/out/${C.Site}/a.jpg`,
+  `${ID.tony}/out/${C.V3}/a.jpg`,
+]);
+check(
+  "l'invitée voit les captures de la conversation qu'elle lit, pas celles de la V3",
+  (await as("anne", "select name from storage.objects where name like '%/out/%'")).map((r) => r.name).join() ===
+    `${ID.tony}/out/${C.Site}/a.jpg`
+);
+check(
+  "une capture rangée sous un faux propriétaire ne s'ouvre pas",
+  !(await as("anne", "select public.may_see_capture($1)", [[ID.carl, "out", C.Site]]))[0].may_see_capture
+);
+
 // ─── Une machine d'organisation ──────────────────────────────────────────────
 
 check("un membre ne tire pas de code", await refused("anne", "select create_pairing($1)", [ORG]));

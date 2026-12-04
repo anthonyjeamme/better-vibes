@@ -9,7 +9,11 @@ import { createClient } from "@supabase/supabase-js";
 const URL = "https://slznvxjozohgifivctmm.supabase.co";
 const KEY = "sb_publishable_qA_W5J8dPn5p4NNJsCrvrw_Iat2dVub";
 
-export const supabase = createClient(URL, KEY, {
+/** Pour essayer contre un Supabase local : `VITE_SUPABASE_URL` et
+ *  `VITE_SUPABASE_KEY` prennent le pas. Sans eux, le vrai serveur. */
+const env = import.meta.env as Record<string, string | undefined>;
+
+export const supabase = createClient(env.VITE_SUPABASE_URL || URL, env.VITE_SUPABASE_KEY || KEY, {
   auth: { persistSession: true, autoRefreshToken: true },
 });
 
@@ -17,6 +21,70 @@ export interface Machine {
   id: string;
   name: string;
   last_seen: string;
+  /** Le compte qui fait tourner la machine : le mien, celui d'un autre, ou le
+   *  compte technique d'une machine d'organisation. */
+  user_id?: string;
+  /** L'organisation à qui elle appartient ; rien pour un PC personnel. */
+  org_id?: string | null;
+}
+
+/**
+ * Ce que j'ai le droit de faire dans un projet (`supabase/access.sql`) :
+ * 1 lire · 2 écrire · 3 décider · 4 c'est ma machine. Les commandes sont un
+ * droit à part, et `manage` dit si c'est moi qui l'ouvre aux organisations.
+ */
+export interface Right {
+  project_id: string;
+  level: number;
+  commands: boolean;
+  manage: boolean;
+}
+
+export interface Org {
+  id: string;
+  name: string;
+}
+
+export type Role = "owner" | "admin" | "member";
+
+export interface OrgMember {
+  org_id: string;
+  email: string;
+  /** Vide tant que la personne ne s'est pas connectée avec cette adresse. */
+  user_id: string | null;
+  role: Role;
+}
+
+export interface Profile {
+  id: string;
+  email: string;
+  name: string;
+}
+
+/** Le compte technique d'une machine d'organisation. */
+export interface MachineAccount {
+  user_id: string;
+  org_id: string;
+  name: string;
+  created_at: string;
+  revoked_at: string | null;
+}
+
+/** Un projet ouvert à une organisation : le plafond de ce qu'elle distribue. */
+export interface ProjectShare {
+  project_id: string;
+  org_id: string;
+  max_level: number;
+  allow_commands: boolean;
+}
+
+/** Le droit donné à un membre, sous ce plafond. */
+export interface ProjectAccess {
+  project_id: string;
+  org_id: string;
+  user_id: string;
+  level: number;
+  commands: boolean;
 }
 
 export interface RemoteProject {
@@ -68,6 +136,8 @@ export interface Item {
   /** Déposé par l'assistant vocal (le connecteur), qui reformule. */
   voice?: boolean;
   steering?: boolean;
+  /** Qui l'a écrit, quand ce n'est pas celui qui tient la machine. */
+  by?: string;
   /** Les images que l'agent nomme : le chemin écrit, et sa copie dans le seau
    *  `attachments` — absente quand le fichier n'existe pas sur le poste. */
   img?: { p: string; s?: string; far?: true }[];

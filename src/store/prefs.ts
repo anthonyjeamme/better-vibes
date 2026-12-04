@@ -71,6 +71,23 @@ export const prefs = {
   settled: () => queue.then(() => {}),
 
   ready: () => ready,
+
+  /**
+   * Quand le fichier a été lu. Pour ce qui tourne sans React — la fenêtre de
+   * service — et ne peut donc pas attendre un rendu : lire `get` avant, c'est
+   * lire « rien de réglé », et viser le serveur par défaut au lieu du sien.
+   */
+  whenReady: () =>
+    new Promise<void>((done) => {
+      prefs.load();
+      if (ready) return done();
+      const l = () => {
+        if (!ready) return;
+        listeners.delete(l);
+        done();
+      };
+      listeners.add(l);
+    }),
 };
 
 function watch(l: () => void) {
