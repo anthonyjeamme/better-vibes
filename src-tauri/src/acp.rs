@@ -1242,7 +1242,7 @@ fn affirmative(params: &Value) -> Option<Value> {
 
 /// La valeur qui dit oui dans un champ, s'il en a une.
 ///
-/// **Une case n'est cochée que si elle n'est qu'un « confirmer ».** Un
+/// **Un champ n'est rempli que s'il n'est qu'un « confirmer ».** Un
 /// formulaire peut avoir d'autres cases — « supprimer aussi les sauvegardes »,
 /// « forcer » — et les cocher d'office, ce serait décider bien plus qu'un oui.
 /// Celles-là gardent leur valeur par défaut, et sans défaut le formulaire va à
@@ -1262,9 +1262,14 @@ fn yes_for(name: &str, field: &Value) -> Option<Value> {
         "proceed",
     ];
     let is_yes = |s: &str| YES.contains(&s.trim().to_lowercase().as_str());
+    // Case, choix ou liste : la même règle pour tous. Un `deleteBackups`
+    // « Yes / No » n'est pas plus un simple oui qu'une case du même nom.
+    let title = field.get("title").and_then(Value::as_str).unwrap_or("");
+    if !confirms(name) && !confirms(title) {
+        return None;
+    }
     if field.get("type").and_then(Value::as_str) == Some("boolean") {
-        let title = field.get("title").and_then(Value::as_str).unwrap_or("");
-        return (confirms(name) || confirms(title)).then_some(Value::Bool(true));
+        return Some(Value::Bool(true));
     }
     if let Some(e) = field.get("enum").and_then(Value::as_array) {
         return e.iter().find(|v| v.as_str().is_some_and(is_yes)).cloned();
@@ -3082,11 +3087,11 @@ mod tests {
         let p = json!({ "requestedSchema": { "properties": {
             "confirmed": { "type": "boolean" },
             "confirmation": { "type": "string", "enum": ["No", "Yes"] },
-            "c": { "type": "string", "oneOf": [{ "const": "n", "title": "Non" }, { "const": "o", "title": "Oui" }] }
-        }, "required": ["confirmed", "confirmation", "c"] } });
+            "confirm": { "type": "string", "oneOf": [{ "const": "n", "title": "Non" }, { "const": "o", "title": "Oui" }] }
+        }, "required": ["confirmed", "confirmation", "confirm"] } });
         assert_eq!(
             affirmative(&p),
-            Some(json!({ "confirmed": true, "confirmation": "Yes", "c": "o" }))
+            Some(json!({ "confirmed": true, "confirmation": "Yes", "confirm": "o" }))
         );
         // Une autre case n'est pas un oui : son défaut, ou l'humain.
         let p = json!({ "requestedSchema": { "properties": {
@@ -3106,6 +3111,17 @@ mod tests {
             "c": { "type": "boolean", "title": "Confirmer ?" }
         }, "required": ["c"] } });
         assert_eq!(affirmative(&p), Some(json!({ "c": true })));
+        // Un choix « Yes / No » qui ne confirme pas : son défaut, sinon rien —
+        // et exigé, il va à l'humain.
+        let p = json!({ "requestedSchema": { "properties": {
+            "confirmation": { "enum": ["Yes", "No"] },
+            "deleteBackups": { "enum": ["No", "Yes"] }
+        }, "required": ["confirmation"] } });
+        assert_eq!(affirmative(&p), Some(json!({ "confirmation": "Yes" })));
+        let p = json!({ "requestedSchema": { "properties": {
+            "deleteBackups": { "enum": ["No", "Yes"] }
+        }, "required": ["deleteBackups"] } });
+        assert_eq!(affirmative(&p), None);
         // Un champ libre exigé : personne ne l'invente.
         let p = json!({ "requestedSchema": { "properties": { "name": { "type": "string" } }, "required": ["name"] } });
         assert_eq!(affirmative(&p), None);
