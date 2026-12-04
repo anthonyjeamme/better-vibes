@@ -1242,16 +1242,20 @@ fn affirmative(params: &Value) -> Option<Value> {
 
 /// La valeur qui dit oui dans un champ, s'il en a une.
 ///
-/// **Une case n'est cochée que si elle porte le mot « confirmer ».** Un
+/// **Une case n'est cochée que si elle n'est qu'un « confirmer ».** Un
 /// formulaire peut avoir d'autres cases — « supprimer aussi les sauvegardes »,
 /// « forcer » — et les cocher d'office, ce serait décider bien plus qu'un oui.
 /// Celles-là gardent leur valeur par défaut, et sans défaut le formulaire va à
-/// l'humain s'il les exige.
+/// l'humain s'il les exige. Le nom (ou le titre) doit être le mot entier :
+/// `confirmDeleteBackups` contient « confirm » et dit bien plus.
 fn yes_for(name: &str, field: &Value) -> Option<Value> {
-    const CONFIRM: [&str; 7] = ["confirm", "accept", "approv", "proceed", "agree", "consent", "oui"];
+    const CONFIRM: [&str; 13] = [
+        "confirm", "confirmed", "confirmation", "accept", "accepted", "approve", "approved",
+        "proceed", "agree", "ok", "yes", "oui", "confirmer",
+    ];
     let confirms = |s: &str| {
-        let s = s.to_lowercase();
-        CONFIRM.iter().any(|w| s.contains(w))
+        let s: String = s.trim().trim_end_matches(['?', '.', '!']).trim().to_lowercase();
+        CONFIRM.contains(&s.as_str())
     };
     const YES: [&str; 11] = [
         "yes", "y", "oui", "true", "confirm", "confirmed", "accept", "approve", "approved", "ok",
@@ -3092,6 +3096,16 @@ mod tests {
         assert_eq!(affirmative(&p), Some(json!({ "confirm": true, "alsoBackups": false })));
         let p = json!({ "requestedSchema": { "properties": { "force": { "type": "boolean" } }, "required": ["force"] } });
         assert_eq!(affirmative(&p), None);
+        // Le mot doit être entier : « confirmer la suppression des sauvegardes »
+        // n'est pas un simple oui.
+        let p = json!({ "requestedSchema": { "properties": {
+            "confirmDeleteBackups": { "type": "boolean", "title": "Accepter la suppression des données" }
+        }, "required": ["confirmDeleteBackups"] } });
+        assert_eq!(affirmative(&p), None);
+        let p = json!({ "requestedSchema": { "properties": {
+            "c": { "type": "boolean", "title": "Confirmer ?" }
+        }, "required": ["c"] } });
+        assert_eq!(affirmative(&p), Some(json!({ "c": true })));
         // Un champ libre exigé : personne ne l'invente.
         let p = json!({ "requestedSchema": { "properties": { "name": { "type": "string" } }, "required": ["name"] } });
         assert_eq!(affirmative(&p), None);
