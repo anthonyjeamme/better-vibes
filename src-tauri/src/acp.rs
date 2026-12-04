@@ -313,8 +313,33 @@ fn entry_id(v: &Value) -> Option<String> {
 
 /// Ce qui est écrit pour cette conversation, tel quel.
 fn pointer(app: &AppHandle, key: &str) -> Option<Value> {
-    let raw = std::fs::read_to_string(sessions_file(app)?).ok()?;
-    Some(serde_json::from_str::<Value>(&raw).ok()?.get(key)?.clone())
+    match pointer_checked(app, key) {
+        Ok(entry) => entry,
+        Err(e) => {
+            log::warn!("[acp] pointeur de `{key}` illisible : {e}");
+            None
+        }
+    }
+}
+
+/// Tout le fichier des pointeurs : `{}` s'il n'existe pas encore, une erreur
+/// s'il existe mais ne se lit pas.
+fn pointers(app: &AppHandle) -> Result<Value, String> {
+    let path = sessions_file(app).ok_or("dossier de configuration introuvable")?;
+    match crate::fsx::read_text(&path).map_err(|e| format!("lecture de {}: {e}", path.display()))? {
+        None => Ok(json!({})),
+        Some(raw) => serde_json::from_str::<Value>(&raw)
+            .map_err(|e| format!("{} illisible : {e}", path.display())),
+    }
+}
+
+/// **Pas de pointeur, ou pointeur illisible : deux réponses différentes.**
+///
+/// Les confondre, c'est ce qui a vidé huit fils le 4 décembre : un fichier
+/// refusé une fraction de seconde se lisait « ce fil n'a pas de session », on
+/// en ouvrait une neuve, et elle remplaçait la vraie au pointeur.
+fn pointer_checked(app: &AppHandle, key: &str) -> Result<Option<Value>, String> {
+    Ok(pointers(app)?.get(key).cloned())
 }
 
 /// The session a conversation should open, and **how**.
@@ -325,10 +350,9 @@ fn pointer(app: &AppHandle, key: &str) -> Option<Value> {
 /// because a fork ordered just before a crash must still happen on reopening —
 /// the work was promised, the tab exists, and there is nowhere else to keep
 /// that promise.
-fn remembered_session(app: &AppHandle, key: &str) -> Option<(String, bool)> {
-    let entry = pointer(app, key)?;
+fn remembered_session(entry: &Value) -> Option<(String, bool)> {
     let fork = entry.get("fork").and_then(Value::as_bool).unwrap_or(false);
-    entry_id(&entry).map(|id| (id, fork))
+    entry_id(entry).map(|id| (id, fork))
 }
 
 /// L'entrée telle qu'elle doit ressortir après une ouverture.
@@ -358,6 +382,33 @@ fn remember_session(app: &AppHandle, key: &str, session_id: &str, kind: &str, di
         entry["dir"] = Value::String(dir.to_string());
     }
     write_pointer(app, key, entry);
+}
+
+/// **Le pointeur se répare à chaque message.**
+///
+/// Il n'était écrit qu'à l'ouverture. Une écriture ratée à ce moment-là, et le
+/// fil travaillait des heures sur une session que rien ne retenait : au
+/// redémarrage suivant, il rouvrait sur une neuve, vide. On vérifie donc à
+/// chaque message que le pointeur désigne bien la session à qui l'on parle —
+/// une lecture quand tout va bien, une écriture sinon.
+fn reassert_pointer(app: &AppHandle, key: &str, session_id: &str) {
+    if session_id.is_empty() {
+        return;
+    }
+    let _one = held(&POINTERS);
+    let previous = pointer(app, key);
+    if previous.as_ref().and_then(entry_id).as_deref() == Some(session_id)
+        && previous.as_ref().and_then(|e| e.get("fork")).is_none()
+    {
+        return;
+    }
+    let kind = previous
+        .as_ref()
+        .and_then(|e| e.get("kind").and_then(Value::as_str))
+        .unwrap_or("conversation")
+        .to_string();
+    log::warn!("[acp] pointeur de `{key}` réparé : il ne désignait pas la session en cours");
+    write_pointer(app, key, kept(previous.as_ref(), session_id, &kind));
 }
 
 /// Le dossier où lancer l'agent d'un fil : la racine du projet, ou l'un de ses
@@ -524,15 +575,35 @@ static POINTERS: Mutex<()> = Mutex::new(());
 
 /// À appeler en tenant `POINTERS`.
 fn write_pointer(app: &AppHandle, key: &str, entry: Value) {
-    let Some(path) = sessions_file(app) else { return };
-    let mut map = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|r| serde_json::from_str::<Value>(&r).ok())
-        .unwrap_or_else(|| json!({}));
-    if let Some(obj) = map.as_object_mut() {
+    edit_pointers(app, key, |obj| {
         obj.insert(key.to_string(), entry);
+    });
+}
+
+/// Relit, change, réécrit — **ou ne touche à rien.**
+///
+/// Un fichier illisible se lisait `{}`, et l'écriture qui suivait le
+/// remplaçait par la seule entrée du moment : tous les autres fils perdaient
+/// leur session d'un coup. Et l'échec d'écriture était avalé : le fil
+/// travaillait sur une session que rien ne retenait. Les deux se disent
+/// maintenant au journal, et la lecture refusée n'écrase plus rien.
+fn edit_pointers(app: &AppHandle, key: &str, change: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+    let Some(path) = sessions_file(app) else { return };
+    let mut map = match pointers(app) {
+        Ok(map) => map,
+        Err(e) => {
+            log::warn!("[acp] pointeur de `{key}` non écrit, le fichier ne se lit pas : {e}");
+            return;
+        }
+    };
+    let Some(obj) = map.as_object_mut() else {
+        log::warn!("[acp] pointeur de `{key}` non écrit : {} n'est pas un objet", path.display());
+        return;
+    };
+    change(obj);
+    if let Err(e) = crate::fsx::write_atomic(&path, map.to_string()) {
+        log::warn!("[acp] pointeur de `{key}` non écrit : {e}");
     }
-    let _ = crate::fsx::write_atomic(&path, map.to_string());
 }
 
 /// What each session we opened is for, by id.
@@ -554,13 +625,7 @@ fn write_pointer(app: &AppHandle, key: &str, entry: Value) {
 /// qu'une absence de chiffre.
 pub fn session_ids(app: &AppHandle) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    let Some(path) = sessions_file(app) else {
-        return out;
-    };
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return out;
-    };
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) else {
+    let Ok(Value::Object(map)) = pointers(app) else {
         return out;
     };
     for (key, v) in map {
@@ -585,13 +650,7 @@ pub fn session_of(app: &AppHandle, key: &str) -> Option<String> {
 
 pub fn session_kinds(app: &AppHandle) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    let Some(path) = sessions_file(app) else {
-        return out;
-    };
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return out;
-    };
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) else {
+    let Ok(Value::Object(map)) = pointers(app) else {
         return out;
     };
     for v in map.values() {
@@ -610,19 +669,13 @@ pub fn session_kinds(app: &AppHandle) -> HashMap<String, String> {
 /// ne veut pas dire repartir à la racine.
 fn forget_session(app: &AppHandle, key: &str, dir: &str) {
     let _one = held(&POINTERS);
-    let Some(path) = sessions_file(app) else { return };
-    let mut map = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|r| serde_json::from_str::<Value>(&r).ok())
-        .unwrap_or_else(|| json!({}));
-    if let Some(obj) = map.as_object_mut() {
+    edit_pointers(app, key, |obj| {
         if dir.is_empty() {
             obj.remove(key);
         } else {
             obj.insert(key.to_string(), json!({ "dir": dir }));
         }
-    }
-    let _ = crate::fsx::write_atomic(&path, map.to_string());
+    });
 }
 
 /// The adapter's script.
@@ -1762,6 +1815,16 @@ fn boot(
         }
     }
 
+    // Un pointeur qu'on n'arrive pas à lire n'est pas un fil sans session : on
+    // refuse d'ouvrir plutôt que d'en créer une neuve qui prendrait sa place.
+    // Lu avant de lancer quoi que ce soit, l'ouverture suivante relira.
+    let remembered = pointer_checked(app, &key)
+        .map_err(|e| {
+            format!("La session de cette conversation ne se lit pas pour l'instant ({e}). Réessaie dans un instant.")
+        })?
+        .as_ref()
+        .and_then(remembered_session);
+
     let script = agent_script(&app).ok_or_else(|| {
         // Seen for real after an install: the message named a `node_modules`
         // path, which means nothing to someone who has just installed an
@@ -1916,7 +1979,8 @@ fn boot(
     let mut resumed = false;
     let mut session = Value::Null;
 
-    if let Some((id, forking)) = remembered_session(&app, &key) {
+    let reloading = remembered.as_ref().is_some_and(|(_, fork)| !fork);
+    if let Some((id, forking)) = remembered {
         let method = if forking { "session/fork" } else { "session/load" };
         // **`session/load` rejoue tout l'historique**, message par message,
         // avant de répondre. L'écran n'en veut pas : il a sa propre copie du
@@ -1950,6 +2014,19 @@ fn boot(
                     json!({ "sessionId": id, "loaded": v })
                 };
             }
+            // **Une session qui existe ne se remplace pas.** Partir sur une
+            // neuve n'est juste que si l'ancienne n'a jamais été écrite — un
+            // fil ouvert sans qu'on lui ait rien dit. Si son fichier est là,
+            // l'échec vient d'ailleurs (délai, moteur qui tombe) : remplacer le
+            // pointeur effaçait la mémoire du fil pour une panne passagère.
+            // On le dit, et l'ouverture suivante retentera la même.
+            Err(e) if !forking && crate::sessions::session_exists(Path::new(&root), &id) => {
+                log::warn!("[acp] reprise de `{id}` impossible ({e}) : on garde la session");
+                kill_tree_detached(agent.child);
+                return Err(format!(
+                    "La conversation n'a pas pu reprendre sa session ({e}). Elle est intacte : réessaie."
+                ));
+            }
             Err(e) => log::warn!("[acp] reprise impossible ({e}), nouvelle session"),
         }
     }
@@ -1962,6 +2039,13 @@ fn boot(
         .and_then(Value::as_str)
         .ok_or("the agent returned no sessionId")?
         .to_string();
+
+    // Rien ne tourne à l'ouverture : une session rouverte qui finit au milieu
+    // d'un tour a été coupée — l'application est tombée, ou l'agent avec elle.
+    // L'écran le dit, au lieu d'afficher « prête » comme si c'était fini.
+    let interrupted = resumed
+        && reloading
+        && crate::sessions::ended_mid_turn(Path::new(&root), &session_id);
 
     let dir = crate::sessions::relative(Path::new(&root), Path::new(&cwd)).unwrap_or_default();
     agent.session_id = session_id;
@@ -2003,7 +2087,7 @@ fn boot(
     // processus est le sien, et le perdant de la course lui rend celui du
     // gagnant — donc les deux fenêtres retiennent le même.
     let info =
-        json!({ "initialize": init, "session": session, "resumed": resumed, "epoch": epoch, "dir": dir });
+        json!({ "initialize": init, "session": session, "resumed": resumed, "interrupted": interrupted, "epoch": epoch, "dir": dir });
     agent.info = info.clone();
     let session_id = agent.session_id.clone();
 
@@ -2236,6 +2320,12 @@ pub async fn acp_prompt(
         tauri::async_runtime::spawn_blocking(move || reboot(&app, &pid, &conv))
             .await
             .map_err(|e| format!("réouverture interrompue : {e}"))??;
+    }
+
+    // Hors du verrou de tous les fils : c'est une lecture de fichier.
+    let current = held(&state.0).get(&key).map(|a| a.session_id.clone());
+    if let Some(session_id) = current {
+        reassert_pointer(&app, &key, &session_id);
     }
 
     let guard = held(&state.0);

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { links, remote } from "./remote";
 import { imagePaths } from "../lib/agentImages";
+import { LateLink } from "../lib/lateLink";
 
 /**
  * Le fil d'une conversation, et ce qui s'y passe, portés au téléphone.
@@ -30,6 +31,10 @@ const KEEP = 40;
 const ITEM_MAX = 8000;
 
 const threads = new Map<string, Item[]>();
+
+/** Ce qu'un fil a dit et vécu avant d'avoir sa ligne : rattrapé au lien
+ *  (`seed`), l'état par le pont (`bridge.ts`). */
+export const late = new LateLink<Item>();
 
 interface DiskEntry {
   kind: string;
@@ -223,23 +228,29 @@ export async function said(
   conversation: string,
   s: { text: string; phone?: boolean; voice?: boolean; steering?: boolean }
 ) {
-  const l = links.get(conversation);
-  if (!l) return;
-  const items = await load(conversation, l.project);
-  items.push({
+  const item: Item = {
     k: "user",
     t: s.text,
     ...(s.phone ? { phone: true } : {}),
     ...(s.voice ? { voice: true } : {}),
     ...(s.steering ? { steering: true } : {}),
-  });
+  };
+  const l = links.get(conversation);
+  // Pas encore relié — un fil neuf l'est souvent en plein premier tour : le
+  // message est gardé pour le lien, sans quoi le téléphone ne le verrait
+  // qu'en fin de tour, quand le disque le rattrape.
+  if (!l) return late.hold(conversation, item);
+  const items = await load(conversation, l.project);
+  items.push(item);
   await publish(conversation);
 }
 
 /** La fin d'un tour : ce que l'agent a dit rejoint le fil. */
 export async function replied(conversation: string, text: string) {
   const l = links.get(conversation);
-  if (!l || !text.trim()) return;
+  // Fini sans lien : le disque porte maintenant le tour, rien à garder.
+  if (!l) return late.ended(conversation);
+  if (!text.trim()) return;
   const items = await load(conversation, l.project);
   const last = items[items.length - 1];
   if (last?.k === "agent") last.t += `\n\n${text}`;
@@ -259,7 +270,10 @@ export async function seed(conversation: string) {
   if (!l || seeded.has(conversation)) return;
   seeded.add(conversation);
   threads.delete(conversation);
-  await load(conversation, l.project);
+  const disk = await load(conversation, l.project);
+  // Relié en cours de tour : le disque n'a pas encore ce tour (il est écrit à
+  // sa fin), on y ajoute ce qui a été dit avant le lien.
+  threads.set(conversation, late.merge(conversation, disk));
   await publish(conversation);
 }
 

@@ -996,6 +996,7 @@ const fr: Partial_<Catalogue> = {
     startingShort: "démarrage",
     dead: "agent arrêté",
     died: "l'agent s'est arrêté en plein tour — renvoie ton message pour reprendre",
+    cutOff: "le dernier tour a été coupé — l'application s'est fermée pendant qu'il tournait. Écris « continue » pour qu'il reprenne là où il s'est arrêté",
     cached: "{n}k en cache",
     turnRunning: "Un tour est en cours — ton message le rejoindra.",
     writeHere: "Écris ici. Entrée envoie, Maj+Entrée ajoute une ligne.",

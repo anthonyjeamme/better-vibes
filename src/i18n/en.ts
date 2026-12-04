@@ -1001,6 +1001,7 @@ const en = {
     startingShort: "starting",
     dead: "agent stopped",
     died: "the agent stopped mid-turn — send your message again to resume",
+    cutOff: "the last turn was cut off — the app closed while it was running. Write “continue” to pick it up where it stopped",
     cached: "{n}k cached",
     turnRunning: "A turn is running — your message will join it.",
     writeHere: "Write here. Enter sends, Shift+Enter adds a line.",

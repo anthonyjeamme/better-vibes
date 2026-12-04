@@ -658,6 +658,74 @@ fn find_session(root: &std::path::Path, id: &str) -> Option<std::path::PathBuf> 
         .find(|p| p.is_file())
 }
 
+/// La session a-t-elle été écrite ? Une session ouverte sans qu'on lui ait
+/// rien dit n'a pas de fichier : c'est la seule qu'on peut remplacer sans rien
+/// perdre.
+pub fn session_exists(root: &std::path::Path, id: &str) -> bool {
+    find_session(root, id).is_some()
+}
+
+/// Le dernier tour de cette session s'est-il arrêté en plein milieu ?
+///
+/// Vu le 4 décembre : l'application tombe pendant qu'un agent travaille, et
+/// au redémarrage le fil a l'air au repos, comme si le travail était fini.
+/// Le fichier, lui, le sait : il finit sur un appel d'outil sans résultat, ou
+/// sur un message auquel personne n'a répondu.
+pub fn ended_mid_turn(root: &std::path::Path, id: &str) -> bool {
+    let Some(path) = find_session(root, id) else {
+        return false;
+    };
+    let mut lines = raw_tail(&path, TAIL_WINDOW);
+    if lines.is_empty() {
+        lines = raw_tail(&path, TAIL_RETRY);
+    }
+    mid_turn(&lines)
+}
+
+/// Le jugement de `ended_mid_turn`, sur les lignes brutes.
+///
+/// On remonte jusqu'à la dernière parole — de l'agent ou vers lui. Le reste
+/// (titres, files d'attente, pièces jointes, compactage) ne dit rien du tour.
+/// - l'agent a parlé en dernier : fini s'il n'a appelé aucun outil ;
+/// - un message vers lui en dernier : interrompu, sauf si c'est l'humain qui a
+///   arrêté le tour lui-même.
+fn mid_turn(lines: &[String]) -> bool {
+    for line in lines.iter().rev() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if v.get("isSidechain").and_then(serde_json::Value::as_bool) == Some(true)
+            || v.get("isMeta").and_then(serde_json::Value::as_bool) == Some(true)
+        {
+            continue;
+        }
+        let content = v.pointer("/message/content");
+        match v.get("type").and_then(serde_json::Value::as_str) {
+            Some("assistant") => {
+                return content
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|parts| {
+                        parts.iter().any(|p| p.get("type").and_then(|t| t.as_str()) == Some("tool_use"))
+                    });
+            }
+            Some("user") => {
+                let text = match content {
+                    Some(serde_json::Value::String(s)) => s.clone(),
+                    Some(serde_json::Value::Array(parts)) => parts
+                        .iter()
+                        .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    _ => String::new(),
+                };
+                return !text.contains("[Request interrupted by user");
+            }
+            _ => continue,
+        }
+    }
+    false
+}
+
 /// Ce que l'humain a tapé, sans le contexte que better-vibes place devant.
 ///
 /// Le contenu est tantôt un texte, tantôt une liste de morceaux. Depuis qu'on
@@ -841,7 +909,53 @@ pub async fn session_delete(
 
 #[cfg(test)]
 mod tests {
-    use super::{find_folded, relative};
+    use super::{find_folded, mid_turn, relative};
+
+    fn lines(raw: &[&str]) -> Vec<String> {
+        raw.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn un_tour_coupe_sur_un_outil_se_voit() {
+        // La fin réelle de la session coupée le 4 décembre, à l'essentiel.
+        let l = lines(&[
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Enquête sur un blocage"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Je suis le tour 2."}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"PowerShell"}]}}"#,
+        ]);
+        assert!(mid_turn(&l));
+    }
+
+    #[test]
+    fn un_message_sans_reponse_est_un_tour_coupe() {
+        let l = lines(&[
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Fini."}]}}"#,
+            r#"{"type":"user","message":{"content":"Et maintenant ?"}}"#,
+            r#"{"type":"queue-operation","operation":"dequeue"}"#,
+        ]);
+        assert!(mid_turn(&l));
+        let resultat = lines(&[
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#,
+        ]);
+        assert!(mid_turn(&resultat));
+    }
+
+    #[test]
+    fn un_tour_fini_ou_arrete_par_l_humain_n_est_pas_coupe() {
+        let fini = lines(&[
+            r#"{"type":"user","message":{"content":"Salut"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Bonjour."}]}}"#,
+            r#"{"type":"system","subtype":"turn_duration"}"#,
+        ]);
+        assert!(!mid_turn(&fini));
+        let arrete = lines(&[
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#,
+        ]);
+        assert!(!mid_turn(&arrete));
+        assert!(!mid_turn(&[]));
+    }
 
     #[test]
     fn cherche_sans_la_casse() {

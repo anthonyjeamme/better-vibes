@@ -1908,10 +1908,34 @@ export function streamOf(key: string) {
         // it remembers everything.
         if (!loaded.has(key)) {
           loaded.add(key);
-          const saved = await invoke<Entry[]>("transcript_read", {
+          const reopened = info as {
+            resumed?: boolean;
+            interrupted?: boolean;
+            session?: { sessionId?: string };
+          } | null;
+          let saved = await invoke<Entry[]>("transcript_read", {
             projectId,
             conversation: key,
           });
+          // **Notre copie n'est écrite qu'en fin de tour.** Un premier tour
+          // coupé par une fermeture de l'application n'en laisse aucune : le
+          // fil rouvrait vide alors que la session avait dix minutes de
+          // travail. On montre alors la fin de la session elle-même, comme à
+          // l'adoption d'une session du terminal.
+          const sessionId = reopened?.session?.sessionId;
+          if (saved.length === 0 && reopened?.resumed && sessionId) {
+            saved = await invoke<Entry[]>("session_tail", {
+              projectId,
+              sessionId,
+              limit: 60,
+            }).catch(() => [] as Entry[]);
+          }
+          // Rien ne tourne à l'ouverture : un tour que la session laisse en
+          // plein milieu a été coupé. On le dit, plutôt qu'un « prête » qui
+          // laisse croire que le travail est fini.
+          if (reopened?.interrupted) {
+            saved = [...saved, { kind: "error", text: translate("conversation.cutOff") }];
+          }
           // Un fork ou une commande encore « en cours » dans un fil qu'on relit
           // vient forcément d'avant la fermeture : rien ne tourne au démarrage,
           // et les processus sont morts avec l'application. On ne les maquille

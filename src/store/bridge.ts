@@ -66,6 +66,8 @@ const running = new Set<string>();
 async function setState(conversation: string, state: State, reply?: string) {
   if (state === "ready") running.delete(conversation);
   else running.add(conversation);
+  // Tenu même sans ligne : un fil relié en plein tour le republie (`onLinked`).
+  thread.late.state(conversation, state);
   const c = remote.client();
   const l = await link(conversation);
   if (!c || !l) return;
@@ -843,6 +845,11 @@ export function startBridge() {
         // Ses réglages annoncés avant qu'il soit relié : c'est maintenant
         // qu'ils peuvent partir.
         void setKnobs(conversation, knobs.get(conversation));
+        // Relié en plein tour : « en cours » était parti quand il n'y avait
+        // pas de ligne, et le téléphone le croirait prêt jusqu'à la fin du
+        // tour. Le premier message, lui, part avec le fil (`thread.seed`).
+        const state = thread.late.stateOf(conversation);
+        if (state) void setState(conversation, state);
       }
     });
     work.startWork();
