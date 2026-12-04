@@ -141,6 +141,17 @@ begin
   return p.org_id;
 end $$;
 
+-- Le code tient-il encore ? Demandé par `pair` avant de créer un compte.
+create or replace function public.pairing_valid(code text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from machine_pairings
+    where code_hash = pairing_hash(code) and used_at is null and expires_at > now()
+  );
+$$;
+revoke execute on function public.pairing_valid(text) from public, anon, authenticated;
+grant  execute on function public.pairing_valid(text) to service_role;
+
 -- Révoquer : le compte ne peut plus rien, et ce qu'il publiait disparaît.
 create or replace function public.revoke_machine(account uuid) returns void
 language plpgsql security definer set search_path = public as $$
@@ -309,6 +320,18 @@ create or replace function public.is_member_of(o uuid, u uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from org_members where org_id = o and user_id = u);
 $$;
+
+-- Mes droits sur tout ce que je vois, d'un seul appel : le téléphone s'en sert
+-- pour ne pas montrer un bouton qui serait refusé.
+create or replace function public.my_rights()
+returns table (project_id uuid, level int, commands boolean, manage boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, public.access_level(auth.uid(), p.id), public.access_commands(auth.uid(), p.id),
+         public.can_manage_project(p.id)
+  from projects p
+  where public.access_level(auth.uid(), p.id) >= 1;
+$$;
+grant execute on function public.my_rights() to authenticated;
 
 -- Le niveau d'un autre ne regarde que la base.
 revoke execute on function public.access_level(uuid, uuid)    from public, anon, authenticated;
@@ -538,7 +561,7 @@ create policy "requests: insert" on public.requests for insert to authenticated
 create policy "requests: delete" on public.requests for delete to authenticated
   using (
     user_id = (select auth.uid())
-    or (actor = (select auth.uid()) and status = 'failed')
+    or (actor = (select auth.uid()) and status <> 'pending')
   );
 
 

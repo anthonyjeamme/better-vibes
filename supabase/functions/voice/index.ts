@@ -22,12 +22,41 @@
 //
 // Voir `docs/vocal.md`.
 
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const db = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+/** Sert seulement à vérifier le jeton : rien ne se lit ni ne s'écrit avec. */
+const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false },
 });
+
+/**
+ * La base, **vue par celui qui parle**. Chaque appel porte son jeton : ce sont
+ * les règles de `supabase/access.sql` qui disent ce qu'il voit et ce qu'il peut
+ * déposer, les mêmes que pour l'app mobile. Rien ici ne filtre par compte — un
+ * filtre oublié ne peut donc rien ouvrir.
+ */
+type Db = SupabaseClient;
+const dbFor = (token: string): Db =>
+  createClient(SUPABASE_URL, Deno.env.get("SUPABASE_ANON_KEY")!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+
+/** Un refus des règles d'accès, dit pour être entendu. */
+function refusal(e: { code?: string; message: string }, what: string) {
+  return e.code === "42501" || /row-level security/i.test(e.message)
+    ? new Error(
+        `Tu n'as pas le droit de ${what} dans ce projet : rien n'est parti. C'est un admin de l'organisation qui donne ce droit.`
+      )
+    : new Error(e.message);
+}
+
+/** Mon niveau sur un projet : 1 lire, 2 écrire, 3 décider, 4 c'est ma machine. */
+async function levelOf(user: Db, project: string) {
+  const r = await user.rpc("my_level", { p: project });
+  return r.error ? 0 : (r.data as number);
+}
 
 /** L'adresse publique du connecteur : celle qu'on colle dans l'app Claude. */
 const RESOURCE = `${SUPABASE_URL}/functions/v1/voice`;
@@ -301,18 +330,17 @@ function ago(iso: string) {
 
 const alive = (m?: Machine) => !!m && Date.now() - Date.parse(m.last_seen) < ALIVE_MS;
 
-async function machinesOf(user: string) {
-  const r = await db.from("machines").select("id,name,last_seen").eq("user_id", user);
+async function machinesOf(user: Db) {
+  const r = await user.from("machines").select("id,name,last_seen");
   if (r.error) throw new Error(r.error.message);
   return new Map((r.data as Machine[]).map((m) => [m.id, m]));
 }
 
-async function projectOf(user: string, id: string): Promise<Project | null> {
+async function projectOf(user: Db, id: string): Promise<Project | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  const r = await db
+  const r = await user
     .from("projects")
     .select("id,machine_id,name")
-    .eq("user_id", user)
     .eq("id", id)
     .maybeSingle();
   return (r.data as Project | null) ?? null;
@@ -320,12 +348,11 @@ async function projectOf(user: string, id: string): Promise<Project | null> {
 
 /** Les conversations, avec leurs réglages — sans `supabase/config.sql`, la
  *  colonne n'existe pas : on relit sans, et les modèles manquent, c'est tout. */
-async function convsOf(user: string) {
+async function convsOf(user: Db) {
   const q = (cols: string) =>
-    db
+    user
       .from("conversations")
       .select(cols)
-      .eq("user_id", user)
       .eq("kind", "")
       .order("updated_at", { ascending: false })
       .limit(200);
@@ -391,10 +418,10 @@ const modelName = (c: Conv) => {
   return plain(k.options.find((o) => o.value === k.currentValue)?.name ?? k.currentValue);
 };
 
-async function seeConversations(user: string, args: { projet?: string }) {
+async function seeConversations(user: Db, args: { projet?: string }) {
   const [machines, p, c] = await Promise.all([
     machinesOf(user),
-    db.from("projects").select("id,machine_id,name").eq("user_id", user).order("name"),
+    user.from("projects").select("id,machine_id,name").order("name"),
     convsOf(user),
   ]);
   if (p.error || c.error) throw new Error((p.error ?? c.error)!.message);
@@ -592,7 +619,7 @@ function answerOf(
 }
 
 async function respond(
-  user: string,
+  user: Db,
   args: {
     conversation_id?: string;
     demande_id?: string;
@@ -605,16 +632,14 @@ async function respond(
   const id = args.conversation_id ?? "";
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("conversation_id manquant ou invalide.");
   const [c, a] = await Promise.all([
-    db
+    user
       .from("conversations")
       .select("id,project_id,title")
-      .eq("user_id", user)
       .eq("id", id)
       .maybeSingle(),
-    db
+    user
       .from("asks")
       .select("id,question,options")
-      .eq("user_id", user)
       .eq("conversation_id", id)
       .is("answer", null)
       .order("created_at"),
@@ -637,13 +662,20 @@ async function respond(
   const project = await projectOf(user, c.data.project_id);
   if (!project) throw new Error("Projet introuvable : relis voir_conversations.");
 
+  // Les règles refuseraient en silence — zéro ligne touchée, comme une demande
+  // déjà tranchée. On le dit donc avant.
+  if ((await levelOf(user, project.id)) < 3) {
+    throw new Error(
+      `Tu peux lire « ${project.name} », mais pas y répondre aux plans, questions et permissions : rien n'est parti. C'est un admin de l'organisation qui donne ce droit.`
+    );
+  }
+
   const { raw, said } = answerOf(q, args);
   // `answer is null` : si quelqu'un a tranché entre-temps (le PC, le
   // téléphone), on ne répond pas une seconde fois.
-  const up = await db
+  const up = await user
     .from("asks")
     .update({ answer: raw, answered_at: new Date().toISOString() })
-    .eq("user_id", user)
     .eq("id", q.id)
     .is("answer", null)
     .select("id");
@@ -662,7 +694,7 @@ async function respond(
 async function settleAsk(
   id: string,
   project: Project,
-  user: string,
+  user: Db,
   say: { done: string; offline: string; late: string }
 ) {
   const machines = await machinesOf(user);
@@ -670,26 +702,24 @@ async function settleAsk(
   const until = Date.now() + WAIT_MS;
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 1000));
-    const r = await db.from("asks").select("id").eq("id", id).maybeSingle();
+    const r = await user.from("asks").select("id").eq("id", id).maybeSingle();
     if (!r.data) return say.done;
   }
   return say.late;
 }
 
-async function readConversation(user: string, args: { conversation_id?: string }) {
+async function readConversation(user: Db, args: { conversation_id?: string }) {
   const id = args.conversation_id ?? "";
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("conversation_id manquant ou invalide.");
   const [c, a] = await Promise.all([
-    db
+    user
       .from("conversations")
       .select("title,state,last_reply,transcript,activity,updated_at")
-      .eq("user_id", user)
       .eq("id", id)
       .maybeSingle(),
-    db
+    user
       .from("asks")
       .select("id,question,options")
-      .eq("user_id", user)
       .eq("conversation_id", id)
       .is("answer", null)
       .order("created_at"),
@@ -734,7 +764,7 @@ async function readConversation(user: string, args: { conversation_id?: string }
 /** Dépose la demande, puis attend un peu que le poste la prenne : il l'efface
  *  une fois transmise, la marque `failed` s'il n'a pas pu. */
 async function send(
-  user: string,
+  user: Db,
   args: { texte?: string; conversation_id?: string; projet_id?: string; titre?: string; modele?: string }
 ) {
   const text = args.texte?.trim() ?? "";
@@ -748,10 +778,9 @@ async function send(
   let where: string;
   let current: string | undefined;
   if (args.conversation_id) {
-    const c = await db
+    const c = await user
       .from("conversations")
       .select("id,project_id,title")
-      .eq("user_id", user)
       .eq("id", args.conversation_id)
       .maybeSingle();
     if (!c.data) throw new Error("Conversation introuvable : relis voir_conversations.");
@@ -783,7 +812,7 @@ async function send(
   let model: { value: string; name: string } | null = null;
   if (asked) {
     const [p, c] = await Promise.all([
-      db.from("projects").select("id,machine_id,name").eq("user_id", user),
+      user.from("projects").select("id,machine_id,name"),
       convsOf(user),
     ]);
     const convs = (c.data ?? []) as unknown as Conv[];
@@ -799,10 +828,9 @@ async function send(
   // un PC lent on répond « pas encore pris » ; l'assistant la renvoyait, et
   // c'étaient deux fils pour un seul travail, ou deux fois le même message.
   if (text) {
-    const waiting = await db
+    const waiting = await user
       .from("requests")
       .select("conversation_id,payload,created_at")
-      .eq("user_id", user)
       .eq("project_id", project.id)
       .eq("kind", "message")
       .eq("status", "pending")
@@ -824,12 +852,12 @@ async function send(
     }
   }
 
-  const ins = await db
+  const ins = await user
     .from("requests")
-    .insert({ user_id: user, project_id: project.id, kind: "message", ...row })
+    .insert({ project_id: project.id, kind: "message", ...row })
     .select("id")
     .single();
-  if (ins.error) throw new Error(ins.error.message);
+  if (ins.error) throw refusal(ins.error, "écrire");
 
   const on = model ? `, avec ${plain(model.name)}` : "";
   if (!text) {
@@ -850,7 +878,7 @@ async function send(
 /** Attend un peu que le poste prenne la demande : il l'efface une fois faite,
  *  la marque `failed` s'il n'a pas pu. */
 async function settle(
-  user: string,
+  user: Db,
   id: string,
   project: Project,
   say: { done: string; offline: string; late: string }
@@ -860,7 +888,7 @@ async function settle(
   const until = Date.now() + WAIT_MS;
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 1000));
-    const r = await db.from("requests").select("status,result").eq("id", id).maybeSingle();
+    const r = await user.from("requests").select("status,result").eq("id", id).maybeSingle();
     if (!r.data) return say.done;
     if (r.data.status === "failed") {
       const why = (r.data.result as { error?: string } | null)?.error ?? "raison inconnue";
@@ -870,22 +898,20 @@ async function settle(
   return say.late;
 }
 
-async function rename(user: string, args: { conversation_id?: string; titre?: string }) {
+async function rename(user: Db, args: { conversation_id?: string; titre?: string }) {
   const title = args.titre?.trim().slice(0, 60);
   if (!title) throw new Error("titre vide.");
-  const c = await db
+  const c = await user
     .from("conversations")
     .select("id,project_id,title")
-    .eq("user_id", user)
     .eq("id", args.conversation_id ?? "")
     .maybeSingle();
   if (!c.data) throw new Error("Conversation introuvable : relis voir_conversations.");
   const project = await projectOf(user, c.data.project_id);
   if (!project) throw new Error("Projet introuvable : relis voir_conversations.");
-  const ins = await db
+  const ins = await user
     .from("requests")
     .insert({
-      user_id: user,
       project_id: project.id,
       conversation_id: c.data.id,
       kind: "rename",
@@ -893,7 +919,7 @@ async function rename(user: string, args: { conversation_id?: string; titre?: st
     })
     .select("id")
     .single();
-  if (ins.error) throw new Error(ins.error.message);
+  if (ins.error) throw refusal(ins.error, "renommer une conversation");
   const from = c.data.title || "Sans titre";
   return await settle(user, ins.data.id, project, {
     done: `« ${from} » s'appelle maintenant « ${title} ».`,
@@ -902,15 +928,15 @@ async function rename(user: string, args: { conversation_id?: string; titre?: st
   });
 }
 
-async function note(user: string, args: { projet_id?: string; texte?: string }) {
+async function note(user: Db, args: { projet_id?: string; texte?: string }) {
   const text = args.texte?.trim();
   if (!text) throw new Error("texte vide.");
   const project = await projectOf(user, args.projet_id ?? "");
   if (!project) throw new Error("Projet introuvable : relis voir_conversations.");
-  const ins = await db
+  const ins = await user
     .from("requests")
-    .insert({ user_id: user, project_id: project.id, kind: "note", payload: { text } });
-  if (ins.error) throw new Error(ins.error.message);
+    .insert({ project_id: project.id, kind: "note", payload: { text } });
+  if (ins.error) throw refusal(ins.error, "ajouter une note");
   return `Noté dans les notes de « ${project.name} ».`;
 }
 
@@ -957,10 +983,10 @@ function paramLine(p: CmdParam) {
   return `    · ${p.name} : ${t}${opt}${p.description ? ` — ${plain(p.description)}` : ""}`;
 }
 
-async function seeCommands(user: string, args: { projet?: string }) {
+async function seeCommands(user: Db, args: { projet?: string }) {
   const [machines, p] = await Promise.all([
     machinesOf(user),
-    db.from("projects").select("id,machine_id,name,commands").eq("user_id", user).order("name"),
+    user.from("projects").select("id,machine_id,name,commands").order("name"),
   ]);
   if (p.error) throw new Error(p.error.message);
   const filter = args.projet?.trim().toLowerCase();
@@ -971,6 +997,9 @@ async function seeCommands(user: string, args: { projet?: string }) {
   for (const pr of rows) {
     const list = pr.commands ?? [];
     if (!list.length) continue;
+    // Une commande qu'on n'a pas le droit de lancer ne s'annonce pas.
+    const may = await user.rpc("my_commands", { p: pr.id });
+    if (may.error || !may.data) continue;
     const m = machines.get(pr.machine_id);
     const pc = alive(m) ? "PC allumé" : "PC éteint ou better-vibes fermé : rien ne peut être lancé";
     out.push(`Projet « ${pr.name} » [projet_id: ${pr.id}] — ${pc}`);
@@ -1025,13 +1054,12 @@ function checkArgs(c: Cmd, given: Record<string, unknown>) {
 }
 
 async function runCommand(
-  user: string,
+  user: Db,
   args: { projet_id?: string; commande?: string; parametres?: Record<string, unknown> }
 ) {
-  const p = await db
+  const p = await user
     .from("projects")
     .select("id,machine_id,name,commands")
-    .eq("user_id", user)
     .eq("id", /^[0-9a-f-]{36}$/i.test(args.projet_id ?? "") ? args.projet_id! : "00000000-0000-0000-0000-000000000000")
     .maybeSingle();
   if (!p.data) throw new Error("Projet introuvable : relis voir_commandes.");
@@ -1049,10 +1077,9 @@ async function runCommand(
     );
   }
 
-  const ins = await db
+  const ins = await user
     .from("requests")
     .insert({
-      user_id: user,
       project_id: project.id,
       kind: "command",
       payload: {
@@ -1063,16 +1090,16 @@ async function runCommand(
     })
     .select("id")
     .single();
-  if (ins.error) throw new Error(ins.error.message);
+  if (ins.error) throw refusal(ins.error, "lancer des commandes");
   const id = ins.data.id;
 
   const until = Date.now() + RUN_WAIT_MS;
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 700));
-    const r = await db.from("requests").select("status,result,handled_at").eq("id", id).maybeSingle();
+    const r = await user.from("requests").select("status,result,handled_at").eq("id", id).maybeSingle();
     if (!r.data) throw new Error("La demande a disparu sans résultat.");
     if (r.data.status === "pending") continue;
-    await db.from("requests").delete().eq("id", id);
+    await user.from("requests").delete().eq("id", id);
     if (r.data.status === "failed") {
       const why = (r.data.result as { error?: string } | null)?.error ?? "raison inconnue";
       throw new Error(`« ${c.name} » refusée par le PC : ${why}`);
@@ -1090,9 +1117,9 @@ async function runCommand(
     return said.join("\n");
   }
   // Le poste l'a peut-être prise : elle finira, mais on ne saura pas ici.
-  const r = await db.from("requests").select("handled_at").eq("id", id).maybeSingle();
+  const r = await user.from("requests").select("handled_at").eq("id", id).maybeSingle();
   if (!r.data?.handled_at) {
-    await db.from("requests").delete().eq("id", id).is("handled_at", null);
+    await user.from("requests").delete().eq("id", id).is("handled_at", null);
     throw new Error(
       "Pas lancé : le PC n'a pas pris la demande. better-vibes y est peut-être trop ancien (les commandes demandent la dernière version), ou le projet n'y est pas ouvert à l'accès téléphone."
     );
@@ -1109,7 +1136,7 @@ interface Rpc {
   params?: Record<string, unknown>;
 }
 
-async function call(user: string, name: string, args: Record<string, unknown>) {
+async function call(user: Db, name: string, args: Record<string, unknown>) {
   switch (name) {
     case "voir_conversations":
       return seeConversations(user, args);
@@ -1132,7 +1159,7 @@ async function call(user: string, name: string, args: Record<string, unknown>) {
   }
 }
 
-async function answer(user: string, m: Rpc): Promise<unknown | null> {
+async function answer(user: Db, m: Rpc): Promise<unknown | null> {
   const ok = (result: unknown) => ({ jsonrpc: "2.0", id: m.id, result });
   // Une notification (sans id) n'attend pas de réponse.
   if (m.id === undefined || m.id === null) return null;
@@ -1166,11 +1193,12 @@ async function answer(user: string, m: Rpc): Promise<unknown | null> {
   }
 }
 
-async function userOf(req: Request): Promise<string | null> {
+async function userOf(req: Request): Promise<Db | null> {
   const auth = req.headers.get("authorization") ?? "";
   if (!/^bearer\s+/i.test(auth)) return null;
-  const r = await db.auth.getUser(auth.replace(/^bearer\s+/i, "").trim());
-  return r.error || !r.data.user ? null : r.data.user.id;
+  const token = auth.replace(/^bearer\s+/i, "").trim();
+  const r = await admin.auth.getUser(token);
+  return r.error || !r.data.user ? null : dbFor(token);
 }
 
 Deno.serve(async (req) => {
