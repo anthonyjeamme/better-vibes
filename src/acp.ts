@@ -45,6 +45,9 @@ export interface ElicitationField {
  *  confirmation avant un geste destructeur. */
 export interface ElicitationRequest {
   requestId: number;
+  /** Ce qu'il faut renvoyer pour dire oui, quand un oui suffit (côté Rust,
+   *  `affirmative`) ; `null` pour un formulaire à remplir. */
+  affirmative?: Record<string, unknown> | null;
   params: {
     mode?: string;
     message?: string;
@@ -242,6 +245,14 @@ export const acp = {
   ): Promise<UnlistenFn> =>
     listen<ElicitationRequest & { conversation: string }>("acp://elicitation", (e) =>
       cb(e.payload.conversation, e.payload)
+    ),
+
+  /** Une confirmation d'outil acceptée d'office (réglage `confirmations`). */
+  onAutoConfirmed: (
+    cb: (conversation: string, message: string) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ conversation: string; message: string }>("acp://auto-confirmed", (e) =>
+      cb(e.payload.conversation, e.payload.message)
     ),
 
   onElicitationDone: (

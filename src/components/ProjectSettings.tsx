@@ -96,6 +96,7 @@ export default function ProjectSettings({
   const [pushAsk, setPushAsk] = useState("");
   /** `off` : l'agent ne propose plus de plan à valider. Vide = il en propose. */
   const [plans, setPlans] = useState("");
+  const [confirmations, setConfirmations] = useState("");
   /**
    * Ce que l'agent fait sans demander — **et ce réglage-là n'est pas à nous**.
    *
@@ -129,6 +130,7 @@ export default function ProjectSettings({
         setPushReview(s.pushReview === "off" ? "off" : "");
         setPushAsk(s.pushAsk === "auto" ? "auto" : "");
         setPlans(s.plans === "off" ? "off" : "");
+        setConfirmations(s.confirmations === "auto" ? "auto" : "");
       })
       .catch(() => {});
   }, [projectId]);
@@ -427,6 +429,31 @@ export default function ProjectSettings({
                     onClick={() => {
                       setPlans(o.id);
                       setSetting("plans", o.id);
+                    }}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {/* Les « tu confirmes ? » des outils MCP : sans réponse, le tour
+                attend un humain absent. Lu côté Rust (`acp.rs`, elicitation). */}
+            <div {...cn("setting")}>
+              <p {...cn("label")}>
+                {t("projectSettings.confirmations")}
+                <Help>{t("projectSettings.confirmationsHint")}</Help>
+              </p>
+              <div {...cn("choices")}>
+                {[
+                  { id: "", label: t("projectSettings.confirmationsAsk") },
+                  { id: "auto", label: t("projectSettings.confirmationsAuto") },
+                ].map((o) => (
+                  <button
+                    key={o.id || "ask"}
+                    {...cn("choice", { on: confirmations === o.id })}
+                    onClick={() => {
+                      setConfirmations(o.id);
+                      setSetting("confirmations", o.id);
                     }}
                   >
                     {o.label}

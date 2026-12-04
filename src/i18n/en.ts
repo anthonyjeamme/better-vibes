@@ -590,6 +590,11 @@ const en = {
       "By default, a window shows you what goes out and you decide. “Without asking”: the agent's push leaves at once, without a window, and nothing holds it — not even a serious finding; the agent gets it with the answer. Your own Push button always opens its window.",
     pushAskAsk: "Ask me",
     pushAskAuto: "Push without asking",
+    confirmations: "Tool confirmations",
+    confirmationsHint:
+      "A tool plugged into the agent (database, migrations…) may ask “are you sure?” before a destructive action, and the turn waits for your answer. “Accept automatically”: the app answers yes without a dialog and notes it in the thread. A request that needs more than a yes (a field to fill) is always shown, on the PC and on the phone.",
+    confirmationsAsk: "Ask me",
+    confirmationsAuto: "Accept automatically",
     deepinfraHint:
       "Transcribes voice notes taken in the preview. Stored in the system vault, never in the repository.",
     keyStored: "A key is stored for this project.",
@@ -832,6 +837,7 @@ const en = {
     push: "Push",
     pushTo: "Pushed to {upstream} · {n} commits",
     pushToOne: "Pushed to {upstream} · {n} commit",
+    confirmed: "Auto-confirmed",
     plan_validated: "Plan approved",
     plan_corrected: "Plan corrected",
     plan_waiting: "Plan proposed",
