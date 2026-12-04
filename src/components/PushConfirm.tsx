@@ -167,6 +167,17 @@ export default function PushConfirm({
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
   const [review, setReview] = useState<Review | null>(null);
+  /**
+   * Le projet veut-il une relecture ? `null` tant qu'on ne sait pas : ni
+   * l'analyse ni la relecture ne partent avant — un réglage « non » qui
+   * arrive après un appel lancé n'économiserait rien.
+   */
+  const [reviewOn, setReviewOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    void invoke<Record<string, string>>("settings_read", { projectId })
+      .then((s) => setReviewOn(s.pushReview !== "off"))
+      .catch(() => setReviewOn(true));
+  }, [projectId]);
   // The push lives outside this screen (`store/pushes`): it closes at the
   // click, and reopening it shows where the push is, or why it didn't leave.
   const live = usePush(projectId, repo.path);
@@ -201,7 +212,9 @@ export default function PushConfirm({
       });
   }, [projectId, repo.path]);
 
-  useEffect(analyze, [analyze]);
+  useEffect(() => {
+    if (reviewOn) analyze();
+  }, [analyze, reviewOn]);
 
   // The second look. Same guard as the grouping, and the same rule: the screen
   // never waits for it — the button is there from the first second.
@@ -219,7 +232,9 @@ export default function PushConfirm({
       });
   }, [projectId, repo.path, lang]);
 
-  useEffect(reread, [reread]);
+  useEffect(() => {
+    if (reviewOn) reread();
+  }, [reread, reviewOn]);
 
   // The checks first — they're facts —, then the model's remarks.
   const findings = useMemo<Finding[]>(
@@ -404,10 +419,13 @@ export default function PushConfirm({
             <div {...cn("review")}>
               <h3 {...cn("colhead")}>
                 {t("push.review")}
-                {!review && (
+                {!review && reviewOn !== false && (
                   <span {...cn("scope")}>{t("push.reviewing")}</span>
                 )}
               </h3>
+              {reviewOn === false && (
+                <p {...cn("pendingLine")}>{t("push.reviewOff")}</p>
+              )}
               {review?.summary && (
                 <p {...cn("summary")}>{review.summary}</p>
               )}
@@ -454,7 +472,7 @@ export default function PushConfirm({
                 work never moves what you were reading beside it. */}
             <div {...cn("columns")}>
               <div {...cn("left")}>
-                {!analysis && waited && (
+                {!analysis && waited && reviewOn !== false && (
                   <p {...cn("pendingLine")}>{t("push.grouping")}</p>
                 )}
 
@@ -649,7 +667,7 @@ export default function PushConfirm({
                 <ArrowUp size={13} strokeWidth={2} />
                 {pushing
                   ? t("push.pushing")
-                  : review
+                  : review || reviewOn === false
                     ? t("push.push")
                     : t("push.pushNow")}
               </button>

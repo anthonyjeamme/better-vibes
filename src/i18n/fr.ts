@@ -575,6 +575,17 @@ const fr: Partial_<Catalogue> = {
   },
 
   projectSettings: {
+    push: "Push",
+    pushReview: "Relecture avant push",
+    pushReviewHint:
+      "Une IA relit le diff et regroupe les commits avant que tu décides. Coupée, la fenêtre s'ouvre sans elle ; les vérifications rapides (secrets, fichiers .env, marqueurs de conflit) restent.",
+    pushReviewOn: "Relire",
+    pushReviewOff: "Ne pas relire",
+    pushAsk: "Quand l'agent pousse",
+    pushAskHint:
+      "Par défaut, une fenêtre te montre ce qui part et tu décides. « Sans demander » : le push de l'agent part aussitôt, sans fenêtre, et rien ne le retient — même une remarque grave ; il la reçoit avec la réponse. Ton propre bouton Pousser ouvre toujours sa fenêtre.",
+    pushAskAsk: "Me demander",
+    pushAskAuto: "Pousser sans demander",
     deepinfraHint:
       "Transcrit les notes vocales prises dans l'aperçu. Rangée dans le coffre du système, jamais dans le dépôt.",
     keyStored: "Une clé est enregistrée pour ce projet.",
@@ -962,6 +973,7 @@ const fr: Partial_<Catalogue> = {
     reviewing: "relecture en cours…",
     reviewFailed: "Relecture indisponible — {error}",
     clean: "Rien à signaler.",
+    reviewOff: "Relecture désactivée pour ce projet — seules les vérifications automatiques ont lu le diff.",
     byCheck: "Vérification automatique",
     byReview: "Relecture par une IA — elle peut se tromper",
     check: {

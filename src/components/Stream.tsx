@@ -257,8 +257,20 @@ export default function Stream({
   since = 0,
   onResend,
   onRelaunch,
+  ask,
 }: {
   entries: Entry[];
+  /**
+   * **Le plan qui attend ta réponse, posé dans le fil.**
+   *
+   * Il vivait dans un encadré fixe au-dessus du champ : sur un petit écran, il
+   * mangeait toute la hauteur et on ne voyait plus la conversation qu'il
+   * venait conclure. Ici il prend la place de son appel — le dernier plan sans
+   * réponse —, ouvert, avec ses boutons ; une fois répondu, il redevient la
+   * ligne repliée qu'on connaît. Si l'appel n'est pas (encore) dans ce qu'on
+   * affiche, il se pose à la fin du fil : il ne doit jamais manquer.
+   */
+  ask?: { title: string; plan: Plan; onAnswer: (text: string) => void };
   projectId: string;
   /**
    * Le rang absolu de `entries[0]` — `dropped` du flux, plus le début de la
@@ -288,6 +300,10 @@ export default function Stream({
   onRelaunch?: () => void;
 }) {
   const groups = group(entries, from);
+  // Le plan vivant prend la place du dernier plan sans réponse.
+  const waiting = ask
+    ? groups.reduce<number>((at, g) => (g.kind === "plan" && g.answer === null ? g.at : at), -1)
+    : -1;
   // Ce que le fil a vu partir : la réponse sans demander à git.
   const pushed = new Set(entries.flatMap((e) => (e.kind === "push" ? e.hashes : [])));
 
@@ -302,6 +318,8 @@ export default function Stream({
           {turn.groups.map((g) =>
             g.kind === "tools" ? (
               <ToolGroup key={g.at} items={g.items} />
+            ) : g.kind === "plan" && ask && g.at === waiting ? (
+              <PlanAsk key={g.at} {...ask} />
             ) : g.kind === "plan" ? (
               <PlanLine key={g.at} tool={g.tool} answer={g.answer} />
             ) : g.e.kind === "commit" ? (
@@ -327,8 +345,39 @@ export default function Stream({
       ))}
       {/* The tools are already listed above, so the line carries only what
           they can't say: that the turn is still alive between two of them. */}
-      {live && <Working since={since} />}
+      {ask && waiting < 0 && <PlanAsk {...ask} />}
+      {live && !ask && <Working since={since} />}
     </>
+  );
+}
+
+/**
+ * Le plan à valider, dans le fil : la même ligne que `PlanLine`, mais ouverte
+ * et vivante — choisir une option, valider, ou écrire dans le champ pour
+ * corriger. L'agent est bloqué dessus : rien d'autre ne bouge tant qu'on n'a
+ * pas répondu, d'où l'absence de la ligne « travaille… » en dessous.
+ */
+function PlanAsk({
+  title,
+  plan,
+  onAnswer,
+}: {
+  title: string;
+  plan: Plan;
+  onAnswer: (text: string) => void;
+}) {
+  const t = useT();
+  return (
+    <div {...cn("planLine", "waiting", "planAsk")}>
+      <div {...cn("planHead")}>
+        <ListChecks size={12} strokeWidth={1.75} {...cn("planIcon")} />
+        <span {...cn("planState")}>{t("stream.plan_waiting")}</span>
+        <span {...cn("planTitle")}>{title}</span>
+      </div>
+      <div {...cn("planBody")}>
+        <PlanCard title="" plan={plan} onAnswer={onAnswer} inline />
+      </div>
+    </div>
   );
 }
 

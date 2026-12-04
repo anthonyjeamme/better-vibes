@@ -7,6 +7,7 @@ import {
   Languages,
   Layers,
   Rocket,
+  ArrowUp,
   ShieldCheck,
   TriangleAlert,
 } from "lucide-react";
@@ -88,6 +89,10 @@ export default function ProjectSettings({
   /** Ce que le résumé doit garder. Vide = on laisse le moteur décider. */
   const [notes, setNotes] = useState("");
   const [browser, setBrowser] = useState("internal");
+  /** `off` : pas de relecture par une IA avant un push. Vide = on relit. */
+  const [pushReview, setPushReview] = useState("");
+  /** `auto` : le push de l'agent part sans fenêtre. Vide = on demande. */
+  const [pushAsk, setPushAsk] = useState("");
   /**
    * Ce que l'agent fait sans demander — **et ce réglage-là n'est pas à nous**.
    *
@@ -118,6 +123,8 @@ export default function ProjectSettings({
         setSize(s.compactSize ?? "");
         setNotes(s.compactNotes ?? "");
         setBrowser(s.browser === "external" ? "external" : "internal");
+        setPushReview(s.pushReview === "off" ? "off" : "");
+        setPushAsk(s.pushAsk === "auto" ? "auto" : "");
       })
       .catch(() => {});
   }, [projectId]);
@@ -389,6 +396,64 @@ export default function ProjectSettings({
                 </div>
               </div>
             )}
+          </div>
+        </section>
+
+        {/* Deux réglages sous un titre, comme le compactage : aucun ne se
+            comprend sans « push » au-dessus. Par défaut, le comportement
+            d'origine — on relit, et on demande. */}
+        <section>
+          <h3 {...cn(":settings-section")}>
+            <ArrowUp size={12} strokeWidth={1.75} />
+            {t("projectSettings.push")}
+          </h3>
+          <div {...cn("group")}>
+            <div {...cn("setting")}>
+              <p {...cn("label")}>
+                {t("projectSettings.pushReview")}
+                <Help>{t("projectSettings.pushReviewHint")}</Help>
+              </p>
+              <div {...cn("choices")}>
+                {[
+                  { id: "", label: t("projectSettings.pushReviewOn") },
+                  { id: "off", label: t("projectSettings.pushReviewOff") },
+                ].map((o) => (
+                  <button
+                    key={o.id || "on"}
+                    {...cn("choice", { on: pushReview === o.id })}
+                    onClick={() => {
+                      setPushReview(o.id);
+                      setSetting("pushReview", o.id);
+                    }}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div {...cn("setting")}>
+              <p {...cn("label")}>
+                {t("projectSettings.pushAsk")}
+                <Help>{t("projectSettings.pushAskHint")}</Help>
+              </p>
+              <div {...cn("choices")}>
+                {[
+                  { id: "", label: t("projectSettings.pushAskAsk") },
+                  { id: "auto", label: t("projectSettings.pushAskAuto") },
+                ].map((o) => (
+                  <button
+                    key={o.id || "ask"}
+                    {...cn("choice", { on: pushAsk === o.id })}
+                    onClick={() => {
+                      setPushAsk(o.id);
+                      setSetting("pushAsk", o.id);
+                    }}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
 

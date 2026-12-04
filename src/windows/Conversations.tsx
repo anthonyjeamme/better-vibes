@@ -35,7 +35,6 @@ import {
 } from "../components/ContextMenu";
 import Select from "../components/Select";
 import ThreadFiles from "../components/ThreadFiles";
-import PlanCard from "../components/PlanCard";
 import { usePush } from "../store/pushes";
 import PushConfirm, { findingText, findingWhere, type Finding, type Pushed } from "../components/PushConfirm";
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
@@ -1472,6 +1471,18 @@ function Thread({
             onRelaunch={relaunch}
             live={s.inFlight > 0}
             since={s.busySince}
+            ask={
+              s.ask?.plan
+                ? {
+                    title: s.ask.question,
+                    plan: s.ask.plan,
+                    onAnswer: (text) => {
+                      catchUp();
+                      api.answerAsk(text);
+                    },
+                  }
+                : undefined
+            }
           />
         </div>
       </div>
@@ -1512,17 +1523,9 @@ function Thread({
       )}
 
       {/* The agent's question. It really is waiting — its thread is blocked — so
-          it comes before everything else. */}
-      {s.ask?.plan && (
-        <PlanCard
-          title={s.ask.question}
-          plan={s.ask.plan}
-          onAnswer={(text) => {
-            catchUp();
-            api.answerAsk(text);
-          }}
-        />
-      )}
+          it comes before everything else. A plan is not here: it is read in
+          the thread itself (`Stream`, `ask`), where it doesn't push the
+          conversation off a small screen. */}
       {pushAsk?.push && (
         <div {...cn("ask")}>
           <div {...cn("question")}>

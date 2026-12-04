@@ -908,6 +908,19 @@ fn wait_human(
     }
 }
 
+/// Les deux réglages de push d'un projet : `(relecture, demander)`.
+///
+/// Absents, c'est le comportement d'origine — on relit, et on demande.
+/// Seules les valeurs `off` et `auto` les changent : une faute de frappe à la
+/// main dans `settings.json` ne doit pas faire partir un push sans fenêtre.
+pub(crate) fn push_settings(
+    map: &std::collections::BTreeMap<String, String>,
+) -> (bool, bool) {
+    let reviewed = map.get("pushReview").map(String::as_str) != Some("off");
+    let ask = map.get("pushAsk").map(String::as_str) != Some("auto");
+    (reviewed, ask)
+}
+
 /// A push nobody watches — the human said so, before leaving.
 ///
 /// **The same two readers as the screen, but they hold the button here**:
@@ -915,9 +928,24 @@ fn wait_human(
 /// come back means nothing leaves, and the agent gets the list to fix. Notes
 /// don't stop it; they go back with the answer, so the thread keeps them for
 /// whoever reads it on their return.
-fn push_alone(app: &AppHandle, cwd: &std::path::Path) -> Result<String, String> {
+///
+/// **Deux réglages du projet le desserrent** (`push_settings`) : sans relecture
+/// (`pushReview` = `off`), seules les vérifications rapides lisent le diff ; et
+/// quand l'humain a choisi que l'agent pousse sans lui demander (`pushAsk` =
+/// `auto`), rien ne retient le push — `strict` est faux, les remarques
+/// repartent avec la réponse mais ne bloquent plus.
+fn push_alone(
+    app: &AppHandle,
+    cwd: &std::path::Path,
+    reviewed: bool,
+    strict: bool,
+) -> Result<String, String> {
     let pending = crate::git::pending_of(cwd)?;
-    let review = crate::review::review_of(app, cwd, false);
+    let review = if reviewed {
+        crate::review::review_of(app, cwd, false)
+    } else {
+        crate::review::Review::default()
+    };
     let line = |f: &crate::review::Finding| {
         let where_ = match (f.file.as_str(), f.line) {
             ("", _) => String::new(),
@@ -930,14 +958,14 @@ fn push_alone(app: &AppHandle, cwd: &std::path::Path) -> Result<String, String> 
     let findings: Vec<&crate::review::Finding> =
         pending.checks.iter().chain(review.findings.iter()).collect();
 
-    if !review.error.is_empty() {
+    if strict && !review.error.is_empty() {
         return Ok(format!(
             "Pas poussé : la relecture n'a pas abouti ({}). Rien n'est parti. Sans relecture, un push sans humain ne part pas : rappelle `push` en autonome, ou laisse l'humain décider.",
             review.error
         ));
     }
     let blocking: Vec<String> = findings.iter().filter(|f| f.level == "attention").map(|f| line(f)).collect();
-    if !blocking.is_empty() {
+    if strict && !blocking.is_empty() {
         return Ok(format!(
             "Pas poussé : la relecture a relevé {} point(s) bloquant(s). Rien n'est parti.
 
@@ -957,9 +985,15 @@ Corrige ce qui doit l'être, commite, puis rappelle `push` en autonome. Si un po
         if !review.summary.is_empty() {
             out.push(format!("Relecture : {}", review.summary));
         }
+        if !review.error.is_empty() {
+            out.push(format!("La relecture n'a pas abouti ({}).", review.error));
+        }
+        if !reviewed {
+            out.push("Relecture désactivée dans les réglages du projet.".into());
+        }
         if !notes.is_empty() {
-            out.push(format!("Remarques non bloquantes :
-{}", notes.join("
+            out.push(format!("{} :
+{}", if strict { "Remarques non bloquantes" } else { "Remarques (le projet pousse sans demander : elles n'ont rien bloqué)" }, notes.join("
 ")));
         }
         out.join("
@@ -970,7 +1004,8 @@ Corrige ce qui doit l'être, commite, puis rappelle `push` en autonome. Si un po
         "pushed" => {
             let n = done.hashes.len();
             said(format!(
-                "Poussé sans humain : {n} commit{} vers {} ({}).",
+                "Poussé {} : {n} commit{} vers {} ({}).",
+                if strict { "sans humain" } else { "sans demander, comme le veut le projet" },
                 if n > 1 { "s" } else { "" },
                 done.target,
                 done.hashes.join(", ")
@@ -1417,9 +1452,14 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 .map(str::trim)
                 .unwrap_or("")
                 .to_string();
-            if args.get("autonome").and_then(Value::as_bool).unwrap_or(false) {
+            // Les réglages du projet d'abord : « pousser sans demander »
+            // l'emporte sur la fenêtre, et ne retient rien ; `autonome` garde
+            // sa règle — personne ne regarde, une alerte arrête tout.
+            let (reviewed, ask) = push_settings(&crate::settings::read(&store, project_id));
+            let alone = args.get("autonome").and_then(Value::as_bool).unwrap_or(false);
+            if !ask || alone {
                 let cwd = root.join(&repo.path);
-                return Ok(text_result(push_alone(app, &cwd)?));
+                return Ok(text_result(push_alone(app, &cwd, reviewed, ask)?));
             }
             let question = format!("Pousser {} ?", repo.name);
             wait_human(
@@ -1860,4 +1900,29 @@ pub fn ask_answer(app: AppHandle, ask_id: u64, answer: String, picked: Option<us
 #[tauri::command]
 pub fn mcp_reply(app: AppHandle, id: u64, text: String) {
     let _ = app.state::<McpServer>().answer(id, text);
+}
+
+#[cfg(test)]
+mod push_settings_tests {
+    use super::push_settings;
+    use std::collections::BTreeMap;
+
+    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn par_defaut_on_relit_et_on_demande() {
+        assert_eq!(push_settings(&map(&[])), (true, true));
+    }
+
+    #[test]
+    fn seules_off_et_auto_changent_quelque_chose() {
+        assert_eq!(push_settings(&map(&[("pushReview", "off")])), (false, true));
+        assert_eq!(push_settings(&map(&[("pushAsk", "auto")])), (true, false));
+        assert_eq!(
+            push_settings(&map(&[("pushReview", "non"), ("pushAsk", "oui")])),
+            (true, true)
+        );
+    }
 }

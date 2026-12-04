@@ -573,6 +573,17 @@ const en = {
   },
 
   projectSettings: {
+    push: "Push",
+    pushReview: "Review before push",
+    pushReviewHint:
+      "An AI reads the diff and groups the commits before you decide. Off, the window opens without it; the quick checks (secrets, .env files, conflict markers) stay.",
+    pushReviewOn: "Review",
+    pushReviewOff: "Don't review",
+    pushAsk: "When the agent pushes",
+    pushAskHint:
+      "By default, a window shows you what goes out and you decide. “Without asking”: the agent's push leaves at once, without a window, and nothing holds it — not even a serious finding; the agent gets it with the answer. Your own Push button always opens its window.",
+    pushAskAsk: "Ask me",
+    pushAskAuto: "Push without asking",
     deepinfraHint:
       "Transcribes voice notes taken in the preview. Stored in the system vault, never in the repository.",
     keyStored: "A key is stored for this project.",
@@ -966,6 +977,7 @@ const en = {
     review: "Review",
     reviewing: "reviewing…",
     reviewFailed: "Review unavailable — {error}",
+    reviewOff: "Review turned off for this project — only the automatic checks read the diff.",
     clean: "Nothing to report.",
     byCheck: "Automatic check",
     byReview: "Reviewed by an AI — it can be wrong",

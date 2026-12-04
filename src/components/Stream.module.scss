@@ -1087,3 +1087,18 @@
     color: var(--tone);
   }
 }
+
+// Le plan qui attend : la même ligne, ouverte d'office et sans repli — on ne
+// replie pas ce à quoi il faut répondre. Le bord gauche le distingue d'un plan
+// déjà décidé.
+.planAsk {
+  border-left: 3px solid var(--plan);
+  padding-left: 10px;
+}
+
+.planHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
