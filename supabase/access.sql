@@ -371,7 +371,8 @@ create policy "project_shares: select" on public.project_shares for select to au
 create policy "project_shares: insert" on public.project_shares for insert to authenticated
   with check (public.can_manage_project(project_id) and public.is_org_member(org_id));
 create policy "project_shares: update" on public.project_shares for update to authenticated
-  using (public.can_manage_project(project_id)) with check (public.can_manage_project(project_id));
+  using (public.can_manage_project(project_id))
+  with check (public.can_manage_project(project_id) and public.is_org_member(org_id));
 -- Celui qui tient le projet le referme ; l'organisation peut aussi y renoncer.
 create policy "project_shares: delete" on public.project_shares for delete to authenticated
   using (public.can_manage_project(project_id) or public.is_org_admin(org_id));
@@ -568,27 +569,37 @@ create policy "requests: delete" on public.requests for delete to authenticated
 -- ════════════════════════════════════════════════════════════════════════════
 -- Les images jointes d'un invité
 -- ════════════════════════════════════════════════════════════════════════════
--- Chacun dépose toujours dans son dossier (`attachments.sql`). Le poste doit
--- pouvoir rapatrier, puis effacer, ce qu'a déposé quelqu'un qui a le droit
--- d'écrire dans un de ses projets.
+-- Chacun dépose toujours dans son dossier (`attachments.sql`), et l'app
+-- mobile range ce qu'elle envoie sous `<moi>/to/<projet>/…`. Le poste qui
+-- tient ce projet peut le rapatrier, puis l'effacer — et rien d'autre du
+-- dossier : ce que la même personne envoie à la machine d'un autre ne le
+-- regarde pas.
 
-create or replace function public.may_fetch_from(folder text) returns boolean
+-- Les règles d'abord : l'ancienne forme de la fonction ne part pas tant
+-- qu'elles s'en servent.
+drop policy if exists "attachments: select guest" on storage.objects;
+drop policy if exists "attachments: delete guest" on storage.objects;
+drop function if exists public.may_fetch_from(text);
+create or replace function public.may_fetch_from(path text[]) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (
-    select 1 from projects p
-    where p.user_id = auth.uid()
-      and folder ~ '^[0-9a-fA-F-]{36}$'
-      and public.access_level(folder::uuid, p.id) >= 2
-  );
+  select path[2] = 'to'
+    and path[1] ~ '^[0-9a-fA-F-]{36}$'
+    and path[3] ~ '^[0-9a-fA-F-]{36}$'
+    and exists (
+      select 1 from projects p
+      where p.id = path[3]::uuid
+        and p.user_id = auth.uid()
+        and public.access_level(path[1]::uuid, p.id) >= 2
+    );
 $$;
-grant execute on function public.may_fetch_from(text) to authenticated;
+grant execute on function public.may_fetch_from(text[]) to authenticated;
 
 drop policy if exists "attachments: select guest" on storage.objects;
 drop policy if exists "attachments: delete guest" on storage.objects;
 create policy "attachments: select guest" on storage.objects for select to authenticated
-  using (bucket_id = 'attachments' and public.may_fetch_from((storage.foldername(name))[1]));
+  using (bucket_id = 'attachments' and public.may_fetch_from(storage.foldername(name)));
 create policy "attachments: delete guest" on storage.objects for delete to authenticated
-  using (bucket_id = 'attachments' and public.may_fetch_from((storage.foldername(name))[1]));
+  using (bucket_id = 'attachments' and public.may_fetch_from(storage.foldername(name)));
 
 
 -- ════════════════════════════════════════════════════════════════════════════

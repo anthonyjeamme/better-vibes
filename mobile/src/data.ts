@@ -332,17 +332,20 @@ async function shrink(file: File): Promise<Blob> {
 
 /**
  * Dépose les images dans le seau, sous le dossier du compte — c'est ce que
- * les règles de `supabase/attachments.sql` exigent. Le poste les rapatrie puis
- * les efface.
+ * les règles de `supabase/attachments.sql` exigent —, rangées par projet
+ * destinataire. Le poste les rapatrie puis les efface.
  */
-async function upload(files: File[]): Promise<string[]> {
+async function upload(files: File[], projectId: string): Promise<string[]> {
   const { data } = await supabase.auth.getUser();
   if (!data.user) throw new Error("pas connecté");
   const paths: string[] = [];
   for (const f of files) {
     const blob = await shrink(f);
     const ext = blob.type === "image/jpeg" ? "jpg" : (f.name.split(".").pop() ?? "png");
-    const path = `${data.user.id}/${crypto.randomUUID()}.${ext}`;
+    // `to/<projet>` : c'est à ce chemin que le poste du projet a le droit de
+    // venir la chercher quand elle vient de quelqu'un d'autre que son compte
+    // (`supabase/access.sql`, `may_fetch_from`).
+    const path = `${data.user.id}/to/${projectId}/${crypto.randomUUID()}.${ext}`;
     const { error } = await supabase.storage
       .from("attachments")
       .upload(path, blob, { contentType: blob.type || f.type });
@@ -364,7 +367,7 @@ export async function send(
   config?: Record<string, string>
 ): Promise<string | null> {
   try {
-    const images = await upload(files);
+    const images = await upload(files, projectId);
     const { error } = await supabase.from("requests").insert({
       project_id: projectId,
       conversation_id: conversationId,

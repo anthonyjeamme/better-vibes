@@ -427,8 +427,9 @@ check(
 
 // ─── Les images jointes ──────────────────────────────────────────────────────
 
-await as("anne", "insert into storage.objects (bucket_id, name) values ('attachments', $1)", [
-  `${ID.anne}/a.jpg`,
+await as("anne", "insert into storage.objects (bucket_id, name) values ('attachments', $1), ('attachments', $2)", [
+  `${ID.anne}/to/${P.Site}/a.jpg`,
+  `${ID.anne}/to/${ORG}/prive.jpg`,
 ]);
 await as("carl", "insert into storage.objects (bucket_id, name) values ('attachments', $1)", [
   `${ID.carl}/c.jpg`,
@@ -440,12 +441,12 @@ check(
   ])
 );
 check(
-  "le poste rapatrie l'image d'une invitée",
-  (await as("tony", "select name from storage.objects")).some((r) => r.name === `${ID.anne}/a.jpg`)
+  "le poste rapatrie l'image d'une invitée pour son projet, et rien d'autre de son dossier",
+  (await as("tony", "select name from storage.objects")).map((r) => r.name).join() === `${ID.anne}/to/${P.Site}/a.jpg`
 );
 check(
   "l'invitée ne lit pas celles des autres",
-  (await as("anne", "select name from storage.objects")).map((r) => r.name).join() === `${ID.anne}/a.jpg`
+  (await as("anne", "select name from storage.objects")).every((r) => r.name.startsWith(ID.anne))
 );
 check(
   "l'autre organisation non plus",

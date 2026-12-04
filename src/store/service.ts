@@ -24,6 +24,8 @@ export const isService = getCurrentWindow().label === "service";
  *  candidate — si le service meurt, le pont change de porteur tout seul. */
 export const SERVICE_HEAD_START_MS = 4_000;
 
+/** Vers le journal du poste : une fenêtre sans écran n'a pas d'autre voix. Le
+ *  canal est celui des erreurs — on n'y écrit donc que des échecs. */
 function log(message: string) {
   void invoke("report_boot_error", { label: "service", message }).catch(() => {});
 }
@@ -46,7 +48,6 @@ async function updateWhenAlone() {
     // Relu juste avant : le téléchargement se décide maintenant, pas il y a
     // une seconde.
     if (!idle() || !(await invoke<boolean>("service_alone"))) return;
-    log(`mise à jour ${update.version} : installation, personne ne travaille`);
     await update.downloadAndInstall();
     await relaunch();
   } catch (e) {
@@ -65,7 +66,6 @@ export async function startService() {
   if (boot.pair) {
     await remote
       .pair(boot.pair)
-      .then(() => log("appairé à une organisation"))
       .catch((e) => log(`appairage refusé : ${e instanceof Error ? e.message : String(e)}`));
   }
 

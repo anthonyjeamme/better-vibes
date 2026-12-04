@@ -199,7 +199,8 @@ const ask = await tony.c
 // ─── Le seau des images ──────────────────────────────────────────────────────
 
 const png = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
-const path = `${anne.id}/${crypto.randomUUID()}.png`;
+const path = `${anne.id}/to/${P.Site}/${crypto.randomUUID()}.png`;
+const elsewhere = `${anne.id}/to/${crypto.randomUUID()}/x.png`;
 {
   const up = await anne.c.storage.from("attachments").upload(path, png);
   check("Anne dépose une image", !up.error, up.error?.message);
@@ -209,6 +210,9 @@ const path = `${anne.id}/${crypto.randomUUID()}.png`;
   check("un inconnu ne la lit pas", !!z.error);
   const d = await tony.c.storage.from("attachments").download(path);
   check("le poste la rapatrie", !d.error && d.data?.size === 4, d.error?.message);
+  await anne.c.storage.from("attachments").upload(elsewhere, png);
+  const other = await tony.c.storage.from("attachments").download(elsewhere);
+  check("mais pas ce qu'elle envoie ailleurs", !!other.error);
   const rm = await tony.c.storage.from("attachments").remove([path]);
   check("et l'efface", !rm.error && (rm.data ?? []).length === 1, rm.error?.message);
 }
