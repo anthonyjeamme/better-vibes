@@ -908,6 +908,15 @@ fn wait_human(
     }
 }
 
+/// Les plans sont-ils coupés dans ce projet (`plans` = `off`) ?
+///
+/// Absent, c'est le comportement d'origine : l'agent propose, l'humain valide.
+/// Seule la valeur `off` le change — une faute de frappe ne doit pas faire
+/// coder un agent sans validation.
+pub(crate) fn plans_off(map: &std::collections::BTreeMap<String, String>) -> bool {
+    map.get("plans").map(String::as_str) == Some("off")
+}
+
 /// Les deux réglages de push d'un projet : `(relecture, demander)`.
 ///
 /// Absents, c'est le comportement d'origine — on relit, et on demande.
@@ -1411,6 +1420,21 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
         // vraiment. Ce qui change, c'est ce que l'interface dessine — un
         // encadré de plan, pas une question — d'où le champ `plan` en plus.
         "plan" => {
+            // **Plans coupés par le projet : rien n'attend.** L'outil reste
+            // annoncé — la liste ouvre le préfixe de cache, la changer par
+            // projet coûterait plus qu'elle ne rapporte — mais il rend la main
+            // aussitôt, sans fenêtre ni attente : un plan qui expire sans
+            // réponse bloquait le travail qu'on voulait voir avancer.
+            if plans_off(&crate::settings::read(&store, project_id)) {
+                return Ok(text_result(
+                    "Plans désactivés dans les réglages de ce projet : rien n'attend de \
+                     validation, personne ne verra ce plan. Considère-le validé tel que \
+                     tu l'as écrit, avec ta recommandation pour chaque décision, et \
+                     enchaîne directement. Dis dans ton dernier message les choix que tu \
+                     as faits à sa place."
+                        .to_string(),
+                ));
+            }
             let title = args
                 .get("title")
                 .and_then(Value::as_str)
@@ -1909,6 +1933,14 @@ mod push_settings_tests {
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn les_plans_ne_se_coupent_que_par_off() {
+        use super::plans_off;
+        assert!(!plans_off(&map(&[])));
+        assert!(!plans_off(&map(&[("plans", "non")])));
+        assert!(plans_off(&map(&[("plans", "off")])));
     }
 
     #[test]

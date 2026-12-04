@@ -573,6 +573,12 @@ const en = {
   },
 
   projectSettings: {
+    plans: "Plans",
+    plansLabel: "Plan before coding",
+    plansHint:
+      "By default, before work that touches several files, the agent proposes a plan and waits for you to approve it. “No plan”: it stops proposing them, makes the decisions itself and tells you which at the end.",
+    plansOn: "Propose and wait",
+    plansOff: "No plan",
     push: "Push",
     pushReview: "Review before push",
     pushReviewHint:

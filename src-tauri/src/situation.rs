@@ -702,12 +702,24 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
     // d'appels : zéro sur 93 460 réponses. Une description d'outil se perd
     // dans la liste ; une ligne de situation se lit à chaque tour. Le plan est
     // le geste qu'on veut voir revenir, alors il a les deux.
-    out.push_str(
-        "\nUn plan se propose par l'outil `plan` de better-vibes, jamais dans ton\n\
-         message : quand l'humain en demande un, et de toi-même avant un travail\n\
-         qui touche plusieurs fichiers ou t'oblige à choisir à sa place. Il attend\n\
-         sa réponse ; tu ne codes qu'après un « validé ».\n",
-    );
+    //
+    // **Sauf quand le projet les a coupés** (`plans` = `off`) : la consigne
+    // s'inverse, sans quoi l'agent continuerait d'en proposer pour rien.
+    if crate::mcp::plans_off(&crate::settings::read(&store, project_id)) {
+        out.push_str(
+            "\nPas de plan à faire valider dans ce projet : l'humain les a désactivés.\n\
+             N'appelle pas l'outil `plan` et n'attends aucun « validé » — enchaîne\n\
+             directement. Quand tu dois choisir à sa place, prends l'option la plus\n\
+             sûre et dis-la dans ton dernier message.\n",
+        );
+    } else {
+        out.push_str(
+            "\nUn plan se propose par l'outil `plan` de better-vibes, jamais dans ton\n\
+             message : quand l'humain en demande un, et de toi-même avant un travail\n\
+             qui touche plusieurs fichiers ou t'oblige à choisir à sa place. Il attend\n\
+             sa réponse ; tu ne codes qu'après un « validé ».\n",
+        );
+    }
 
     // --- montrer une image
     //

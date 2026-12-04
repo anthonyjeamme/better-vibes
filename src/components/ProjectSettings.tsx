@@ -8,6 +8,7 @@ import {
   Layers,
   Rocket,
   ArrowUp,
+  ListChecks,
   ShieldCheck,
   TriangleAlert,
 } from "lucide-react";
@@ -93,6 +94,8 @@ export default function ProjectSettings({
   const [pushReview, setPushReview] = useState("");
   /** `auto` : le push de l'agent part sans fenêtre. Vide = on demande. */
   const [pushAsk, setPushAsk] = useState("");
+  /** `off` : l'agent ne propose plus de plan à valider. Vide = il en propose. */
+  const [plans, setPlans] = useState("");
   /**
    * Ce que l'agent fait sans demander — **et ce réglage-là n'est pas à nous**.
    *
@@ -125,6 +128,7 @@ export default function ProjectSettings({
         setBrowser(s.browser === "external" ? "external" : "internal");
         setPushReview(s.pushReview === "off" ? "off" : "");
         setPushAsk(s.pushAsk === "auto" ? "auto" : "");
+        setPlans(s.plans === "off" ? "off" : "");
       })
       .catch(() => {});
   }, [projectId]);
@@ -396,6 +400,40 @@ export default function ProjectSettings({
                 </div>
               </div>
             )}
+          </div>
+        </section>
+
+        {/* Les plans, à côté du push : les deux disent combien l'agent
+            attend l'humain avant d'avancer. Par défaut, il propose et attend. */}
+        <section>
+          <h3 {...cn(":settings-section")}>
+            <ListChecks size={12} strokeWidth={1.75} />
+            {t("projectSettings.plans")}
+          </h3>
+          <div {...cn("group")}>
+            <div {...cn("setting")}>
+              <p {...cn("label")}>
+                {t("projectSettings.plansLabel")}
+                <Help>{t("projectSettings.plansHint")}</Help>
+              </p>
+              <div {...cn("choices")}>
+                {[
+                  { id: "", label: t("projectSettings.plansOn") },
+                  { id: "off", label: t("projectSettings.plansOff") },
+                ].map((o) => (
+                  <button
+                    key={o.id || "on"}
+                    {...cn("choice", { on: plans === o.id })}
+                    onClick={() => {
+                      setPlans(o.id);
+                      setSetting("plans", o.id);
+                    }}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
 

@@ -575,6 +575,12 @@ const fr: Partial_<Catalogue> = {
   },
 
   projectSettings: {
+    plans: "Plans",
+    plansLabel: "Plan avant de coder",
+    plansHint:
+      "Par défaut, avant un travail qui touche plusieurs fichiers, l'agent propose un plan et attend que tu le valides. « Sans plan » : il n'en propose plus, prend lui-même les décisions et te dit lesquelles à la fin.",
+    plansOn: "Proposer et attendre",
+    plansOff: "Sans plan",
     push: "Push",
     pushReview: "Relecture avant push",
     pushReviewHint:
