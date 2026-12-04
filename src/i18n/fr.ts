@@ -592,6 +592,11 @@ const fr: Partial_<Catalogue> = {
       "Par défaut, une fenêtre te montre ce qui part et tu décides. « Sans demander » : le push de l'agent part aussitôt, sans fenêtre, et rien ne le retient — même une remarque grave ; il la reçoit avec la réponse. Ton propre bouton Pousser ouvre toujours sa fenêtre.",
     pushAskAsk: "Me demander",
     pushAskAuto: "Pousser sans demander",
+    confirmations: "Confirmations des outils",
+    confirmationsHint:
+      "Un outil branché à l'agent (base de données, migrations…) peut demander « tu confirmes ? » avant une action destructive, et le tour attend ta réponse. « Accepter d'office » : l'app répond oui sans fenêtre et le note dans le fil. Une demande qui attend autre chose qu'un oui (un champ à remplir) s'affiche toujours, sur le PC comme au téléphone.",
+    confirmationsAsk: "Me demander",
+    confirmationsAuto: "Accepter d'office",
     deepinfraHint:
       "Transcrit les notes vocales prises dans l'aperçu. Rangée dans le coffre du système, jamais dans le dépôt.",
     keyStored: "Une clé est enregistrée pour ce projet.",
@@ -833,6 +838,7 @@ const fr: Partial_<Catalogue> = {
     push: "Push",
     pushTo: "Poussé vers {upstream} · {n} commits",
     pushToOne: "Poussé vers {upstream} · {n} commit",
+    confirmed: "Confirmé d'office",
     plan_validated: "Plan validé",
     plan_corrected: "Plan corrigé",
     plan_waiting: "Plan proposé",

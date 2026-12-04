@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { acp, type Ask, type PermissionRequest } from "../acp";
+import { acp, type Ask, type ElicitationRequest, type PermissionRequest } from "../acp";
 import { links, onLinked, projectRows, remote } from "./remote";
 import { streamOf } from "./acpStream";
 import { inboxThread } from "./inbox";
@@ -40,6 +40,9 @@ interface Pending {
   project: string;
   conversation: string;
   requestId: number;
+  /** Une demande d'outil MCP (`elicitation/create`) plutôt qu'une permission :
+   *  ce qu'on renvoie pour dire oui. Voir `elicit`. */
+  elicitation?: { yes: Record<string, unknown> | null };
 }
 const pending = new Map<string, Pending>();
 const key = (conversation: string, requestId: number) => `${conversation}#${requestId}`;
@@ -211,6 +214,45 @@ async function ask(conversation: string, p: PermissionRequest) {
   await setState(conversation, "waiting");
 }
 
+/**
+ * Un « tu confirmes ? » d'outil MCP, porté au téléphone comme une permission.
+ *
+ * Mêmes boutons, même table : le téléphone et l'assistant vocal savent déjà y
+ * répondre. Seulement « Refuser » quand un oui ne suffit pas (un champ à
+ * remplir) : ça, il faut le faire sur le PC — la question le dit.
+ */
+async function elicit(conversation: string, e: ElicitationRequest) {
+  const c = remote.client();
+  const l = await link(conversation);
+  if (!c || !l) return;
+  const yes = e.affirmative ?? null;
+  const message = e.params.message || "Confirmation demandée par un outil";
+  const r = await c
+    .from("asks")
+    .insert({
+      conversation_id: l.row,
+      question: yes ? message : `${message} (champs à remplir sur le PC)`,
+      options: [
+        ...(yes ? [{ id: "accept", label: "Accepter", kind: "allow_once" }] : []),
+        { id: "decline", label: "Refuser", kind: "reject_once" },
+      ],
+    })
+    .select("id")
+    .single();
+  if (r.error) {
+    console.warn("[bridge] elicit", r.error.message);
+    return;
+  }
+  pending.set(key(conversation, e.requestId), {
+    row: r.data.id,
+    project: l.project,
+    conversation,
+    requestId: e.requestId,
+    elicitation: { yes },
+  });
+  await setState(conversation, "waiting");
+}
+
 /** Répondue — ici ou là-bas : la ligne n'a plus rien à attendre. */
 async function done(conversation: string, requestId: number) {
   const k = key(conversation, requestId);
@@ -232,6 +274,17 @@ function answered(row: string, answer: string | null) {
   if (q) return void answerQuestion(q, answer);
   const p = [...pending.values()].find((x) => x.row === row);
   if (!p) return;
+  if (p.elicitation) {
+    const accept = answer === "accept" && p.elicitation.yes;
+    void invoke("acp_respond_elicitation", {
+      projectId: p.project,
+      conversation: p.conversation,
+      requestId: p.requestId,
+      action: accept ? "accept" : "decline",
+      content: accept ? p.elicitation.yes : null,
+    }).catch((e) => console.warn("[bridge] respond", e));
+    return;
+  }
   void invoke("acp_respond_permission", {
     projectId: p.project,
     conversation: p.conversation,
@@ -834,6 +887,8 @@ export function startBridge() {
     });
     void acp.onPermission((conversation, p) => void ask(conversation, p));
     void acp.onPermissionDone((conversation, id) => void done(conversation, id));
+    void acp.onElicitation((conversation, e) => void elicit(conversation, e));
+    void acp.onElicitationDone((conversation, id) => void done(conversation, id));
     void acp.onAsk((conversation, a) => void relayAsk(conversation, a));
     void acp.onAskDone((conversation, id) => void askDone(conversation, id));
     listenAnswers();

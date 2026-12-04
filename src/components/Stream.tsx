@@ -1,5 +1,5 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { ArrowUpFromLine, Brain, Check, ChevronRight, ListChecks, PenLine, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, GitCommitHorizontal, Hammer, Layers, RotateCw, Smartphone, Terminal, TriangleAlert } from "lucide-react";
+import { ArrowUpFromLine, Brain, Check, ShieldCheck, ChevronRight, ListChecks, PenLine, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, GitCommitHorizontal, Hammer, Layers, RotateCw, Smartphone, Terminal, TriangleAlert } from "lucide-react";
 import { diffLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { asked } from "../lib/commands";
@@ -926,6 +926,16 @@ function EntryViewBase({
             {translate("stream.relaunch")}
           </button>
         )}
+      </div>
+    );
+  }
+
+  if (e.kind === "confirmed") {
+    return (
+      <div {...cn("event")}>
+        <ShieldCheck size={13} strokeWidth={1.9} {...cn("eventIcon")} />
+        <span {...cn("eventKind")}>{translate("stream.confirmed")}</span>
+        <span {...cn("eventTitle")}>{e.text}</span>
       </div>
     );
   }

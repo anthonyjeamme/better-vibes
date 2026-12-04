@@ -138,6 +138,9 @@ export type Entry =
       diffs?: Diff[];
     }
   | { kind: "service"; serviceId: string }
+  /** Une confirmation d'outil acceptée d'office — le projet a dit de ne pas
+   *  demander (`confirmations` = `auto`). La trace de ce qui a été dit oui. */
+  | { kind: "confirmed"; text: string }
   | {
       /**
        * Un commit écrit par une commande de l'agent.
@@ -1780,6 +1783,7 @@ function wire(): Promise<unknown> {
     })
   );
   on(acp.onRedirect((key, r) => set(key, { redirect: r })));
+  on(acp.onAutoConfirmed((key, text) => push(key, { kind: "confirmed", text })));
   on(acp.onAsk((key, a) => set(key, { ask: a })));
   on(
     acp.onAskDone((key, id) => {

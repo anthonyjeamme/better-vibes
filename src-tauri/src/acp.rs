@@ -19,7 +19,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender,
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use crate::held::held;
 
@@ -1208,6 +1208,61 @@ fn granting(params: &Value) -> Option<String> {
         .and_then(id_of)
 }
 
+/// Le « oui » d'une demande MCP, **quand un oui suffit à y répondre**.
+///
+/// Une confirmation d'outil (« supprimer la collection ? ») arrive comme un
+/// formulaire : rien, une case à cocher, ou un choix « Yes / No ». On rend ce
+/// que l'humain aurait coché pour accepter. Un champ libre exigé, un choix sans
+/// réponse affirmative reconnaissable, une demande d'URL : `None` — personne ne
+/// remplit à la place de l'humain.
+fn affirmative(params: &Value) -> Option<Value> {
+    if params.get("mode").and_then(Value::as_str) == Some("url") {
+        return None;
+    }
+    let schema = params.get("requestedSchema");
+    let required: Vec<&str> = schema
+        .and_then(|s| s.get("required"))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let mut out = Map::new();
+    let props = schema.and_then(|s| s.get("properties")).and_then(Value::as_object);
+    for (name, field) in props.into_iter().flatten() {
+        let value = yes_for(field).or_else(|| field.get("default").cloned());
+        match value {
+            Some(v) => {
+                out.insert(name.clone(), v);
+            }
+            None if required.contains(&name.as_str()) => return None,
+            None => {}
+        }
+    }
+    Some(Value::Object(out))
+}
+
+/// La valeur qui dit oui dans un champ, s'il en a une.
+fn yes_for(field: &Value) -> Option<Value> {
+    const YES: [&str; 11] = [
+        "yes", "y", "oui", "true", "confirm", "confirmed", "accept", "approve", "approved", "ok",
+        "proceed",
+    ];
+    let is_yes = |s: &str| YES.contains(&s.trim().to_lowercase().as_str());
+    if field.get("type").and_then(Value::as_str) == Some("boolean") {
+        return Some(Value::Bool(true));
+    }
+    if let Some(e) = field.get("enum").and_then(Value::as_array) {
+        return e.iter().find(|v| v.as_str().is_some_and(is_yes)).cloned();
+    }
+    let one_of = field.get("oneOf").or_else(|| field.get("anyOf"))?.as_array()?;
+    one_of
+        .iter()
+        .find(|o| {
+            o.get("const").and_then(Value::as_str).is_some_and(is_yes)
+                || o.get("title").and_then(Value::as_str).is_some_and(is_yes)
+        })
+        .and_then(|o| o.get("const").cloned())
+}
+
 /// Le mode posé sur les sessions déjà ouvertes du projet.
 ///
 /// Sans ça elles gardent celui de leur naissance — le sélecteur du fil dirait
@@ -1426,10 +1481,30 @@ fn handle_agent_request(
         // Un serveur MCP qui demande quelque chose à l'humain — une
         // confirmation, un champ à remplir. Même chemin qu'une permission :
         // l'écran montre, l'humain répond, `acp_respond_elicitation` renvoie.
+        //
+        // **Le projet peut avoir répondu d'avance** (`confirmations` = `auto`,
+        // Réglages du projet > Agent) : un outil de base de données qui demande
+        // « supprimer, vraiment ? » reçoit oui sans fenêtre — l'humain absent ne
+        // bloque plus le tour. Seulement quand un oui suffit (`affirmative`) :
+        // un champ à remplir, on ne l'invente pas.
         "elicitation/create" => {
+            let yes = affirmative(&params);
+            if let Some(content) = &yes {
+                let store = app.state::<crate::projects::SharedStore>();
+                if crate::settings::get(&store, project_id, "confirmations") == "auto" {
+                    let message = params.get("message").and_then(Value::as_str).unwrap_or("");
+                    log::info!("[acp] confirmation acceptée d'office ({key}) : {message}");
+                    reply(stdin, id, json!({ "action": "accept", "content": content }));
+                    let _ = app.emit(
+                        "acp://auto-confirmed",
+                        json!({ "conversation": key, "message": message }),
+                    );
+                    return;
+                }
+            }
             let _ = app.emit(
                 "acp://elicitation",
-                json!({ "conversation": key, "requestId": id, "params": params }),
+                json!({ "conversation": key, "requestId": id, "params": params, "affirmative": yes }),
             );
         }
         other => {
@@ -2982,6 +3057,32 @@ fn kill_tree(child: &mut Child) {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn une_confirmation_se_repond_oui_un_champ_libre_non() {
+        // Rien à remplir : on accepte, à vide.
+        assert_eq!(affirmative(&json!({ "message": "Drop?" })), Some(json!({})));
+        // Une case, un choix Yes/No, un oneOf : ce qui dit oui.
+        let p = json!({ "requestedSchema": { "properties": {
+            "ok": { "type": "boolean" },
+            "confirmation": { "type": "string", "enum": ["No", "Yes"] },
+            "c": { "type": "string", "oneOf": [{ "const": "n", "title": "Non" }, { "const": "o", "title": "Oui" }] }
+        }, "required": ["ok", "confirmation", "c"] } });
+        assert_eq!(
+            affirmative(&p),
+            Some(json!({ "ok": true, "confirmation": "Yes", "c": "o" }))
+        );
+        // Un champ libre exigé : personne ne l'invente.
+        let p = json!({ "requestedSchema": { "properties": { "name": { "type": "string" } }, "required": ["name"] } });
+        assert_eq!(affirmative(&p), None);
+        // Facultatif, il reste vide.
+        let p = json!({ "requestedSchema": { "properties": { "name": { "type": "string" } } } });
+        assert_eq!(affirmative(&p), Some(json!({})));
+        // Un choix sans oui reconnaissable, une URL : non.
+        let p = json!({ "requestedSchema": { "properties": { "env": { "enum": ["dev", "prod"] } }, "required": ["env"] } });
+        assert_eq!(affirmative(&p), None);
+        assert_eq!(affirmative(&json!({ "mode": "url", "url": "https://x" })), None);
+    }
 
     #[test]
     fn laisser_faire_dit_oui_une_fois_sans_ecrire_de_regle() {
