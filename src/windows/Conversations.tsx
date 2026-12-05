@@ -35,7 +35,7 @@ import {
 } from "../components/ContextMenu";
 import Select from "../components/Select";
 import ThreadFiles from "../components/ThreadFiles";
-import { usePush } from "../store/pushes";
+import { startPush, usePush } from "../store/pushes";
 import PushConfirm, { findingText, findingWhere, type Finding, type Pushed } from "../components/PushConfirm";
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
@@ -68,8 +68,11 @@ import {
   useAcpStream,
   useAcpTurn,
   useCold,
+  written,
   type Entry,
 } from "../store/acpStream";
+import { gitChanged, summarize, threadRows, type GitSummary } from "../lib/threadGit";
+import type { Repo } from "../components/CommitConfirm";
 import { looking, raise, settle, settleNeeds, useAttention } from "../store/attention";
 import { useOpenConversation } from "../store/openConversation";
 import { useOpenDoc } from "../store/openDoc";
@@ -1422,7 +1425,7 @@ function Thread({
         </div>
       )}
 
-      <ThreadFiles projectId={projectId} thread={conv.id} turnSeq={s.turnSeq} />
+      <ThreadFiles projectId={projectId} thread={conv.id} />
 
       <div {...cn("body")} ref={holdBox} onScroll={follow}>
         {/* Ce que tu as demandé pour obtenir ce que tu lis.
@@ -2220,8 +2223,104 @@ export default function Conversations({
       running += s.running;
       waiting += s.waiting;
     }
-    if (running + waiting === 0) return go();
-    setClosing({ chains, running, waiting, go });
+    const next = () => void checkGit(tabs, go);
+    if (running + waiting === 0) return next();
+    setClosing({ chains, running, waiting, go: next });
+  };
+
+  /**
+   * **Fermer un fil dont le travail n'est pas parti, on le dit avant.**
+   *
+   * On a perdu du travail ainsi : un fil fermé, ses fichiers jamais commités
+   * ou ses commits jamais poussés, et plus personne pour s'en souvenir. Ne
+   * compte que ce que CE fil a écrit (`lib/threadGit`) — le reste du dépôt
+   * appartient peut-être à un autre fil, et le signaler ici ferait crier au
+   * loup à chaque fermeture.
+   */
+  const [gitClosing, setGitClosing] = useState<{
+    items: { conv: Conversation; g: GitSummary }[];
+    go: () => void;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
+  /** Les dépôts à pousser après un « Commiter et pousser », un écran à la fois. */
+  const [pushQueue, setPushQueue] = useState<Repo[]>([]);
+
+  const checkGit = async (tabs: Conversation[], go: () => void) => {
+    const agents = tabs.filter(
+      (c) => !c.pending && !["notes", "doc", "chain", "task"].includes(c.kind)
+    );
+    const items: { conv: Conversation; g: GitSummary }[] = [];
+    for (let i = 0; i < agents.length; i++) {
+      const c = agents[i];
+      // Une lecture neuve pour la première : c'est une décision, pas un
+      // affichage — un état vieux d'une seconde peut être faux.
+      const rows = await threadRows(projectId, written(c.id), i === 0).catch(
+        () => []
+      );
+      const g = summarize(rows);
+      if (g.dirty.length > 0 || g.commits > 0) items.push({ conv: c, g });
+    }
+    if (items.length === 0) return go();
+    setGitClosing({ items, go, busy: false, error: null });
+  };
+
+  /**
+   * Commite les fichiers de chaque fil (et seulement eux, sous son titre),
+   * ferme, puis pousse **comme le projet le veut** : sans fenêtre s'il est
+   * réglé pour partir seul (`pushAsk` = `auto`), sinon par l'écran de push
+   * habituel, avec sa relecture si elle est active.
+   */
+  const commitAndPush = async () => {
+    if (!gitClosing) return;
+    const { items, go } = gitClosing;
+    setGitClosing({ ...gitClosing, busy: true, error: null });
+    const wanted = new Set<string>();
+    try {
+      for (const { conv, g } of items) {
+        g.repos.forEach((r) => wanted.add(r));
+        const byRepo = new Map<string, string[]>();
+        for (const r of g.dirty) {
+          byRepo.set(r.repo, [...(byRepo.get(r.repo) ?? []), r.rel]);
+        }
+        for (const [repo, paths] of byRepo) {
+          await invoke<string>("git_commit", {
+            projectId,
+            repo,
+            message: conv.title.trim() || t("closeGit.untitled"),
+            paths,
+          });
+        }
+      }
+    } catch (e) {
+      gitChanged(projectId);
+      setGitClosing({ items, go, busy: false, error: String(e) });
+      return;
+    }
+    gitChanged(projectId);
+    setGitClosing(null);
+    go();
+
+    const settings = await invoke<Record<string, string>>("settings_read", {
+      projectId,
+    }).catch(() => ({}) as Record<string, string>);
+    const repos = await invoke<Repo[]>("git_repos", { projectId }).catch(
+      () => [] as Repo[]
+    );
+    const targets = repos.filter(
+      (r) => wanted.has(r.path) && (r.ahead || r.unpublished)
+    );
+    if (settings.pushAsk === "auto") {
+      for (const r of targets) {
+        const p = await invoke<{ head: string }>("git_pending", {
+          projectId,
+          repo: r.path,
+        }).catch(() => null);
+        if (p) startPush(projectId, r.path, p.head, () => gitChanged(projectId));
+      }
+    } else {
+      setPushQueue(targets);
+    }
   };
   const [active, setActive] = useState<Record<string, string>>(() => {
     try {
@@ -2962,6 +3061,81 @@ export default function Conversations({
    * Un onglet de notes ou un onglet en attente n'a pas de fil : il n'a pas
    * d'horodatage non plus, donc il ne ressort jamais d'ici. Rien à filtrer.
    */
+  const gitClosingModal = gitClosing && (
+    <Modal
+      title={
+        gitClosing.items.length === 1
+          ? t("closeGit.title", {
+              title: gitClosing.items[0].conv.title.trim() || t("closeGit.untitled"),
+            })
+          : t("closeGit.several", { count: gitClosing.items.length })
+      }
+      onClose={() => !gitClosing.busy && setGitClosing(null)}
+    >
+      {gitClosing.items.map(({ conv, g }) => (
+        <div key={conv.id} {...cn("closeHint")}>
+          {gitClosing.items.length > 1 ? (
+            <strong>{conv.title.trim() || t("closeGit.untitled")}</strong>
+          ) : (
+            t("closeGit.intro")
+          )}
+          <ul {...cn("closeList")}>
+            {g.dirty.length > 0 && (
+              <li>{t("closeGit.dirty", { count: g.dirty.length })}</li>
+            )}
+            {g.commits > 0 && (
+              <li>{t("closeGit.unpushed", { count: g.commits })}</li>
+            )}
+          </ul>
+        </div>
+      ))}
+      <p {...cn("closeHint")}>{t("closeGit.hint")}</p>
+      {gitClosing.error && (
+        <p {...cn("closeError")}>
+          {t("closeGit.failed", { error: gitClosing.error })}
+        </p>
+      )}
+      <div {...cn("closeActions")}>
+        <button
+          {...cn(":btn", ":primary")}
+          data-autofocus
+          disabled={gitClosing.busy}
+          onClick={() => void commitAndPush()}
+        >
+          {gitClosing.busy ? t("closeGit.working") : t("closeGit.commitPush")}
+        </button>
+        <button
+          {...cn(":btn")}
+          disabled={gitClosing.busy}
+          onClick={() => {
+            const { go } = gitClosing;
+            setGitClosing(null);
+            go();
+          }}
+        >
+          {t("closeGit.closeAnyway")}
+        </button>
+        <button
+          {...cn(":btn", ":ghost")}
+          disabled={gitClosing.busy}
+          onClick={() => setGitClosing(null)}
+        >
+          {t("closeGit.cancel")}
+        </button>
+      </div>
+    </Modal>
+  );
+
+  const pushModal = pushQueue.length > 0 && (
+    <PushConfirm
+      key={pushQueue[0].path}
+      repo={pushQueue[0]}
+      projectId={projectId}
+      onClose={() => setPushQueue((q) => q.slice(1))}
+      onPushed={() => gitChanged(projectId)}
+    />
+  );
+
   const cold = useCold(list.map((c) => c.id));
   const attention = useAttention();
 
@@ -3055,6 +3229,8 @@ export default function Conversations({
           ))}
         />
         {closingModal}
+        {gitClosingModal}
+        {pushModal}
       </>
     );
   }
@@ -3281,6 +3457,8 @@ export default function Conversations({
     </div>
 
       {closingModal}
+        {gitClosingModal}
+        {pushModal}
 
       {/* Ce qu'on porte, dessiné hors de tout découpage. */}
       <DragOverlay dropAnimation={null}>
