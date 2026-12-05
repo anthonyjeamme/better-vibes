@@ -25,3 +25,6 @@ src-tauri/installer/
 # Résidus des scripts jetables utilisés pour les migrations de texte.
 __pycache__/
 *.pyc
+
+# Cache local de la CLI Supabase
+supabase/.temp/
