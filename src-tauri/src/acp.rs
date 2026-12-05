@@ -107,6 +107,45 @@ fn is_current(key: &str, epoch: u64) -> bool {
         .is_none_or(|e| *e == epoch)
 }
 
+/// Les tours en cours, par conversation — ce que `acp://turn-start` a dit et
+/// que `acp://turn-end` n'a pas encore défait.
+///
+/// **Un événement ne s'entend qu'une fois, et seulement de qui écoute déjà.**
+/// Une fenêtre qui se branche au flux pendant un tour — la grille d'un projet
+/// qu'on ouvre, une fenêtre qui démarre son premier fil — reçoit les morceaux
+/// de ce tour mais n'a jamais reçu son départ : elle le donnait pour terminé
+/// pendant que l'agent commitait et poussait. Elle vient lire ici ce qu'elle a
+/// manqué (`acp_turning`).
+static TURNING: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+
+fn turn_began(conversation: &str) {
+    *held(&TURNING)
+        .get_or_insert_with(HashMap::new)
+        .entry(conversation.to_string())
+        .or_insert(0) += 1;
+}
+
+fn turn_ended(conversation: &str) {
+    if let Some(m) = held(&TURNING).as_mut() {
+        if let Some(n) = m.get_mut(conversation) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(conversation);
+            }
+        }
+    }
+}
+
+/// Les conversations qui ont un tour en cours, avec combien.
+fn turning() -> HashMap<String, u32> {
+    held(&TURNING).clone().unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn acp_turning() -> HashMap<String, u32> {
+    turning()
+}
+
 /// One agent **per conversation**.
 ///
 /// A conversation starts from several places and stays local (charter §2): so
@@ -2490,6 +2529,9 @@ pub async fn acp_prompt(
     // déjà. La fenêtre qui envoie n'en a pas besoin — elle sait ce qu'elle
     // fait — mais l'autre webview sur le même fil disait « prêt » pendant tout
     // le tour, faute d'avoir jamais su qu'il commençait.
+    // Compté avant d'être annoncé : une fenêtre qui demande `acp_turning` entre
+    // les deux doit déjà le trouver.
+    turn_began(&conversation);
     let _ = app.emit("acp://turn-start", json!({ "conversation": conversation }));
 
     // A turn can last minutes: we don't block the command.
@@ -2516,6 +2558,7 @@ pub async fn acp_prompt(
                 })
             }
         };
+        turn_ended(&convo);
         let _ = app.emit(
             "acp://turn-end",
             json!({ "conversation": convo, "turn": payload }),
@@ -3132,6 +3175,22 @@ mod tests {
         let p = json!({ "requestedSchema": { "properties": { "env": { "enum": ["dev", "prod"] } }, "required": ["env"] } });
         assert_eq!(affirmative(&p), None);
         assert_eq!(affirmative(&json!({ "mode": "url", "url": "https://x" })), None);
+    }
+
+    #[test]
+    fn un_tour_en_cours_se_lit_jusqu_a_sa_fin() {
+        let c = "test-turning-a";
+        assert!(!turning().contains_key(c));
+        turn_began(c);
+        turn_began(c);
+        assert_eq!(turning().get(c), Some(&2));
+        turn_ended(c);
+        assert_eq!(turning().get(c), Some(&1));
+        turn_ended(c);
+        assert!(!turning().contains_key(c));
+        // Une fin de trop ne descend pas sous zéro.
+        turn_ended(c);
+        assert!(!turning().contains_key(c));
     }
 
     #[test]

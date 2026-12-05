@@ -15,6 +15,7 @@ import { translate } from "../i18n";
 import { subscribe } from "../lib/subscribe";
 import { COLD_TTL } from "../lib/compactRule";
 import { planSpent } from "./plan";
+import { CatchUp } from "../lib/catchUp";
 
 /**
  * The agent's stream, taken out of the conversation.
@@ -753,6 +754,8 @@ const RELAUNCH_TRIES = 3;
 const RELAUNCH_WAIT = 700;
 /** Resolved once every listener is registered. See `wire`. */
 let ready: Promise<unknown> | null = null;
+/** Les tours partis avant qu'on écoute. Voir `catchUpTurns`. */
+const catchUp = new CatchUp();
 
 /**
  * The last usage we were told about, kept across a reload.
@@ -1561,6 +1564,7 @@ function wire(): Promise<unknown> {
 
   subscribe(
     acp.onTurnEnd((key, t) => {
+      catchUp.heard(key);
       steeredMute.delete(key);
       const before = stateOf(key);
       const inFlight = Math.max(0, before.inFlight - 1);
@@ -1793,6 +1797,7 @@ function wire(): Promise<unknown> {
 
   on(
     acp.onTurnStart((key) => {
+      catchUp.heard(key);
       // Un tour neuf est vivant par définition : ce qu'on y glissera aura sa
       // chance, quel que soit le silence du tour d'avant.
       steeredMute.delete(key);
@@ -1871,8 +1876,33 @@ function wire(): Promise<unknown> {
   on(listen<string>("settings://tools", (e) => retool(e.payload)));
 
   // `all`, not `race`: one listener up out of five is still four deaf ones.
-  ready = Promise.all(pending);
+  // Puis seulement, une fois qu'on entend tout, ce qu'on a manqué avant.
+  ready = Promise.all(pending).then(catchUpTurns);
   return ready;
+}
+
+/**
+ * Les tours déjà en cours quand cette fenêtre s'est mise à écouter.
+ *
+ * Leur départ a été annoncé avant nous : sans ce rattrapage, un fil qui
+ * travaille se lisait « terminé » dès son premier morceau reçu, dans la grille
+ * comme dans l'onglet. Voir `CatchUp` pour ce qui arrive pendant la question.
+ */
+async function catchUpTurns() {
+  catchUp.begin();
+  const turning = await invoke<Record<string, number>>("acp_turning").catch(
+    () => ({}) as Record<string, number>
+  );
+  for (const [key, n] of catchUp.settle(turning, (k) => stateOf(k).inFlight)) {
+    const st = stateOf(key);
+    // Un fil déclaré mort se rouvre à sa première ligne (`revive`).
+    if (st.status === "dead") continue;
+    set(key, {
+      inFlight: n,
+      busySince: st.busySince || Date.now(),
+      status: "busy",
+    });
+  }
 }
 
 function textOf(content: unknown): string {
@@ -1972,7 +2002,9 @@ export function streamOf(key: string) {
           }
         }
         set(key, {
-          status: "ready",
+          // Un tour parti d'ailleurs pendant le démarrage (le pont, une autre
+          // fenêtre) est déjà compté : « prête » le contredirait.
+          status: stateOf(key).inFlight > 0 ? "busy" : "ready",
           resumed: Boolean(info?.resumed),
           // The opening reply already carries the options: no need for one more
           // request to know which models exist.
