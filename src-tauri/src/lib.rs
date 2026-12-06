@@ -18,6 +18,7 @@ mod git;
 mod held;
 mod jobs;
 mod jsonfile;
+mod link;
 mod links;
 mod favicons;
 mod mcp;
@@ -87,6 +88,27 @@ pub fn run() {
 
     let builder = tauri::Builder::default();
 
+    // Le rôle de ce processus (`link.rs`). `--service` se sait dès la ligne de
+    // commande ; le reste — client d'un service, ou tout seul — se décide une
+    // fois les réglages lisibles, dans `setup`.
+    let as_service = link::wants_service(std::env::args().skip(1));
+    if as_service {
+        link::set_role(link::Role::Service);
+    }
+    // Pour les bancs d'essai seulement : regarder dans la fenêtre du service.
+    // Il hérite de l'environnement du client qui le lance, donc du même port
+    // de débogage — deux navigateurs sur un port, un seul répond.
+    #[cfg(debug_assertions)]
+    if as_service {
+        match std::env::var("BV_SERVICE_DEBUG_PORT") {
+            Ok(port) => std::env::set_var(
+                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                format!("--remote-debugging-port={port}"),
+            ),
+            Err(_) => std::env::remove_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"),
+        }
+    }
+
     /* **Un seul better-vibes, et le deuxième lancement ouvre une fenêtre.**
      *
      * Rien n'empêchait de lancer l'application deux fois, et le 28 août ça a
@@ -110,8 +132,15 @@ pub fn run() {
      *
      * Premier greffon posé, comme la documentation l'exige : ce qui s'enregistre
      * avant lui tournerait dans le processus qu'on est en train de renvoyer. */
+    //
+    // **Pas pour le service.** Il porte le même identifiant que le client qui
+    // le lance : sous ce verrou, il se rendrait à lui au lieu de démarrer. Il a
+    // le sien — un seul service répond sur la carte (`link::serve`).
     #[cfg(not(debug_assertions))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+    let builder = if as_service {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
         // Sur son propre fil : construire une webview depuis le fil qui appelle
         // est ce qui a donné des fenêtres blanches et figées ailleurs dans ce
         // fichier, et personne n'attend le retour de celui-ci.
@@ -121,21 +150,27 @@ pub fn run() {
                 log::error!("[coquille] second lancement, fenêtre refusée : {e}");
             }
         });
-    }));
+        }))
+    };
 
     // Le démarrage avec la session, pour un poste qui reste joignable sans
     // fenêtre (`service`). Rien n'est inscrit tant qu'on ne l'a pas demandé.
     let builder = builder.plugin(tauri_plugin_autostart::init(
         tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-        Some(vec!["--background"]),
+        Some(vec!["--service"]),
     ));
 
-    builder
+    // La mémoire des fenêtres n'a rien à garder d'un service qui n'en montre
+    // aucune — et lui, qui vit plus longtemps que le client, réécrirait à son
+    // arrêt un état périmé par-dessus celui des vraies fenêtres.
+    let window_state = !as_service;
+
         // Position and size remembered per window label — so per project.
         // Above all NOT the VISIBLE flag: if the process is killed while the
         // window is closing, the “hidden” state gets saved and the window comes
         // back invisible on the next launch. We've lived it.
-        .plugin(
+    let builder = if window_state {
+        builder.plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::SIZE
@@ -144,13 +179,18 @@ pub fn run() {
                 )
                 .build(),
         )
+    } else {
+        builder
+    };
+
+    builder
         .plugin(tauri_plugin_dialog::init())
         // Updates: one address to know, one signed manifest. Without it, every
         // fix means sending an installer out by hand.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
+        .setup(move |app| {
             /* **Le journal existe aussi en version installée.**
              *
              * Il était réservé au développement, et c'est exactement l'inverse
@@ -212,9 +252,40 @@ pub fn run() {
             let boot = service::Boot::from_args();
             let quiet = boot.background;
             app.manage(boot);
+
+            /* **Seul, client, ou service.**
+             *
+             * Un lancement normal cherche le service et le lance s'il manque ;
+             * joint, ce processus ne porte que des fenêtres. Injoignable — ou
+             * écarté par le réglage de secours —, il fait tout lui-même, comme
+             * l'application l'a toujours fait. Voir `link.rs`. */
+            let mut welcome = None;
+            if !as_service && prefs::get(app.handle(), link::SPLIT) != "off" {
+                welcome = link::connect(app.handle());
+                if welcome.is_some() {
+                    link::set_role(link::Role::Client);
+                } else {
+                    log::warn!("[lien] pas de service : ce processus fait tout");
+                }
+            }
+            let engine = link::engine_here();
+
             app.manage(acp::AcpState::default());
             app.manage(services::Supervisor::default());
-            app.manage(mcp::start(app.handle().clone())?);
+            match welcome {
+                // Le serveur MCP tourne dans le service ; d'ici on n'en garde
+                // que l'adresse, pour l'aperçu.
+                Some(w) => app.manage(mcp::stub(w.mcp_port, w.mcp_gate)),
+                None => app.manage(mcp::start(app.handle().clone())?),
+            };
+            if as_service {
+                let mcp = app.state::<mcp::McpServer>();
+                if let Err(e) = link::serve(app.handle(), (mcp.port, mcp.gate.clone())) {
+                    // Un service tourne déjà : celui-ci n'a rien à faire.
+                    log::warn!("[lien] {e}");
+                    std::process::exit(0);
+                }
+            }
 
             /* La session précédente est-elle partie proprement ?
              *
@@ -251,7 +322,9 @@ pub fn run() {
              * ici. Ailleurs il n'existe rien de tel, et un arrêt forcé laisse
              * derrière lui des agents et des serveurs que plus personne ne
              * réclame. Voir `jobs`. */
-            jobs::reap();
+            if engine {
+                jobs::reap();
+            }
 
             /* Le recyclage des agents oubliés.
              *
@@ -260,32 +333,40 @@ pub fn run() {
              * douze processus Node vivants jusqu'au soir, et deux better-vibes
              * ouverts ont fini par épuiser la mémoire de la machine : les deux
              * interfaces figées ensemble, dix-sept minutes. Voir `acp::reclaim`. */
-            acp::sweep(app.handle().clone());
+            if engine {
+                acp::sweep(app.handle().clone());
+            }
 
             /* Le ménage de `.better-vibes/` : journaux d'exécution, fils fermés,
              * images que plus rien ne cite. Au démarrage parce que rien ne
              * tourne encore — voir `purge`. */
-            purge::sweep(app.handle());
+            if engine {
+                purge::sweep(app.handle());
+            }
 
             /* Le service d'abord : c'est lui qui doit porter le pont vers
              * l'extérieur, et le premier arrivé prend les verrous. Une erreur
              * ici n'empêche pas d'ouvrir l'application — une fenêtre visible
              * reprendra le pont, comme avant qu'il existe. */
-            if let Err(e) = service::open(app.handle()) {
-                log::error!("[service] fenêtre de service refusée : {e}");
+            if engine {
+                if let Err(e) = service::open(app.handle()) {
+                    log::error!("[service] fenêtre de service refusée : {e}");
+                }
+                service::start(app.handle());
             }
-            service::start(app.handle());
 
             // `--background` : lancé avec la session, pour travailler, pas pour
             // être regardé. L'icône de notification ouvre une fenêtre.
-            if !quiet {
+            if !quiet && !as_service {
                 windows::open_launcher_window(app.handle(), windows::LAUNCHER)?;
             }
             Ok(())
         })
-        .invoke_handler(watched(tauri::generate_handler![
+        .invoke_handler(link::routed(watched(tauri::generate_handler![
             projects::list_projects,
             projects::get_project,
+            projects::add_project,
+            projects::touch_project,
             projects::pick_project,
             projects::set_project_status,
             projects::rename_project,
@@ -444,6 +525,9 @@ pub fn run() {
             service::service_set_background,
             service::project_held,
             service::service_alone,
+            service::service_mounted,
+            link::link_role,
+            link::link_before_install,
             acp::acp_start,
             acp::transcript_read,
             acp::transcript_write,
@@ -465,7 +549,7 @@ pub fn run() {
             sessions::session_star,
             sessions::session_group,
             sessions::sessions_search,
-        ]))
+        ])))
         .build(tauri::generate_context!())
         .expect("erreur au lancement de better-vibes")
         .run(|handle, event| {
@@ -481,6 +565,7 @@ pub fn run() {
             }
             // An agent must never outlive the application.
             if let tauri::RunEvent::Exit = event {
+                link::retire(handle);
                 if let Some(state) = handle.try_state::<acp::AcpState>() {
                     acp::shutdown(&state);
                 }

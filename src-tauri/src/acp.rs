@@ -2310,17 +2310,17 @@ pub fn transcript_read(
 /// divergent. Le fil appartient à sa fenêtre projet ; une autre fenêtre
 /// n'écrit que si celle-là n'existe pas. On ne peut pas interdire à l'aperçu
 /// de *suivre* le fil — c'est son travail — mais on lui retire le stylo.
-fn holds_pen(app: &AppHandle, window: &tauri::Window, project_id: &str) -> bool {
+fn holds_pen(app: &AppHandle, label: &str, project_id: &str) -> bool {
     // Le service suit les fils que personne n'a ouverts — un message du
     // téléphone sur un poste sans fenêtre. Dès qu'une fenêtre montre le
     // projet, c'est elle qui écrit.
-    if window.label() == crate::service::LABEL {
+    if label == crate::service::LABEL {
         return app
             .try_state::<crate::windows::WindowMap>()
             .map_or(true, |map| !crate::windows::shown(app, &map, project_id));
     }
     let home = crate::windows::project_window_label(project_id);
-    window.label() == home || app.get_window(&home).is_none()
+    label == home || !(app.get_window(&home).is_some() || crate::link::client_window(&home))
 }
 
 #[tauri::command(async)]
@@ -2331,8 +2331,12 @@ pub fn transcript_write(
     project_id: String,
     conversation: String,
     entries: Value,
+    // La fenêtre qui écrit, quand elle vit dans un autre processus : l'appel
+    // arrive alors par la fenêtre de service, qui n'est pas elle (`link.rs`).
+    via_client: Option<String>,
 ) {
-    if !holds_pen(&app, &window, &project_id) {
+    let label = via_client.unwrap_or_else(|| window.label().to_string());
+    if !holds_pen(&app, &label, &project_id) {
         return;
     }
     if let Some(p) = transcript_path(&store, &project_id, &conversation) {

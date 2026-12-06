@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -43,7 +44,7 @@ export default function UpdateToast() {
     try {
       let total = 0;
       let done = 0;
-      await update.downloadAndInstall((e) => {
+      await update.download((e) => {
         if (e.event === "Started") total = e.data.contentLength ?? 0;
         else if (e.event === "Progress") {
           done += e.data.chunkLength;
@@ -52,6 +53,10 @@ export default function UpdateToast() {
           }
         }
       });
+      // Le service tient l'exécutable ouvert : il s'arrête avant qu'on le
+      // remplace (`link_before_install`).
+      await invoke("link_before_install").catch(() => {});
+      await update.install();
       // On Windows the installer closes the application itself; this call covers
       // the cases where it doesn't.
       await relaunch();

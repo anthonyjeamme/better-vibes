@@ -2,7 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { idle, startBridge } from "./bridge";
+import { followed, idle, startBridge } from "./bridge";
+import { sweep } from "./compact";
+import { hidden } from "./hidden";
 import { startOrgSend } from "./orgs";
 import { prefs } from "./prefs";
 import { remote } from "./remote";
@@ -15,14 +17,9 @@ import { remote } from "./remote";
  * naît avant les autres et prend donc les verrous du pont ; les fenêtres qu'on
  * voit n'ont plus à le porter, et les fermer ne coupe rien.
  *
- * Pas d'écran ici, et pas de React : rien de ce module ne dessine.
+ * Pas d'écran ici : rien de ce module ne dessine.
  */
 export const isService = getCurrentWindow().label === "service";
-
-/** Ce qu'une fenêtre visible attend avant de proposer de porter le pont : le
- *  temps que le service, né avant elle, ait pris les verrous. Elle reste
- *  candidate — si le service meurt, le pont change de porteur tout seul. */
-export const SERVICE_HEAD_START_MS = 4_000;
 
 /** Vers le journal du poste : une fenêtre sans écran n'a pas d'autre voix. Le
  *  canal est celui des erreurs — on n'y écrit donc que des échecs. */
@@ -72,6 +69,18 @@ export async function startService() {
   remote.start();
   startBridge();
   startOrgSend();
+
+  // Le compactage automatique des fils que le pont suit seul. Une fenêtre le
+  // fait pour les siens (`useAutoCompact`) ; un projet sans fenêtre n'avait
+  // personne. Les projets dont l'atelier caché est monté s'en chargent déjà.
+  setInterval(() => {
+    for (const p of followed) {
+      if (hidden.list().includes(p)) continue;
+      void invoke<boolean>("project_held", { projectId: p })
+        .then((held) => (held ? undefined : sweep(p)))
+        .catch(() => {});
+    }
+  }, 60_000);
 
   setTimeout(() => void updateWhenAlone(), 10 * 60_000);
   setInterval(() => void updateWhenAlone(), UPDATE_EVERY_MS);

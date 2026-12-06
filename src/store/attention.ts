@@ -45,7 +45,13 @@ export function looking(): boolean {
   return document.hasFocus();
 }
 
+/** La fenêtre de service n'a personne devant elle : ni son, ni clignotement.
+ *  Ce qui attend l'humain lui arrive par le téléphone, ou par la fenêtre qu'il
+ *  ouvrira. */
+const unseen = getCurrentWindow().label === "service";
+
 export function raise(id: string, reason: Reason) {
+  if (unseen) return;
   const was = map[id];
   // `needs` l'emporte sur `done` : un fil bloqué reste bloqué même si un tour
   // vient de finir dessus. Et on ne resonne pas pour ce qui est déjà levé.

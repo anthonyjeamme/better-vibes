@@ -61,10 +61,14 @@ impl WindowMap {
     fn set(&self, label: &str, project_id: &str) {
         held(&self.0)
             .insert(label.to_string(), project_id.to_string());
+        // En deux processus, le service doit savoir ce que les fenêtres
+        // montrent : c'est ce qui lui fait lâcher un projet qu'il suivait seul.
+        crate::link::hold(label, Some(project_id));
     }
 
-    fn clear(&self, label: &str) {
+    pub fn clear(&self, label: &str) {
         held(&self.0).remove(label);
+        crate::link::hold(label, None);
     }
 }
 
@@ -203,6 +207,7 @@ pub fn project_window_label(id: &str) -> String {
 pub fn shown(app: &AppHandle, map: &WindowMap, project_id: &str) -> bool {
     app.get_webview_window(&project_window_label(project_id)).is_some()
         || map.holder(app, project_id, "").is_some()
+        || crate::link::held_by_client(project_id)
 }
 
 /// A new empty window, on the home screen.

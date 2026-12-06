@@ -187,6 +187,19 @@ pub fn start(app: AppHandle) -> Result<McpServer, String> {
     })
 }
 
+/// Ce que le client sait du serveur MCP : où il est, et son laissez-passer.
+/// Le serveur lui-même tourne dans le service ; l'aperçu, qui vit côté client,
+/// a besoin de ces deux valeurs pour que la page observée puisse lui parler.
+pub fn stub(port: u16, gate: String) -> McpServer {
+    McpServer {
+        port,
+        gate,
+        tokens: Mutex::new(HashMap::new()),
+        asks: Mutex::new(HashMap::new()),
+        next_ask: std::sync::atomic::AtomicU64::new(1),
+    }
+}
+
 /// “for 2 min”. A duration, not a timestamp: what you want to know about a held
 /// resource is how long it has been held.
 fn since_ms(stamp: i64) -> String {
@@ -1658,6 +1671,9 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
             // fork montre ce qu'on lui a demandé, pas les consignes de cadrage
             // — elles sont vraies pour lui, elles n'apprennent rien à qui vient
             // lire.
+            // Le fork est démarré par l'atelier du projet : visible, ou caché
+            // dans le service quand aucune fenêtre ne le montre.
+            crate::service::ensure_workspace(app, project_id);
             let _ = app.emit(
                 "forks://spawned",
                 json!({
@@ -1843,6 +1859,9 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 ));
             }
 
+            // Sans fenêtre sur le projet, c'est l'atelier caché du service qui
+            // la prendra : on s'assure qu'il est là avant de l'appeler.
+            crate::service::ensure_workspace(app, project_id);
             let _ = app.emit(
                 "tasks://start",
                 serde_json::json!({ "projectId": project_id, "id": id }),

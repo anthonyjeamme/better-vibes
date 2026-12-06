@@ -82,9 +82,14 @@ export const idle = () => running.size === 0;
  * aucune fenêtre ne montre le projet. Dès qu'une fenêtre l'ouvre, c'est elle
  * qui écrit (`holds_pen`, `acp.rs`).
  */
+/** Les projets dont le pont suit au moins un fil : le service y veille au
+ *  compactage, que plus aucune fenêtre ne fait pour eux. */
+export const followed = new Set<string>();
+
 async function follow(project: string, conversation: string) {
   try {
     if (await invoke<boolean>("project_held", { projectId: project })) return;
+    followed.add(project);
     await streamOf(conversation).start(project);
   } catch (e) {
     console.warn("[bridge] follow", e);

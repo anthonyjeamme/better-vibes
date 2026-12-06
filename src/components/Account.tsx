@@ -20,11 +20,9 @@ import {
   useRemote,
 } from "../store/remote";
 import { ipc } from "../ipc";
-import { startBridge } from "../store/bridge";
-import { SERVICE_HEAD_START_MS } from "../store/service";
 import { senders, type Sender } from "../store/inbox";
 import { slackLinks, type SlackLink } from "../store/slack";
-import { orgs, shares, startOrgSend, useOrgs, type Org, type Share } from "../store/orgs";
+import { orgs, shares, useOrgs, type Org, type Share } from "../store/orgs";
 import type { Project } from "../types";
 import styles from "./Account.module.scss";
 
@@ -44,20 +42,10 @@ export default function Account() {
   const r = useRemote();
   const [open, setOpen] = useState(false);
 
-  // Le battement de présence part d'ici : ce bouton est dans chaque fenêtre
-  // principale, et une seule d'entre elles le portera. Voir `remote.start`.
-  //
-  // Après un délai : la fenêtre de service (`store/service.ts`) est née avant
-  // celle-ci et doit prendre les verrous. Cette fenêtre reste candidate — si
-  // le service manque ou meurt, le pont se retrouve ici, comme avant lui.
-  useEffect(() => {
-    const id = setTimeout(() => {
-      remote.start();
-      startBridge();
-      startOrgSend();
-    }, SERVICE_HEAD_START_MS);
-    return () => clearTimeout(id);
-  }, []);
+  // Le battement de présence et le pont ne partent plus d'ici : c'est la
+  // fenêtre de service qui les porte (`store/service.ts`), que le service soit
+  // un autre programme ou non. Cette fenêtre montre le compte, elle ne le
+  // tient pas.
 
   // Ce que les membres de mes organisations voient de moi, et les invitations
   // faites à mon adresse. À la connexion, et quand le nom change.

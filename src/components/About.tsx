@@ -130,7 +130,11 @@ export default function About({ onClose }: { onClose: () => void }) {
     if (!update || update === "none") return;
     setInstalling(true);
     try {
-      await update.downloadAndInstall();
+      await update.download();
+      // Le service tient l'exécutable ouvert : il s'arrête avant qu'on le
+      // remplace (`link_before_install`).
+      await invoke("link_before_install").catch(() => {});
+      await update.install();
       await relaunch();
     } catch {
       setFailed("unreachable");

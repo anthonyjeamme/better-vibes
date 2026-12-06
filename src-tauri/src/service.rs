@@ -83,7 +83,17 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
     if app.get_webview_window(LABEL).is_some() {
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
+    let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()));
+    // **Sa propre mémoire de navigateur.** Le service et le client sont deux
+    // programmes (`link.rs`) ; partager le même dossier les lierait à la même
+    // version du moteur de rendu, et une mise à jour de celui-ci pendant que
+    // le service tourne empêcherait le client d'ouvrir la moindre fenêtre. La
+    // session du compte, qui vivait dans ce dossier partagé, circule désormais
+    // par le lien (`src/store/remote.ts`).
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        builder = builder.data_directory(dir.join("service-webview"));
+    }
+    builder
         .title("better-vibes — service")
         .inner_size(320.0, 200.0)
         .visible(false)
@@ -109,7 +119,10 @@ fn show_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => raise(app),
-            "quit" => app.exit(0),
+            "quit" => {
+                crate::link::goodbye();
+                app.exit(0)
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -131,6 +144,16 @@ fn show_tray(app: &AppHandle) -> tauri::Result<()> {
 
 /// Une fenêtre qu'on voit : celle qui existe déjà, sinon un accueil.
 fn raise(app: &AppHandle) {
+    // Le service n'a pas de fenêtre à montrer : il lance le client, qui
+    // retrouve la sienne s'il tourne déjà (instance unique).
+    if crate::link::role() == crate::link::Role::Service {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Err(e) = std::process::Command::new(exe).spawn() {
+                log::error!("[service] client impossible à lancer : {e}");
+            }
+        }
+        return;
+    }
     let app = app.clone();
     // Sur son propre fil, comme le second lancement (`lib.rs`) : construire
     // une webview depuis le fil qui appelle donne des fenêtres figées.
@@ -164,7 +187,13 @@ pub fn start(app: &AppHandle) {
 /// lui a pas demandé de rester, l'application s'arrête — comme elle l'a
 /// toujours fait à la dernière fenêtre.
 pub fn window_closed(app: &AppHandle, closed: &str) {
-    if closed == LABEL || background(app) {
+    if let Some(map) = app.try_state::<crate::windows::WindowMap>() {
+        map.clear(closed);
+    }
+    // Le client n'a que des fenêtres : la dernière fermée, il s'en va. C'est
+    // le service qui décide de rester ou non (`link::serve`).
+    let stays = crate::link::role() != crate::link::Role::Client && background(app);
+    if closed == LABEL || stays {
         return;
     }
     let others = app
@@ -233,7 +262,61 @@ pub fn service_set_background(app: AppHandle, on: bool) -> Result<(), String> {
 /// moment. Le service s'en sert avant de se mettre à jour seul.
 #[tauri::command]
 pub fn service_alone(app: AppHandle) -> bool {
-    app.webview_windows().keys().all(|l| l == LABEL)
+    app.webview_windows().keys().all(|l| l == LABEL) && crate::link::clients() == 0
+}
+
+/// **Un atelier que personne ne voit.**
+///
+/// Lancer une tâche, démarrer un fork, faire avancer un enchaînement : ce
+/// travail-là est mené par l'atelier d'un projet — la fenêtre qui le montre.
+/// Sans fenêtre, il ne se passait rien, et en silence : la tâche restait « en
+/// attente », le fork « en cours » pour toujours.
+///
+/// Quand aucune fenêtre ne montre le projet, le service monte donc son atelier
+/// dans sa fenêtre cachée (`src/windows/ServiceRoot.tsx`), le même que celui
+/// qu'on voit, et c'est lui qui prend le travail. Dès qu'une vraie fenêtre
+/// ouvre le projet, il le lui rend.
+///
+/// Ici : les projets dont l'atelier caché est monté et prêt.
+static MOUNTED: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::OnceLock::new();
+
+fn mounted() -> &'static Mutex<std::collections::HashSet<String>> {
+    MOUNTED.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+}
+
+/// La fenêtre de service dit quels ateliers cachés sont prêts.
+#[tauri::command]
+pub fn service_mounted(project_id: String, on: bool) {
+    let mut set = held(mounted());
+    if on {
+        set.insert(project_id);
+    } else {
+        set.remove(&project_id);
+    }
+}
+
+/// Fait en sorte qu'un atelier — visible ou caché — tienne ce projet, et
+/// attend qu'il soit prêt. `false` : personne ne l'a pris à temps ; l'appelant
+/// continue quand même, et dira ce qu'il a toujours dit dans ce cas.
+pub fn ensure_workspace(app: &AppHandle, project_id: &str) -> bool {
+    let shown = |app: &AppHandle| {
+        app.try_state::<crate::windows::WindowMap>()
+            .is_some_and(|map| crate::windows::shown(app, &map, project_id))
+    };
+    if shown(app) || held(mounted()).contains(project_id) {
+        return true;
+    }
+    use tauri::Emitter;
+    let _ = app.emit("service://mount", serde_json::json!({ "projectId": project_id }));
+    for _ in 0..100 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if shown(app) || held(mounted()).contains(project_id) {
+            return true;
+        }
+    }
+    log::warn!("[service] atelier caché de {project_id} : pas prêt en vingt secondes");
+    false
 }
 
 /// Une fenêtre montre-t-elle ce projet ? Le service ne suit une conversation
