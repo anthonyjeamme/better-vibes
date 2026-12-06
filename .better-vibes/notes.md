@@ -210,3 +210,7 @@ _— depuis le téléphone_
 Perf : les fenêtres/viewers de Better Vibes consomment environ 2 Go de RAM chacun (constaté le 03/12 avec ~13 conversations actives). Pas normal pour une interface texte : vérifier fuite mémoire, historiques complets gardés en mémoire, rendu de longues conversations (virtualisation de la liste), images, etc.
 
 _— depuis le téléphone_
+
+Idée à rediscuter : formaliser les « listes de la nuit » dans Better Vibes. Une liste de chantiers par projet, alimentée dans la journée (y compris à la voix), lancée le soir en boucle automatique, avec cases à cocher au fil du travail et un résumé le matin (fait, captures, chiffres, ce qui a bloqué). Modèle actuel : docs/chantiers-nuit.md dans rayon.
+
+_— depuis le téléphone_

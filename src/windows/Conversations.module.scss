@@ -1193,6 +1193,17 @@
   line-height: 1.5;
 }
 
+.closeList {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.closeError {
+  margin: 0 0 14px;
+  color: var(--danger);
+  font-size: 12.5px;
+}
+
 .closeActions {
   display: flex;
   gap: 8px;

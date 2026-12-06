@@ -1,6 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  ArrowUp,
+  Check,
   CircleCheck,
+  GitCommitHorizontal,
   CircleDashed,
   FileText,
   ListChecks,
@@ -16,6 +19,8 @@ import { useT } from "../i18n";
 import { ipc } from "../ipc";
 import { useAcpStream, type StreamState } from "../store/acpStream";
 import type { Reason } from "../store/attention";
+import { summarize, useThreadRows } from "../lib/threadGit";
+import { GAP, gridLayout } from "../lib/gridLayout";
 import styles from "./ConvGrid.module.scss";
 
 const cn = getClassName(styles);
@@ -109,12 +114,47 @@ function StateIcon({ phase }: { phase: Phase }) {
 }
 
 /**
+ * **Où en est dans git ce que CE fil a écrit** — pas le dépôt entier : le
+ * travail des autres fils brouillerait le signal. Trois états, du plus pressé
+ * au plus calme ; rien du tout pour un fil qui n'a rien modifié.
+ */
+function GitBadge({ projectId, thread }: { projectId: string; thread: string }) {
+  const t = useT();
+  const { rows } = useThreadRows(projectId, thread);
+  if (rows.length === 0) return null;
+  const g = summarize(rows);
+  if (g.dirty.length > 0) {
+    return (
+      <span {...cn("git", "dirty")} title={t("grid.gitDirtyHint")}>
+        <GitCommitHorizontal size={11} strokeWidth={2} />
+        {t("grid.gitDirty", { count: g.dirty.length })}
+      </span>
+    );
+  }
+  if (g.commits > 0) {
+    return (
+      <span {...cn("git", "unpushed")} title={t("grid.gitUnpushedHint")}>
+        <ArrowUp size={11} strokeWidth={2} />
+        {t("grid.gitUnpushed", { count: g.commits })}
+      </span>
+    );
+  }
+  return (
+    <span {...cn("git", "pushed")} title={t("grid.gitPushedHint")}>
+      <Check size={11} strokeWidth={2.25} />
+      {t("grid.gitPushed")}
+    </span>
+  );
+}
+
+/**
  * Une tuile. **Son propre abonné au flux** : c'est elle qui se redessine quand
  * son fil écrit, pas la grille entière — dix fils qui travaillent ne
  * redessinent que dix cartes de trois lignes.
  */
 function Card({
   tile,
+  projectId,
   project,
   hex,
   attention,
@@ -122,6 +162,7 @@ function Card({
   onRemove,
 }: {
   tile: Tile;
+  projectId: string;
   project: string;
   hex: string;
   attention: Reason | undefined;
@@ -185,11 +226,14 @@ function Card({
       </div>
 
       <div {...cn("foot")}>
-        <span {...cn("label")}>{label}</span>
-        <span {...cn("meta")}>
-          <span {...cn("project")}>{project}</span>
-          {model && <span {...cn("model")}>{model}</span>}
-        </span>
+        <div {...cn("info")}>
+          <span {...cn("label")}>{label}</span>
+          <span {...cn("meta")}>
+            <span {...cn("project")}>{project}</span>
+            {model && <span {...cn("model")}>{model}</span>}
+          </span>
+        </div>
+        {agent && <GitBadge projectId={projectId} thread={tile.id} />}
       </div>
 
       {onRemove && (
@@ -261,18 +305,41 @@ export default function ConvGrid({
 
   const current = tiles.find((x) => x.id === opened) ?? null;
 
+  // La largeur décide des colonnes (`gridLayout`) : on la lit, et on la relit
+  // quand la fenêtre change de taille.
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const read = () => setWidth(el.clientWidth);
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const { cols, card } = gridLayout(tiles.length, width || 1200);
+
   return (
     <div {...cn("ConvGrid")}>
-      <section {...cn("group")}>
+      <section {...cn("group")} ref={box}>
         <header {...cn("groupHead")}>
           <h3>{project}</h3>
           <span>{t("grid.count", { n: String(tiles.length) })}</span>
         </header>
-        <div {...cn("tiles")}>
+        <div
+          {...cn("tiles", { single: tiles.length === 1 })}
+          style={{
+            maxWidth: cols * card + (cols - 1) * GAP,
+            gap: GAP,
+            ["--card" as string]: `${card}px`,
+          }}
+        >
           {tiles.map((tile) => (
             <Card
               key={tile.id}
               tile={tile}
+              projectId={projectId}
               project={project}
               hex={hexOf(tile.color)}
               attention={attention[tile.id]}
@@ -284,11 +351,11 @@ export default function ConvGrid({
               }
             />
           ))}
-          <button {...cn("Card", "add")} onClick={onCreate}>
-            <Plus size={16} strokeWidth={1.75} />
-            {t("conversation.fresh")}
-          </button>
         </div>
+        <button {...cn("add")} onClick={onCreate}>
+          <Plus size={14} strokeWidth={1.75} />
+          {t("conversation.fresh")}
+        </button>
       </section>
 
       <div {...cn("stage", { open: !!current })}>
