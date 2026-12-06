@@ -120,6 +120,7 @@ pub const EVENTS: &[&str] = &[
     "notes://changed",
     "org://send",
     "preview://annotate",
+    "preview://open",
     "remote://sync",
     "runs://ended",
     "runs://started",
@@ -341,13 +342,25 @@ fn broadcast(except: Option<&str>, text: &str) {
 
 /// Exécute une commande comme si la fenêtre de service l'avait invoquée.
 fn dispatch(app: &AppHandle, cmd: &str, args: Value) -> Result<String, String> {
-    let window = app
-        .get_webview_window(crate::service::LABEL)
-        .ok_or_else(|| "\"le service n'est pas prêt\"".to_string())?;
+    // Un client peut appeler dans la seconde où le service démarre : sa
+    // fenêtre n'existe pas encore, ou n'a pas fini de charger sa page. On
+    // attend plutôt que de refuser — un refus ici, c'est une fenêtre qui
+    // s'ouvre sans ses réglages.
+    let mut ready = None;
+    for _ in 0..150 {
+        if let Some(window) = app.get_webview_window(crate::service::LABEL) {
+            let webview: &tauri::Webview = window.as_ref();
+            if let Ok(url) = webview.url() {
+                if url.scheme() != "about" {
+                    ready = Some((window, url));
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (window, url) = ready.ok_or_else(|| "\"le service n'est pas prêt\"".to_string())?;
     let webview: &tauri::Webview = window.as_ref();
-    let url = webview
-        .url()
-        .map_err(|e| Value::String(format!("service : {e}")).to_string())?;
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     webview.clone().on_message(
         InvokeRequest {
@@ -584,6 +597,12 @@ pub fn serve(app: &AppHandle, mcp: (u16, String)) -> Result<(), String> {
     // comme l'application s'arrêtait à la dernière fenêtre fermée.
     {
         let app = app.clone();
+        if std::env::args().any(|a| a == "--for-client") {
+            let mut hub = held(hub());
+            hub.ever = true;
+            // Le temps, large, que le client qui nous a lancés se branche.
+            hub.last_seen = Some(Instant::now() + Duration::from_secs(45));
+        }
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(2));
             let (alone, since, ever) = {
@@ -593,7 +612,7 @@ pub fn serve(app: &AppHandle, mcp: (u16, String)) -> Result<(), String> {
             if !alone || !ever || crate::service::background(&app) {
                 continue;
             }
-            if since.is_some_and(|t| t.elapsed() > Duration::from_secs(6)) {
+            if since.is_some_and(|t| Instant::now().saturating_duration_since(t) > Duration::from_secs(6)) {
                 log::info!("[lien] plus de client : arrêt");
                 app.exit(0);
                 return;
@@ -643,7 +662,9 @@ fn ping(card: &Card) -> bool {
 fn spawn_service() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = std::process::Command::new(exe);
-    cmd.arg("--service");
+    // `--for-client` : lancé pour nous. S'il ne voit jamais arriver personne —
+    // on a renoncé à l'attendre —, il ne reste pas là pour rien.
+    cmd.arg("--service").arg("--for-client");
     // Les arguments de ce lancement qui le concernent (`--pair CODE`).
     let mut args = std::env::args().skip(1).peekable();
     while let Some(a) = args.next() {
@@ -780,7 +801,7 @@ fn lost(app: &AppHandle) {
 pub fn connect(app: &AppHandle) -> Option<Welcome> {
     let mine = env!("CARGO_PKG_VERSION");
     let mut spawned = false;
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let card = loop {
         match read_card(app).filter(ping) {
             Some(card) if card.version == mine => break card,
@@ -805,7 +826,7 @@ pub fn connect(app: &AppHandle) -> Option<Welcome> {
             }
         }
         if Instant::now() > deadline {
-            log::error!("[lien] le service n'a pas répondu en vingt secondes");
+            log::error!("[lien] le service n'a pas répondu en trente secondes");
             return None;
         }
     };

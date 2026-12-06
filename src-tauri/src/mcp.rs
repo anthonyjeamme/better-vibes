@@ -284,7 +284,13 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
             if url.starts_with("/open") {
                 let code = match gesture(app, &mut request, "/open") {
                     Some(v) => {
-                        crate::preview::open_from_page(app, &v);
+                        // L'aperçu est une fenêtre : en deux programmes, elle
+                        // vit chez le client, qui l'apprend par le lien.
+                        if crate::link::role() == crate::link::Role::Service {
+                            let _ = app.emit("preview://open", v);
+                        } else {
+                            crate::preview::open_from_page(app, &v);
+                        }
                         204
                     }
                     None => 403,

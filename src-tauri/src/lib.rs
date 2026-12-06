@@ -269,6 +269,17 @@ pub fn run() {
                 }
             }
             let engine = link::engine_here();
+            if !engine {
+                // Un onglet demandé par une page observée : le geste arrive au
+                // serveur MCP, donc au service, et l'aperçu est ici.
+                use tauri::Listener;
+                let handle = app.handle().clone();
+                app.listen_any("preview://open", move |event| {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                        preview::open_from_page(&handle, &v);
+                    }
+                });
+            }
 
             app.manage(acp::AcpState::default());
             app.manage(services::Supervisor::default());
