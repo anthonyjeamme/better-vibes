@@ -23,12 +23,16 @@ let bad = 0; const check = (n, ok, d = "") => { if (!ok) bad++; console.log(`${o
   fs.mkdirSync(CONFIG, { recursive: true });
   fs.writeFileSync(path.join(CONFIG, "projects.json"), JSON.stringify({ projects: [{ id: "p-site", path: PROJECT, name: "Site", status: "active", createdAt: Date.now(), lastOpenedAt: Date.now(), accent: 3, group: "" }] }));
   fs.writeFileSync(path.join(CONFIG, "prefs.json"), JSON.stringify({ personName: "Tony", personProfile: "dev", remoteUrl: URL, remoteKey: ANON, remoteProjects: JSON.stringify(["p-site"]) }));
-  const app = spawn(EXE, [], { stdio: "ignore", env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9351" } });
+  const app = spawn(EXE, [], { stdio: "ignore", env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9351", BV_SERVICE_DEBUG_PORT: "9360" } });
   const kill = () => { const all = () => { try { execSync(`powershell -NoProfile -Command "Get-Process better-vibes -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*better-vibes-droits*' } | Stop-Process -Force"`, { stdio: "ignore" }); } catch {} }; all(); execSync("powershell -NoProfile -Command Start-Sleep -Milliseconds 1500", { stdio: "ignore" }); all(); };
   try {
-    await sleep(7000);
-    const b = await chromium.connectOverCDP("http://127.0.0.1:9351");
-    let home; for (const p of b.contexts().flatMap(c => c.pages())) if ((await p.evaluate(() => window.__TAURI_INTERNALS__.metadata.currentWindow.label)) === "launcher") home = p;
+    await sleep(6000);
+    let b = null, home;
+    for (let i = 0; i < 20 && !home; i++) {
+      b = b || (await chromium.connectOverCDP("http://127.0.0.1:9351").catch(() => null));
+      if (b) for (const p of b.contexts().flatMap(c => c.pages())) if ((await p.evaluate(() => window.__TAURI_INTERNALS__.metadata.currentWindow.label).catch(() => "")) === "launcher") home = p;
+      if (!home) await sleep(1000);
+    }
     await home.getByText("Se connecter").first().click(); await sleep(400);
     await home.locator('input[type=email]').first().fill(tony.email); await home.locator('input[type=password]').fill(tony.password);
     await home.locator('input[type=password]').press('Enter');
