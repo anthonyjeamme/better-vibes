@@ -97,6 +97,12 @@ function target(url: string | undefined, key: string | undefined) {
  * deux copies de la session le rejouaient chacune de son côté, le serveur y
  * verrait un vol et fermerait tout. Les fenêtres ne renouvellent donc pas
  * d'elles-mêmes, et quand l'une y est forcée, elle le dit aussitôt.
+ *
+ * **Une fenêtre ne garde rien sur le disque.** Une copie gardée vieillit
+ * pendant que le service renouvelle la sienne ; rouverte des jours plus tard,
+ * la fenêtre présenterait un jeton déjà rejoué — exactement ce que le serveur
+ * prend pour un vol. Sa copie vit donc le temps de la fenêtre, et elle la
+ * redemande en s'ouvrant.
  */
 const isService = getCurrentWindow().label === "service";
 
@@ -108,11 +114,32 @@ interface Tokens {
 const tokensOf = (s: { access_token: string; refresh_token: string } | null): Tokens | null =>
   s ? { access_token: s.access_token, refresh_token: s.refresh_token } : null;
 
+/**
+ * La session d'avant, quand toutes les fenêtres la lisaient au même endroit :
+ * elle est encore dans la mémoire des fenêtres après la mise à jour, et le
+ * service, qui vient de recevoir la sienne, n'a rien. La première fenêtre la
+ * lui tend (`session://hello`) ; il l'adopte, et on l'efface d'ici.
+ */
+const legacyKey = () => `better-vibes.remote:${target(prefs.get(URL_KEY), prefs.get(ANON_KEY)).url}`;
+function legacy(): Tokens | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(legacyKey()) ?? "null") as Partial<Tokens> | null;
+    return v?.access_token && v.refresh_token
+      ? { access_token: v.access_token, refresh_token: v.refresh_token }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Le jeton de renouvellement reçu de l'autre côté : ce qu'on vient d'adopter
  *  ne doit pas repartir comme une nouvelle. */
 let adopted = "";
 /** Une fenêtre a-t-elle déjà entendu le service ? Sinon elle redemande. */
 let heard = false;
+/** A-t-on tendu au service la session d'avant ? Alors il l'a vue, quoi qu'il
+ *  en ait fait, et on peut l'effacer d'ici. */
+let offered = false;
 
 async function adopt(c: SupabaseClient, t: Tokens | null) {
   const { data } = await c.auth.getSession();
@@ -151,14 +178,44 @@ function relay() {
   }
   void listen<Tokens | null>("session://is", (e) => {
     heard = true;
+    // Le service tient une session, ou a vu celle qu'on gardait d'avant : elle
+    // n'a plus de raison d'être ici. Tant qu'on ne la lui a pas tendue, on la
+    // garde — c'est peut-être la seule copie.
+    if (e.payload || offered) {
+      try {
+        localStorage.removeItem(legacyKey());
+      } catch {
+        /* rien à effacer */
+      }
+    }
     const c = get();
-    if (c) void adopt(c, e.payload);
+    if (c) {
+      void adopt(c, e.payload).finally(() => {
+        ready = true;
+        emit();
+      });
+    }
   });
+  // Sans réponse — pas de service, ou trop lent —, on finit par montrer ce
+  // qu'on sait : rien.
+  setTimeout(() => {
+    if (ready) return;
+    ready = true;
+    emit();
+  }, 8_000);
   // Le service peut ne pas être encore prêt à répondre : on redemande.
   const hello = async (tries: number) => {
     if (heard || tries <= 0) return;
+    // Les réglages d'abord : c'est d'eux qu'on sait quel serveur, donc sous
+    // quel nom la session d'avant est rangée.
+    await prefs.whenReady();
     const c = get();
-    if (c) await say("session://hello", tokensOf((await c.auth.getSession()).data.session));
+    if (c) {
+      const mine = tokensOf((await c.auth.getSession()).data.session);
+      const old = mine ? null : legacy();
+      if (old) offered = true;
+      await say("session://hello", mine ?? old);
+    }
     setTimeout(() => void hello(tries - 1), 3_000);
   };
   void hello(10);
@@ -188,8 +245,9 @@ function get(): SupabaseClient | null {
   try {
     mine = createClient(url, key, {
       auth: {
-        persistSession: true,
-        // Seul le service renouvelle (voir `relay`, plus haut).
+        // Seul le service garde la session et la renouvelle (voir `relay`,
+        // plus haut) ; une fenêtre n'en tient qu'une copie, en mémoire.
+        persistSession: isService,
         autoRefreshToken: isService,
         // Une session par serveur : celle de l'un, présentée à l'autre,
         // serait refusée au mieux.
@@ -209,7 +267,10 @@ function get(): SupabaseClient | null {
     // Un client remplacé entre-temps n'a plus voix au chapitre.
     if (client !== mine) return;
     email = session?.user.email ?? null;
-    ready = true;
+    // Une fenêtre qui s'ouvre n'a encore rien : « pas connecté » ne devient
+    // vrai qu'une fois le service entendu (`relay`), sans quoi le bouton
+    // « Se connecter » clignoterait à chaque ouverture.
+    if (isService || heard || event !== "INITIAL_SESSION") ready = true;
     emit();
     // Se connecter annonce le poste tout de suite, sans attendre le battement.
     // Hors du rappel : Supabase y tient un verrou que nos requêtes attendraient.

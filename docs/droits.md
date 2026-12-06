@@ -52,7 +52,7 @@ tourne avec le compte Claude et l'identité git de la machine — c'est voulu.
 2. Sur la machine : *Se connecter → Machine d'organisation*, taper le code. Ou,
    sans écran :
 
-       better-vibes.exe --background --pair A1B2C-3D4E5
+       better-vibes.exe --service --pair A1B2C-3D4E5
 
 3. Cocher les projets accessibles ; un admin les ouvre à l'organisation dans
    *Mes projets*.
@@ -60,18 +60,41 @@ tourne avec le compte Claude et l'identité git de la machine — c'est voulu.
 La machine reçoit un compte à elle. Révoquée, elle ne lit ni n'écrit plus rien,
 tout de suite, et ce qu'elle publiait disparaît.
 
-## Un poste qui reste joignable sans fenêtre
+## Le service et ses fenêtres
 
-*Ton compte → Ce poste → Rester joignable sans fenêtre.* Fermer la dernière
-fenêtre ne quitte plus l'application : elle reste dans la zone de notification,
-démarre avec la session (`--background`), et se met à jour seule quand
-personne ne travaille dessus.
+Better Vibes tourne en deux programmes, le même exécutable sous deux rôles
+(`src-tauri/src/link.rs`) :
 
-Ce travail est porté par une fenêtre jamais montrée (`src-tauri/src/service.rs`,
-`src/store/service.ts`). **Ce n'est pas encore un programme séparé** : le
-service et les fenêtres sont le même processus, et quitter depuis la zone de
-notification arrête les agents. Ce qui demande encore une fenêtre de projet
-ouverte : les enchaînements de tâches, les forks, le compactage automatique.
+- **le service** (`better-vibes.exe --service`) : le moteur — agents, git,
+  commandes, serveur MCP — et le pont vers l'extérieur. Jamais de fenêtre ;
+- **le client** (lancement normal) : les fenêtres. Il lance le service s'il ne
+  tourne pas, et lui parle sans passer par internet : deux ports sur
+  `127.0.0.1`, et un jeton écrit dans `service.json`, dans le dossier de
+  réglages de la personne. Sans le jeton, le service ne répond pas.
+
+Un mini PC qui sert, c'est le service sans client.
+
+*Ton compte → Ce poste → Rester joignable sans fenêtre* : le service survit à
+la fermeture des fenêtres, reste dans la zone de notification, démarre avec la
+session et se met à jour seul quand personne ne travaille dessus. Sans ce
+réglage, fermer la dernière fenêtre arrête tout, comme avant.
+
+**Sans fenêtre, le travail continue.** Les demandes du téléphone et du vocal,
+les commandes, les réponses aux plans. Et ce que menait la fenêtre d'un projet
+— lancer une tâche, démarrer un fork, faire avancer un enchaînement,
+compacter — le service le fait dans un atelier caché, monté à la demande.
+
+**Ouvrir le projet reprend la main.** Dès qu'une fenêtre montre un projet,
+l'atelier caché du service se retire. Ce qu'il menait à cet instant est repris
+comme à la réouverture d'une fenêtre : une tâche en cours passe « à valider ».
+
+**La session du compte** est tenue et renouvelée par le service ; les fenêtres
+en reçoivent une copie (`src/store/remote.ts`). Se connecter ou se déconnecter
+dans une fenêtre vaut pour le service.
+
+**Le réglage de secours** : `"serviceSplit": "off"` dans `prefs.json` remet
+tout dans un seul programme, comme avant. C'est aussi ce qui arrive tout seul
+si le service ne démarre pas.
 
 ## Mettre en place
 
@@ -113,7 +136,9 @@ Quand quelqu'un pilotait la machine d'un autre avec son compte :
     node scripts/e2e/apply-sql.mjs
     node scripts/e2e/access.e2e.mjs          # API, direct, images, vocal, appairage — vrai Supabase local
     pnpm tauri build --debug --no-bundle --config scripts/e2e/tauri.e2e.conf.json
-    node scripts/e2e/desktop.e2e.mjs --agent # la vraie application, sans fenêtre, pilotée par une invitée
+    node scripts/e2e/desktop.e2e.mjs --agent # le service seul, appairé, piloté par une invitée
     # Avec playwright-core installé hors du dépôt (PW = son chemin) :
-    node scripts/e2e/windows.e2e.cjs         # fenêtres et service : quitter, rester, démarrer sans fenêtre
-    node scripts/e2e/account.e2e.cjs         # « Ton compte » connecté : ouvertures, rôles
+    node scripts/e2e/windows.e2e.cjs         # deux programmes : appels, événements, jeton, arrêt, reprise, secours
+    node scripts/e2e/split.e2e.cjs           # un tour d'agent à travers le lien ; l'atelier caché prend une tâche
+    node scripts/e2e/account.e2e.cjs         # « Ton compte » : la session passe au service ; ouvertures, rôles
+    node scripts/e2e/session.e2e.cjs         # jeton renouvelé par le service seul ; reprise d'une session d'avant

@@ -7,7 +7,7 @@
 //
 // après le build d'essai (voir desktop.e2e.mjs). Fait tourner de vrais agents,
 // brièvement : deux tours d'un mot.
-const { chromium } = require(process.env.PW);
+const { chromium } = require(process.env.PW || require("path").join(require("os").tmpdir(), "bv-pw", "node_modules", "playwright-core"));
 const { spawn, execSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
@@ -140,6 +140,24 @@ function launch(args, port) {
     check("le fil est écrit sur le disque par le service, pour la fenêtre", !!kept);
     const convs = await invoke(home, "conversations_list", { projectId: PID });
     check("la conversation existe côté service", Array.isArray(convs) && convs.length >= 1);
+
+    // ── 1 bis. L'aperçu : une fenêtre du client, qui tient du service l'adresse
+    // où la page observée lui parle.
+    const before = b.contexts().flatMap((c) => c.pages()).length;
+    const pv = await invoke(home, "open_preview", { url: "https://example.com/", title: "Exemple", projectId: PID }).then(() => null, (e) => String(e));
+    check("l'aperçu s'ouvre depuis le client", pv === null, pv);
+    const tabs = await until(async () => {
+      for (const p of b.contexts().flatMap((c) => c.pages())) {
+        const l = await labelOf(p);
+        if (l.startsWith("preview")) {
+          const t = await invoke(p, "preview_tabs", { label: l.replace(/-chrome$/, "") }).catch(() => null);
+          if (Array.isArray(t) && t.length) return t;
+        }
+      }
+      return null;
+    }, 20_000);
+    check("avec son onglet", !!tabs, `${before} page(s) avant`);
+    await home.screenshot({ path: path.join(SHOTS, "split-after-preview.png") }).catch(() => {});
 
     // ── 2. La fenêtre se ferme : le service reste, et prend une tâche seul.
     const stamp = new Date().toLocaleString("sv-SE").replace(" ", "T");

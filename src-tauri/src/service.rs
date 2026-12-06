@@ -8,22 +8,22 @@
 //! écran que personne ne regarde, et la retrouver ouverte après chaque
 //! redémarrage.
 //!
-//! **Ce que c'est.** Une fenêtre de plus, jamais montrée (`service`), qui porte
-//! ce travail-là et rien d'autre : pas d'écran, pas de projet. Les autres
-//! fenêtres — celles qu'on voit — deviennent ses clientes : elles s'ouvrent,
-//! se ferment, et le service ne s'en aperçoit pas. Sur le même PC elles lui
-//! parlent sans passer par internet, par le processus qu'elles partagent.
-//!
-//! **Ce que ce n'est pas encore.** Un programme séparé de l'application. Le
-//! moteur (agents, git, commandes) et le service sont le même processus que les
-//! fenêtres ; fermer l'application depuis la zone de notification arrête tout.
-//! L'état d'une conversation reste tenu par la fenêtre qui la suit — le
-//! service en tient une copie pour celles que personne n'a ouvertes.
+//! **Ce que c'est.** Un programme à part (`link.rs`) : le moteur — agents,
+//! git, commandes, serveur MCP — et une fenêtre jamais montrée (`service`) qui
+//! porte le pont vers l'extérieur et, quand il le faut, l'atelier des projets
+//! que personne n'a ouverts (`ensure_workspace`). Les fenêtres qu'on voit
+//! vivent dans un autre programme, le client : elles s'ouvrent, se ferment,
+//! plantent même, et le service ne s'en aperçoit pas.
 //!
 //! **Rester en arrière-plan est un choix** (`serviceBackground`), coupé par
-//! défaut : sans lui, fermer la dernière fenêtre quitte l'application, comme
-//! toujours. Avec lui, une icône dans la zone de notification dit que le poste
-//! travaille, et l'application démarre avec la session, sans fenêtre.
+//! défaut : sans lui, le service s'arrête quand son dernier client s'en va —
+//! fermer la dernière fenêtre quitte tout, comme toujours. Avec lui, une icône
+//! dans la zone de notification dit que le poste travaille, et le service
+//! démarre avec la session, sans fenêtre.
+//!
+//! **En un seul processus** (développement, ou réglage de secours), ce module
+//! fait la même chose depuis le processus des fenêtres : c'est ce qu'il était
+//! avant la séparation.
 
 use std::sync::Mutex;
 

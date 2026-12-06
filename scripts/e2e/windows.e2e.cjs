@@ -7,7 +7,7 @@
 // passent par lui ; fermer la dernière fenêtre arrête tout, sauf « rester
 // joignable » ; le service seul tourne sans fenêtre ; le réglage de secours
 // remet tout dans un seul processus.
-const { chromium } = require(process.env.PW);
+const { chromium } = require(process.env.PW || require("path").join(require("os").tmpdir(), "bv-pw", "node_modules", "playwright-core"));
 const { spawn, execSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -221,6 +221,15 @@ const invoke = (p, cmd, args = {}) =>
   twin.on("exit", (c) => (twinExit = c));
   await sleep(8000);
   check("un second service se retire", twinExit === 0 && card()?.pid === c3.pid, `sortie ${twinExit}`);
+
+  // 3 bis. Un service d'une autre version (celle d'avant une mise à jour) :
+  // le client lui demande de s'arrêter et lance le sien.
+  fs.writeFileSync(CARD, JSON.stringify({ ...c3, version: "0.0.1" }));
+  const a3 = await launch([], 9346);
+  const c3b = card();
+  check("un service d'une autre version cède la place", !!c3b && c3b.pid !== c3.pid && alive(c3b.pid) && !alive(c3.pid), JSON.stringify(c3b));
+  const h3 = a3.b ? await page(a3.b, "launcher") : null;
+  check("et les fenêtres parlent au nouveau", h3 ? (await invoke(h3, "link_role")) === "client" && Array.isArray(await invoke(h3, "list_projects")) : false);
 
   // 4. Le réglage de secours : un seul processus, comme avant. Ses deux
   // navigateurs (fenêtres, service) héritent du même port de débogage : on

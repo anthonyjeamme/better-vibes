@@ -178,6 +178,22 @@ pub const LOCAL: &[&str] = &[
     "about",
 ];
 
+/// Celles d'ici qui lisent le registre des projets. Il est écrit par le
+/// service : avant elles, le client relit sa copie sur le disque. Pas avant
+/// les autres — `preview_bounds` passe à chaque image d'un redimensionnement.
+const READS_REGISTRY: &[&str] = &[
+    "open_project",
+    "open_project_in_new_window",
+    "open_preview",
+    "preview_tab_open",
+    "preview_shot",
+    "pick_files",
+    "project_pick_icon",
+    "reveal_in_explorer",
+    "reveal_file",
+    "open_file",
+];
+
 fn local(cmd: &str) -> bool {
     // Les greffons (`plugin:window|…`, `plugin:event|…`) ne passent jamais par
     // notre répartiteur ; par prudence, on ne les transmettrait pas non plus.
@@ -894,7 +910,9 @@ where
         if local(invoke.message.command()) {
             // Le registre des projets est écrit par le service : ce que les
             // commandes d'ici en lisent doit être frais.
-            crate::projects::refresh(invoke.message.webview().app_handle());
+            if READS_REGISTRY.contains(&invoke.message.command()) {
+                crate::projects::refresh(invoke.message.webview().app_handle());
+            }
             return handler(invoke);
         }
         let cmd = invoke.message.command().to_string();

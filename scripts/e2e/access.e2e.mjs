@@ -150,7 +150,7 @@ await anne.c.realtime.setAuth(anne.token);
 await new Promise((ok) => pcChannel.subscribe((s) => s === "SUBSCRIBED" && ok()));
 await new Promise((ok) => anneChannel.subscribe((s) => s === "SUBSCRIBED" && ok()));
 // « SUBSCRIBED » précède de peu l'écoute réelle des changements de la base.
-await sleep(2000);
+await sleep(6000);
 
 const sent = await anne.c
   .from("requests")
