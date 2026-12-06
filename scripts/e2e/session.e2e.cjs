@@ -13,7 +13,7 @@ const fs = require("fs"); const path = require("path"); const os = require("os")
 const { createClient } = require("@supabase/supabase-js");
 const env = Object.fromEntries(execSync("supabase status -o env", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split(/\r?\n/).map((l) => l.match(/^([A-Z0-9_]+)="(.*)"$/)).filter(Boolean).map((m) => [m[1], m[2]]));
 const URL = env.API_URL, ANON = env.ANON_KEY;
-const EXE = path.resolve("src-tauri/target/debug/better-vibes.exe");
+const EXE = path.resolve(process.env.BV_EXE || "src-tauri/target/debug/better-vibes.exe");
 const CONFIG = path.join(process.env.APPDATA, "dev.bettervibes.e2e");
 const LOCAL = path.join(process.env.LOCALAPPDATA, "dev.bettervibes.e2e");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

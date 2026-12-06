@@ -30,7 +30,9 @@ const WITH_AGENT = process.argv.includes("--agent");
 const idleAt = process.argv.indexOf("--idle");
 const IDLE_S = idleAt > 0 ? Number(process.argv[idleAt + 1]) : 0;
 
-const EXE = join("src-tauri", "target", "debug", process.platform === "win32" ? "better-vibes.exe" : "better-vibes");
+const EXE =
+  process.env.BV_EXE ||
+  join("src-tauri", "target", "debug", process.platform === "win32" ? "better-vibes.exe" : "better-vibes");
 if (!existsSync(EXE)) {
   console.log(`Pas d'application d'essai (${EXE}) : voir l'en-tête de ce fichier.`);
   process.exit(1);

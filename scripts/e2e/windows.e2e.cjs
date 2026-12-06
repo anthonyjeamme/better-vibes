@@ -12,7 +12,7 @@ const { spawn, execSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
-const EXE = path.resolve("src-tauri/target/debug/better-vibes.exe");
+const EXE = path.resolve(process.env.BV_EXE || "src-tauri/target/debug/better-vibes.exe");
 const SHOTS = path.resolve("mobile/scratch/shots");
 const CONFIG = path.join(process.env.APPDATA, "dev.bettervibes.e2e");
 const LOCAL = path.join(process.env.LOCALAPPDATA, "dev.bettervibes.e2e");

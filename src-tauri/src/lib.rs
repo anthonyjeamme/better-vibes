@@ -98,14 +98,15 @@ pub fn run() {
     // Pour les bancs d'essai seulement : regarder dans la fenêtre du service.
     // Il hérite de l'environnement du client qui le lance, donc du même port
     // de débogage — deux navigateurs sur un port, un seul répond.
-    #[cfg(debug_assertions)]
+    //
+    // Rien de neuf pour qui voudrait s'en servir : WebView2 lit déjà cette
+    // variable d'environnement tout seul. On ne fait que la séparer en deux.
     if as_service {
-        match std::env::var("BV_SERVICE_DEBUG_PORT") {
-            Ok(port) => std::env::set_var(
+        if let Ok(port) = std::env::var("BV_SERVICE_DEBUG_PORT") {
+            std::env::set_var(
                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                 format!("--remote-debugging-port={port}"),
-            ),
-            Err(_) => std::env::remove_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"),
+            );
         }
     }
 
