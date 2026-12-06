@@ -1,23 +1,34 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   supabase,
   type Ask,
   type Conversation,
   type Item,
   type Machine,
+  type Org,
+  type Profile,
   type RemoteProject,
   type Request,
+  type Right,
 } from "./supabase";
 
 export interface Data {
+  /** Mon compte. */
+  me: string;
   machines: Machine[];
   projects: RemoteProject[];
   conversations: Conversation[];
   asks: Ask[];
   requests: Request[];
+  /** Mes droits, projet par projet. `null` : la base ne les connaît pas encore
+   *  (`supabase/access.sql` pas passé) — tout ce qu'on voit est alors à soi. */
+  rights: Right[] | null;
+  /** Mes organisations, et ceux qui en sont : pour dire à qui est une machine. */
+  orgs: Org[];
+  people: Profile[];
 }
 
-const TABLES = ["machines", "projects", "conversations", "asks", "requests"] as const;
+const TABLES = ["machines", "projects", "conversations", "asks", "requests", "project_access", "project_shares", "org_members"] as const;
 
 /**
  * Tout ce que le compte voit, tenu à jour.
@@ -26,16 +37,25 @@ const TABLES = ["machines", "projects", "conversations", "asks", "requests"] as 
  * quelques projets, leurs fils — et un seul abonnement suffit alors pour que
  * chaque écran dise vrai.
  */
-export function useData(): { data: Data | null; error: string | null; now: number } {
+export function useData(): {
+  data: Data | null;
+  error: string | null;
+  now: number;
+  /** Relire tout de suite : après avoir changé un droit, rien ne le signale. */
+  reload: () => Promise<void>;
+} {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const again = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     let alive = true;
+    const me = hello();
     const load = async () => {
-      const [m, p, c, a, r] = await Promise.all([
-        supabase.from("machines").select("id,name,last_seen").order("name"),
+      const id = await me;
+      const [m, p, c, a, r, rights, orgs, people] = await Promise.all([
+        select("machines", "id,name,last_seen,user_id", ["org_id"], "name"),
         select("projects", "id,machine_id,local_id,name", ["live"], "name"),
         select(
           "conversations",
@@ -52,6 +72,9 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
           .from("requests")
           .select("id,kind,project_id,conversation_id,payload,status,result")
           .order("created_at"),
+        supabase.rpc("my_rights"),
+        supabase.from("orgs").select("id,name").order("name"),
+        supabase.from("profiles").select("id,email,name"),
       ]);
       if (!alive) return;
       const failed = m.error ?? p.error ?? c.error ?? a.error ?? r.error;
@@ -61,7 +84,13 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
       }
       setError(null);
       setData({
-        machines: m.data ?? [],
+        me: id,
+        // Sans `access.sql` ni `orgs.sql`, ces trois lectures échouent : on
+        // s'en passe, et l'appli marche comme avant.
+        rights: rights.error ? null : ((rights.data ?? []) as Right[]),
+        orgs: (orgs.data ?? []) as Org[],
+        people: (people.data ?? []) as Profile[],
+        machines: (m.data ?? []) as unknown as Machine[],
         projects: ((p.data ?? []) as unknown as RemoteProject[]).map((x) => ({ ...x, live: !!x.live })),
         conversations: ((c.data ?? []) as unknown as Conversation[]).map((x) => ({ ...x, kind: x.kind ?? "" })),
         asks: (a.data ?? []) as Ask[],
@@ -69,6 +98,7 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
       });
       setNow(Date.now());
     };
+    again.current = load;
     void load();
 
     // Le direct : n'importe quel changement relit tout. À cette taille, c'est
@@ -97,7 +127,73 @@ export function useData(): { data: Data | null; error: string | null; now: numbe
     };
   }, []);
 
-  return { data, error, now };
+  return { data, error, now, reload: () => again.current() };
+}
+
+/**
+ * Se présenter à la base, une fois par ouverture : réclamer les invitations
+ * faites à mon adresse, et laisser de quoi me nommer. Sur le PC, c'est le
+ * poste qui le fait — mais un invité peut n'avoir que son téléphone. Le nom,
+ * lui, reste celui que le poste a écrit : on ne crée que la ligne qui manque.
+ */
+async function hello(): Promise<string> {
+  const user = (await supabase.auth.getSession()).data.session?.user;
+  if (!user) return "";
+  await supabase.rpc("claim_invites");
+  if (user.email) {
+    await supabase
+      .from("profiles")
+      .upsert({ id: user.id, email: user.email }, { onConflict: "id", ignoreDuplicates: true });
+  }
+  return user.id;
+}
+
+/** En ligne si le poste s'est signalé il y a moins de deux minutes : il le
+ *  fait chaque minute. */
+export const ONLINE = 2 * 60_000;
+
+export function ago(iso: string, now: number): string {
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (s < 60) return "à l'instant";
+  const m = Math.round(s / 60);
+  if (m < 60) return `il y a ${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `il y a ${h} h`;
+  return `il y a ${Math.round(h / 24)} j`;
+}
+
+/**
+ * Mon niveau sur un projet : 1 lire · 2 écrire · 3 décider · 4 ma machine.
+ * La base refuse de toute façon ce que le niveau ne permet pas ; on s'en sert
+ * pour ne pas montrer un bouton qui serait refusé.
+ */
+export function levelOf(data: Data, projectId: string): number {
+  if (!data.rights) return 4;
+  // Un projet qu'on voit, on peut au moins le lire.
+  return data.rights.find((r) => r.project_id === projectId)?.level ?? 1;
+}
+
+export const canWrite = (data: Data, projectId: string) => levelOf(data, projectId) >= 2;
+export const canDecide = (data: Data, projectId: string) => levelOf(data, projectId) >= 3;
+
+/** Les projets que j'ouvre aux organisations : ceux de mes machines. */
+export const managed = (data: Data) =>
+  data.projects.filter((p) => data.rights?.some((r) => r.project_id === p.id && r.manage));
+
+const TAGS: Record<number, string> = { 1: "lecture", 2: "écriture", 3: "décision" };
+
+/** L'étiquette d'un projet qui n'est pas à moi : ce que j'y peux. */
+export function tagOf(data: Data, projectId: string): string | null {
+  return TAGS[levelOf(data, projectId)] ?? null;
+}
+
+/** À qui est une machine qui n'est pas la mienne : son organisation, ou la
+ *  personne — quand on peut le savoir. */
+export function holderOf(data: Data, machine: Machine): string | null {
+  if (machine.org_id) return data.orgs.find((o) => o.id === machine.org_id)?.name ?? "organisation";
+  if (!machine.user_id || !data.me || machine.user_id === data.me) return null;
+  const p = data.people.find((x) => x.id === machine.user_id);
+  return p ? p.name || p.email : null;
 }
 
 /**
@@ -236,17 +332,20 @@ async function shrink(file: File): Promise<Blob> {
 
 /**
  * Dépose les images dans le seau, sous le dossier du compte — c'est ce que
- * les règles de `supabase/attachments.sql` exigent. Le poste les rapatrie puis
- * les efface.
+ * les règles de `supabase/attachments.sql` exigent —, rangées par projet
+ * destinataire. Le poste les rapatrie puis les efface.
  */
-async function upload(files: File[]): Promise<string[]> {
+async function upload(files: File[], projectId: string): Promise<string[]> {
   const { data } = await supabase.auth.getUser();
   if (!data.user) throw new Error("pas connecté");
   const paths: string[] = [];
   for (const f of files) {
     const blob = await shrink(f);
     const ext = blob.type === "image/jpeg" ? "jpg" : (f.name.split(".").pop() ?? "png");
-    const path = `${data.user.id}/${crypto.randomUUID()}.${ext}`;
+    // `to/<projet>` : c'est à ce chemin que le poste du projet a le droit de
+    // venir la chercher quand elle vient de quelqu'un d'autre que son compte
+    // (`supabase/access.sql`, `may_fetch_from`).
+    const path = `${data.user.id}/to/${projectId}/${crypto.randomUUID()}.${ext}`;
     const { error } = await supabase.storage
       .from("attachments")
       .upload(path, blob, { contentType: blob.type || f.type });
@@ -268,7 +367,7 @@ export async function send(
   config?: Record<string, string>
 ): Promise<string | null> {
   try {
-    const images = await upload(files);
+    const images = await upload(files, projectId);
     const { error } = await supabase.from("requests").insert({
       project_id: projectId,
       conversation_id: conversationId,

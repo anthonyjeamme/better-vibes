@@ -1,3 +1,4 @@
+import { hidden } from "./hidden";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { links, projectRows, remote } from "./remote";
@@ -108,7 +109,14 @@ export interface Req {
 export async function onChain(r: Req): Promise<string | null> {
   const project = r.project_id ? projectRows.get(r.project_id) : undefined;
   if (!project) return "skip";
+  // Aucune fenêtre ne montre le projet : l'atelier caché du service prend la
+  // file (`store/hidden.ts`). Il se signale comme une fenêtre le ferait.
+  if (!live(project)) {
+    await hidden.mount(project);
+    for (let i = 0; i < 40 && !live(project); i++) await new Promise((r) => setTimeout(r, 500));
+  }
   if (!live(project)) return "La fenêtre du projet est fermée sur le PC : la file n'avance pas.";
+  hidden.touch(project);
   const p = r.payload as unknown as ChainRequest;
   const chain = p.conversation
     ? [...links.entries()].find(([, l]) => l.row === p.conversation)?.[0]

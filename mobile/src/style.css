@@ -1345,3 +1345,215 @@ button.small.danger {
   color: var(--muted);
   font-size: 12px;
 }
+
+/* ─── Droits et organisations ───────────────────────────────────────────── */
+
+/* Ce que je peux dans un projet qui n'est pas à moi : discret, à côté du nom. */
+.tag {
+  flex: 0 0 auto;
+  padding: 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.tag.wait {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+/* À la place du champ, pour qui ne peut que lire. */
+.readonly {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px);
+  border-top: 1px solid var(--border);
+  color: var(--faint);
+  font-size: 13px;
+  text-align: center;
+}
+
+.drawer-orgs {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--border);
+}
+
+/* Sur un écran de bureau, des lignes de toute la largeur ne se lisent plus. */
+.admin {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+/* Une ligne qu'on ne touche pas : un nom, puis ses réglages, qui passent
+   dessous quand le téléphone est trop étroit. */
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.line-main {
+  display: flex;
+  flex: 1 1 150px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.line-name,
+.line-main .meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.form-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.form-line.bare {
+  justify-content: center;
+  border-top: 0;
+}
+
+.form-line input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+}
+
+.admin button.small {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.admin button:disabled {
+  opacity: 0.4;
+}
+
+.admin .hint {
+  margin: 0;
+  padding: 0 14px 12px;
+  color: var(--faint);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* Dans une ligne : toute la largeur, sous les réglages. */
+.admin .hint.wide {
+  flex: 1 1 100%;
+  padding: 0;
+}
+
+.admin .error {
+  overflow-wrap: anywhere;
+}
+
+.admin .error.in-card {
+  margin: 0;
+  padding: 0 14px 12px;
+}
+
+.admin .lead-in {
+  margin: 0 0 14px;
+  font-size: 14px;
+}
+
+.pick {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.check {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--text);
+}
+
+.check:has(input:disabled) {
+  opacity: 0.4;
+}
+
+/* Le code d'appairage : assez gros pour être recopié d'un écran à l'autre. */
+.pairing {
+  padding: 16px 14px 14px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+}
+
+.code {
+  margin: 0 0 8px;
+  font-family: var(--mono);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
+
+.pairing .hint {
+  padding: 0 0 8px;
+}
+
+/* Un projet ouvert, et la grille de ses membres. */
+.share {
+  border-top: 1px solid var(--border);
+}
+
+.share-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 14px 2px;
+  font-weight: 600;
+}
+
+.share .hint {
+  padding-bottom: 8px;
+}
+
+.line.grant {
+  min-height: 0;
+  padding-left: 26px;
+  background: var(--bg);
+}
+
+/* Sur un téléphone, le niveau et les commandes tiennent sur une ligne, sous le nom. */
+.grant .pick {
+  flex: 1 1 140px;
+}
+
+.open-form .line-main {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}

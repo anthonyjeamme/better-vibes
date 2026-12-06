@@ -248,10 +248,46 @@ pub async fn pick_project(app: AppHandle, store: State<'_, SharedStore>) -> Resu
         return Ok(None);
     };
 
+    // Le registre appartient au moteur : en deux processus, c'est le service
+    // qui l'écrit, et cette fenêtre n'a fait que montrer le dialogue.
+    if crate::link::role() == crate::link::Role::Client {
+        let added = crate::link::call(
+            "add_project",
+            serde_json::json!({ "path": path.to_string_lossy() }),
+        )?;
+        return serde_json::from_value(added).map(Some).map_err(|e| e.to_string());
+    }
+
     let mut store = held(&store);
     let project = store.upsert(path);
     store.save();
     Ok(Some(project))
+}
+
+/// Ajoute un dossier au registre — la moitié « moteur » de `pick_project`,
+/// quand le dialogue s'est ouvert dans un autre processus.
+#[tauri::command]
+pub fn add_project(store: State<'_, SharedStore>, path: String) -> Project {
+    let mut store = held(&store);
+    let project = store.upsert(PathBuf::from(path));
+    store.save();
+    project
+}
+
+/// Un projet vient d'être ouvert dans une fenêtre d'un client.
+#[tauri::command]
+pub fn touch_project(store: State<'_, SharedStore>, id: String) {
+    touch_opened(&store, &id);
+}
+
+/// Relit le registre sur le disque. Pour le client, qui ne l'écrit jamais :
+/// sa copie n'est qu'un reflet de celle du service, et un reflet se rafraîchit
+/// avant d'être lu.
+pub fn refresh(app: &AppHandle) {
+    let Some(store) = app.try_state::<SharedStore>() else { return };
+    if let Ok(fresh) = Store::load(app) {
+        *held(&store) = fresh;
+    }
 }
 
 #[tauri::command]
@@ -505,6 +541,10 @@ pub fn ensure_ignore(root: &Path) {
 
 /// Stamps the opening. Called by the windows layer.
 pub fn touch_opened(store: &SharedStore, id: &str) {
+    if crate::link::role() == crate::link::Role::Client {
+        let _ = crate::link::call("touch_project", serde_json::json!({ "id": id }));
+        return;
+    }
     let mut store = held(&store);
     let mut root = None;
     if let Some(p) = store.find_mut(id) {

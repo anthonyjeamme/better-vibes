@@ -52,6 +52,8 @@ export type Entry =
       phone?: boolean;
       /** Déposé par l'assistant vocal : un badge, rien dans le texte. */
       voice?: boolean;
+      /** Écrit par un membre invité, pas par la personne du poste : son nom. */
+      by?: string;
       /**
        * The question this message answers, when it is an answer to one.
        *

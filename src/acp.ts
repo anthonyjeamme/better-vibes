@@ -167,6 +167,9 @@ export interface Said {
   phone?: boolean;
   /** Déposé par l'assistant vocal (`supabase/functions/voice`), qui reformule. */
   voice?: boolean;
+  /** Écrit par quelqu'un d'autre que la personne qui tient ce poste : un
+   *  membre d'une organisation à qui le projet est ouvert. Son nom. */
+  by?: string;
   question?: string;
   command?: string;
 }

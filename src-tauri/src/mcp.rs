@@ -187,6 +187,19 @@ pub fn start(app: AppHandle) -> Result<McpServer, String> {
     })
 }
 
+/// Ce que le client sait du serveur MCP : où il est, et son laissez-passer.
+/// Le serveur lui-même tourne dans le service ; l'aperçu, qui vit côté client,
+/// a besoin de ces deux valeurs pour que la page observée puisse lui parler.
+pub fn stub(port: u16, gate: String) -> McpServer {
+    McpServer {
+        port,
+        gate,
+        tokens: Mutex::new(HashMap::new()),
+        asks: Mutex::new(HashMap::new()),
+        next_ask: std::sync::atomic::AtomicU64::new(1),
+    }
+}
+
 /// “for 2 min”. A duration, not a timestamp: what you want to know about a held
 /// resource is how long it has been held.
 fn since_ms(stamp: i64) -> String {
@@ -271,7 +284,13 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
             if url.starts_with("/open") {
                 let code = match gesture(app, &mut request, "/open") {
                     Some(v) => {
-                        crate::preview::open_from_page(app, &v);
+                        // L'aperçu est une fenêtre : en deux programmes, elle
+                        // vit chez le client, qui l'apprend par le lien.
+                        if crate::link::role() == crate::link::Role::Service {
+                            let _ = app.emit("preview://open", v);
+                        } else {
+                            crate::preview::open_from_page(app, &v);
+                        }
                         204
                     }
                     None => 403,
@@ -1658,6 +1677,9 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
             // fork montre ce qu'on lui a demandé, pas les consignes de cadrage
             // — elles sont vraies pour lui, elles n'apprennent rien à qui vient
             // lire.
+            // Le fork est démarré par l'atelier du projet : visible, ou caché
+            // dans le service quand aucune fenêtre ne le montre.
+            crate::service::ensure_workspace(app, project_id);
             let _ = app.emit(
                 "forks://spawned",
                 json!({
@@ -1843,6 +1865,9 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 ));
             }
 
+            // Sans fenêtre sur le projet, c'est l'atelier caché du service qui
+            // la prendra : on s'assure qu'il est là avant de l'appeler.
+            crate::service::ensure_workspace(app, project_id);
             let _ = app.emit(
                 "tasks://start",
                 serde_json::json!({ "projectId": project_id, "id": id }),

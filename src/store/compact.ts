@@ -76,7 +76,7 @@ interface Conv {
  * fichier, et un réglage changé doit valoir tout de suite — sinon on le
  * modifie, rien ne bouge, et on croit qu'il ne marche pas.
  */
-async function sweep(projectId: string) {
+export async function sweep(projectId: string) {
   const s = await invoke<Record<string, string>>("settings_read", { projectId })
     .catch(() => null);
   if (!s) return;

@@ -1,5 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { emit as say, listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { prefs, usePrefs } from "./prefs";
 import { ipc } from "../ipc";
@@ -47,6 +49,18 @@ export function enabledProjects(raw: string | undefined): string[] {
   }
 }
 
+/** Le nom de l'organisation à qui ce poste appartient, quand il a été appairé
+ *  (`remote.pair`) : il ne tourne alors sous le compte de personne. */
+export const MACHINE_ORG = "remoteMachineOrg";
+
+/**
+ * Le compte d'une machine d'organisation, créé par l'appairage
+ * (`supabase/functions/pair`). Pas une personne : pas d'organisations à lui,
+ * pas d'inbox, personne à qui écrire.
+ */
+export const isMachineAccount = (address: string | null | undefined) =>
+  !!address && address.endsWith("@machines.better-vibes.invalid");
+
 export const SERVER_URL = "https://slznvxjozohgifivctmm.supabase.co";
 export const SERVER_KEY = "sb_publishable_qA_W5J8dPn5p4NNJsCrvrw_Iat2dVub";
 
@@ -56,6 +70,155 @@ function target(url: string | undefined, key: string | undefined) {
   const u = url?.trim() ?? "";
   const k = key?.trim() ?? "";
   return u && k ? { url: u, key: k } : { url: SERVER_URL, key: SERVER_KEY };
+}
+
+/**
+ * **Une seule session, tenue par le service.**
+ *
+ * La fenêtre de service a sa propre mémoire de navigateur : elle vit dans un
+ * autre programme que les fenêtres qu'on voit (`src-tauri/src/link.rs`), et
+ * deux programmes ne partagent pas la leur de façon fiable. La session du
+ * compte ne peut donc plus être « ce que toutes les fenêtres lisent au même
+ * endroit ».
+ *
+ * C'est le service qui la tient et qui la renouvelle ; les fenêtres en
+ * reçoivent une copie, par des événements qui ne quittent pas la machine :
+ *
+ *   - `session://hello` — une fenêtre s'ouvre et dit ce qu'elle a gardé. Le
+ *     service répond par la sienne ; s'il n'en a pas, il adopte celle-là
+ *     (c'est ainsi qu'une installation d'avant garde sa connexion) ;
+ *   - `session://is`    — le service dit la session en cours, ou qu'il n'y en
+ *     a plus. Les fenêtres s'y conforment ;
+ *   - `session://set`   — on vient de se connecter dans une fenêtre, ou elle
+ *     a dû renouveler le jeton : le service adopte ;
+ *   - `session://out`   — on s'est déconnecté dans une fenêtre.
+ *
+ * **Un seul renouvelle.** Un jeton de renouvellement ne sert qu'une fois ; si
+ * deux copies de la session le rejouaient chacune de son côté, le serveur y
+ * verrait un vol et fermerait tout. Les fenêtres ne renouvellent donc pas
+ * d'elles-mêmes, et quand l'une y est forcée, elle le dit aussitôt.
+ *
+ * **Une fenêtre ne garde rien sur le disque.** Une copie gardée vieillit
+ * pendant que le service renouvelle la sienne ; rouverte des jours plus tard,
+ * la fenêtre présenterait un jeton déjà rejoué — exactement ce que le serveur
+ * prend pour un vol. Sa copie vit donc le temps de la fenêtre, et elle la
+ * redemande en s'ouvrant.
+ */
+const isService = getCurrentWindow().label === "service";
+
+interface Tokens {
+  access_token: string;
+  refresh_token: string;
+}
+
+const tokensOf = (s: { access_token: string; refresh_token: string } | null): Tokens | null =>
+  s ? { access_token: s.access_token, refresh_token: s.refresh_token } : null;
+
+/**
+ * La session d'avant, quand toutes les fenêtres la lisaient au même endroit :
+ * elle est encore dans la mémoire des fenêtres après la mise à jour, et le
+ * service, qui vient de recevoir la sienne, n'a rien. La première fenêtre la
+ * lui tend (`session://hello`) ; il l'adopte, et on l'efface d'ici.
+ */
+const legacyKey = () => `better-vibes.remote:${target(prefs.get(URL_KEY), prefs.get(ANON_KEY)).url}`;
+function legacy(): Tokens | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(legacyKey()) ?? "null") as Partial<Tokens> | null;
+    return v?.access_token && v.refresh_token
+      ? { access_token: v.access_token, refresh_token: v.refresh_token }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Le jeton de renouvellement reçu de l'autre côté : ce qu'on vient d'adopter
+ *  ne doit pas repartir comme une nouvelle. */
+let adopted = "";
+/** Une fenêtre a-t-elle déjà entendu le service ? Sinon elle redemande. */
+let heard = false;
+/** A-t-on tendu au service la session d'avant ? Alors il l'a vue, quoi qu'il
+ *  en ait fait, et on peut l'effacer d'ici. */
+let offered = false;
+
+async function adopt(c: SupabaseClient, t: Tokens | null) {
+  const { data } = await c.auth.getSession();
+  if (!t) {
+    if (data.session) await c.auth.signOut({ scope: "local" });
+    return;
+  }
+  if (data.session?.refresh_token === t.refresh_token) return;
+  adopted = t.refresh_token;
+  const r = await c.auth.setSession(t);
+  if (r.error) console.warn("[remote] session", r.error.message);
+}
+
+let relaying = false;
+function relay() {
+  if (relaying) return;
+  relaying = true;
+  if (isService) {
+    void listen<Tokens | null>("session://hello", async (e) => {
+      const c = get();
+      if (!c) return;
+      const { data } = await c.auth.getSession();
+      if (!data.session && e.payload) await adopt(c, e.payload);
+      const now = (await c.auth.getSession()).data.session;
+      await say("session://is", tokensOf(now));
+    });
+    void listen<Tokens>("session://set", (e) => {
+      const c = get();
+      if (c && e.payload) void adopt(c, e.payload);
+    });
+    void listen("session://out", () => void get()?.auth.signOut());
+    // Une fenêtre a changé ce que le poste publie (projet coché, nom) : c'est
+    // le service qui l'annonce, lui seul tient l'identité du poste.
+    void listen("remote://sync", () => void sync());
+    return;
+  }
+  void listen<Tokens | null>("session://is", (e) => {
+    heard = true;
+    // Le service tient une session, ou a vu celle qu'on gardait d'avant : elle
+    // n'a plus de raison d'être ici. Tant qu'on ne la lui a pas tendue, on la
+    // garde — c'est peut-être la seule copie.
+    if (e.payload || offered) {
+      try {
+        localStorage.removeItem(legacyKey());
+      } catch {
+        /* rien à effacer */
+      }
+    }
+    const c = get();
+    if (c) {
+      void adopt(c, e.payload).finally(() => {
+        ready = true;
+        emit();
+      });
+    }
+  });
+  // Sans réponse — pas de service, ou trop lent —, on finit par montrer ce
+  // qu'on sait : rien.
+  setTimeout(() => {
+    if (ready) return;
+    ready = true;
+    emit();
+  }, 8_000);
+  // Le service peut ne pas être encore prêt à répondre : on redemande.
+  const hello = async (tries: number) => {
+    if (heard || tries <= 0) return;
+    // Les réglages d'abord : c'est d'eux qu'on sait quel serveur, donc sous
+    // quel nom la session d'avant est rangée.
+    await prefs.whenReady();
+    const c = get();
+    if (c) {
+      const mine = tokensOf((await c.auth.getSession()).data.session);
+      const old = mine ? null : legacy();
+      if (old) offered = true;
+      await say("session://hello", mine ?? old);
+    }
+    setTimeout(() => void hello(tries - 1), 3_000);
+  };
+  void hello(10);
 }
 
 /** `null` : pas connecté. */
@@ -82,8 +245,10 @@ function get(): SupabaseClient | null {
   try {
     mine = createClient(url, key, {
       auth: {
-        persistSession: true,
-        autoRefreshToken: true,
+        // Seul le service garde la session et la renouvelle (voir `relay`,
+        // plus haut) ; une fenêtre n'en tient qu'une copie, en mémoire.
+        persistSession: isService,
+        autoRefreshToken: isService,
         // Une session par serveur : celle de l'un, présentée à l'autre,
         // serait refusée au mieux.
         storageKey: `better-vibes.remote:${url}`,
@@ -102,12 +267,25 @@ function get(): SupabaseClient | null {
     // Un client remplacé entre-temps n'a plus voix au chapitre.
     if (client !== mine) return;
     email = session?.user.email ?? null;
-    ready = true;
+    // Une fenêtre qui s'ouvre n'a encore rien : « pas connecté » ne devient
+    // vrai qu'une fois le service entendu (`relay`), sans quoi le bouton
+    // « Se connecter » clignoterait à chaque ouverture.
+    if (isService || heard || event !== "INITIAL_SESSION") ready = true;
     emit();
     // Se connecter annonce le poste tout de suite, sans attendre le battement.
     // Hors du rappel : Supabase y tient un verrou que nos requêtes attendraient.
     if (event === "SIGNED_IN") setTimeout(() => void sync(), 0);
+    // La session, dite à l'autre côté (`relay`).
+    const t = tokensOf(session);
+    if (isService) {
+      if (event !== "INITIAL_SESSION" || t) void say("session://is", t);
+    } else if (t && t.refresh_token !== adopted && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED")) {
+      // Tapée ici, ou renouvelée ici faute de mieux : le service l'adopte.
+      adopted = t.refresh_token;
+      void say("session://set", t);
+    }
   });
+  relay();
   return client;
 }
 
@@ -153,6 +331,13 @@ async function machineId(owner: string, fresh = false): Promise<string> {
  * ce qui permet de l'appeler de n'importe quelle fenêtre.
  */
 async function sync(): Promise<void> {
+  // Une fenêtre ne publie rien elle-même : elle le demande au service, une
+  // fois ses réglages écrits — c'est sur le disque qu'il les relira.
+  if (!isService) {
+    await prefs.settled();
+    await say("remote://sync");
+    return;
+  }
   const c = get();
   if (!c) return;
   const { data } = await c.auth.getSession();
@@ -418,8 +603,48 @@ export const remote = {
     if (error) throw error;
   },
 
+  /**
+   * **Faire de ce poste une machine d'organisation.** Un admin tire un code
+   * sur le site ; on le tape ici une fois. La fonction `pair` l'échange contre
+   * un compte propre à la machine, sous lequel elle se connecte : elle ne
+   * dépend plus du compte de personne, et l'organisation peut la révoquer.
+   *
+   * Le mot de passe n'est gardé nulle part : la session se renouvelle seule.
+   * Perdue, on appaire à nouveau — un code neuf, une identité neuve.
+   */
+  pair: async (code: string) => {
+    const c = get();
+    if (!c) throw new Error("Adresse du serveur invalide.");
+    const { url, key } = target(prefs.get(URL_KEY), prefs.get(ANON_KEY));
+    await prefs.settled();
+    const name = await machineName(await invoke<Record<string, string>>("prefs_read"));
+    const res = await fetch(`${url}/functions/v1/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json", apikey: key, authorization: `Bearer ${key}` },
+      body: JSON.stringify({ code: code.trim(), name }),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      email?: string;
+      password?: string;
+      org_name?: string;
+      error?: string;
+    };
+    if (!res.ok || !body.email || !body.password) {
+      throw new Error(body.error ?? `Appairage refusé (${res.status}).`);
+    }
+    prefs.write(MACHINE_ORG, body.org_name ?? "");
+    const { error } = await c.auth.signInWithPassword({ email: body.email, password: body.password });
+    if (error) throw error;
+  },
+
   signOut: async () => {
-    await get()?.auth.signOut();
+    // Le service ferme la session pour de bon ; cette fenêtre oublie sa copie.
+    if (isService) await get()?.auth.signOut();
+    else {
+      await say("session://out");
+      await get()?.auth.signOut({ scope: "local" });
+    }
+    prefs.write(MACHINE_ORG, "");
   },
 };
 

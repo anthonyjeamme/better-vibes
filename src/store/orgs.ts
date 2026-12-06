@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { NAME, prefs } from "./prefs";
-import { remote, useRemote } from "./remote";
+import { MACHINE_ID, remote, useRemote } from "./remote";
 
 /**
  * **Les organisations : des gens qui travaillent ensemble, et peuvent
@@ -13,10 +13,12 @@ import { remote, useRemote } from "./remote";
  * l'inbox d'un autre : c'est l'outil `send_to` de l'agent, « envoie ça à
  * Boris ». Le message arrive sans projet, dans l'inbox de tous les siens.
  */
+export type Role = "owner" | "admin" | "member";
+
 export interface Member {
   email: string;
   user_id: string | null;
-  role: "owner" | "member";
+  role: Role;
   /** Le nom donné dans ses préférences, sinon vide : on montre l'email. */
   name: string;
 }
@@ -25,7 +27,7 @@ export interface Org {
   id: string;
   name: string;
   /** Mon rôle dans celle-ci. */
-  role: "owner" | "member";
+  role: Role;
   members: Member[];
 }
 
@@ -96,6 +98,13 @@ export const orgs = {
     fail((await m.c.from("org_members").insert({ org_id: orgId, email: address })).error);
   },
 
+  /** Nommer un admin, ou le redevenir simple membre. Le propriétaire seul. */
+  async setRole(orgId: string, email: string, role: "admin" | "member") {
+    const m = await me();
+    if (!m) throw new Error("Pas connecté.");
+    fail((await m.c.rpc("set_member_role", { o: orgId, member_email: email, new_role: role })).error);
+  },
+
   /** Retirer quelqu'un — ou soi-même : c'est partir. */
   async remove(orgId: string, email: string) {
     const m = await me();
@@ -117,6 +126,74 @@ export const orgs = {
       .upsert({ id: m.id, email: m.email, name, updated_at: new Date().toISOString() });
     if (up.error) return;
     await m.c.rpc("claim_invites");
+  },
+};
+
+/**
+ * **À qui un projet de ce poste est ouvert, et jusqu'où.**
+ *
+ * Un projet accessible de l'extérieur ne l'est d'abord que pour soi. L'ouvrir
+ * à une organisation pose un **plafond** (`supabase/access.sql`,
+ * `project_shares`) : le niveau le plus haut que ses admins pourront donner à
+ * un membre, et si les commandes déclarées peuvent l'être. Ce sont eux qui
+ * distribuent ensuite, membre par membre, dans l'app web.
+ *
+ * 0 : fermé · 1 : lire · 2 : écrire · 3 : décider (plans, permissions, push).
+ */
+export interface Share {
+  /** L'identifiant du projet sur ce poste. */
+  project: string;
+  org_id: string;
+  max_level: number;
+  allow_commands: boolean;
+}
+
+export const shares = {
+  /** Les ouvertures des projets de ce poste, et la ligne de chacun dans la base. */
+  async list(): Promise<{ rows: Record<string, string>; shares: Share[] }> {
+    const m = await me();
+    if (!m) return { rows: {}, shares: [] };
+    await prefs.settled();
+    const machine = (await invoke<Record<string, string>>("prefs_read"))[MACHINE_ID];
+    if (!machine) return { rows: {}, shares: [] };
+    const p = await m.c.from("projects").select("id,local_id").eq("machine_id", machine);
+    fail(p.error);
+    const rows = Object.fromEntries((p.data ?? []).map((x) => [x.local_id as string, x.id as string]));
+    const ids = Object.values(rows);
+    if (!ids.length) return { rows, shares: [] };
+    const s = await m.c
+      .from("project_shares")
+      .select("project_id,org_id,max_level,allow_commands")
+      .in("project_id", ids);
+    // Sans `supabase/access.sql`, la table manque : rien n'est ouvert.
+    if (s.error) return { rows, shares: [] };
+    const local = new Map(Object.entries(rows).map(([k, v]) => [v, k]));
+    return {
+      rows,
+      shares: (s.data ?? []).map((x) => ({
+        project: local.get(x.project_id as string)!,
+        org_id: x.org_id as string,
+        max_level: x.max_level as number,
+        allow_commands: x.allow_commands as boolean,
+      })),
+    };
+  },
+
+  /** Ouvrir, changer le plafond, ou refermer (`level` 0). */
+  async set(row: string, orgId: string, level: number, commands: boolean) {
+    const m = await me();
+    if (!m) throw new Error("Pas connecté.");
+    if (level <= 0) {
+      fail((await m.c.from("project_shares").delete().eq("project_id", row).eq("org_id", orgId)).error);
+      return;
+    }
+    fail(
+      (
+        await m.c
+          .from("project_shares")
+          .upsert({ project_id: row, org_id: orgId, max_level: level, allow_commands: commands })
+      ).error
+    );
   },
 };
 

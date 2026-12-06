@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import Markdown from "./Markdown";
-import { addNote, chainAct, dismiss, useCell, type Data } from "./data";
+import { addNote, chainAct, dismiss, levelOf, useCell, type Data } from "./data";
 import type { ChainTask, ChainView, Conversation, RemoteProject, TaskState } from "./supabase";
 
 /** L'icône d'un onglet, la même que sur le PC. */
@@ -20,6 +20,11 @@ export function KindIcon({ kind, size = 14 }: { kind: string; size?: number }) {
   if (kind === "doc") return <FileText size={size} strokeWidth={1.75} />;
   if (kind === "notes") return <NotebookPen size={size} strokeWidth={1.75} />;
   return <MessageSquare size={size} strokeWidth={1.75} />;
+}
+
+/** En bas d'un écran, à la place du champ, pour qui n'a que le droit de lire. */
+export function ReadOnly() {
+  return <p className="readonly">Lecture seule : tu peux suivre ce projet, pas y écrire.</p>;
 }
 
 // ─── Enchaînement ────────────────────────────────────────────────────────────
@@ -86,6 +91,9 @@ export function ChainBody({
   const [open, setOpen] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const { failed } = useChainRequests(data, conv);
+  // Les gestes sur la file demandent d'écrire ; valider un cadrage, de décider.
+  const level = levelOf(data, project.id);
+  const acts = project.live && level >= 2;
   const tasks = view?.tasks ?? [];
   const ticking = tasks.some((t) => t.state === "en_cours");
 
@@ -112,9 +120,11 @@ export function ChainBody({
       {project.live && view && !view.queue && tasks.some((t) => t.state === "en_attente") && (
         <div className="banner warn">
           <span>La file s'est arrêtée après un échec. La suite attend.</span>
-          <button className="small" onClick={() => act({ action: "resume" })}>
-            Relancer la file
-          </button>
+          {acts && (
+            <button className="small" onClick={() => act({ action: "resume" })}>
+              Relancer la file
+            </button>
+          )}
         </div>
       )}
 
@@ -127,7 +137,7 @@ export function ChainBody({
         </div>
       ))}
 
-      {project.live && delivered > 0 && (
+      {acts && delivered > 0 && (
         <button className="close-all" onClick={() => act({ action: "closeAll" })}>
           <CheckCheck size={15} strokeWidth={1.75} />
           Clore tout ({delivered})
@@ -162,9 +172,9 @@ export function ChainBody({
                     ) : (
                       <p className="meta">Pas encore de compte rendu.</p>
                     )}
-                    {project.live && (
+                    {acts && (
                       <div className="task-actions">
-                        {t.state === "cadrage" && (
+                        {t.state === "cadrage" && level >= 3 && (
                           <button className="small primary" onClick={() => act({ action: "approve", id: t.id })}>
                             <Check size={14} strokeWidth={2} />
                             Valider et lancer

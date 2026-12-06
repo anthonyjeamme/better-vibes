@@ -187,6 +187,19 @@ const en = {
     owner: "owner",
     remove: "Remove",
     leave: "Leave",
+    admin: "admin",
+    promote: "Make admin",
+    demote: "Remove admin",
+    shares: "Open to organizations",
+    sharesHint:
+      "A project reachable from outside is only reachable by you until you open it. Here you set each organization's ceiling; an admin then grants each member their right, in the web app (Organizations).",
+    closed: "Closed",
+    read: "Read",
+    write: "Write",
+    decide: "Decide",
+    commands: "commands",
+    commandsHint:
+      "Lets admins grant the right to run this project's declared commands. They act for real on this machine.",
   },
 
   inbox: {
@@ -556,6 +569,19 @@ const en = {
     disable: "Stop being reachable from outside",
     email: "email",
     password: "password",
+    background: "Stay reachable with no window",
+    backgroundHint:
+      "Closing the last window no longer quits Better Vibes: it stays in the notification area, answers the phone, and starts with the session. For a machine you drive from afar.",
+    pairLink: "Organization machine: enter a pairing code",
+    pairCode: "pairing code",
+    pair: "Pair",
+    pairHint:
+      "An admin draws this code in the web app (Organizations → Machines). The machine gets its own identity: it runs under nobody's account, and the organization can revoke it.",
+    pairedTo: "Machine of organization “{org}”",
+    paired: "Organization machine",
+    pairedHint:
+      "This machine has its own identity. Its projects are opened to members by the organization's admins, in the web app.",
+    unpair: "Detach this machine",
   },
 
   trust: {

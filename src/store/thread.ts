@@ -22,6 +22,8 @@ interface Item {
   phone?: boolean;
   /** Déposé par l'assistant vocal. */
   voice?: boolean;
+  /** Écrit par un membre invité : son nom. */
+  by?: string;
   steering?: boolean;
 }
 
@@ -226,13 +228,14 @@ async function write(conversation: string) {
 /** Quelqu'un vient de parler dans le fil — ici, dans une autre vue, ou au téléphone. */
 export async function said(
   conversation: string,
-  s: { text: string; phone?: boolean; voice?: boolean; steering?: boolean }
+  s: { text: string; phone?: boolean; voice?: boolean; steering?: boolean; by?: string }
 ) {
   const item: Item = {
     k: "user",
     t: s.text,
     ...(s.phone ? { phone: true } : {}),
     ...(s.voice ? { voice: true } : {}),
+    ...(s.by ? { by: s.by } : {}),
     ...(s.steering ? { steering: true } : {}),
   };
   const l = links.get(conversation);

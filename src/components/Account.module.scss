@@ -211,3 +211,18 @@
 .orgNew {
   gap: 6px;
 }
+
+/* Un réglage en bout de ligne : le plafond d'une organisation, les gestes sur un membre. */
+.share {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+
+  label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-muted);
+  }
+}

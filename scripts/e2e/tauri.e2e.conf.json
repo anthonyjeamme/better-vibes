@@ -1,0 +1,14 @@
+{
+  "identifier": "dev.bettervibes.e2e",
+  "build": {
+    "beforeBuildCommand": "pnpm exec tsc && pnpm exec vite build"
+  },
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: ipc: http://ipc.localhost http://127.0.0.1:54321 ws://127.0.0.1:54321; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "resources": []
+  }
+}
