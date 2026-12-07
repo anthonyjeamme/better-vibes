@@ -273,8 +273,15 @@ try {
 
   // ── Après un long silence : une fenêtre cachée voit ses minuteries bridées.
   if (IDLE_S > 0) {
+    const written = async () => (await carl.c.from("projects").select("updated_at").eq("id", project.id).single()).data?.updated_at;
+    // Le temps qu'une publication complète soit passée : c'est elle qui vaut « déjà dit ».
+    await sleep(65_000);
+    const before = await written();
     console.log(`… ${IDLE_S} s de silence`);
     await sleep(IDLE_S * 1000);
+    // Rien n'a changé sur le poste : le battement s'arrête à la présence, et
+    // ne réécrit pas ses projets chaque minute (`sameSay`, `remote.ts`).
+    if (IDLE_S >= 120 && IDLE_S < 500) check("pendant le silence, le poste ne réécrit pas son projet", !!before && (await written()) === before, `${before} → ${await written()}`);
     const beat = await carl.c.from("machines").select("last_seen").eq("id", machine.id).single();
     const age = Date.now() - Date.parse(beat.data.last_seen);
     check(`après le silence, le poste bat toujours (vu il y a ${Math.round(age / 1000)} s)`, age < 150_000);
@@ -283,6 +290,12 @@ try {
     const ok = await until(() => readFileSync(notesFile, "utf8").includes(`après le silence ${run}`), 60_000);
     const ms = Date.now() - t0;
     check(`et prend encore une demande (${ms} ms)`, !!ok && ms < 15_000);
+    // Les notes changées repartent vers la base, même en battement allégé.
+    const told = await until(async () => {
+      const r = await carl.c.from("projects").select("notes").eq("id", project.id).single();
+      return r.data?.notes?.includes(`après le silence ${run}`);
+    }, 150_000, 2000);
+    check("et les notes changées sont republiées", !!told);
   }
 
   // ── Révoquée.

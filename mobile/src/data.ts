@@ -11,6 +11,7 @@ import {
   type Request,
   type Right,
 } from "./supabase";
+import { ALL, partsFor, patched, reloader, type Part } from "./live";
 
 export interface Data {
   /** Mon compte. */
@@ -27,6 +28,12 @@ export interface Data {
   orgs: Org[];
   people: Profile[];
 }
+
+/** Ce qu'on lit d'une conversation pour les listes. Le fil, le document et
+ *  la file d'enchaînement pèsent : ils se lisent à part, à l'ouverture. */
+const CONVERSATION = "id,project_id,local_id,title,state,last_reply,activity,updated_at";
+const CONVERSATION_EXTRAS = ["kind", "config"];
+const CONVERSATION_KEYS = [...CONVERSATION.split(","), ...CONVERSATION_EXTRAS];
 
 const TABLES = ["machines", "projects", "conversations", "asks", "requests", "project_access", "project_shares", "org_members"] as const;
 
@@ -52,62 +59,94 @@ export function useData(): {
   useEffect(() => {
     let alive = true;
     const me = hello();
-    const load = async () => {
+    // Tant qu'une lecture complète n'a pas réussi, on ne relit pas par
+    // morceaux : il n'y aurait rien sur quoi les poser.
+    let whole = true;
+    // Ce qui est affiché, tenu ici aussi : le direct y pose une ligne sans
+    // attendre que React ait rendu.
+    let current: Data | null = null;
+    const put = (next: Data) => {
+      current = next;
+      setData(next);
+    };
+
+    const load = async (asked: ReadonlySet<Part>) => {
       const id = await me;
+      const all = whole;
+      const want = (part: Part) => all || asked.has(part);
+      const skip = Promise.resolve(null);
       const [m, p, c, a, r, rights, orgs, people] = await Promise.all([
-        select("machines", "id,name,last_seen,user_id", ["org_id"], "name"),
-        select("projects", "id,machine_id,local_id,name", ["live"], "name"),
-        select(
-          "conversations",
-          "id,project_id,local_id,title,state,last_reply,activity,updated_at",
-          ["kind", "config"],
-          "updated_at",
-          false
-        ),
-        supabase
-          .from("asks")
-          .select("id,conversation_id,question,options,answer")
-          .order("created_at"),
-        supabase
-          .from("requests")
-          .select("id,kind,project_id,conversation_id,payload,status,result")
-          .order("created_at"),
-        supabase.rpc("my_rights"),
-        supabase.from("orgs").select("id,name").order("name"),
-        supabase.from("profiles").select("id,email,name"),
+        want("machines") ? select("machines", "id,name,last_seen,user_id", ["org_id"], "name") : skip,
+        want("projects") ? select("projects", "id,machine_id,local_id,name", ["live"], "name") : skip,
+        want("conversations")
+          ? select("conversations", CONVERSATION, CONVERSATION_EXTRAS, "updated_at", false)
+          : skip,
+        want("asks")
+          ? supabase.from("asks").select("id,conversation_id,question,options,answer").order("created_at")
+          : skip,
+        want("requests")
+          ? supabase
+              .from("requests")
+              .select("id,kind,project_id,conversation_id,payload,status,result")
+              .order("created_at")
+          : skip,
+        want("rest") ? supabase.rpc("my_rights") : skip,
+        want("rest") ? supabase.from("orgs").select("id,name").order("name") : skip,
+        want("rest") ? supabase.from("profiles").select("id,email,name") : skip,
       ]);
       if (!alive) return;
-      const failed = m.error ?? p.error ?? c.error ?? a.error ?? r.error;
+      const failed = m?.error ?? p?.error ?? c?.error ?? a?.error ?? r?.error;
       if (failed) {
+        // Ce qui a été lu à côté n'est pas posé : la prochaine relit tout.
+        whole = true;
         setError(failed.message);
         return;
       }
+      const got: Partial<Data> = { me: id };
+      // Sans `access.sql` ni `orgs.sql`, ces trois lectures échouent : on
+      // s'en passe, et l'appli marche comme avant.
+      if (rights) got.rights = rights.error ? null : ((rights.data ?? []) as Right[]);
+      if (orgs) got.orgs = (orgs.data ?? []) as Org[];
+      if (people) got.people = (people.data ?? []) as Profile[];
+      if (m) got.machines = (m.data ?? []) as unknown as Machine[];
+      if (p) got.projects = ((p.data ?? []) as unknown as RemoteProject[]).map((x) => ({ ...x, live: !!x.live }));
+      if (c) got.conversations = ((c.data ?? []) as unknown as Conversation[]).map((x) => ({ ...x, kind: x.kind ?? "" }));
+      if (a) got.asks = (a.data ?? []) as Ask[];
+      if (r) got.requests = (r.data ?? []) as Request[];
+      if (all) whole = false;
       setError(null);
-      setData({
-        me: id,
-        // Sans `access.sql` ni `orgs.sql`, ces trois lectures échouent : on
-        // s'en passe, et l'appli marche comme avant.
-        rights: rights.error ? null : ((rights.data ?? []) as Right[]),
-        orgs: (orgs.data ?? []) as Org[],
-        people: (people.data ?? []) as Profile[],
-        machines: (m.data ?? []) as unknown as Machine[],
-        projects: ((p.data ?? []) as unknown as RemoteProject[]).map((x) => ({ ...x, live: !!x.live })),
-        conversations: ((c.data ?? []) as unknown as Conversation[]).map((x) => ({ ...x, kind: x.kind ?? "" })),
-        asks: (a.data ?? []) as Ask[],
-        requests: (r.data ?? []) as Request[],
-      });
+      if (all) put(got as Data);
+      else if (current) put({ ...current, ...got });
       setNow(Date.now());
     };
-    again.current = load;
-    void load();
+    // Au plus une relecture toutes les deux secondes, et jamais deux à la
+    // fois : ce qui change entre-temps part dans la suivante.
+    const reloads = reloader(load);
+    again.current = () => reloads.request(ALL, true);
+    void reloads.request(ALL, true);
 
-    // Le direct : n'importe quel changement relit tout. À cette taille, c'est
-    // plus sûr que de rapiécer l'état ligne par ligne.
+    // Le direct : un changement relit sa table, pas tout (`partsFor`).
     let channel = supabase.channel("data");
     for (const table of TABLES) {
-      channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, () =>
-        void load()
-      );
+      channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, (e) => {
+        // Une conversation mise à jour — l'activité d'un tour, un état, une
+        // réponse : la ligne est déjà dans le message, inutile de relire les
+        // autres. Sauf si une relecture est en route : elle écraserait ce
+        // qu'on pose, alors on la laisse faire.
+        if (table === "conversations" && e.eventType === "UPDATE" && !reloads.busy()) {
+          const next = current && patched(current.conversations, e.new, CONVERSATION_KEYS, e.errors);
+          if (current && next) {
+            put({
+              ...current,
+              conversations: next
+                .map((x) => (x.kind == null ? { ...x, kind: "" } : x))
+                .sort((x, y) => (y.updated_at ?? "").localeCompare(x.updated_at ?? "")),
+            });
+          } else void reloads.request(["conversations"]);
+          return;
+        }
+        void reloads.request(partsFor(table, e.eventType));
+      });
     }
     channel.subscribe();
 
@@ -115,12 +154,13 @@ export function useData(): {
     const tick = setInterval(() => setNow(Date.now()), 30_000);
     // Revenir sur l'appli après l'avoir quittée : le direct a pu se couper.
     const back = () => {
-      if (document.visibilityState === "visible") void load();
+      if (document.visibilityState === "visible") void reloads.request(ALL);
     };
     document.addEventListener("visibilitychange", back);
 
     return () => {
       alive = false;
+      reloads.stop();
       void supabase.removeChannel(channel);
       clearInterval(tick);
       document.removeEventListener("visibilitychange", back);

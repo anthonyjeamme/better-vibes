@@ -16,6 +16,7 @@ if (process.argv.includes("--release")) {
 const agent = process.argv.includes("--agent") ? ["--agent"] : [];
 const benches = [
   ["scripts/e2e/access.e2e.mjs"],
+  ["scripts/e2e/phone.e2e.mjs"],
   ["scripts/e2e/windows.e2e.cjs"],
   ["scripts/e2e/split.e2e.cjs"],
   ["scripts/e2e/account.e2e.cjs"],

@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { prefs, usePrefs } from "./prefs";
 import { ipc } from "../ipc";
+import { SameSay } from "../lib/sameSay";
 
 /**
  * Le compte qui relie ce poste au téléphone.
@@ -375,20 +376,68 @@ async function sync(): Promise<void> {
       name: x.name,
       updated_at: new Date().toISOString(),
     }));
-  if (rows.length) {
-    const up = await c.from("projects").upsert(rows, { onConflict: "machine_id,local_id" });
-    if (up.error) console.warn("[remote] projects", up.error.message);
+
+  // Ce que le poste a à dire, lu ici : si rien n'a changé depuis la dernière
+  // publication complète, le battement s'arrête à la présence.
+  const lists = new Map<string, LocalConversation[]>();
+  let listed = true;
+  for (const r of rows) {
+    const list = await invoke<LocalConversation[]>("conversations_list", { projectId: r.local_id }).catch(() => {
+      listed = false;
+      return [] as LocalConversation[];
+    });
+    lists.set(r.local_id, list.filter((x) => !x.pending && SHOWN.has(x.kind)));
+  }
+  const said = sameSay.key(
+    // Le serveur aussi : en changer, c'est une base qui n'a rien entendu.
+    `${p[URL_KEY] ?? ""} ${owner}`,
+    id,
+    rows.map((r) => ({
+      id: r.local_id,
+      name: r.name,
+      conversations: (lists.get(r.local_id) ?? []).map((x) => ({ id: x.id, title: x.title, kind: x.kind })),
+    }))
+  );
+  const light = listed && sameSay.same(said, Date.now());
+
+  let clean = listed;
+  if (!light) {
+    if (rows.length) {
+      const up = await c.from("projects").upsert(rows, { onConflict: "machine_id,local_id" });
+      if (up.error) {
+        clean = false;
+        console.warn("[remote] projects", up.error.message);
+      }
+    }
+
+    // Ce qui n'est plus activé part de la base, et la cascade emporte le reste.
+    let gone = c.from("projects").delete().eq("machine_id", id);
+    const kept = rows.map((r) => r.local_id);
+    if (kept.length) gone = gone.not("local_id", "in", inList(kept));
+    const del = await gone;
+    if (del.error) {
+      clean = false;
+      console.warn("[remote] projects", del.error.message);
+    }
   }
 
-  // Ce qui n'est plus activé part de la base, et la cascade emporte le reste.
-  let gone = c.from("projects").delete().eq("machine_id", id);
-  const kept = rows.map((r) => r.local_id);
-  if (kept.length) gone = gone.not("local_id", "in", inList(kept));
-  const del = await gone;
-  if (del.error) console.warn("[remote] projects", del.error.message);
-
-  await syncConversations(c, id);
+  const ok = await syncConversations(c, id, lists, light);
+  // Seule une publication complète et sans erreur vaut « déjà dit » : après
+  // un échec, la minute suivante réessaie tout.
+  if (!light) {
+    if (clean && ok) sameSay.told(said, Date.now());
+    else sameSay.forget();
+  }
 }
+
+/**
+ * Ce que la dernière publication complète a dit — pour ne pas le redire
+ * chaque minute. Six à huit requêtes par battement, par poste, jour et nuit,
+ * pour réécrire les mêmes lignes : c'était l'essentiel du trafic d'un poste
+ * au repos. Une complète repasse quand même toutes les dix minutes, pour ce
+ * que la base aurait perdu sans que le poste le sache.
+ */
+const sameSay = new SameSay(10 * 60_000);
 
 /** Ce qui s'écrit du même geste que `inList` de PostgREST : `("a","b")`. */
 const inList = (ids: string[]) => `(${ids.map((k) => JSON.stringify(k)).join(",")})`;
@@ -452,29 +501,39 @@ async function publishOnce(key: string, value: string, write: () => PromiseLike<
  * Seulement le titre : l'état et la dernière réponse ne sont connus que de la
  * fenêtre qui écoute l'agent (`bridge.ts`), et un upsert d'ici les écraserait.
  */
-async function syncConversations(c: SupabaseClient, machine: string) {
-  const projects = await c.from("projects").select("id,local_id").eq("machine_id", machine);
+async function syncConversations(
+  c: SupabaseClient,
+  machine: string,
+  lists: Map<string, LocalConversation[]>,
+  light: boolean
+): Promise<boolean> {
+  // Allégé : les lignes sont celles de la dernière publication complète.
+  const projects = light
+    ? { data: [...projectRows].map(([id, local_id]) => ({ id, local_id })), error: null }
+    : await c.from("projects").select("id,local_id").eq("machine_id", machine);
   if (projects.error) {
     console.warn("[remote] conversations", projects.error.message);
-    return;
+    return false;
   }
 
+  let ok = true;
   const next = new Map<string, Link>();
+  if (light) links.forEach((v, k) => next.set(k, v));
   projectRows.clear();
   for (const p of projects.data) projectRows.set(p.id, p.local_id);
   for (const p of projects.data) {
-    const list = await invoke<LocalConversation[]>("conversations_list", {
-      projectId: p.local_id,
-    }).catch(() => [] as LocalConversation[]);
-    const shown = list.filter((x) => !x.pending && SHOWN.has(x.kind));
+    const shown = lists.get(p.local_id) ?? [];
     const rows = shown.map((x) => ({ project_id: p.id, local_id: x.id, title: x.title }));
 
-    if (rows.length) {
+    if (rows.length && !light) {
       const up = await c
         .from("conversations")
         .upsert(rows, { onConflict: "project_id,local_id" })
         .select("id,local_id");
-      if (up.error) console.warn("[remote] conversations", up.error.message);
+      if (up.error) {
+        ok = false;
+        console.warn("[remote] conversations", up.error.message);
+      }
       const kindOf = new Map(shown.map((x) => [x.id, x.kind]));
       for (const r of up.data ?? [])
         next.set(r.local_id, { project: p.local_id, row: r.id, kind: kindOf.get(r.local_id) ?? "" });
@@ -538,16 +597,21 @@ async function syncConversations(c: SupabaseClient, machine: string) {
       );
     }
 
+    if (light) continue;
     let gone = c.from("conversations").delete().eq("project_id", p.id);
     if (rows.length) gone = gone.not("local_id", "in", inList(rows.map((r) => r.local_id)));
     const del = await gone;
-    if (del.error) console.warn("[remote] conversations", del.error.message);
+    if (del.error) {
+      ok = false;
+      console.warn("[remote] conversations", del.error.message);
+    }
   }
 
   const added = [...next.keys()].filter((k) => !links.has(k));
   links.clear();
   next.forEach((v, k) => links.set(k, v));
   if (added.length) linkedListeners.forEach((l) => l(added));
+  return ok;
 }
 
 const linkedListeners = new Set<(added: string[]) => void>();
