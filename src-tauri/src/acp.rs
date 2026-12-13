@@ -685,6 +685,28 @@ pub fn session_kinds(app: &AppHandle) -> HashMap<String, String> {
     out
 }
 
+/// Le modèle retenu de chaque fil d'un projet, **sans ouvrir aucun agent** :
+/// ce que le pointeur de session garde (`config.model`) et chez quel
+/// fournisseur. Pour montrer le modèle d'un fil qu'on n'a pas encore rouvert.
+/// Un fil qui n'a jamais choisi de modèle n'y figure pas.
+#[tauri::command(async)]
+pub fn acp_models(app: AppHandle, project_id: String) -> HashMap<String, Value> {
+    let prefix = format!("{project_id}/");
+    let Ok(Value::Object(map)) = pointers(&app) else {
+        return HashMap::new();
+    };
+    map.iter()
+        .filter_map(|(key, entry)| {
+            let conversation = key.strip_prefix(&prefix)?;
+            let model = entry.pointer("/config/model").and_then(Value::as_str)?;
+            Some((
+                conversation.to_string(),
+                json!({ "provider": provider_in(Some(entry)), "model": model }),
+            ))
+        })
+        .collect()
+}
+
 /// On oublie la session, **pas le dossier** : repartir à zéro dans `research/`
 /// ne veut pas dire repartir à la racine.
 ///

@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@lobehub/icons-static-svg": "^1.107.0",
     "@supabase/supabase-js": "^2.117.2",
     "lucide-react": "1.28.0",
     "react": "^19.2.8",

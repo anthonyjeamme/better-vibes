@@ -1,3 +1,4 @@
+import ModelBadge from "./ModelBadge";
 import {
   useEffect,
   useRef,
@@ -453,6 +454,7 @@ function Drawer(props: {
                 >
                   <Lead conv={c} />
                   <span className="row-title">{c.title || "Sans titre"}</span>
+                  {!c.kind && <ModelBadge conv={c} />}
                   {!c.kind && c.state !== "ready" && (
                     <span className="meta">{STATE_LABEL[c.state]}</span>
                   )}
@@ -600,6 +602,7 @@ function projectScreen(
               <button key={c.id} className="row" onClick={() => go({ screen: "conv", id: c.id })}>
                 <Lead conv={c} />
                 <span className="row-title">{c.title || "Sans titre"}</span>
+                {!c.kind && <ModelBadge conv={c} />}
                 <span className="meta">{c.kind ? KIND_LABEL[c.kind] ?? "" : STATE_LABEL[c.state]}</span>
                 <span className="chevron">›</span>
               </button>

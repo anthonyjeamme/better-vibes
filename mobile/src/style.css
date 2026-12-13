@@ -1557,3 +1557,27 @@ button.small.danger {
   align-items: center;
   gap: 8px;
 }
+
+/* Le fournisseur et la famille du modèle d'un fil : discret, à côté du titre. */
+.model-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--faint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.model-logo {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  background-color: currentColor;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}

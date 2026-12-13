@@ -560,6 +560,7 @@ pub fn run() {
             acp::acp_reset,
             acp::acp_adopt,
             acp::acp_set_dir,
+            acp::acp_models,
             sessions::sessions_list,
             sessions::threads_weigh,
             sessions::session_tail,

@@ -16,7 +16,9 @@ import {
 } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
+import { invoke } from "@tauri-apps/api/core";
 import { ipc } from "../ipc";
+import ModelBadge from "../components/ModelBadge";
 import { useAcpStream, type StreamState } from "../store/acpStream";
 import type { Reason } from "../store/attention";
 import { summarize, useThreadRows } from "../lib/threadGit";
@@ -73,12 +75,29 @@ function phaseOf(s: StreamState, attention: Reason | undefined): Phase {
  * que sa valeur, et sans la parenthèse qui l'explique : la tuile n'a la place
  * que pour un mot discret.
  */
-function modelOf(s: StreamState): string {
+function modelOf(s: StreamState): { value: string; label: string } | null {
   const o = s.config.find((c) => c.id === "model");
-  if (!o?.currentValue) return "";
+  if (!o?.currentValue) return null;
   const name =
     o.options?.find((x) => x.value === o.currentValue)?.name ?? o.currentValue;
-  return name.replace(/\s*\(.*\)\s*$/, "");
+  return { value: o.currentValue, label: name.replace(/\s*\(.*\)\s*$/, "") };
+}
+
+type Remembered = Record<string, { provider: string; model: string }>;
+
+/**
+ * Le modèle retenu pour les fils qu'on n'a pas encore rouverts : leur agent ne
+ * l'a pas annoncé, mais le pointeur de session s'en souvient. Lu une fois par
+ * projet.
+ */
+function useRemembered(projectId: string): Remembered {
+  const [models, setModels] = useState<Remembered>({});
+  useEffect(() => {
+    void invoke<Remembered>("acp_models", { projectId })
+      .then(setModels)
+      .catch(() => {});
+  }, [projectId]);
+  return models;
 }
 
 function KindIcon({ tile, hex }: { tile: Tile; hex: string }) {
@@ -160,11 +179,13 @@ function Card({
   attention,
   onOpen,
   onRemove,
+  remembered,
 }: {
   tile: Tile;
   projectId: string;
   project: string;
   hex: string;
+  remembered?: { provider: string; model: string };
   attention: Reason | undefined;
   onOpen: () => void;
   onRemove?: () => void;
@@ -173,7 +194,15 @@ function Card({
   const s = useAcpStream(tile.id);
   const agent = isAgent(tile);
   const phase: Phase = agent ? phaseOf(s, attention) : { is: "idle" };
-  const model = agent ? modelOf(s) : "";
+  const model = agent
+    ? modelOf(s) ??
+      (remembered
+        ? {
+            value: remembered.provider === "codex" ? `codex:${remembered.model}` : remembered.model,
+            label: remembered.model,
+          }
+        : null)
+    : null;
 
   const label = (() => {
     if (!agent) {
@@ -230,7 +259,7 @@ function Card({
           <span {...cn("label")}>{label}</span>
           <span {...cn("meta")}>
             <span {...cn("project")}>{project}</span>
-            {model && <span {...cn("model")}>{model}</span>}
+            {model && <ModelBadge {...cn("model")} value={model.value} label={model.label} />}
           </span>
         </div>
         {agent && <GitBadge projectId={projectId} thread={tile.id} />}
@@ -304,6 +333,7 @@ export default function ConvGrid({
   }, [opened, onClose]);
 
   const current = tiles.find((x) => x.id === opened) ?? null;
+  const remembered = useRemembered(projectId);
 
   // La largeur décide des colonnes (`gridLayout`) : on la lit, et on la relit
   // quand la fenêtre change de taille.
@@ -343,6 +373,7 @@ export default function ConvGrid({
               project={project}
               hex={hexOf(tile.color)}
               attention={attention[tile.id]}
+              remembered={remembered[tile.id]}
               onOpen={() => onOpen(tile.id)}
               onRemove={
                 onRemove && tiles.length > 1
