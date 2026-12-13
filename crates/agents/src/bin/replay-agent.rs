@@ -36,7 +36,18 @@ use serde_json::Value;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "app-server").collect();
     let path = args.first().expect("replay-agent <bande.ndjson> [segment]");
-    let segment: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    // `seq:<fichier>` : chaque lancement joue le segment suivant, compté dans
+    // ce fichier — pour une session qui relance son agent elle-même (une
+    // reprise ratée qui repart dans un nouveau processus).
+    let segment: usize = match args.get(1) {
+        Some(a) if a.starts_with("seq:") => {
+            let counter = &a[4..];
+            let n: usize = std::fs::read_to_string(counter).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            let _ = std::fs::write(counter, (n + 1).to_string());
+            n
+        }
+        a => a.and_then(|s| s.parse().ok()).unwrap_or(0),
+    };
     let raw = std::fs::read_to_string(path).expect("bande illisible");
     let all: Vec<Value> = raw
         .lines()

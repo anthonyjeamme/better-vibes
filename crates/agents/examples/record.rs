@@ -127,6 +127,19 @@ fn main() {
             format!("{:?} / {:?} — {}", a.turns, b.turns, b.text)
         }
         "compaction" => format!("{:?}", testkit::compaction(p.as_ref(), &cwd).turns),
+        "resume_missing" => {
+            let r = testkit::resume_missing(p.as_ref(), &cwd);
+            format!("{:?} — perdu : {:?}", r.turns, r.lost)
+        }
+        "elicitation" => {
+            let server = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("mcp-elicit.mjs");
+            let r = testkit::elicitation(p.as_ref(), &cwd, &server.to_string_lossy());
+            format!("{:?} — {}", r.turns, r.text)
+        }
+        "steer_trusted" => {
+            let r = testkit::steer_trusted(p.as_ref(), &cwd, slow());
+            format!("{:?} — {}", r.turns, r.text)
+        }
         "trusted_rules" => {
             let r = testkit::trusted_rules(p.as_ref(), &cwd);
             format!("{:?} — {}", r.turns, r.text)

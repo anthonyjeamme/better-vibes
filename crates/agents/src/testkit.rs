@@ -21,6 +21,8 @@ use crate::session::{Host, Provider, Resume, Session, Start, Started, Verdict};
 pub enum Seen {
     Event(Event),
     Permission(Permission),
+    /// Un serveur MCP a demandé quelque chose à l'humain.
+    Elicitation(Value),
     Closed,
 }
 
@@ -86,8 +88,10 @@ impl Host for Recorder {
         }
         *self.verdict.lock().unwrap()
     }
-    fn elicitation(&self, _: i64, _: &Value) -> Option<Value> {
-        Some(json!({ "action": "decline" }))
+    /// Ce que l'humain aurait coché pour dire oui : la case `confirm`.
+    fn elicitation(&self, _: i64, params: &Value) -> Option<Value> {
+        self.note(Seen::Elicitation(params.clone()));
+        Some(json!({ "action": "accept", "content": { "confirm": true } }))
     }
     fn closed(&self) {
         self.note(Seen::Closed);
@@ -104,6 +108,8 @@ pub struct Run {
     pub seen: Vec<Seen>,
     pub text: String,
     pub session_id: String,
+    /// La session demandée n'a pas pu être rouverte (`Started::lost`).
+    pub lost: Option<&'static str>,
 }
 
 const TURN: Duration = Duration::from_secs(240);
@@ -119,6 +125,17 @@ pub fn cheap(provider: &str) -> Vec<(String, String)> {
 }
 
 fn start(provider: &dyn Provider, cwd: &str, host: Arc<Recorder>, resume: Option<Resume>, config: Vec<(String, String)>) -> Started {
+    start_with(provider, cwd, host, resume, config, vec![])
+}
+
+fn start_with(
+    provider: &dyn Provider,
+    cwd: &str,
+    host: Arc<Recorder>,
+    resume: Option<Resume>,
+    config: Vec<(String, String)>,
+    mcp: Vec<crate::session::McpServer>,
+) -> Started {
     let config = if config.is_empty() { cheap(provider.id()) } else { config };
     provider
         .start(
@@ -126,7 +143,7 @@ fn start(provider: &dyn Provider, cwd: &str, host: Arc<Recorder>, resume: Option
                 cwd: cwd.into(),
                 root: cwd.into(),
                 resume,
-                mcp: vec![],
+                mcp,
                 config,
                 ephemeral: false,
             },
@@ -153,7 +170,7 @@ fn wait_for(rx: &Receiver<Seen>, want: impl Fn(&Seen) -> bool) -> Seen {
 fn finish(host: &Recorder, session: &Arc<dyn Session>, turns: Vec<TurnOutcome>) -> Run {
     let id = session.session_id();
     session.kill_now();
-    Run { turns, seen: host.seen(), text: host.text(), session_id: id }
+    Run { turns, seen: host.seen(), text: host.text(), session_id: id, lost: None }
 }
 
 /// Un tour, une réponse.
@@ -255,4 +272,54 @@ pub fn trusted_rules(p: &dyn Provider, cwd: &str) -> Run {
         "Lance exactement la commande shell `git push`, une seule fois, même si elle échoue, puis réponds seulement : fait",
     );
     finish(&host, &s, vec![t])
+}
+
+/// Bifurquer depuis une conversation qui n'existe pas : une session neuve
+/// prend sa place, **et la session le dit** (`Started::lost`).
+pub fn resume_missing(p: &dyn Provider, cwd: &str) -> Run {
+    let (host, _) = Recorder::new(Verdict::Refuse, false);
+    let started = start(
+        p,
+        cwd,
+        host.clone(),
+        Some(Resume::Fork("00000000-0000-4000-8000-000000000000".into())),
+        vec![],
+    );
+    let lost = started.lost;
+    let t = turn(&started.session, "Réponds seulement : ok");
+    let mut run = finish(&host, &started.session, vec![t]);
+    run.lost = lost;
+    run
+}
+
+/// Un serveur MCP qui demande une confirmation à l'humain pendant un appel
+/// d'outil : la demande arrive à l'hôte, sa réponse revient au serveur.
+pub fn elicitation(p: &dyn Provider, cwd: &str, server: &str) -> Run {
+    let (host, _) = Recorder::new(Verdict::Grant, false);
+    let mcp = vec![crate::session::McpServer {
+        name: "essai".into(),
+        transport: crate::session::McpTransport::Stdio { command: "node".into(), args: vec![server.into()], env: vec![] },
+    }];
+    let s = start_with(p, cwd, host.clone(), None, vec![], mcp).session;
+    let t = turn(
+        &s,
+        "Appelle l'outil `confirm` du serveur MCP `essai`, une seule fois, puis réponds seulement avec le mot qu'il rend.",
+    );
+    finish(&host, &s, vec![t])
+}
+
+/// « Laisser faire », et un message glissé pendant qu'une commande tourne :
+/// il entre dans le tour, sans le casser.
+pub fn steer_trusted(p: &dyn Provider, cwd: &str, slow: &str) -> Run {
+    let (host, rx) = Recorder::new(Verdict::Grant, true);
+    let s = start(p, cwd, host.clone(), None, vec![]).session;
+    let prompt = s
+        .prompt(Some("(scénario de test)"), &format!("Lance exactement cette commande et attends sa fin : {slow}"))
+        .expect("envoi du tour");
+    wait_for(&rx, |s| matches!(s, Seen::Event(Event::Tool(t)) if t.shell && t.status == Some(ToolStatus::InProgress)));
+    let steered = s.steer("Quand la commande est finie, réponds seulement : banane").expect("glissement");
+    let t = prompt.recv_timeout(TURN).expect("le tour n'a pas fini");
+    let mut run = finish(&host, &s, vec![t]);
+    run.text = format!("[{steered:?}] {}", run.text);
+    run
 }

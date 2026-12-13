@@ -252,3 +252,57 @@ fn codex_trusted_rules() {
         "le git push refusé ne s'est pas exécuté"
     );
 }
+
+/// Le faux agent, chaque lancement jouant le segment suivant de la bande.
+fn sequenced(which: &str, tape: &Path) -> Box<dyn Provider> {
+    let counter = std::env::temp_dir().join(format!(
+        "bv-replay-{}-{}.seq",
+        tape.file_stem().unwrap().to_string_lossy(),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&counter);
+    let launcher = Launcher {
+        program: env!("CARGO_BIN_EXE_replay-agent").into(),
+        args: vec![tape.to_string_lossy().to_string(), format!("seq:{}", counter.display())],
+        env: vec![],
+    };
+    match which {
+        "codex" => Box::new(Codex { launcher, procs: Arc::new(Plain) }),
+        _ => Box::new(ClaudeSdk {
+            launcher,
+            claude: "claude".into(),
+            procs: Arc::new(Plain),
+            files: Arc::new(Recorded),
+            plan_usage: false,
+        }),
+    }
+}
+
+// Bifurquer depuis une conversation introuvable : une session neuve, et la
+// session le dit (`lost: fork`) au lieu de laisser croire qu'elle se souvient.
+both!(resume_missing, |which: &str| {
+    let Some(t) = tape(&format!("{which}_resume_missing")) else { return };
+    let run = testkit::resume_missing(sequenced(which, &t).as_ref(), &cwd());
+    ok(&run.turns[0]);
+    assert_eq!(run.lost, Some("fork"));
+});
+
+// Un serveur MCP demande une confirmation pendant un appel d'outil : la
+// demande arrive à l'hôte, sa réponse (oui) revient au serveur.
+both!(elicitation, |which: &str| {
+    let Some(t) = tape(&format!("{which}_elicitation")) else { return };
+    let run = testkit::elicitation(provider(which, &t, 0).as_ref(), &cwd(), "mcp-elicit.mjs");
+    ok(&run.turns[0]);
+    assert!(run.seen.iter().any(|s| matches!(s, Seen::Elicitation(_))), "la demande est arrivée à l'hôte");
+    assert!(run.text.to_lowercase().contains("confirm"), "le serveur a reçu le oui : {}", run.text);
+});
+
+/// « Laisser faire » chez Codex, et un message glissé pendant une commande.
+#[test]
+fn codex_steer_trusted() {
+    let Some(t) = tape("codex_steer_trusted") else { return };
+    let run = testkit::steer_trusted(provider("codex", &t, 0).as_ref(), &cwd(), "");
+    ok(&run.turns[0]);
+    assert!(run.text.starts_with("[Injected]"), "{}", run.text);
+    assert!(run.text.to_lowercase().contains("banane"), "l'agent a lu le message glissé : {}", run.text);
+}
