@@ -11,12 +11,9 @@
 //! Deux valeurs : `grant` (laisser faire) et `ask` (demander). Rien d'écrit,
 //! c'est que personne n'a répondu — l'écran pose alors la question.
 //!
-//! **Deux réponses d'avant sont reprises une fois**, puis plus jamais lues :
-//! - celle qu'une version précédente de cette branche rangeait dans
-//!   `.better-vibes/settings.json` (`trust.claude`, `trust.codex`) — elle en est
-//!   retirée au passage ;
-//! - celle de Claude Code (`.claude/settings*.json`, `permissions.defaultMode`),
-//!   pour Claude seulement.
+//! **La réponse d'avant est reprise une fois**, pour Claude seulement : celle
+//! que Claude Code garde (`.claude/settings*.json`, `permissions.defaultMode`).
+//! On n'y écrit jamais, et on ne la relit plus une fois reprise.
 //!
 //! La règle s'applique à chaque demande d'autorisation (`acp::AppHost`) :
 //! changer d'avis vaut tout de suite, sans reconstruire l'agent.
@@ -77,24 +74,9 @@ fn adopt(store: &SharedStore, project_id: &str, answers: &mut Answers) -> bool {
         return false;
     }
     let mut mine = BTreeMap::new();
-    let settings = crate::settings::read(store, project_id);
-    for p in PROVIDERS {
-        let key = format!("trust.{p}");
-        if let Some(v) = settings.get(&key).filter(|v| *v == GRANT || *v == ASK) {
-            mine.insert(p.to_string(), v.clone());
-        }
-        // Retiré du fichier versionné, qu'on ait su le lire ou non.
-        if settings.contains_key(&key) {
-            if let Err(e) = crate::settings::put(store, project_id, &key, "") {
-                log::warn!("[trust] `{key}` non retiré de settings.json : {e}");
-            }
-        }
-    }
-    if !mine.contains_key("claude") {
-        if let Ok(root) = crate::projects::root_of(store, project_id) {
-            if let Some(v) = imported(&crate::claude::effective(&root)) {
-                mine.insert("claude".into(), v.to_string());
-            }
+    if let Ok(root) = crate::projects::root_of(store, project_id) {
+        if let Some(v) = imported(&crate::claude::effective(&root)) {
+            mine.insert("claude".to_string(), v.to_string());
         }
     }
     // Un projet sans aucune réponse reste absent : la question sera posée.

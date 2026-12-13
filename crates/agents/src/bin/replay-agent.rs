@@ -13,9 +13,11 @@
 //! le rôle de l'agent : il **attend** chaque message `out` du client, dans
 //! l'ordre, et **émet** les messages `in` qui le suivent.
 //!
-//! - Un message attendu se reconnaît à sa méthode, ou, pour une réponse, à
-//!   l'identifiant de la demande à laquelle il répond. Le reste (chemins,
-//!   textes, identifiants de fil) peut changer d'une exécution à l'autre.
+//! - Un message attendu se reconnaît à sa méthode ; une réponse, à
+//!   l'identifiant de la demande à laquelle elle répond **et à son contenu**
+//!   (une autorisation refusée doit rester refusée). Le reste des demandes
+//!   (chemins, textes, identifiants de fil) peut changer d'une exécution à
+//!   l'autre.
 //! - Les identifiants des demandes du client sont recopiés : la réponse
 //!   enregistrée sous l'identifiant 7 repart sous celui que le client a
 //!   vraiment donné.
@@ -117,7 +119,13 @@ fn matches(want: &Value, got: &Value) -> bool {
     match want.get("method").and_then(Value::as_str) {
         Some(m) => got.get("method").and_then(Value::as_str) == Some(m),
         // Une réponse à une demande de l'agent : même identifiant (l'agent a
-        // donné le sien, rejoué tel quel).
-        None => got.get("method").is_none() && got.get("id") == want.get("id"),
+        // donné le sien, rejoué tel quel) **et même contenu**. C'est là que se
+        // joue une autorisation : un refus devenu accord doit casser le rejeu.
+        None => {
+            got.get("method").is_none()
+                && got.get("id") == want.get("id")
+                && got.get("result") == want.get("result")
+                && got.get("error").is_some() == want.get("error").is_some()
+        }
     }
 }

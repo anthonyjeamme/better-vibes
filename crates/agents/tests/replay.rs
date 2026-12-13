@@ -211,3 +211,44 @@ fn les_bandes_ne_disent_rien_de_personnel() {
     }
     assert!(dirty.is_empty(), "{dirty:#?}");
 }
+
+// L'agent meurt en plein tour : le tour finit tout de suite en échec, au
+// lieu d'attendre une demi-heure de silence. Bandes retouchées à la main à
+// partir de `*_simple` : le processus s'arrête juste après avoir pris le
+// message (`{"dir":"exit"}`).
+both!(crash_mid_turn, |which: &str| {
+    let Some(t) = tape(&format!("{which}_crash_mid_turn")) else { return };
+    let started = std::time::Instant::now();
+    let run = testkit::simple(provider(which, &t, 0).as_ref(), &cwd());
+    let err = run.turns[0].as_ref().expect_err("un tour dont l'agent meurt est un échec");
+    assert!(err.to_string().contains("arrêté"), "{err}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(30), "la fin n'a pas attendu");
+    assert!(run.seen.iter().any(|s| matches!(s, Seen::Closed)), "l'hôte apprend la mort");
+});
+
+/// « Laisser faire » chez Codex : Codex demande quand même, et l'atelier
+/// refuse le `git push` au shell (règle du projet) — Codex ne l'exécute pas.
+#[test]
+fn codex_trusted_rules() {
+    let Some(t) = tape("codex_trusted_rules") else { return };
+    let run = testkit::trusted_rules(provider("codex", &t, 0).as_ref(), &cwd());
+    ok(&run.turns[0]);
+    let asked: Vec<&agents::Permission> = run
+        .seen
+        .iter()
+        .filter_map(|s| match s {
+            Seen::Permission(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        asked.iter().any(|p| p.command.as_deref().is_some_and(|c| c.contains("git push"))),
+        "le git push est passé par l'atelier : {asked:?}"
+    );
+    assert!(
+        !tools(&run)
+            .iter()
+            .any(|t| t.brief.as_deref().is_some_and(|b| b.contains("git push")) && t.status == Some(ToolStatus::Completed)),
+        "le git push refusé ne s'est pas exécuté"
+    );
+}

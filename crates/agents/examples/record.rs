@@ -127,6 +127,10 @@ fn main() {
             format!("{:?} / {:?} — {}", a.turns, b.turns, b.text)
         }
         "compaction" => format!("{:?}", testkit::compaction(p.as_ref(), &cwd).turns),
+        "trusted_rules" => {
+            let r = testkit::trusted_rules(p.as_ref(), &cwd);
+            format!("{:?} — {}", r.turns, r.text)
+        }
         "model_change" => {
             let (first, second) = if which == "codex" { ("gpt-6-luna", "gpt-5.6-luna") } else { ("haiku", "sonnet") };
             format!("{:?}", testkit::model_change(p.as_ref(), &cwd, first, second).turns)

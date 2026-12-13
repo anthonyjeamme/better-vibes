@@ -37,24 +37,6 @@ pub fn get(store: &SharedStore, project_id: &str, key: &str) -> String {
     read(store, project_id).get(key).cloned().unwrap_or_default()
 }
 
-/// Écrit une clé, sans rien annoncer : pour les réglages que Rust pose
-/// lui-même (l'import de « laisser faire », par exemple). Une valeur vide
-/// retire la clé.
-pub fn put(store: &SharedStore, project_id: &str, key: &str, value: &str) -> Result<(), String> {
-    let mut map = read(store, project_id);
-    if value.is_empty() {
-        map.remove(key);
-    } else {
-        map.insert(key.to_string(), value.to_string());
-    }
-    let p = path(store, project_id)?;
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create: {e}"))?;
-    }
-    let body = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
-    crate::fsx::write_atomic(&p, body).map_err(|e| format!("cannot write: {e}"))
-}
-
 #[tauri::command(async)]
 pub fn settings_read(store: tauri::State<'_, SharedStore>, project_id: String) -> Map {
     read(&store, &project_id)

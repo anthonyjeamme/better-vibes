@@ -6,8 +6,8 @@
 //! le reste à la brique `agents` — qui sait si c'est Claude ou Codex.
 //!
 //! Ce qui sort vers l'interface est dans **notre** format (`agent://event`),
-//! jamais celui d'un fournisseur. Seul `oneshot`, plus bas, parle encore ACP
-//! en direct : les agents ponctuels ne sont pas encore passés par la brique.
+//! jamais celui d'un fournisseur. Les agents ponctuels (`oneshot`) passent eux
+//! aussi par la brique (`agents::oneshot`).
 //!
 //! The prompt turn is **not** blocking on the command side: it goes off in a
 //! thread and its end reaches the UI through the `acp://turn-end` event.
@@ -742,6 +742,20 @@ fn switch_provider(app: &AppHandle, key: &str, provider: &str, model: &str) {
     write_pointer(app, key, entry);
 }
 
+/// Remet le pointeur tel qu'il était (un changement de fournisseur qui n'a pas
+/// pu s'ouvrir). `None` : il n'y en avait pas.
+fn restore_pointer(app: &AppHandle, key: &str, before: Option<Value>) {
+    let _one = held(&POINTERS);
+    edit_pointers(app, key, |obj| match before {
+        Some(entry) => {
+            obj.insert(key.to_string(), entry);
+        }
+        None => {
+            obj.remove(key);
+        }
+    });
+}
+
 /// Le pointeur d'un fil qui change de fournisseur : **sans session** (elle
 /// appartenait à l'autre), avec le nouveau fournisseur et son modèle, et ce
 /// qui ne dépend pas du fournisseur — la nature du fil, son dossier.
@@ -1283,26 +1297,48 @@ fn claude_provider(app: &AppHandle) -> Result<agents::claude::ClaudeSdk, String>
 /// de l'application : ouvrir un `app-server` coûte une seconde, et la liste
 /// ne bouge pas d'une heure à l'autre. Pas de Codex installé, pas d'entrée.
 fn offers() -> Vec<agents::catalog::Offer> {
-    static CODEX_MODELS: std::sync::OnceLock<Vec<agents::ConfigChoice>> = std::sync::OnceLock::new();
-    let codex = CODEX_MODELS.get_or_init(|| {
-        let Some(launcher) = codex_launcher() else { return vec![] };
-        let cwd = std::env::temp_dir();
-        let provider = agents::codex::Codex { launcher, procs: Arc::new(AppProcs) };
-        match provider.models(&cwd.to_string_lossy()) {
-            Ok(models) => models
-                .into_iter()
-                .map(|m| agents::ConfigChoice { value: m.id, name: m.name, description: m.description })
-                .collect(),
-            Err(e) => {
-                log::warn!("[acp] modèles Codex illisibles : {e}");
-                vec![]
-            }
-        }
-    });
     vec![
         agents::catalog::Offer { provider: CLAUDE, label: "Claude", models: claude_models() },
-        agents::catalog::Offer { provider: CODEX, label: "Codex", models: codex.clone() },
+        agents::catalog::Offer { provider: CODEX, label: "Codex", models: codex_models() },
     ]
+}
+
+/// Les modèles de Codex : demandés une fois quand ils ont pu l'être. **Un échec
+/// n'est pas retenu** : Codex installé ou connecté après le lancement de
+/// l'application doit apparaître sans qu'on la relance. On réessaie au plus
+/// une fois par `RETRY`, pour ne pas lancer un `app-server` à chaque menu.
+fn codex_models() -> Vec<agents::ConfigChoice> {
+    const RETRY: Duration = Duration::from_secs(120);
+    static CACHE: Mutex<(Option<Vec<agents::ConfigChoice>>, Option<std::time::Instant>)> =
+        Mutex::new((None, None));
+    {
+        let guard = held(&CACHE);
+        if let Some(models) = &guard.0 {
+            return models.clone();
+        }
+        if guard.1.is_some_and(|t| t.elapsed() < RETRY) {
+            return vec![];
+        }
+    }
+    held(&CACHE).1 = Some(std::time::Instant::now());
+    let Some(launcher) = codex_launcher() else { return vec![] };
+    let cwd = std::env::temp_dir();
+    let provider = agents::codex::Codex { launcher, procs: Arc::new(AppProcs) };
+    match provider.models(&cwd.to_string_lossy()) {
+        Ok(models) if !models.is_empty() => {
+            let models: Vec<agents::ConfigChoice> = models
+                .into_iter()
+                .map(|m| agents::ConfigChoice { value: m.id, name: m.name, description: m.description })
+                .collect();
+            held(&CACHE).0 = Some(models.clone());
+            models
+        }
+        Ok(_) => vec![],
+        Err(e) => {
+            log::warn!("[acp] modèles Codex illisibles, nouvel essai plus tard : {e}");
+            vec![]
+        }
+    }
 }
 
 /// Les modèles de Claude, **tels qu'une session Claude les a annoncés la
@@ -1604,7 +1640,6 @@ fn boot(
         epoch,
         provider: provider_id.clone(),
     });
-    let trusted = host.trusted();
 
     /*
      * **Le modèle choisi hier est encore le modèle choisi.** La reprise rend la
@@ -1619,7 +1654,6 @@ fn boot(
             resume,
             mcp,
             config: remembered_config(app, &key),
-            trusted,
             ephemeral: false,
         },
         host,
@@ -2083,16 +2117,32 @@ pub async fn acp_set_config(
     if config_id == "model" {
         if let Some((provider, model)) = agents::catalog::parse(&value, &[CLAUDE, CODEX]) {
             if provider != current {
+                // **Jamais en plein tour** : changer de fournisseur ferme la
+                // session, et le tour mourrait sans que personne l'ait voulu.
+                if held(&state.0).get(&key).is_some_and(|a| a.session.busy()) {
+                    return Err("Un tour est en cours : attends sa fin, ou arrête-le, avant de changer de fournisseur.".into());
+                }
                 log::info!("[acp] `{key}` passe de {current} à {provider} ({model})");
+                // Le pointeur d'avant est gardé : si le nouveau fournisseur ne
+                // démarre pas, le fil retrouve sa session au lieu de la perdre.
+                let before = pointer(&app, &key);
                 if let Some(agent) = held(&state.0).remove(&key) {
                     agent.session.kill();
                 }
                 switch_provider(&app, &key, provider, model);
                 let app2 = app.clone();
                 let (pid, conv) = (project_id.clone(), conversation.clone());
-                let info = tauri::async_runtime::spawn_blocking(move || reboot(&app2, &pid, &conv))
+                let opened = tauri::async_runtime::spawn_blocking(move || reboot(&app2, &pid, &conv))
                     .await
-                    .map_err(|e| format!("réouverture interrompue : {e}"))??;
+                    .map_err(|e| format!("réouverture interrompue : {e}"))
+                    .and_then(|r| r);
+                let info = match opened {
+                    Ok(info) => info,
+                    Err(e) => {
+                        restore_pointer(&app, &key, before);
+                        return Err(format!("{e} — la conversation reste sur {current}."));
+                    }
+                };
                 // L'interface relit tout : un autre fournisseur, c'est une autre
                 // session — et d'autres efforts.
                 let _ = app.emit("acp://switched", json!({ "conversation": conversation, "info": info }));

@@ -15,3 +15,21 @@ serde_json = "1.0"
 log = "0.4"
 
 [dev-dependencies]
+
+# Les outils de test (scénarios, enregistrement des sessions, nettoyage des
+# bandes, faux agent de rejeu) ne partent pas avec l'application : ils ne sont
+# compilés qu'avec cette option. `cargo test --features testkit`.
+[features]
+testkit = []
+
+[[bin]]
+name = "replay-agent"
+required-features = ["testkit"]
+
+[[test]]
+name = "replay"
+required-features = ["testkit"]
+
+[[example]]
+name = "record"
+required-features = ["testkit"]

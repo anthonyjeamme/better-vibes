@@ -21,8 +21,9 @@
 //   demande `elicitation` {serverName, message, mode, requestedSchema}
 //                                                      → {action, content?}
 //
-// **Sur le forfait, jamais sur une clé.** `ANTHROPIC_API_KEY` est retirée de
-// l'environnement de Claude Code : présente, elle ferait payer à l'usage ce
+// **Sur le forfait, jamais sur une clé.** `ANTHROPIC_API_KEY` et
+// `ANTHROPIC_AUTH_TOKEN` sont retirées de l'environnement de Claude Code :
+// présentes, elles feraient payer à l'usage (ou passer par un autre compte) ce
 // que l'abonnement couvre. Le jeton de connexion n'est ni lu ni touché ici.
 
 import { randomUUID } from "node:crypto";
@@ -81,9 +82,11 @@ let session = null; // { q, inbox, running }
 /** L'environnement de Claude Code : le nôtre, moins ce qui le sortirait du forfait. */
 function agentEnv(extra) {
   const env = { ...process.env, ...extra };
-  if (env.ANTHROPIC_API_KEY) {
-    log("[claude] ANTHROPIC_API_KEY retirée de l'environnement de l'agent : on reste sur le forfait");
-    delete env.ANTHROPIC_API_KEY;
+  for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) {
+    if (env[k]) {
+      log(`[claude] ${k} retirée de l'environnement de l'agent : on reste sur le forfait`);
+      delete env[k];
+    }
   }
   // Variables qu'une session Claude parente exporte : sans les retirer, le
   // Claude Code qu'on lance croirait rejoindre la sienne.

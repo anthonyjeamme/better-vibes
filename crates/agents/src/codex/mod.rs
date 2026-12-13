@@ -244,7 +244,16 @@ impl Inner {
         {
             let mut st = lock(&self.state);
             match method {
-                "turn/started" => st.translator.turn_started(),
+                "turn/started" => {
+                    st.translator.turn_started();
+                    // Un `/compact` n'a pas reçu d'identifiant de tour en
+                    // réponse : on prend celui que Codex annonce, sans quoi
+                    // l'arrêt ne saurait pas quoi interrompre.
+                    let id = p.pointer("/turn/id").and_then(Value::as_str).map(str::to_string);
+                    if let Some(turn) = st.turn.as_mut().filter(|t| t.id.is_none()) {
+                        turn.id = id;
+                    }
+                }
                 "thread/tokenUsage/updated" => {
                     if let Some(total) = usage_total(p) {
                         st.total = total;
@@ -362,8 +371,15 @@ impl Inner {
         }
     }
 
-    /// Les autorisations du tour : « laisser faire » ne demande rien ; sinon
-    /// Codex demande pour toute commande qui n'est pas une simple lecture.
+    /// Les autorisations du tour : **Codex demande toujours** pour toute
+    /// commande qui n'est pas une simple lecture (`untrusted`), y compris en
+    /// « laisser faire ».
+    ///
+    /// C'est l'atelier qui répond oui à sa place quand le projet a dit de
+    /// laisser faire (`Host::permission`, `Verdict::Grant`) — **après** avoir
+    /// passé la demande aux règles du projet : pas de `git push` au shell, pas
+    /// de service déclaré lancé à la main. Avec `never`, Codex exécutait sans
+    /// rien demander et ces règles n'étaient jamais consultées.
     ///
     /// **Jamais le bac à sable de Codex, et c'est mesuré.** Sous Windows, en
     /// `workspaceWrite`, Codex passe ses commandes par son « code mode », et un
@@ -371,11 +387,15 @@ impl Inner {
     /// le modèle abandonne — huit appels pour rien. Sans bac à sable, la même
     /// commande passe par `commandExecution` et répond tout de suite. C'est
     /// aussi le contrat de l'atelier avec Claude : pas de bac à sable, une
-    /// question à l'humain.
+    /// question à l'humain — ou à ses règles.
     fn policy(&self) -> (Value, Value) {
-        let approval = if self.host.trusted() { "never" } else { "untrusted" };
-        (json!(approval), json!({ "type": "dangerFullAccess" }))
+        policy()
     }
+}
+
+/// Voir `Inner::policy` : la même réponse quel que soit « laisser faire ».
+fn policy() -> (Value, Value) {
+    (json!("untrusted"), json!({ "type": "dangerFullAccess" }))
 }
 
 pub struct CodexSession(Arc<Inner>);
@@ -468,7 +488,15 @@ impl Codex {
         });
         {
             let me = inner.clone();
-            peer.listen(BufReader::new(stdout), move |m| me.handle(m), move || host.closed());
+            let gone = inner.clone();
+            peer.listen(BufReader::new(stdout), move |m| me.handle(m), move || {
+                // Codex est mort : un tour en cours ne finira jamais. On le
+                // dit tout de suite plutôt qu'après une demi-heure de silence.
+                if let Some(turn) = lock(&gone.state).turn.take() {
+                    let _ = turn.tx.send(Err(json!("Codex s'est arrêté en plein tour")));
+                }
+                host.closed()
+            });
         }
         let session = CodexSession(inner.clone());
         let init = peer.request(

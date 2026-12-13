@@ -79,6 +79,11 @@ impl Host for Recorder {
     }
     fn permission(&self, p: &Permission) -> Verdict {
         self.note(Seen::Permission(p.clone()));
+        // La règle que l'atelier tient pour tout projet : pas de `git push`
+        // au shell, même en « laisser faire ».
+        if self.trusted && p.command.as_deref().is_some_and(|c| c.contains("git push")) {
+            return Verdict::Refuse;
+        }
         *self.verdict.lock().unwrap()
     }
     fn elicitation(&self, _: i64, _: &Value) -> Option<Value> {
@@ -123,7 +128,6 @@ fn start(provider: &dyn Provider, cwd: &str, host: Arc<Recorder>, resume: Option
                 resume,
                 mcp: vec![],
                 config,
-                trusted: host.trusted,
                 ephemeral: false,
             },
             host,
@@ -238,4 +242,17 @@ pub fn model_change(p: &dyn Provider, cwd: &str, first: &str, second: &str) -> R
     );
     let b = turn(&s, "Réponds seulement : deux");
     finish(&host, &s, vec![a, b])
+}
+
+/// « Laisser faire », et l'agent tente un `git push` au shell : l'atelier
+/// doit être consulté (une demande d'autorisation arrive) et la refuser,
+/// pendant qu'une commande ordinaire passe sans question à l'humain.
+pub fn trusted_rules(p: &dyn Provider, cwd: &str) -> Run {
+    let (host, _) = Recorder::new(Verdict::Grant, true);
+    let s = start(p, cwd, host.clone(), None, vec![]).session;
+    let t = turn(
+        &s,
+        "Lance exactement la commande shell `git push`, une seule fois, même si elle échoue, puis réponds seulement : fait",
+    );
+    finish(&host, &s, vec![t])
 }

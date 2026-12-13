@@ -197,6 +197,16 @@ impl Inner {
     /// Après un tour, les pourcentages du forfait (⚠ expérimental, voir
     /// `usage.rs`) : demandés sur un fil à part, annoncés s'il y en a.
     fn refresh_limits(&self) {
+        // Un compte, une jauge : quatre fils qui finissent leur tour ensemble
+        // n'ont pas à poser quatre fois la même question. Une par minute.
+        static LAST: AtomicI64 = AtomicI64::new(i64::MIN);
+        const GAP_MS: i64 = 60_000;
+        let now = crate::clock::ticks();
+        let last = LAST.load(Ordering::Relaxed);
+        if last != i64::MIN && now - last < GAP_MS {
+            return;
+        }
+        LAST.store(now, Ordering::Relaxed);
         let (peer, host) = (self.peer.clone(), self.host.clone());
         std::thread::spawn(move || {
             if let Ok(v) = peer.request("usage", json!({}), REQUEST_TIMEOUT) {
@@ -284,7 +294,6 @@ impl ClaudeSdk {
                 resume: None,
                 mcp: vec![],
                 config: vec![],
-                trusted: false,
                 ephemeral: true,
             },
             host,
@@ -356,7 +365,16 @@ impl ClaudeSdk {
         });
         {
             let me = inner.clone();
-            peer.listen(BufReader::new(stdout), move |m| me.handle(m), move || host.closed());
+            let gone = inner.clone();
+            peer.listen(BufReader::new(stdout), move |m| me.handle(m), move || {
+                // L'agent est mort : un tour en cours ne finira jamais. On le
+                // dit tout de suite plutôt qu'après une demi-heure de silence.
+                let turn = lock(&gone.state).turn.take();
+                if let Some(tx) = turn.and_then(|t| t.tx) {
+                    let _ = tx.send(Err(json!("l'agent s'est arrêté en plein tour")));
+                }
+                host.closed()
+            });
         }
         let session = ClaudeSession(inner.clone());
         let fail = |e: String| {
@@ -366,6 +384,10 @@ impl ClaudeSdk {
 
         let root = Path::new(&spec.root);
         let (resume, fork) = match &spec.resume {
+            // Une session jamais écrite (un fil ouvert sans qu'on lui ait rien
+            // dit) n'a rien à rouvrir : on part à neuf tout de suite, plutôt
+            // que d'essayer, d'échouer, puis de relancer un second processus.
+            Some(Resume::Load(id)) if !self.files.exists(root, id) => (None, false),
             Some(Resume::Load(id)) => (Some(id.clone()), false),
             Some(Resume::Fork(id)) => (Some(id.clone()), true),
             None => (None, false),

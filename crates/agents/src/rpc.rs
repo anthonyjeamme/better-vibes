@@ -52,12 +52,21 @@ pub struct Peer {
 pub struct Tape(Arc<Mutex<std::fs::File>>);
 
 impl Tape {
+    /// Seulement avec l'option `testkit` : l'application livrée n'enregistre
+    /// jamais rien, quelle que soit son environnement.
+    #[cfg(feature = "testkit")]
     fn from_env() -> Option<Tape> {
         let path = std::env::var_os("BV_AGENTS_TAPE")?;
         let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
         Some(Tape(Arc::new(Mutex::new(file))))
     }
 
+    #[cfg(not(feature = "testkit"))]
+    fn from_env() -> Option<Tape> {
+        None
+    }
+
+    #[cfg_attr(not(feature = "testkit"), allow(dead_code))]
     fn write(&self, dir: &str, frame: &Value) {
         let line = json!({ "dir": dir, "frame": frame }).to_string();
         let mut f = lock(&self.0);

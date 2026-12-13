@@ -98,7 +98,6 @@ pub fn ask(provider: &dyn Provider, cwd: &str, prompt: &str, tier: Tier, timeout
             resume: None,
             mcp: vec![],
             config: tier_config(provider.id(), tier),
-            trusted: false,
             ephemeral: true,
         },
         host.clone(),

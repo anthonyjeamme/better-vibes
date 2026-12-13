@@ -80,7 +80,6 @@ fn main() {
                 resume: std::env::var("CLAUDE_RESUME").ok().map(Resume::Load),
                 mcp: vec![],
                 config,
-                trusted: false,
                 ephemeral: std::env::var_os("CLAUDE_EPHEMERAL").is_some(),
             },
             Arc::new(Print),

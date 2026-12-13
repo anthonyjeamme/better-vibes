@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/check-hooks.mjs && node scripts/check-tracks.mjs && node scripts/check-slots.mjs && node scripts/check-paths.mjs && node scripts/try-all.mjs && tsc && vite build",
-    "test": "node scripts/try-all.mjs && cargo test --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path crates/agents/Cargo.toml --target-dir src-tauri/target",
+    "test": "node scripts/try-all.mjs && cargo test --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path crates/agents/Cargo.toml --target-dir src-tauri/target --features testkit",
     "art": "node scripts/make-installer-art.mjs",
     "vendor": "node scripts/vendor-agent.mjs",
     "preview": "vite preview",

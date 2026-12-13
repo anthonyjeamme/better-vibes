@@ -82,6 +82,6 @@ plantage puis reprise, compactage, changement de modèle, limite atteinte (bande
 retouchée à la main), pour Claude et pour Codex.
 
 Réenregistrer une bande (de vrais tours, donc à faire avec parcimonie) :
-`cargo run --manifest-path crates/agents/Cargo.toml --example record -- <claude|codex> <scénario> crates/agents/tests/tapes`
+`cargo run --manifest-path crates/agents/Cargo.toml --features testkit --example record -- <claude|codex> <scénario> crates/agents/tests/tapes`
 avec `CLAUDE_BRIDGE`, `CLAUDE_EXE`, `CODEX_LAUNCH` et `RECORD_WORKDIR` (voir
 l'en-tête de `examples/record.rs`).

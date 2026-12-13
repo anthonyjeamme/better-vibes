@@ -73,7 +73,6 @@ fn main() {
                 resume: std::env::var("CODEX_RESUME").ok().map(agents::Resume::Load),
                 mcp: vec![],
                 config,
-                trusted: false,
                 ephemeral: false,
             },
             Arc::new(Print),

@@ -15,8 +15,10 @@ pub mod fsgate;
 pub mod history;
 pub mod oneshot;
 pub mod rpc;
+#[cfg(feature = "testkit")]
 pub mod scrub;
 pub mod session;
+#[cfg(feature = "testkit")]
 pub mod testkit;
 
 pub use event::*;
