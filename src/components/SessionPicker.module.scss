@@ -361,6 +361,11 @@
   color: var(--text-muted);
 }
 
+/* Le fournisseur : un nom propre, pas un état — même pastille, texte plus net. */
+.provider {
+  color: var(--text);
+}
+
 /* Un fil neuf dans un sous-dossier : les dossiers déjà connus d'un clic, les
  * autres à la main. Rangé sous les choix, sur une ligne qui se replie. */
 .folders {

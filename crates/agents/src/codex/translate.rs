@@ -20,6 +20,30 @@ pub struct Translator {
     /// puis la réponse) que l'interface recolle bout à bout.
     spoke: bool,
     thought: bool,
+    /// Combien de fois Codex a réessayé dans ce tour.
+    retries: u32,
+}
+
+/// Les limites du forfait Codex (`rateLimits` de `account/rateLimits/*`) :
+/// `primary` est la fenêtre courte (cinq heures), `secondary` la semaine.
+pub fn limits_of(r: &Value) -> Vec<crate::event::Limit> {
+    [("primary", "session"), ("secondary", "weekly")]
+        .iter()
+        .filter_map(|(k, group)| {
+            let w = r.get(*k).filter(|w| w.is_object())?;
+            Some(crate::event::Limit {
+                kind: w
+                    .get("windowDurationMins")
+                    .and_then(Value::as_u64)
+                    .map(|m| format!("{m}min"))
+                    .unwrap_or_else(|| k.to_string()),
+                group: group.to_string(),
+                percent: w.get("usedPercent").and_then(Value::as_f64),
+                status: r.get("rateLimitReachedType").and_then(Value::as_str).map(str::to_string),
+                resets_at: w.get("resetsAt").and_then(Value::as_i64),
+            })
+        })
+        .collect()
 }
 
 fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
@@ -222,6 +246,7 @@ impl Translator {
     pub fn turn_started(&mut self) {
         self.spoke = false;
         self.thought = false;
+        self.retries = 0;
     }
 
     pub fn notification(&mut self, method: &str, p: &Value) -> Vec<Event> {
@@ -284,6 +309,18 @@ impl Translator {
                     })
                     .collect(),
             }],
+            "account/rateLimits/updated" => {
+                vec![Event::Limits { limits: limits_of(p.get("rateLimits").unwrap_or(&Value::Null)) }]
+            }
+            // Une erreur que Codex va réessayer : le tour attend, il n'est pas
+            // mort.
+            "error" if p.get("willRetry").and_then(Value::as_bool) == Some(true) => {
+                self.retries += 1;
+                vec![Event::Retry {
+                    attempt: self.retries,
+                    reason: p.pointer("/error/message").and_then(Value::as_str).map(str::to_string),
+                }]
+            }
             "thread/tokenUsage/updated" => {
                 let u = p.get("tokenUsage");
                 let used = u
@@ -414,6 +451,19 @@ mod tests {
         assert_eq!(t.title.as_deref(), Some("Shell"));
         assert_eq!(t.brief.as_deref(), Some("printf x > f"));
         assert_eq!(t.status, Some(ToolStatus::Completed));
+    }
+
+    #[test]
+    fn les_limites_du_forfait() {
+        let l = limits_of(&json!({
+            "primary": { "usedPercent": 12.5, "windowDurationMins": 300, "resetsAt": 1797149613 },
+            "secondary": { "usedPercent": 3, "windowDurationMins": 10080, "resetsAt": 1797736413 },
+            "rateLimitReachedType": null
+        }));
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].group, "session");
+        assert_eq!(l[0].percent, Some(12.5));
+        assert_eq!(l[1].resets_at, Some(1797736413));
     }
 
     #[test]

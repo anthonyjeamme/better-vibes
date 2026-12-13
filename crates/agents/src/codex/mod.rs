@@ -60,7 +60,12 @@ struct Turn {
     baseline: TurnUsage,
     /// Une erreur définitive annoncée pendant le tour (`error`).
     error: Option<Value>,
+    /// Ce « tour » est un `/compact` : il finit avec le compactage.
+    compacting: bool,
 }
+
+/// La seule commande que Codex comprend chez nous : réécrire sa mémoire.
+pub const COMPACT: &str = "compact";
 
 struct State {
     thread_id: String,
@@ -262,6 +267,17 @@ impl Inner {
                         finished = Some((turn, outcome));
                     }
                 }
+                // Un `/compact` demandé n'ouvre pas forcément de tour chez
+                // Codex : la fin du compactage est alors la fin de notre tour.
+                "item/completed"
+                    if p.pointer("/item/type").and_then(Value::as_str)
+                        == Some("contextCompaction")
+                        && st.turn.as_ref().is_some_and(|t| t.compacting) =>
+                {
+                    let turn = st.turn.take().expect("vérifié juste avant");
+                    let usage = Some(usage_between(turn.baseline, st.total));
+                    finished = Some((turn, Ok(TurnDone { stop_reason: "end_turn".into(), usage })));
+                }
                 _ => {}
             }
             events.extend(st.translator.notification(method, p));
@@ -448,6 +464,34 @@ impl Codex {
         session.kill();
         out
     }
+
+    /// Les limites du forfait, demandées à Codex sans ouvrir de conversation
+    /// (`account/rateLimits/read`) : rien n'est consommé.
+    pub fn limits(&self, cwd: &str) -> Result<Vec<crate::event::Limit>, String> {
+        struct Mute;
+        impl Host for Mute {
+            fn event(&self, _: crate::event::Event) {}
+            fn permission(&self, _: &Permission) -> Verdict {
+                Verdict::Refuse
+            }
+            fn elicitation(&self, _: i64, _: &Value) -> Option<Value> {
+                Some(json!({ "action": "cancel" }))
+            }
+            fn closed(&self) {}
+            fn trusted(&self) -> bool {
+                false
+            }
+        }
+        let inner = self.open(cwd, Arc::new(Mute))?;
+        let session = CodexSession(inner.clone());
+        let out = inner
+            .peer
+            .request("account/rateLimits/read", json!({}), REQUEST_TIMEOUT)
+            .map(|v| translate::limits_of(v.get("rateLimits").unwrap_or(&Value::Null)))
+            .map_err(|e| error_text(&e));
+        session.kill();
+        out
+    }
 }
 
 fn list_models(peer: &Peer) -> Result<Vec<Model>, String> {
@@ -506,7 +550,7 @@ impl Provider for Codex {
         let mut config = mcp_config(&spec.mcp);
         config.insert("tools.update_plan.enabled".into(), json!(true));
         let model = lock(&inner.state).model.clone();
-        let base = json!({ "cwd": spec.cwd, "model": model, "config": config });
+        let base = json!({ "cwd": spec.cwd, "model": model, "config": config, "ephemeral": spec.ephemeral });
 
         let mut resumed = false;
         let mut thread = None;
@@ -560,9 +604,39 @@ impl Provider for Codex {
             resumed,
             interrupted: false,
             config: options,
-            commands: vec![],
+            commands: vec![crate::event::SlashCommand {
+                name: COMPACT.into(),
+                description: Some("Compact the conversation".into()),
+            }],
             steer: true,
         })
+    }
+}
+
+impl CodexSession {
+    /// `/compact` : Codex a sa requête pour ça (`thread/compact/start`). Le
+    /// « tour » qu'on rend finit avec le compactage — par `turn/completed` si
+    /// Codex en ouvre un, sinon par la fin de l'item `contextCompaction`.
+    fn compact(&self) -> Result<Receiver<TurnOutcome>, String> {
+        let inner = &self.0;
+        let (tx, rx) = channel();
+        let thread = {
+            let mut st = lock(&inner.state);
+            if st.turn.is_some() {
+                return Err("un tour est déjà en cours".into());
+            }
+            st.translator.turn_started();
+            st.turn = Some(Turn { id: None, tx, baseline: st.total, error: None, compacting: true });
+            st.thread_id.clone()
+        };
+        inner.peer.touch();
+        match inner.peer.request("thread/compact/start", json!({ "threadId": thread }), REQUEST_TIMEOUT) {
+            Ok(_) => Ok(rx),
+            Err(e) => {
+                lock(&inner.state).turn = None;
+                Err(error_text(&e))
+            }
+        }
     }
 }
 
@@ -572,6 +646,11 @@ impl Session for CodexSession {
     }
 
     fn prompt(&self, context: Option<&str>, text: &str) -> Result<Receiver<TurnOutcome>, String> {
+        // Une commande part nue (sans situation devant) : c'est le seul cas où
+        // `/compact` est une commande et pas une phrase.
+        if context.is_none() && text.trim().strip_prefix('/').map(str::trim) == Some(COMPACT) {
+            return self.compact();
+        }
         let inner = &self.0;
         let mut input = Vec::new();
         if let Some(head) = context {
@@ -586,7 +665,7 @@ impl Session for CodexSession {
                 return Err("un tour est déjà en cours".into());
             }
             st.translator.turn_started();
-            st.turn = Some(Turn { id: None, tx, baseline: st.total, error: None });
+            st.turn = Some(Turn { id: None, tx, baseline: st.total, error: None, compacting: false });
             json!({
                 "threadId": st.thread_id,
                 "input": input,

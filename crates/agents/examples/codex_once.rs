@@ -74,6 +74,7 @@ fn main() {
                 mcp: vec![],
                 config,
                 trusted: false,
+                ephemeral: false,
             },
             Arc::new(Print),
         )

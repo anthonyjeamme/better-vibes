@@ -32,6 +32,16 @@ pub enum Event {
     Config { options: Vec<ConfigOption> },
     /// Les commandes qu'il comprend (`/compact`…), entières à chaque fois.
     Commands { commands: Vec<SlashCommand> },
+    /// Où en sont les limites du forfait, telles que le fournisseur les donne
+    /// en passant. On garde la dernière valeur connue pour la jauge.
+    Limits { limits: Vec<Limit> },
+    /// Le fournisseur réessaie un appel qui a échoué (surcharge, réseau) :
+    /// le tour n'est pas mort, il attend.
+    Retry {
+        attempt: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// Le remplissage de sa fenêtre de contexte.
     Usage {
         used: u64,
@@ -113,6 +123,28 @@ pub struct Diff {
     pub new_text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<String>,
+}
+
+/// Une limite du forfait.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Limit {
+    /// Ce que la limite compte, tel que le fournisseur le nomme
+    /// (`five_hour`, `seven_day`, `primary`…).
+    pub kind: String,
+    /// `session` ou `weekly` : de quoi ranger les limites sans connaître la
+    /// liste des `kind`.
+    pub group: String,
+    /// Utilisé, en pourcentage. Absent quand le fournisseur ne donne qu'un
+    /// état (« proche », « atteinte ») : on ne l'invente pas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<f64>,
+    /// `allowed`, `allowed_warning`, `rejected`… tel quel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Quand elle repart de zéro, en secondes depuis 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

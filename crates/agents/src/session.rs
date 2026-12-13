@@ -110,6 +110,9 @@ pub struct Start {
     /// Le projet a dit de laisser faire : un fournisseur qui fixe ses
     /// autorisations au démarrage s'en sert.
     pub trusted: bool,
+    /// Une session jetable (agent ponctuel) : rien n'est gardé sur le disque,
+    /// et elle n'apparaîtra pas dans les sessions à reprendre.
+    pub ephemeral: bool,
 }
 
 /// Une session démarrée.

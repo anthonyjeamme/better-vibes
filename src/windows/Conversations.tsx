@@ -2501,6 +2501,8 @@ export default function Conversations({
           projectId,
           conversation: id,
           sessionId: resume.id,
+          // Chez qui vit la session : Claude ou Codex.
+          provider: (resume as { provider?: string }).provider ?? null,
         }).catch(() => {});
 
         // The end of the thread, read from the end of the file: we show what the

@@ -6,6 +6,7 @@ import { locale, useT } from "../i18n";
 import { useAcpStream, usageOf } from "../store/acpStream";
 import { FLOOR_DEFAULT } from "../store/compact";
 import { COLD_TTL } from "../lib/compactRule";
+import { providerName } from "../lib/providers";
 import styles from "./Threads.module.scss";
 
 const cn = getClassName(styles);
@@ -51,6 +52,8 @@ interface Weight {
   used: number;
   /** Millisecondes depuis l'époque. `0` quand la ligne n'était pas datée. */
   at: number;
+  /** `claude` ou `codex` : chez qui vit la session. */
+  provider?: string;
 }
 
 /**
@@ -296,7 +299,12 @@ function Row({
             : tip
       }
     >
-      <span {...cn("label")}>{conv.title || t("threads.untitled")}</span>
+      <span {...cn("label")}>
+        {conv.title || t("threads.untitled")}
+        {/* Chez qui vit le fil, quand on le sait : le poids et le cache ne
+            se lisent pas pareil chez Claude et chez Codex. */}
+        {disk?.provider && <small {...cn("provider")}> · {providerName(disk.provider)}</small>}
+      </span>
       {/* La barre porte le silence, la valeur porte le poids : l'un se remplit
           en une heure, l'autre reste. Les mettre dans la même colonne aurait
           obligé à choisir lequel des deux disparaît. */}

@@ -8,9 +8,15 @@ import styles from "./Trust.module.scss";
 
 const cn = getClassName(styles);
 
-/** Les deux réponses, telles que Claude Code les écrit. */
-export const BYPASS = "bypassPermissions";
-export const ASK = "default";
+/** Les deux réponses, telles que les réglages du projet les écrivent (`trust.rs`). */
+export const GRANT = "grant";
+export const ASK = "ask";
+
+/** Les fournisseurs, chacun avec sa propre réponse. */
+export const PROVIDERS = [
+  { id: "claude", label: "Claude" },
+  { id: "codex", label: "Codex" },
+] as const;
 
 /**
  * La question qu'on pose une fois par projet : **est-ce que l'agent demande ?**
@@ -41,8 +47,10 @@ export default function Trust({ projectId }: { projectId: string }) {
   useEffect(() => {
     setAsking(false);
     setError(null);
-    void invoke<string>("claude_mode", { projectId })
-      .then((mode) => setAsking(mode === ""))
+    void invoke<Record<string, string>>("trust_read", { projectId })
+      // On demande tant que personne n'a répondu pour Claude : c'est la
+      // réponse qu'on avait avant que chaque fournisseur ait la sienne.
+      .then((m) => setAsking(!m.claude))
       // Un projet qu'on ne sait pas lire n'est pas un projet à qui l'on pose des
       // questions : on se tait, l'atelier s'ouvre.
       .catch(() => {});
@@ -52,7 +60,9 @@ export default function Trust({ projectId }: { projectId: string }) {
     setBusy(true);
     setError(null);
     try {
-      await invoke("claude_set_mode", { projectId, mode });
+      // Une réponse pour le dossier : elle vaut pour tous les fournisseurs, et
+      // chacun se règle à part dans les réglages du projet.
+      await invoke("trust_set", { projectId, value: mode });
       setAsking(false);
     } catch (e) {
       // Le fichier n'a pas bougé — voir `claude::with_mode`, qui refuse plutôt
@@ -83,7 +93,7 @@ export default function Trust({ projectId }: { projectId: string }) {
         </p>
 
         <p {...cn("where")}>
-          <code>.claude/settings.local.json</code>
+          <code>.better-vibes/settings.json</code>
           <span>{t("trust.where")}</span>
         </p>
 
@@ -110,7 +120,7 @@ export default function Trust({ projectId }: { projectId: string }) {
           <button
             {...cn(":btn", ":primary")}
             disabled={busy}
-            onClick={() => void answer(BYPASS)}
+            onClick={() => void answer(GRANT)}
           >
             <ShieldCheck size={13} strokeWidth={2} />
             {t("trust.grant")}

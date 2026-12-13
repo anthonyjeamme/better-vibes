@@ -40,6 +40,29 @@ pub struct Peer {
     pending: Mutex<HashMap<i64, SyncSender<Reply>>>,
     touched: Arc<AtomicI64>,
     jsonrpc: bool,
+    tape: Option<Tape>,
+}
+
+/// L'enregistrement d'une session, pour la rejouer en test.
+///
+/// Quand `BV_AGENTS_TAPE` nomme un fichier, chaque message échangé avec
+/// l'agent y est ajouté, une ligne par message : `{"dir":"out"|"in","frame":…}`.
+/// Le rejoueur (`replay.rs`) relit ces lignes et tient le rôle de l'agent.
+#[derive(Clone)]
+pub struct Tape(Arc<Mutex<std::fs::File>>);
+
+impl Tape {
+    fn from_env() -> Option<Tape> {
+        let path = std::env::var_os("BV_AGENTS_TAPE")?;
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
+        Some(Tape(Arc::new(Mutex::new(file))))
+    }
+
+    fn write(&self, dir: &str, frame: &Value) {
+        let line = json!({ "dir": dir, "frame": frame }).to_string();
+        let mut f = lock(&self.0);
+        let _ = writeln!(f, "{line}");
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -53,9 +76,18 @@ impl Peer {
     pub fn new(stdin: impl Write + Send + 'static, jsonrpc: bool, who: String) -> Arc<Peer> {
         let (tx, rx) = channel::<Value>();
         let mut stdin = stdin;
+        let tape = Tape::from_env();
+        // Un processus de plus sur la bande : le rejeu en joue un par segment.
+        if let Some(t) = &tape {
+            t.write("start", &json!(who));
+        }
+        let out_tape = tape.clone();
         std::thread::spawn(move || {
             for msg in rx {
                 let Ok(mut line) = serde_json::to_string(&msg) else { continue };
+                if let Some(t) = &out_tape {
+                    t.write("out", &msg);
+                }
                 line.push('\n');
                 if stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush()).is_err() {
                     break;
@@ -69,6 +101,7 @@ impl Peer {
             pending: Mutex::new(HashMap::new()),
             touched: Arc::new(AtomicI64::new(ticks())),
             jsonrpc,
+            tape,
         })
     }
 
@@ -94,6 +127,9 @@ impl Peer {
                     log::warn!("[agents] ligne non-JSON : {head}");
                     continue;
                 };
+                if let Some(t) = &me.tape {
+                    t.write("in", &msg);
+                }
                 match me.dispatch(msg) {
                     Some(incoming) => handle(incoming),
                     None => {}

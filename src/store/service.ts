@@ -59,7 +59,15 @@ export async function startService() {
   remote.client();
 
   // `--pair CODE` : un poste sans écran s'appaire à son lancement.
-  const boot = await invoke<{ pair: string | null }>("service_boot").catch(() => ({ pair: null }));
+  const boot = await invoke<{ pair: string | null; trial?: boolean }>("service_boot").catch(
+    () => ({ pair: null, trial: false })
+  );
+  // La version d'essai tourne à côté de l'application de tous les jours :
+  // ni téléphone, ni messages d'organisation — c'est l'autre qui répond.
+  if (boot.trial) {
+    log("version d'essai : pont du téléphone éteint");
+    return;
+  }
   if (boot.pair) {
     await remote
       .pair(boot.pair)

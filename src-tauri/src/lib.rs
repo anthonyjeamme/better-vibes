@@ -38,6 +38,7 @@ mod service;
 mod services;
 mod sessions;
 mod settings;
+mod trust;
 mod shellpath;
 mod shots;
 mod situation;
@@ -423,9 +424,10 @@ pub fn run() {
             mcpconf::mcp_engine_list,
             mcpconf::mcp_engine_do,
             mcpconf::mcp_engine_add,
+            mcpconf::codex_installed,
             mcpconf::mcp_servers_write,
-            claude::claude_mode,
-            claude::claude_set_mode,
+            trust::trust_read,
+            trust::trust_set,
             avatar::avatar_read,
             avatar::avatar_pick,
             avatar::avatar_clear,

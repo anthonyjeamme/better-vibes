@@ -14,22 +14,21 @@
 //! Otherwise the command would stay open for minutes.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
+
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use agents::clock::ticks;
-use agents::fsgate::{within, OUTSIDE};
+use agents::fsgate::within;
 use agents::{Event, Host, Permission, Procs, Provider, Session, Started, Verdict};
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use crate::held::held;
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Au bout de combien de **silence** un tour est considéré comme perdu.
 ///
@@ -47,7 +46,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// coupait était déjà muet depuis au moins aussi longtemps.
 const MUTE: Duration = Duration::from_secs(30 * 60);
 
-type Pending = Arc<Mutex<HashMap<i64, std::sync::mpsc::SyncSender<Result<Value, Value>>>>>;
+
 
 pub struct Agent {
     /// La session, chez son fournisseur. Elle seule parle à l'agent.
@@ -61,8 +60,6 @@ pub struct Agent {
     /// The session's folder, to know whether a start request is about the same
     /// thing.
     pub cwd: String,
-    /// The project the session speaks for.
-    pub project_id: String,
     /// Opening replies, returned as they came if the session is asked for again.
     pub info: Value,
 }
@@ -464,10 +461,11 @@ fn cwd_for(app: &AppHandle, project_id: &str, key: &str) -> Result<(String, Stri
             .path
     };
     let entry = pointer(app, key);
+    let provider = provider_in(entry.as_ref());
     let dir = entry
         .as_ref()
         .and_then(entry_id)
-        .and_then(|id| crate::sessions::session_cwd(&root, &id))
+        .and_then(|id| crate::sessions::session_cwd_for(&provider, &root, &id))
         .and_then(|c| crate::sessions::relative(&root, &c))
         .or_else(|| {
             entry
@@ -718,43 +716,41 @@ fn forget_session(app: &AppHandle, key: &str, dir: &str) {
 /// fournisseur et son modèle ; l'ouverture suivante part d'une session neuve.
 fn switch_provider(app: &AppHandle, key: &str, provider: &str, model: &str) {
     let _one = held(&POINTERS);
-    let previous = pointer(app, key);
-    let mut entry = json!({ "provider": provider, "config": { "model": model } });
-    if let Some(kind) = previous.as_ref().and_then(|e| e.get("kind")) {
-        entry["kind"] = kind.clone();
-    }
-    if let Some(dir) = previous.as_ref().and_then(|e| e.get("dir")) {
-        entry["dir"] = dir.clone();
-    }
+    let entry = switched(pointer(app, key).as_ref(), provider, model);
     write_pointer(app, key, entry);
 }
 
-/// The adapter's script.
-///
-/// **Resources first.** An installed application has no `node_modules` beside
-/// it: the adapter ships with it, in its resources. We only discovered that by
-/// installing for real — in development, walking up from the current folder
-/// always found it, and its absence didn't show.
-///
-/// The walk up stays, second, because it serves in development: it takes what
-/// is installed in the repository rather than a frozen copy.
-fn agent_script(app: &AppHandle) -> Option<PathBuf> {
-    let rel = Path::new("node_modules")
-        .join("@agentclientprotocol")
-        .join("claude-agent-acp")
-        .join("dist")
-        .join("index.js");
+/// Le pointeur d'un fil qui change de fournisseur : **sans session** (elle
+/// appartenait à l'autre), avec le nouveau fournisseur et son modèle, et ce
+/// qui ne dépend pas du fournisseur — la nature du fil, son dossier.
+fn switched(previous: Option<&Value>, provider: &str, model: &str) -> Value {
+    let mut entry = json!({ "provider": provider, "config": { "model": model } });
+    for field in ["kind", "dir"] {
+        if let Some(v) = previous.and_then(|e| e.get(field)) {
+            entry[field] = v.clone();
+        }
+    }
+    entry
+}
 
+/// Le pont Claude (`sidecar/claude.mjs`) et le SDK qu'il utilise.
+///
+/// **Les ressources d'abord.** Une application installée n'a pas de
+/// `node_modules` à côté d'elle : le pont part avec elle, dans
+/// `vendor/claude.mjs`, avec le SDK à côté (`scripts/vendor-agent.mjs`).
+/// En développement, on remonte depuis le dossier courant jusqu'au dépôt : le
+/// pont est celui qu'on est en train d'écrire, et le SDK celui que pnpm a
+/// installé.
+fn bridge_script(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(res) = app.path().resource_dir() {
-        let bundled = res.join("vendor").join(&rel);
+        let bundled = res.join("vendor").join("claude.mjs");
         if bundled.is_file() {
             return Some(bundled);
         }
     }
-
     let mut dir = std::env::current_dir().ok()?;
     loop {
-        let candidate = dir.join(&rel);
+        let candidate = dir.join("sidecar").join("claude.mjs");
         if candidate.is_file() {
             return Some(candidate);
         }
@@ -934,107 +930,7 @@ const NO_CLAUDE: &str ="Claude Code is not installed on this machine. Install it
 /// English interface, naming neither what was missing nor what to do. It's the
 /// first screen of someone who has just installed, and it's where they give up.
 const NO_NODE: &str =
-    "Node is not installed on this machine. The ACP adapter runs on it. Install it from nodejs.org, then restart better-vibes.";
-
-/// Turns a launch failure into something actionable.
-///
-/// `NotFound` on `node` means one thing only, and it's fixable in a minute: we
-/// may as well name it rather than return the system's error.
-fn spawn_failed(e: std::io::Error) -> String {
-    if e.kind() == std::io::ErrorKind::NotFound {
-        NO_NODE.to_string()
-    } else {
-        format!("could not start the agent: {e}")
-    }
-}
-
-/// **Personne n'écrit dans le tuyau de l'agent. On dépose, un fil écrit.**
-///
-/// C'est le correctif d'un gel qui revenait deux fois par jour, et il vaut la
-/// peine d'être raconté, parce que le code d'avant avait l'air raisonnable.
-///
-/// Avant, `write_msg` prenait un `Mutex<ChildStdin>` et écrivait. Or **une
-/// écriture de tuyau n'a pas de délai d'attente** : elle rend la main quand le
-/// lecteur d'en face a consommé, et pas avant. Deux conséquences, qui se sont
-/// rejointes.
-///
-/// D'abord l'interblocage à deux tuyaux, classique et entièrement de notre
-/// fait. La boucle de lecture répondait aux demandes de l'agent **depuis la
-/// boucle elle-même** : sur `fs/read_text_file`, elle renvoyait le contenu
-/// entier du fichier dans `stdin`. Un fichier plus gros que le tampon, et
-/// l'écriture attend ; pendant qu'elle attend, la boucle ne vide plus `stdout` ;
-/// l'agent, lui, se bloque à écrire dans ce `stdout` plein, donc ne lit plus son
-/// `stdin` — et l'écriture qu'on attendait n'aboutira jamais. Chacun attend
-/// l'autre, pour toujours, sur une opération aussi ordinaire que lire un
-/// fichier.
-///
-/// Ensuite la contagion. Le fil bloqué gardait le `Mutex` du `stdin`, et
-/// `acp_respond_permission` — une commande **synchrone**, donc exécutée sur le
-/// fil de l'interface — le réclamait au premier clic de permission, en tenant
-/// déjà le verrou global de *toutes* les conversations. Toutes les fenêtres
-/// mouraient d'un coup, et Windows finissait par fermer la fenêtre
-/// (`AppHangB1`, même signature de gel `2e56` de la 0.4.0 à la 0.4.24).
-///
-/// **Une file supprime les deux d'un coup**, et pas par prudence : par forme.
-/// Déposer ne bloque pas. La boucle de lecture ne peut donc plus cesser de vider
-/// `stdout`, et l'interblocage n'est plus seulement improbable, il est
-/// impossible à construire. Si l'agent se fige quand même, un seul fil attend —
-/// celui-ci — et il n'a rien que quiconque réclame.
-///
-/// **Sans borne**, et c'est le choix délibéré : borner obligerait à jeter des
-/// messages ou à bloquer le déposant, c'est-à-dire à casser le protocole ou à
-/// réintroduire ce qu'on vient d'enlever. Une file qui gonfle est le symptôme
-/// d'un agent mort, et un agent mort se tue ; de la mémoire en trop se récupère,
-/// une session gelée non.
-fn spawn_writer(mut stdin: ChildStdin, who: String) -> Sender<Value> {
-    let (tx, rx) = channel::<Value>();
-    std::thread::spawn(move || {
-        for msg in rx {
-            let Ok(mut line) = serde_json::to_string(&msg) else {
-                continue;
-            };
-            line.push('\n');
-            if stdin
-                .write_all(line.as_bytes())
-                .and_then(|_| stdin.flush())
-                .is_err()
-            {
-                // Le tuyau est fermé : l'agent est parti. Rien à signaler —
-                // c'est la fin normale d'un processus qu'on a tué nous-mêmes,
-                // et la boucle de lecture l'annonce déjà par `acp://closed`.
-                break;
-            }
-        }
-        log::info!("[acp] fil d'écriture terminé pour {who}");
-    });
-    tx
-}
-
-/// Dépose un message pour l'agent. **Ne bloque jamais.**
-///
-/// Par valeur et non par référence : la réponse à `fs/read_text_file` porte un
-/// fichier entier, et le recopier pour l'envoyer serait un mégaoctet dupliqué à
-/// chaque lecture.
-///
-/// L'erreur ne se produit que si le fil d'écriture est mort, donc si l'agent
-/// l'est : la dire vaut mieux que de la taire, l'appelant a un tour en cours à
-/// refermer.
-fn write_msg(stdin: &Sender<Value>, msg: Value) -> Result<(), String> {
-    stdin
-        .send(msg)
-        .map_err(|_| "l'agent ne reçoit plus (fil d'écriture fermé)".to_string())
-}
-
-fn reply(stdin: &Sender<Value>, id: i64, result: Value) {
-    let _ = write_msg(stdin, json!({ "jsonrpc": "2.0", "id": id, "result": result }));
-}
-
-fn reply_err(stdin: &Sender<Value>, id: i64, code: i64, message: &str) {
-    let _ = write_msg(
-        stdin,
-        json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }),
-    );
-}
+    "Node is not installed on this machine. The Claude bridge runs on it. Install it from nodejs.org, then restart better-vibes.";
 
 /// The declared service this request is trying to launch by hand.
 ///
@@ -1166,35 +1062,6 @@ fn yes_for(name: &str, field: &Value) -> Option<Value> {
         .and_then(|o| o.get("const").cloned())
 }
 
-/// Le mode posé sur les sessions déjà ouvertes du projet.
-///
-/// Sans ça elles gardent celui de leur naissance — le sélecteur du fil dirait
-/// « Default » sous un projet qui a répondu « laisser faire ». Envoyé hors du
-/// verrou, chacun sur son fil ; la réponse, quand elle vient, met le sélecteur
-/// à jour. Un fournisseur qui n'a pas de réglage `mode` (Codex relit le mode à
-/// chaque tour) répond sans rien changer.
-pub fn apply_mode(app: &AppHandle, project_id: &str, mode: &str) {
-    let state = app.state::<AcpState>();
-    let targets: Vec<(String, Arc<dyn Session>, String)> = held(&state.0)
-        .iter()
-        .filter(|(_, a)| a.project_id == project_id)
-        .map(|(k, a)| (k.clone(), a.session.clone(), a.provider.clone()))
-        .collect();
-    for (key, session, provider) in targets {
-        let app = app.clone();
-        let mode = mode.to_string();
-        std::thread::spawn(move || match session.set_config("mode", &mode) {
-            Ok(options) => {
-                let conversation = key.split_once('/').map_or(key.as_str(), |(_, c)| c).to_string();
-                let options = offered(&app, &provider, options);
-                refresh_info(&app, &key, Some(&options));
-                announce_config(&app, &conversation, Some(&options));
-            }
-            Err(e) => log::warn!("[acp] mode `{mode}` refusé sur {key} : {e}"),
-        });
-    }
-}
-
 /// L'application, telle qu'une session la voit : une par conversation.
 ///
 /// C'est ici que vivent les règles du projet — elles ne dépendent pas du
@@ -1206,8 +1073,6 @@ struct AppHost {
     project_id: String,
     /// L'identifiant nu, celui que l'interface écoute.
     conversation: String,
-    /// La racine du projet : là où se lit le mode « laisser faire ».
-    root: String,
     turn_text: Arc<Mutex<String>>,
     epoch: u64,
     /// Le fournisseur de la session : ses réglages annoncés en route gardent
@@ -1230,6 +1095,11 @@ impl Host for AppHost {
                 let key = format!("{}/{}", self.project_id, self.conversation);
                 refresh_info(&self.app, &key, Some(&merged));
                 Event::Config { options: serde_json::from_value(merged).unwrap_or_default() }
+            }
+            // Les limites du forfait, apprises en passant : la jauge les garde.
+            Event::Limits { limits } => {
+                crate::plan::remember(&self.app, &self.provider, &limits);
+                Event::Limits { limits }
             }
             other => other,
         };
@@ -1308,8 +1178,11 @@ impl Host for AppHost {
         );
     }
 
+    /// « Laisser faire », **pour ce fournisseur-ci** : relu à chaque demande,
+    /// donc changer d'avis vaut tout de suite. Voir `trust.rs`.
     fn trusted(&self) -> bool {
-        crate::claude::effective(Path::new(&self.root)) == crate::claude::BYPASS
+        let store = self.app.state::<crate::projects::SharedStore>();
+        crate::trust::trusted(&store, &self.project_id, &self.provider)
     }
 }
 
@@ -1331,7 +1204,7 @@ impl Procs for AppProcs {
 /// Ce que Claude Code range sur le disque, lu par `sessions.rs`.
 struct ClaudeFiles;
 
-impl agents::acp::SessionFiles for ClaudeFiles {
+impl agents::claude::SessionFiles for ClaudeFiles {
     fn exists(&self, root: &Path, session_id: &str) -> bool {
         crate::sessions::session_exists(root, session_id)
     }
@@ -1348,36 +1221,36 @@ fn provider_for(app: &AppHandle, id: &str) -> Result<Box<dyn Provider>, String> 
             launcher: codex_launcher().ok_or(NO_CODEX)?,
             procs,
         })),
-        _ => {
-            let script = agent_script(app).ok_or_else(|| {
-                // Seen for real after an install: the message named a
-                // `node_modules` path, which means nothing to someone who has
-                // just installed an executable. It isn't theirs to fix.
-                "The ACP adapter is missing from this installation. Reinstall better-vibes; if it happens again, report it."
-                    .to_string()
-            })?;
-            let engine = claude_exe().ok_or(NO_CLAUDE)?;
-            let node = node_exe().ok_or(NO_NODE)?;
-            log::info!("[acp] moteur : {} · node : {}", engine.display(), node.display());
-            Ok(Box::new(agents::acp::ClaudeAcp {
-                launcher: agents::Launcher {
-                    program: node,
-                    args: vec![script.to_string_lossy().to_string()],
-                    env: vec![
-                        ("CLAUDE_CODE_EXECUTABLE".into(), engine.to_string_lossy().to_string()),
-                        // **Le moteur coupe un appel d'outil à soixante
-                        // secondes** — le défaut MCP. Or attendre est
-                        // précisément ce qu'on offre pour les commandes longues
-                        // (`run_start`, dix minutes au plus : `runs::WAIT_MAX`).
-                        // Le moteur doit laisser passer plus que ça.
-                        ("MCP_TOOL_TIMEOUT".into(), "900000".into()),
-                    ],
-                },
-                procs,
-                files: Arc::new(ClaudeFiles),
-            }))
-        }
+        _ => Ok(Box::new(claude_provider(app)?)),
     }
+}
+
+/// Claude, par le SDK : `node <pont> ` avec le Claude Code de la machine.
+fn claude_provider(app: &AppHandle) -> Result<agents::claude::ClaudeSdk, String> {
+    let script = bridge_script(app).ok_or_else(|| {
+        // Seen for real after an install: the message named a `node_modules`
+        // path, which means nothing to someone who has just installed an
+        // executable. It isn't theirs to fix.
+        "The Claude bridge is missing from this installation. Reinstall better-vibes; if it happens again, report it."
+            .to_string()
+    })?;
+    let engine = claude_exe().ok_or(NO_CLAUDE)?;
+    let node = node_exe().ok_or(NO_NODE)?;
+    log::info!("[acp] moteur : {} · node : {}", engine.display(), node.display());
+    Ok(agents::claude::ClaudeSdk {
+        launcher: agents::Launcher {
+            program: node,
+            args: vec![script.to_string_lossy().to_string()],
+            // **Le moteur coupe un appel d'outil à soixante secondes** — le
+            // défaut MCP. Or attendre est précisément ce qu'on offre pour les
+            // commandes longues (`run_start`, dix minutes au plus :
+            // `runs::WAIT_MAX`). Le moteur doit laisser passer plus que ça.
+            env: vec![("MCP_TOOL_TIMEOUT".into(), "900000".into())],
+        },
+        claude: engine.to_string_lossy().to_string(),
+        procs: Arc::new(AppProcs),
+        files: Arc::new(ClaudeFiles),
+    })
 }
 
 /// Les modèles des autres fournisseurs, pour le sélecteur commun.
@@ -1475,18 +1348,19 @@ fn offered(_app: &AppHandle, provider: &str, options: Vec<agents::ConfigOption>)
     serde_json::to_value(merged).unwrap_or(Value::Null)
 }
 
-/// A **throwaway** session: we start an agent, ask a question, take the text,
-/// kill it. One-off analyses have no business in the user's conversation — and
-/// an agent is fungible (charter §1).
+/// Une question à un agent **jetable** : un titre, une relecture, un tri.
 ///
-/// File reading granted, nothing else: an analysis has no reason to write or
-/// execute. Every permission request is refused and logged rather than silently
-/// granted.
+/// La brique fait le travail (`agents::oneshot`) : session éphémère, aucune
+/// autorisation donnée, une allure plutôt qu'un modèle. Ici on choisit le
+/// fournisseur — celui de la conversation principale du projet, puisque c'est
+/// celui que l'humain a choisi pour ce dossier — et on compte ce que ça a coûté.
 ///
-/// `label` says **what this agent is for** — “breakdown”, “title”,
-/// “services”… It has no interlocutor and its session file is erased on the way
-/// out: without that word, its spend would be both invisible and anonymous.
-/// It's the only thing the caller knows and we can't guess. See `usage`.
+/// `label` dit **à quoi sert cet agent** — “breakdown”, “title”, “services”… Il
+/// n'a pas d'interlocuteur : sans ce mot, sa dépense serait à la fois invisible
+/// et anonyme. See `usage`.
+///
+/// `model` est l'ancienne façon de dire l'allure (`haiku` = rapide, le reste =
+/// solide) : les appelants n'ont pas eu à changer.
 pub fn oneshot(
     app: &AppHandle,
     cwd: &str,
@@ -1495,230 +1369,57 @@ pub fn oneshot(
     model: Option<&str>,
     timeout: Duration,
 ) -> Result<String, String> {
-    let script = agent_script(app)
-        .ok_or_else(|| "ACP adapter not found".to_string())?;
-
-    let engine = claude_exe().ok_or(NO_CLAUDE)?;
-    let node = node_exe().ok_or(NO_NODE)?;
-
-    let mut cmd = Command::new(&node);
-    cmd.arg(&script)
-        .env("CLAUDE_CODE_EXECUTABLE", &engine)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        // **Surtout pas `null`.** Elle l'a été, et c'est ce qui a rendu le
-        // premier lancement de quelqu'un d'autre indéchiffrable : le moteur
-        // refusait de démarrer, il disait pourquoi sur cette sortie-là, on la
-        // jetait, et l'écran affichait « no answer for `initialize` » au bout
-        // de deux minutes de rien. Le chemin des conversations la tuyaute
-        // depuis toujours ; celui-ci ne le faisait pas.
-        .stderr(Stdio::piped());
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
+    let provider_id = oneshot_provider(app, cwd);
+    let provider = provider_for(app, &provider_id)?;
+    let tier = agents::oneshot::Tier::from_alias(model);
+    let answer = agents::oneshot::ask(provider.as_ref(), cwd, prompt_text, tier, timeout)?;
+    if let Some(usage) = answer.usage {
+        let tier_model = agents::oneshot::tier_config(&provider_id, tier)
+            .into_iter()
+            .find(|(k, _)| k == "model")
+            .map(|(_, v)| v)
+            .unwrap_or_default();
+        crate::usage::record_oneshot(Path::new(cwd), label, &provider_id, &tier_model, usage);
     }
-    crate::jobs::isolate(&mut cmd);
-
-    let mut child = cmd
-        .spawn()
-        .map_err(spawn_failed)?;
-    crate::jobs::adopt(&child);
-
-    let stdin = spawn_writer(
-        child.stdin.take().ok_or("pas de stdin")?,
-        "une analyse jetable".to_string(),
-    );
-    let stdout = child.stdout.take().ok_or("pas de stdout")?;
-    let stderr = child.stderr.take().ok_or("pas de stderr")?;
-    let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
-    let collected = Arc::new(Mutex::new(String::new()));
-
-    /* La dernière plainte du moteur, gardée pour la joindre à l'échec.
-     *
-     * La dernière et pas toutes : ce qui précède est du bavardage de
-     * démarrage, et un message d'erreur qui déroule trente lignes ne se lit
-     * pas. Le journal, lui, garde tout. */
-    let moan = Arc::new(Mutex::new(String::new()));
-    {
-        let moan = moan.clone();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                log::warn!("[acp oneshot stderr] {line}");
-                if !line.trim().is_empty() {
-                    *held(&moan) = line.trim().to_string();
-                }
-            }
-        });
+    if !answer.limits.is_empty() {
+        crate::plan::remember(app, &provider_id, &answer.limits);
     }
+    Ok(answer.text)
+}
 
-    {
-        let pending = pending.clone();
-        let collected = collected.clone();
-        let stdin = stdin.clone();
-        let root = cwd.to_string();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
-                    continue;
-                };
-                let id = msg.get("id").and_then(Value::as_i64);
-                let method = msg.get("method").and_then(Value::as_str);
+/// Les processus d'agent, tels que l'application sait les tenir.
+pub(crate) fn app_procs() -> Arc<dyn Procs> {
+    Arc::new(AppProcs)
+}
 
-                match (id, method) {
-                    (Some(id), Some("fs/read_text_file")) => {
-                        let path = msg
-                            .pointer("/params/path")
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
-                        // Même porte que pour une vraie conversation. Une
-                        // analyse jetable a encore moins de raisons de sortir
-                        // du dossier qu'on lui a donné.
-                        match within(&root, path) {
-                            Some(p) => match std::fs::read_to_string(&p) {
-                                Ok(c) => reply(&stdin, id, json!({ "content": c })),
-                                Err(e) => reply_err(&stdin, id, -32000, &e.to_string()),
-                            },
-                            None => {
-                                log::warn!("[acp oneshot] lecture refusée hors du projet : {path}");
-                                reply_err(&stdin, id, -32000, OUTSIDE);
-                            }
-                        }
-                    }
-                    (Some(id), Some(other)) => {
-                        log::warn!("[acp oneshot] refus de `{other}` (analyse en lecture seule)");
-                        reply(&stdin, id, json!({ "outcome": { "outcome": "cancelled" } }));
-                    }
-                    (Some(id), None) => {
-                        if let Some(tx) = held(&pending).remove(&id) {
-                            let payload = match msg.get("error") {
-                                Some(e) => Err(e.clone()),
-                                None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
-                            };
-                            let _ = tx.send(payload);
-                        }
-                    }
-                    (None, Some("session/update")) => {
-                        if msg.pointer("/params/update/sessionUpdate")
-                            == Some(&Value::String("agent_message_chunk".into()))
-                        {
-                            if let Some(t) = msg
-                                .pointer("/params/update/content/text")
-                                .and_then(Value::as_str)
-                            {
-                                held(&collected).push_str(t);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        });
-    }
+/// Un tour minuscule chez Claude, pour qu'il rapporte ses limites : « OK »
+/// sur le modèle le moins cher, dans une session jetable. C'est le bouton
+/// « rafraîchir » du forfait, quand aucun tour n'a eu lieu depuis longtemps.
+pub(crate) fn claude_ping(app: &AppHandle, cwd: &str) -> Result<Vec<agents::Limit>, String> {
+    let provider = claude_provider(app)?;
+    let answer = agents::oneshot::ask(
+        &provider,
+        cwd,
+        "Réponds seulement : OK",
+        agents::oneshot::Tier::Fast,
+        crate::plan::PING_TIMEOUT,
+    )?;
+    Ok(answer.limits)
+}
 
-    let next_id = AtomicI64::new(1);
-    let call = |method: &str, params: Value, wait: Duration| -> Result<Value, String> {
-        let id = next_id.fetch_add(1, Ordering::SeqCst);
-        let (tx, rx) = sync_channel(1);
-        held(&pending).insert(id, tx);
-        write_msg(
-            &stdin,
-            json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
-        )?;
-        match rx.recv_timeout(wait) {
-            Ok(Ok(v)) => Ok(v),
-            Ok(Err(e)) => Err(e.to_string()),
-            Err(_) => Err(format!("no answer for `{method}`")),
-        }
-    };
-
-    // The throwaway session nevertheless leaves a file behind it, in Claude
-    // Code's storage — and we then found it in the list of conversations to
-    // resume. We keep its id so we can erase our own traces.
-    // propres traces.
-    let born = Arc::new(Mutex::new(String::new()));
-    let noted = born.clone();
-
-    let run = || -> Result<String, String> {
-        call(
-            "initialize",
-            json!({
-                "protocolVersion": 1,
-                "clientCapabilities": { "fs": { "readTextFile": true, "writeTextFile": false } }
-            }),
-            REQUEST_TIMEOUT,
-        )?;
-        let session = call("session/new", json!({ "cwd": cwd, "mcpServers": [] }), REQUEST_TIMEOUT)?;
-        let session_id = session
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .ok_or("pas de sessionId")?
-            .to_string();
-        *held(&noted) = session_id.clone();
-
-        // The model is a resource to allocate per task, not a global setting.
-        // Extracting commands from config files has no reason to run on the most
-        // expensive model.
-        if let Some(model) = model {
-            let set = call(
-                "session/set_config_option",
-                json!({
-                    "sessionId": session_id,
-                    "configId": "model",
-                    "type": "select",
-                    "value": model
-                }),
-                REQUEST_TIMEOUT,
-            );
-            if let Err(e) = set {
-                // Not fatal: we carry on with the default model.
-                log::warn!("[acp oneshot] model `{model}` refused: {e}");
-            }
-        }
-
-        call(
-            "session/prompt",
-            json!({
-                "sessionId": session_id,
-                "prompt": [{ "type": "text", "text": prompt_text }]
-            }),
-            timeout,
-        )?;
-
-        Ok(held(&collected).clone())
-    };
-
-    // L'échec emporte ce que le moteur a dit, quand il a dit quelque chose.
-    // « no answer for `initialize` » nomme le symptôme ; la plainte nomme la
-    // cause, et c'est elle qui dit quoi faire.
-    let out = run().map_err(|e| {
-        let said = held(&moan).clone();
-        if said.is_empty() { e } else { format!("{e} — {said}") }
-    });
-    kill_tree(&mut child);
-
-    // A one-off analysis isn't a conversation: it has no business in what we
-    // offer to resume. We erase what we created, never anything else.
-    // autre chose.
-    let id = held(&born).clone();
-    if !id.is_empty() {
-        if let Some(dir) = crate::sessions::home() {
-            let file = dir
-                .join(".claude")
-                .join("projects")
-                .join(crate::sessions::encode(Path::new(cwd)))
-                .join(format!("{id}.jsonl"));
-            // **We harvest before erasing.** Otherwise we delete the evidence of
-            // a spend nobody watched go by — it's the only work whose cost has
-            // no witness.
-            crate::usage::harvest(Path::new(cwd), label, &file);
-            let _ = std::fs::remove_file(file);
-        }
-    }
-
-    out
+/// Le fournisseur des agents ponctuels d'un dossier : celui de la conversation
+/// principale du projet qui le contient, Claude sinon.
+fn oneshot_provider(app: &AppHandle, cwd: &str) -> String {
+    let store = app.state::<crate::projects::SharedStore>();
+    let here = PathBuf::from(cwd);
+    let project = held(&store)
+        .sorted()
+        .into_iter()
+        .find(|p| here.starts_with(&p.path))
+        .map(|p| p.id.clone());
+    project
+        .map(|pid| provider_in(pointer(app, &format!("{pid}/main")).as_ref()))
+        .unwrap_or_else(|| CLAUDE.to_string())
 }
 
 // ---------------------------------------------------------------- commands
@@ -1870,9 +1571,8 @@ fn boot(
     // un homonyme remplacerait l'atelier, celui qui rend vraie la règle « rien
     // ne tourne hors d'ici ».
     mcp.extend(
-        crate::mcpconf::acp_servers(&app.state::<crate::projects::SharedStore>(), project_id)
-            .iter()
-            .filter_map(agents::acp::mcp_from_json)
+        crate::mcpconf::servers(&app.state::<crate::projects::SharedStore>(), project_id)
+            .into_iter()
             .filter(|s| s.name != crate::mcpconf::OURS),
     );
 
@@ -1884,7 +1584,6 @@ fn boot(
         // The bare id, not the composite key: that's the one the interface
         // listens on.
         conversation: conversation.to_string(),
-        root: root.clone(),
         turn_text: turn_text.clone(),
         epoch,
         provider: provider_id.clone(),
@@ -1905,6 +1604,7 @@ fn boot(
             mcp,
             config: remembered_config(app, &key),
             trusted,
+            ephemeral: false,
         },
         host,
     )?;
@@ -1932,7 +1632,6 @@ fn boot(
         provider: provider_id,
         turn_text,
         cwd: cwd.clone(),
-        project_id: project_id.to_string(),
         info: info.clone(),
     };
 
@@ -2451,8 +2150,7 @@ pub fn acp_stop(state: tauri::State<'_, AcpState>, project_id: String, conversat
 /// Attaches a conversation to an **already existing** session.
 ///
 /// We only write the pointer: the next start reloads it and the agent finds
-/// all its context. Seul le sélecteur de reprise s'en sert, et il ne montre
-/// que des sessions Claude : le pointeur repasse donc chez Claude.
+/// all its context, chez le fournisseur qui la tient.
 #[tauri::command]
 pub fn acp_adopt(
     app: AppHandle,
@@ -2460,6 +2158,8 @@ pub fn acp_adopt(
     project_id: String,
     conversation: String,
     session_id: String,
+    // Chez qui vit la session : la liste des sessions à reprendre le dit.
+    provider: Option<String>,
 ) {
     let key = format!("{project_id}/{conversation}");
     // An agent already running would hold the old session: we cut it, it will be
@@ -2467,12 +2167,16 @@ pub fn acp_adopt(
     if let Some(agent) = held(&state.0).remove(&key) {
         agent.session.kill();
     }
+    let provider = provider.filter(|p| p == CODEX).unwrap_or_else(|| CLAUDE.to_string());
     {
+        // Les réglages d'avant appartenaient peut-être à l'autre fournisseur :
+        // on les oublie, la session rouverte annoncera les siens.
         let _one = held(&POINTERS);
         edit_pointers(&app, &key, |obj| {
-            if let Some(entry) = obj.get_mut(&key).and_then(Value::as_object_mut) {
-                entry.remove("provider");
+            let entry = obj.entry(key.clone()).or_insert_with(|| json!({}));
+            if let Some(entry) = entry.as_object_mut() {
                 entry.remove("config");
+                entry.insert("provider".into(), json!(provider));
             }
         });
     }
@@ -2618,6 +2322,8 @@ fn kill_tree(child: &mut Child) {
 mod tests {
     use super::*;
     use std::time::Instant;
+    use std::sync::atomic::AtomicI64;
+    use std::sync::mpsc::sync_channel;
 
     #[test]
     fn une_confirmation_se_repond_oui_un_champ_libre_non() {
@@ -2824,6 +2530,39 @@ mod tests {
         assert_eq!(after["config"]["effort"], "high");
     }
 
+    /// Passer de Claude à Codex en cours de conversation : la session de
+    /// Claude est oubliée (Codex ne sait pas la lire), le modèle Codex est
+    /// retenu, et le fil garde sa nature et son dossier. Puis la reprise : le
+    /// fournisseur reste celui qu'on a choisi quand la nouvelle session est
+    /// retenue à son tour.
+    #[test]
+    fn changer_de_fournisseur_repart_sur_une_session_neuve() {
+        let claude = json!({
+            "id": "sess-claude", "kind": "conversation", "dir": "app",
+            "config": { "model": "opus", "effort": "high" }
+        });
+        let codex = switched(Some(&claude), CODEX, "gpt-6-luna");
+        assert!(codex.get("id").is_none(), "{codex}");
+        assert_eq!(codex["provider"], "codex");
+        assert_eq!(codex["config"], json!({ "model": "gpt-6-luna" }));
+        assert_eq!(codex["dir"], "app");
+        assert_eq!(codex["kind"], "conversation");
+        assert!(remembered_session(&codex).is_none(), "rien à reprendre chez Codex");
+        assert_eq!(provider_in(Some(&codex)), "codex");
+
+        let reopened = kept(Some(&codex), "thread-codex", "conversation");
+        assert_eq!(reopened["provider"], "codex");
+        assert_eq!(reopened["id"], "thread-codex");
+        assert_eq!(reopened["config"]["model"], "gpt-6-luna");
+
+        // Et le retour chez Claude, par le même chemin.
+        let back = switched(Some(&reopened), CLAUDE, "sonnet");
+        assert_eq!(provider_in(Some(&back)), "claude");
+        assert!(back.get("id").is_none());
+        // Un pointeur d'avant (sans fournisseur) reste chez Claude.
+        assert_eq!(provider_in(Some(&json!({ "id": "x" }))), "claude");
+    }
+
     /// Un fil qui n'a jamais rien réglé n'invente pas de bloc vide, et une
     /// entrée de l'ancienne forme — une simple chaîne — se relit sans casser.
     #[test]
@@ -2853,60 +2592,4 @@ mod tests {
         assert_eq!(order.len(), 3);
     }
 
-    /// Un processus qui **ne lit jamais** son entrée, et qui vit assez longtemps
-    /// pour qu'on essaie de lui parler. C'est la situation exacte dans laquelle
-    /// un agent se mettait tout seul : bloqué à écrire dans un `stdout` que
-    /// personne ne vidait, donc sourd à son `stdin`.
-    fn deaf_child() -> Child {
-        let mut cmd = if cfg!(windows) {
-            let mut c = Command::new("cmd");
-            c.args(["/c", "ping", "-n", "6", "127.0.0.1"]);
-            c
-        } else {
-            let mut c = Command::new("sleep");
-            c.arg("5");
-            c
-        };
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        cmd.spawn().expect("le processus de l'épreuve n'a pas démarré")
-    }
-
-    /// **Parler à un agent qui n'écoute plus ne doit retenir personne.**
-    ///
-    /// C'est toute la raison d'être de `spawn_writer`, et la panne d'avant mot
-    /// pour mot : le tampon du tuyau plein, `write_all` attendait sans limite,
-    /// et le fil de l'interface attendait derrière elle — deux fois par jour.
-    ///
-    /// On dépose bien plus que ce qu'un tampon de tuyau peut tenir : avec
-    /// l'ancien code, la boucle ci-dessous ne serait jamais allée à son terme.
-    #[test]
-    fn writing_to_a_deaf_agent_never_blocks() {
-        let mut child = deaf_child();
-        let stdin = spawn_writer(
-            child.stdin.take().expect("l'entrée du processus"),
-            "épreuve".to_string(),
-        );
-
-        let fat = "x".repeat(64 * 1024);
-        let start = Instant::now();
-        for i in 0..8 {
-            write_msg(&stdin, json!({ "id": i, "content": fat })).expect("le dépôt doit réussir");
-        }
-        let took = start.elapsed();
-
-        let _ = child.kill();
-        let _ = child.wait();
-
-        assert!(
-            took < Duration::from_secs(1),
-            "déposer huit messages a pris {took:?} — quelque chose attend encore le tuyau"
-        );
-    }
 }
