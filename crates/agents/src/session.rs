@@ -123,6 +123,11 @@ pub struct Started {
     pub commands: Vec<SlashCommand>,
     /// On peut glisser un message dans un tour en cours.
     pub steer: bool,
+    /// La session demandée n'a pas pu être rouverte et une **neuve** a pris sa
+    /// place : `fork` (bifurquer depuis une autre conversation) ou `load` (la
+    /// sienne, introuvable). L'écran le dit plutôt que de laisser croire que
+    /// l'agent se souvient.
+    pub lost: Option<&'static str>,
 }
 
 /// La réponse à un message glissé en cours de tour.

@@ -7,7 +7,7 @@
 // testable reste donc en Rust, et ce fichier reste petit.
 //
 // Rust → ici (demandes, avec `id`) :
-//   open {cwd, model?, effort?, resume?, fork?, interrupted?, mcpServers,
+//   open {cwd, model?, effort?, resume?, fork?, mcpServers,
 //         disallowedTools, claudePath, persist?}     → {sessionId, models, commands}
 //   prompt {text, context?}                            → {}   (la fin arrive par `sdk` result)
 //   steer {text}                                       → {outcome: injected|promptRequired}
@@ -122,13 +122,9 @@ async function open(p) {
   // dès l'ouverture pour rouvrir le fil après une fermeture.
   const sessionId = resume ?? randomUUID();
   const inbox = new Inbox();
-  const env = agentEnv(
-    // Reprendre un tour coupé (l'application ou l'agent est tombé en plein
-    // tour) plutôt que de faire comme s'il était fini.
-    p.interrupted
-      ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1", CLAUDE_CODE_RESUME_REASON: "user_resume" }
-      : {}
-  );
+  // Un tour coupé ne reprend **pas** tout seul : l'écran le dit, et un bouton
+  // « Reprendre » rouvre un tour quand l'humain le décide.
+  const env = agentEnv({});
   const options = {
     cwd: p.cwd,
     pathToClaudeCodeExecutable: p.claudePath,

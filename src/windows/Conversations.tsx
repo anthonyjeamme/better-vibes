@@ -781,11 +781,11 @@ function Thread({
    * en route. Retaper « Continue » faisait le même travail en laissant dans le
    * fil une phrase qui ne veut rien dire une fois relue.
    */
-  const relaunch = useCallback(() => {
+  const relaunch = useCallback((text?: string) => {
     stick.current = true;
     pin();
     void streamOf(conv.id)
-      .prompt("", { echo: false })
+      .prompt(text ?? "", { echo: false })
       .catch(() => {});
   }, [conv.id, pin]);
 

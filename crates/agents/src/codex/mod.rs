@@ -645,6 +645,7 @@ impl Provider for Codex {
         let base = json!({ "cwd": spec.cwd, "model": model, "config": config, "ephemeral": spec.ephemeral });
 
         let mut resumed = false;
+        let mut lost = None;
         let mut thread = None;
         if let Some(resume) = &spec.resume {
             let (method, id) = match resume {
@@ -663,14 +664,15 @@ impl Provider for Codex {
                 // garde la session pour la prochaine fois.
                 Err(e) => {
                     let text = error_text(&e);
-                    let lost = text.to_lowercase().contains("not found")
+                    let missing = text.to_lowercase().contains("not found")
                         || text.to_lowercase().contains("no rollout");
-                    if matches!(resume, Resume::Load(_)) && !lost {
+                    if matches!(resume, Resume::Load(_)) && !missing {
                         return Err(fail(format!(
                             "La conversation n'a pas pu reprendre sa session Codex ({text}). Elle est intacte : réessaie."
                         )));
                     }
                     log::warn!("[codex] reprise impossible ({text}), nouveau fil");
+                    lost = Some(if matches!(resume, Resume::Fork(_)) { "fork" } else { "load" });
                 }
             }
         }
@@ -701,6 +703,7 @@ impl Provider for Codex {
                 description: Some("Compact the conversation".into()),
             }],
             steer: true,
+            lost,
         })
     }
 }

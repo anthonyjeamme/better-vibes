@@ -1676,6 +1676,7 @@ fn boot(
         "config": config,
         "commands": started.commands,
         "steer": started.steer,
+        "lost": started.lost,
     });
     let agent = Agent {
         session: started.session,

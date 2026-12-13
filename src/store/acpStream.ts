@@ -279,6 +279,12 @@ export type Entry =
        * viendra reprendre le message.
        */
       delivered?: boolean;
+      /**
+       * Le dernier tour a été coupé (l'application ou l'agent est tombé
+       * pendant qu'il tournait). Rien ne le reprend tout seul : un bouton
+       * « Reprendre » rouvre un tour quand l'humain le décide.
+       */
+      cutOff?: boolean;
     };
 
 export interface Diff {
@@ -1858,7 +1864,7 @@ export function streamOf(key: string) {
           // plein milieu a été coupé. On le dit, plutôt qu'un « prête » qui
           // laisse croire que le travail est fini.
           if (reopened?.interrupted) {
-            saved = [...saved, { kind: "error", text: translate("conversation.cutOff") }];
+            saved = [...saved, { kind: "error", text: translate("conversation.cutOff"), cutOff: true }];
           }
           // Un fork ou une commande encore « en cours » dans un fil qu'on relit
           // vient forcément d'avant la fermeture : rien ne tourne au démarrage,
@@ -1906,6 +1912,15 @@ export function streamOf(key: string) {
             ? { commands: info.commands as StreamState["commands"] }
             : {}),
         });
+        // La session demandée n'a pas pu être rouverte : une neuve a pris sa
+        // place. On le dit, plutôt que de laisser croire que l'agent se
+        // souvient de ce qui précède.
+        if (info?.lost === "fork" || info?.lost === "load") {
+          push(key, {
+            kind: "error",
+            text: translate(info.lost === "fork" ? "conversation.forkLost" : "conversation.sessionLost"),
+          });
+        }
       } catch (e) {
         // `errorText`, not `String`: a JSON-RPC error object through `String`
         // is exactly the `[object Object]` the boundary exists to prevent.

@@ -405,7 +405,6 @@ impl ClaudeSdk {
                 "effort": effort,
                 "resume": resume,
                 "fork": fork,
-                "interrupted": interrupted,
                 "mcpServers": mcp_config(&spec.mcp),
                 "disallowedTools": DISALLOWED,
                 "persist": !spec.ephemeral,
@@ -431,7 +430,9 @@ impl ClaudeSdk {
                 session.kill();
 
                 let fresh = Start { resume: None, ..spec.clone() };
-                return self.open_session(fresh, inner.host.clone());
+                let (mut started, inner) = self.open_session(fresh, inner.host.clone())?;
+                started.lost = Some(if fork { "fork" } else { "load" });
+                return Ok((started, inner));
             }
             Err(e) => return Err(fail(format!("Claude ne répond pas : {}", error_text(&e)))),
         };
@@ -455,6 +456,7 @@ impl ClaudeSdk {
             config: options,
             commands: translate::commands_of(opened.get("commands")),
             steer: true,
+            lost: None,
         };
         Ok((started, inner))
     }

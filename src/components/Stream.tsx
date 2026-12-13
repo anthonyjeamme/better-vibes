@@ -24,6 +24,10 @@ import { workingWord } from "../i18n/working";
 
 const cn = getClassName(styles);
 
+/** Ce qu'on dit à l'agent quand l'humain reprend un tour coupé. */
+const RESUME_CUT =
+  "Le tour précédent a été coupé avant la fin (l'application ou l'agent s'est arrêté). Reprends là où tu t'étais arrêté.";
+
 type ToolEntry = Extract<Entry, { kind: "tool" }>;
 /**
  * Un bloc à l'écran, et **le rang qui le désigne**.
@@ -304,7 +308,7 @@ export default function Stream({
    * on le retape, ici il est dans la mémoire de l'agent et c'est le tour qui
    * manque. Absent pour les mêmes raisons.
    */
-  onRelaunch?: () => void;
+  onRelaunch?: (text?: string) => void;
 }) {
   const groups = group(entries, from);
   // Le plan vivant prend la place du dernier plan sans réponse.
@@ -708,7 +712,7 @@ function EntryViewBase({
    */
   onResend?: (text: string) => void;
   /** Rouvrir le tour manquant sur un message déjà parvenu. Voir `Stream`. */
-  onRelaunch?: () => void;
+  onRelaunch?: (text?: string) => void;
 }) {
   if (e.kind === "tool") {
     return (
@@ -900,7 +904,7 @@ function EntryViewBase({
      * le geste qui restait à l'humain était de taper « Continue » à la main,
      * ce qui glisse une phrase de plus dans le fil pour ne rien dire.
      */
-    const resume = e.delivered && onRelaunch;
+    const resume = (e.delivered || e.cutOff) && onRelaunch;
     return (
       <div {...cn("error", { actionable: !!again || !!resume })}>
         <TriangleAlert size={14} strokeWidth={1.75} />
@@ -928,7 +932,12 @@ function EntryViewBase({
           </button>
         )}
         {resume && (
-          <button {...cn("resend")} onClick={() => onRelaunch()}>
+          <button
+            {...cn("resend")}
+            // Un tour coupé : on dit à l'agent de reprendre, sans que la
+            // phrase s'affiche dans le fil (ce n'est pas l'humain qui parle).
+            onClick={() => onRelaunch(e.cutOff ? RESUME_CUT : undefined)}
+          >
             <RotateCw size={11} strokeWidth={2} />
             {translate("stream.relaunch")}
           </button>
