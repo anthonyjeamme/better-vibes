@@ -64,7 +64,13 @@ fn main() {
         claude: engine.clone(),
         procs: Arc::new(Plain),
         files: Arc::new(NoFiles),
+        plan_usage: false,
     };
+    // `CLAUDE_LIMITS=1` : seulement les pourcentages du forfait, sans tour.
+    if std::env::var_os("CLAUDE_LIMITS").is_some() {
+        println!("limites {:?}", claude.plan_limits(dir));
+        return;
+    }
     let config = a.get(4).map(|m| vec![("model".to_string(), m.clone())]).unwrap_or_default();
     let started = claude
         .start(

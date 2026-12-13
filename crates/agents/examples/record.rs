@@ -65,6 +65,7 @@ fn provider(which: &str) -> Box<dyn Provider> {
             claude: std::env::var("CLAUDE_EXE").expect("CLAUDE_EXE"),
             procs: Arc::new(Plain),
             files: Arc::new(Disk),
+            plan_usage: false,
         }),
     }
 }

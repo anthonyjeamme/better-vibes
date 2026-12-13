@@ -201,8 +201,35 @@ async function open(p) {
   };
 }
 
+/**
+ * Les limites du forfait, telles que `/usage` les montre (5 heures, semaine,
+ * par modèle), **sans envoyer de message**.
+ *
+ * ⚠ EXPÉRIMENTAL — le seul appel de ce genre, et il est ici seul exprès. Le
+ * SDK le nomme lui-même `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET` :
+ * il peut changer de forme ou disparaître à n'importe quelle version. C'est
+ * Claude Code qui interroge claude.ai avec sa propre connexion ; nous ne
+ * lisons aucun jeton. S'il manque ou échoue, on rend `null` et l'atelier garde
+ * ce que les tours rapportent (un état sans pourcentage).
+ */
+async function planUsage() {
+  const fn = session?.q?.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+  if (typeof fn !== "function") return null;
+  try {
+    const u = await fn.call(session.q, { skipBehaviors: true });
+    if (!u?.rate_limits_available || !u.rate_limits) return null;
+    return u.rate_limits;
+  } catch (e) {
+    log("[claude] /usage indisponible :", String(e?.message || e));
+    return null;
+  }
+}
+
 const handlers = {
   open,
+  async usage() {
+    return { rateLimits: await planUsage() };
+  },
   async prompt(p) {
     const blocks = [];
     if (p.context) blocks.push({ type: "text", text: `${p.context}\n---` });

@@ -64,6 +64,7 @@ fn provider(which: &str, tape: &Path, segment: usize) -> Box<dyn Provider> {
             claude: "claude".into(),
             procs: Arc::new(Plain),
             files: Arc::new(Recorded),
+            plan_usage: false,
         }),
     }
 }

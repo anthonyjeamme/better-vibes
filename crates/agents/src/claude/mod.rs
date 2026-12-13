@@ -11,6 +11,7 @@
 //! d'API (`api_retry`), un signal de compactage qui n'est pas une phrase.
 
 pub mod translate;
+pub mod usage;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -51,6 +52,10 @@ pub struct ClaudeSdk {
     pub claude: String,
     pub procs: Arc<dyn Procs>,
     pub files: Arc<dyn SessionFiles>,
+    /// Demander à chaque fin de tour les pourcentages du forfait (⚠
+    /// expérimental, voir `usage.rs`). Éteint pour les bancs de rejeu, qui
+    /// n'ont pas cette question dans leurs bandes.
+    pub plan_usage: bool,
 }
 
 /// Ce qu'on interdit à Claude d'office.
@@ -110,6 +115,8 @@ struct Inner {
     /// Nos numéros de demande → l'identifiant de la demande du programme Node.
     asks: Mutex<HashMap<i64, Value>>,
     next_ask: AtomicI64,
+    /// Demander les pourcentages du forfait après chaque tour.
+    plan_usage: bool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -181,7 +188,24 @@ impl Inner {
         }
         if let Some((tx, outcome)) = finished {
             let _ = tx.send(outcome);
+            if self.plan_usage {
+                self.refresh_limits();
+            }
         }
+    }
+
+    /// Après un tour, les pourcentages du forfait (⚠ expérimental, voir
+    /// `usage.rs`) : demandés sur un fil à part, annoncés s'il y en a.
+    fn refresh_limits(&self) {
+        let (peer, host) = (self.peer.clone(), self.host.clone());
+        std::thread::spawn(move || {
+            if let Ok(v) = peer.request("usage", json!({}), REQUEST_TIMEOUT) {
+                let limits = usage::limits_of(v.get("rateLimits").unwrap_or(&Value::Null));
+                if !limits.is_empty() {
+                    host.event(crate::event::Event::Limits { limits });
+                }
+            }
+        });
     }
 
     fn ask(&self, id: Value) -> i64 {
@@ -248,6 +272,29 @@ impl Inner {
 pub struct ClaudeSession(Arc<Inner>);
 
 impl ClaudeSdk {
+    /// Les pourcentages du forfait **sans envoyer de message** (⚠
+    /// expérimental, voir `usage.rs`) : une session jetable s'ouvre, répond,
+    /// se ferme. Vide si Claude Code ne sait pas (ou plus) le dire.
+    pub fn plan_limits(&self, cwd: &str) -> Result<Vec<crate::event::Limit>, String> {
+        let host: Arc<dyn Host> = Arc::new(crate::oneshot::Quiet);
+        let (started, inner) = self.open_session(
+            Start {
+                cwd: cwd.into(),
+                root: cwd.into(),
+                resume: None,
+                mcp: vec![],
+                config: vec![],
+                trusted: false,
+                ephemeral: true,
+            },
+            host,
+        )?;
+        let answer = inner.peer.request("usage", json!({}), REQUEST_TIMEOUT);
+        started.session.kill_now();
+        let v = answer.map_err(|e| error_text(&e))?;
+        Ok(usage::limits_of(v.get("rateLimits").unwrap_or(&Value::Null)))
+    }
+
     fn spawn(&self, cwd: &str) -> Result<Child, String> {
         let mut cmd = self.launcher.command();
         cmd.current_dir(cwd)
@@ -272,6 +319,12 @@ impl Provider for ClaudeSdk {
     }
 
     fn start(&self, spec: Start, host: Arc<dyn Host>) -> Result<Started, String> {
+        self.open_session(spec, host).map(|(started, _)| started)
+    }
+}
+
+impl ClaudeSdk {
+    fn open_session(&self, spec: Start, host: Arc<dyn Host>) -> Result<(Started, Arc<Inner>), String> {
         let mut child = self.spawn(&spec.cwd)?;
         let stdin = child.stdin.take().ok_or("pas de stdin")?;
         let stdout = child.stdout.take().ok_or("pas de stdout")?;
@@ -299,6 +352,7 @@ impl Provider for ClaudeSdk {
             }),
             asks: Mutex::new(HashMap::new()),
             next_ask: AtomicI64::new(1),
+            plan_usage: self.plan_usage && !spec.ephemeral,
         });
         {
             let me = inner.clone();
@@ -355,7 +409,7 @@ impl Provider for ClaudeSdk {
                 session.kill();
 
                 let fresh = Start { resume: None, ..spec.clone() };
-                return self.start(fresh, inner.host.clone());
+                return self.open_session(fresh, inner.host.clone());
             }
             Err(e) => return Err(fail(format!("Claude ne répond pas : {}", error_text(&e)))),
         };
@@ -372,14 +426,15 @@ impl Provider for ClaudeSdk {
             options_of(&st.models, &st.model, st.effort.as_deref())
         };
 
-        Ok(Started {
+        let started = Started {
             session: Arc::new(session),
             resumed,
             interrupted,
             config: options,
             commands: translate::commands_of(opened.get("commands")),
             steer: true,
-        })
+        };
+        Ok((started, inner))
     }
 }
 

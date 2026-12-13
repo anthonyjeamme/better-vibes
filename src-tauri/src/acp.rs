@@ -1249,6 +1249,9 @@ fn claude_provider(app: &AppHandle) -> Result<agents::claude::ClaudeSdk, String>
         claude: engine.to_string_lossy().to_string(),
         procs: Arc::new(AppProcs),
         files: Arc::new(ClaudeFiles),
+        // Les pourcentages du forfait après chaque tour (expérimental, voir
+        // `agents::claude::usage`).
+        plan_usage: true,
     })
 }
 
@@ -1391,19 +1394,11 @@ pub(crate) fn app_procs() -> Arc<dyn Procs> {
     Arc::new(AppProcs)
 }
 
-/// Un tour minuscule chez Claude, pour qu'il rapporte ses limites : « OK »
-/// sur le modèle le moins cher, dans une session jetable. C'est le bouton
-/// « rafraîchir » du forfait, quand aucun tour n'a eu lieu depuis longtemps.
-pub(crate) fn claude_ping(app: &AppHandle, cwd: &str) -> Result<Vec<agents::Limit>, String> {
-    let provider = claude_provider(app)?;
-    let answer = agents::oneshot::ask(
-        &provider,
-        cwd,
-        "Réponds seulement : OK",
-        agents::oneshot::Tier::Fast,
-        crate::plan::PING_TIMEOUT,
-    )?;
-    Ok(answer.limits)
+/// Les pourcentages du forfait Claude, **sans envoyer de message** : le bouton
+/// « rafraîchir ». ⚠ Expérimental — voir `agents::claude::usage` ; une liste
+/// vide veut dire que Claude Code ne sait pas (ou plus) le dire.
+pub(crate) fn claude_limits(app: &AppHandle, cwd: &str) -> Result<Vec<agents::Limit>, String> {
+    claude_provider(app)?.plan_limits(cwd)
 }
 
 /// Le fournisseur des agents ponctuels d'un dossier : celui de la conversation

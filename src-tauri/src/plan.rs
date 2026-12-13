@@ -12,19 +12,18 @@
 //! l'hôte les range ici (`remember`), et on garde **la dernière valeur connue**
 //! sur le disque pour la jauge.
 //!
-//! **On ne lit plus le jeton de Claude Code**, et on n'appelle plus l'adresse
-//! non publique d'Anthropic qui servait à ça. Pour rafraîchir à froid (le
-//! bouton), on demande à Codex ses limites (gratuit, sans tour), et on fait
-//! répondre « OK » à Claude sur son modèle le moins cher : ce tour minuscule
-//! rapporte les limites avec lui.
-//!
-//! **Dans le doute, on ne montre pas de chiffre.** Claude ne donne souvent
-//! qu'un état (« autorisé », « proche », « atteint ») sans pourcentage : on
-//! montre l'état, on n'invente pas de pourcentage.
+//! **On ne lit pas le jeton de Claude Code**, et on n'appelle aucune adresse
+//! nous-mêmes. Les événements de Claude ne donnent souvent qu'un état
+//! (« autorisé », « proche », « atteint ») ; ses **pourcentages** viennent des
+//! chiffres de `/usage`, demandés au SDK après chaque tour et au bouton
+//! « rafraîchir » — ⚠ une fonction expérimentale du SDK, isolée dans
+//! `agents::claude::usage` et `planUsage` (`sidecar/claude.mjs`). Si elle
+//! échoue ou disparaît, on garde l'état : on n'invente pas de pourcentage.
+//! Codex donne les siens sans tour (`account/rateLimits/read`).
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
-use std::time::Duration;
+
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
@@ -125,8 +124,20 @@ pub fn remember(app: &tauri::AppHandle, provider: &str, limits: &[agents::Limit]
     let map = guard.get_or_insert_with(Known::new);
     let mine = map.entry(provider.to_string()).or_default();
     for l in limits {
-        let s = shaped(provider, l);
-        mine.insert(s.kind.clone() + s.scope.as_deref().unwrap_or(""), s);
+        let mut s = shaped(provider, l);
+        let key = s.kind.clone() + s.scope.as_deref().unwrap_or("");
+        // Un état sans pourcentage (ce que les tours de Claude rapportent)
+        // ne fait pas oublier le pourcentage qu'on avait pour la même
+        // fenêtre : il n'en dit simplement pas plus.
+        if s.percent.is_none() {
+            if let Some(old) = mine.get(&key).filter(|o| o.resets_at == s.resets_at || s.resets_at.is_empty()) {
+                s.percent = old.percent;
+                if s.severity == "normal" {
+                    s.severity = old.severity.clone();
+                }
+            }
+        }
+        mine.insert(key, s);
     }
     if let (Some(p), Ok(raw)) = (path(app), serde_json::to_string(&*map)) {
         let _ = crate::fsx::write_atomic(p, raw);
@@ -168,10 +179,10 @@ pub fn plan_cached(app: tauri::AppHandle) -> Option<Plan> {
     (!plan.limits.is_empty()).then_some(plan)
 }
 
-/// Le forfait. `refresh` (le bouton) va chercher des chiffres frais : Codex
-/// les donne sans tour ; Claude, en répondant « OK » sur son modèle le moins
-/// cher. Sans `refresh` (une fin de tour), on rend ce que les tours ont déjà
-/// rapporté — ils viennent de le faire.
+/// Le forfait. `refresh` (le bouton) va chercher des chiffres frais, sans
+/// aucun tour : Codex par `app-server`, Claude par `/usage` (expérimental).
+/// Sans `refresh` (une fin de tour), on rend ce que la session vient de
+/// rapporter.
 ///
 /// **`async` is mandatory**: a process and a network call on the main thread
 /// would freeze the whole window (§10).
@@ -195,10 +206,12 @@ pub async fn plan_read(app: tauri::AppHandle, refresh: Option<bool>) -> Result<P
                 }
             }
         });
-        match crate::acp::claude_ping(&app, &cwd) {
+        // Repli propre : rien d'utilisable, on garde ce que les tours ont
+        // rapporté (un état sans pourcentage).
+        match crate::acp::claude_limits(&app, &cwd) {
             Ok(l) if !l.is_empty() => remember(&app, "claude", &l),
-            Ok(_) => log::info!("[plan] Claude n'a rapporté aucune limite"),
-            Err(e) => log::warn!("[plan] tour de rafraîchissement Claude impossible : {e}"),
+            Ok(_) => log::info!("[plan] Claude ne donne pas ses pourcentages : on garde l'état connu"),
+            Err(e) => log::warn!("[plan] pourcentages Claude illisibles : {e}"),
         }
         let _ = codex.join();
         snapshot(&app)
@@ -207,8 +220,6 @@ pub async fn plan_read(app: tauri::AppHandle, refresh: Option<bool>) -> Result<P
     .map_err(|e| format!("reading plan usage was interrupted: {e}"))
 }
 
-/// Le délai d'un tour de rafraîchissement : il ne fait que répondre « OK ».
-pub const PING_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[cfg(test)]
 mod tests {

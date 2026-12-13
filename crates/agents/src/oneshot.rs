@@ -131,3 +131,21 @@ mod tests {
         assert_eq!(Tier::from_alias(Some("sonnet")), Tier::Solid);
     }
 }
+
+/// Un hôte qui ne garde rien et refuse tout : pour une session ouverte
+/// seulement pour poser une question au fournisseur, sans tour.
+pub struct Quiet;
+
+impl Host for Quiet {
+    fn event(&self, _: Event) {}
+    fn permission(&self, _: &Permission) -> Verdict {
+        Verdict::Refuse
+    }
+    fn elicitation(&self, _: i64, _: &Value) -> Option<Value> {
+        Some(json!({ "action": "decline" }))
+    }
+    fn closed(&self) {}
+    fn trusted(&self) -> bool {
+        false
+    }
+}
