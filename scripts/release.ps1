@@ -1,5 +1,13 @@
 ﻿# Publier une version : construire, signer, produire le manifeste, envoyer sur R2.
 #
+# **EN SECOURS SEULEMENT.** La voie normale est le workflow GitHub
+# `.github/workflows/publication.yml`, déclenché par un tag `vX.Y.Z` annoté :
+# il publie Windows ET macOS. Ce script ne construit que Windows, et son
+# `latest.json` n'annonce que Windows : lancé après une publication par
+# GitHub, il retire macOS du manifeste, et les Mac ne voient plus aucune mise
+# à jour jusqu'à la suivante. Ne jamais publier par les deux voies pour une
+# même version, ni pendant qu'un workflow de publication tourne.
+#
 #   .\scripts\release.ps1 -Notes "Groupes de projets, icônes, mise à jour"
 #   .\scripts\release.ps1 -Notes "..." -NoUpload   # construire seulement
 #   .\scripts\release.ps1 -Notes "..." -Bump patch # 0.1.0 -> 0.1.1, puis publier
