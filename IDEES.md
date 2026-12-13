@@ -8,6 +8,10 @@ Statuts : **en cours** · **à faire** · **à réfléchir**
 - **à réfléchir** — Plus tard : passer Claude Code sur le SDK direct derrière cette même brique, en s'inspirant de t3code (tests par sessions enregistrées et rejouées, compaction, limites, reprise de tour).
 - **à faire** — Mode « lecture seule » formel par conversation : un vrai réglage appliqué par les permissions (pas d'écriture de fichiers, commandes en lecture seule), exposé comme interrupteur dans l'outil MCP d'envoi, traduit par fournisseur (sandbox read-only Codex, outils d'écriture bloqués côté Claude).
 
+## Profils
+
+- **à faire** — Profils par projet, définis dans `.better-vibes` et versionnés (ex. développeur, product owner, non technique) : consignes de comportement (ex. « explique la cause simplement avant de corriger, une seule vérification ciblée ») et éventuellement droits (ex. pas de migrations sans relecture). Au premier lancement, Better Vibes demande « tu es quel profil ? » ; le choix reste sur la machine, jamais versionné. Les consignes sont injectées dans chaque conversation, quel que soit le fournisseur (Claude ou Codex) ; l'AGENTS.md du projet peut pointer vers ces fichiers.
+
 ## Comptes et quotas
 
 - **à faire** — Retirer `ANTHROPIC_API_KEY` de l'environnement des agents (ou avertir) pour rester sur le forfait ; ne pas lire le jeton Claude pour le quota.
