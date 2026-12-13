@@ -3,11 +3,11 @@
 #   git tag -a v0.5.2 -m "Ce qui a changé, en français"
 #   git push origin v0.5.2
 #
-# Même chaîne que `scripts/release.ps1`, à trois plateformes au lieu d'une :
+# Même chaîne que `scripts/release.ps1`, étendue à macOS :
 #   1. vérifier que le tag, la version du dépôt et les notes tiennent ;
-#   2. construire et signer en parallèle sur Windows, macOS (Apple Silicon et
-#      Intel) et Linux, les installateurs attachés à une release GitHub
-#      en brouillon ;
+#   2. construire et signer en parallèle sur Windows et macOS (Apple Silicon
+#      et Intel ; Linux est prêt mais désactivé), les installateurs attachés
+#      à une release GitHub en brouillon ;
 #   3. pousser sur R2 (dl.bettervibes.app) les fichiers, `history.json`, puis
 #      `latest.json` — c'est lui que lisent les installations existantes pour
 #      se mettre à jour — et seulement alors sortir la release du brouillon.
@@ -94,10 +94,14 @@ jobs:
             os: macos-latest
             args: "--target x86_64-apple-darwin"
             tests: false # compilé en croisé sur une machine Apple Silicon
-          - nom: linux
-            os: ubuntu-22.04
-            args: ""
-            tests: true
+          # Linux : désactivé, on ne publie que Windows et macOS pour
+          # l'instant. Pour le réactiver, décommenter ces quatre lignes — les
+          # dépendances système, `tauri.linux.conf.json` et l'entrée
+          # `linux-x86_64` de `latest.json` suivent d'eux-mêmes.
+          # - nom: linux
+          #   os: ubuntu-22.04
+          #   args: ""
+          #   tests: true
     name: construire (${{ matrix.nom }})
     runs-on: ${{ matrix.os }}
     steps:
@@ -138,6 +142,16 @@ jobs:
       # tente la signature dès qu'elles sont définies, même vides. Sans
       # certificat, signature ad hoc — l'app se lance, mais macOS demande un
       # clic droit > Ouvrir la première fois.
+      #
+      # **Le certificat doit venir d'Apple, et pas pour Gatekeeper : pour le
+      # trousseau.** Une entrée du trousseau retient qui l'a créée (sa
+      # « partition »). securityd ne donne une identité stable — `teamid:` —
+      # qu'au code signé par une chaîne Apple (Developer ID, ou Apple
+      # Development) ; tout le reste, auto-signé compris, reçoit
+      # `cdhash:<empreinte du binaire>`, qui change à chaque compilation. Voir
+      # `partitionIdForProcess` dans `securityd/src/clientid.cpp` (Apple,
+      # sources ouvertes). Un certificat auto-signé ne supprime donc pas la
+      # demande d'accès après chaque mise à jour.
       - name: Signature Apple
         if: runner.os == 'macOS'
         env:
