@@ -86,6 +86,8 @@ struct Inner {
     state: Mutex<State>,
     asks: Mutex<HashMap<i64, (Value, AskKind)>>,
     next_ask: AtomicI64,
+    /// Qui attend la fin d'une connexion au compte (`account/login/completed`).
+    login: Mutex<Option<Sender<Value>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -231,6 +233,12 @@ impl Inner {
     }
 
     fn notification(&self, method: &str, p: &Value) {
+        if method == "account/login/completed" {
+            if let Some(tx) = lock(&self.login).take() {
+                let _ = tx.send(p.clone());
+            }
+            return;
+        }
         let mut events = Vec::new();
         let mut finished: Option<(Turn, TurnOutcome)> = None;
         {
@@ -372,6 +380,42 @@ impl Inner {
 
 pub struct CodexSession(Arc<Inner>);
 
+/// Un hôte muet, pour les questions qu'on pose à `app-server` sans ouvrir de
+/// conversation (modèles, compte, limites).
+struct Mute;
+impl Host for Mute {
+    fn event(&self, _: crate::event::Event) {}
+    fn permission(&self, _: &Permission) -> Verdict {
+        Verdict::Refuse
+    }
+    fn elicitation(&self, _: i64, _: &Value) -> Option<Value> {
+        Some(json!({ "action": "cancel" }))
+    }
+    fn closed(&self) {}
+    fn trusted(&self) -> bool {
+        false
+    }
+}
+
+/// Le compte connecté à Codex.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    /// `chatgpt` (un abonnement) ou `apiKey` (payé à l'usage).
+    pub kind: String,
+    /// `plus`, `pro`… quand c'est un abonnement.
+    pub plan: Option<String>,
+}
+
+/// La réponse de `account/read`.
+pub fn account_of(v: &Value) -> Option<Account> {
+    let a = v.get("account").filter(|a| a.is_object())?;
+    Some(Account {
+        kind: a.get("type").and_then(Value::as_str).unwrap_or("unknown").to_string(),
+        plan: a.get("planType").and_then(Value::as_str).map(str::to_string),
+    })
+}
+
 impl Codex {
     fn spawn(&self, cwd: &str) -> Result<Child, String> {
         let mut cmd = self.launcher.command();
@@ -420,6 +464,7 @@ impl Codex {
             }),
             asks: Mutex::new(HashMap::new()),
             next_ask: AtomicI64::new(1),
+            login: Mutex::new(None),
         });
         {
             let me = inner.clone();
@@ -444,20 +489,6 @@ impl Codex {
 
     /// Les modèles proposés au compte connecté, sans ouvrir de conversation.
     pub fn models(&self, cwd: &str) -> Result<Vec<Model>, String> {
-        struct Mute;
-        impl Host for Mute {
-            fn event(&self, _: crate::event::Event) {}
-            fn permission(&self, _: &Permission) -> Verdict {
-                Verdict::Refuse
-            }
-            fn elicitation(&self, _: i64, _: &Value) -> Option<Value> {
-                Some(json!({ "action": "cancel" }))
-            }
-            fn closed(&self) {}
-            fn trusted(&self) -> bool {
-                false
-            }
-        }
         let inner = self.open(cwd, Arc::new(Mute))?;
         let session = CodexSession(inner.clone());
         let out = list_models(&inner.peer);
@@ -465,23 +496,56 @@ impl Codex {
         out
     }
 
+    /// Le compte connecté à Codex, demandé à `app-server` (`account/read`) :
+    /// `None` quand personne n'est connecté.
+    pub fn account(&self, cwd: &str) -> Result<Option<Account>, String> {
+        let inner = self.open(cwd, Arc::new(Mute))?;
+        let session = CodexSession(inner.clone());
+        let out = inner
+            .peer
+            .request("account/read", json!({}), REQUEST_TIMEOUT)
+            .map(|v| account_of(&v))
+            .map_err(|e| error_text(&e));
+        session.kill();
+        out
+    }
+
+    /// Se connecter avec un compte ChatGPT : Codex donne l'adresse de sa page
+    /// de connexion, `open` l'ouvre dans le navigateur, et on attend que la
+    /// personne ait fini (au plus `wait`).
+    pub fn login(&self, cwd: &str, open: impl FnOnce(&str), wait: Duration) -> Result<Option<Account>, String> {
+        let inner = self.open(cwd, Arc::new(Mute))?;
+        let session = CodexSession(inner.clone());
+        let run = || -> Result<Option<Account>, String> {
+            let (tx, rx) = channel();
+            *lock(&inner.login) = Some(tx);
+            let started = inner
+                .peer
+                .request("account/login/start", json!({ "type": "chatgpt" }), REQUEST_TIMEOUT)
+                .map_err(|e| error_text(&e))?;
+            let url = started
+                .get("authUrl")
+                .and_then(Value::as_str)
+                .ok_or("Codex n'a pas donné de page de connexion")?;
+            open(url);
+            let done = rx.recv_timeout(wait).map_err(|_| "connexion non terminée à temps".to_string())?;
+            if done.get("success").and_then(Value::as_bool) != Some(true) {
+                return Err(done.get("error").and_then(Value::as_str).unwrap_or("connexion refusée").to_string());
+            }
+            inner
+                .peer
+                .request("account/read", json!({}), REQUEST_TIMEOUT)
+                .map(|v| account_of(&v))
+                .map_err(|e| error_text(&e))
+        };
+        let out = run();
+        session.kill();
+        out
+    }
+
     /// Les limites du forfait, demandées à Codex sans ouvrir de conversation
     /// (`account/rateLimits/read`) : rien n'est consommé.
     pub fn limits(&self, cwd: &str) -> Result<Vec<crate::event::Limit>, String> {
-        struct Mute;
-        impl Host for Mute {
-            fn event(&self, _: crate::event::Event) {}
-            fn permission(&self, _: &Permission) -> Verdict {
-                Verdict::Refuse
-            }
-            fn elicitation(&self, _: i64, _: &Value) -> Option<Value> {
-                Some(json!({ "action": "cancel" }))
-            }
-            fn closed(&self) {}
-            fn trusted(&self) -> bool {
-                false
-            }
-        }
         let inner = self.open(cwd, Arc::new(Mute))?;
         let session = CodexSession(inner.clone());
         let out = inner
@@ -800,6 +864,13 @@ impl Session for CodexSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_compte_sans_l_adresse() {
+        let v = json!({ "account": { "type": "chatgpt", "email": "x@y.z", "planType": "plus" }, "requiresOpenaiAuth": true });
+        assert_eq!(account_of(&v), Some(Account { kind: "chatgpt".into(), plan: Some("plus".into()) }));
+        assert_eq!(account_of(&json!({ "account": null, "requiresOpenaiAuth": true })), None);
+    }
 
     #[test]
     fn les_choix_suivent_ce_que_codex_offre() {

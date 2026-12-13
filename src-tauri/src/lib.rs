@@ -479,6 +479,7 @@ pub fn run() {
             plan::plan_read,
             plan::plan_cached,
             about::about,
+            about::codex_login,
             mcp::ask_answer,
             mcp::mcp_reply,
             attachments::file_thumb,

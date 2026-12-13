@@ -338,10 +338,18 @@ const en = {
     off: "stopped",
   },
 
+  providers: {
+    login: "Sign in",
+    waitingLogin: "Signing in in the browser…",
+    copy: "Copy",
+    copied: "Copied",
+  },
+
   onboarding: {
+    needOne: "At least Claude Code or Codex, installed and signed in, is needed to continue.",
     hello: "Welcome to better-vibes",
     checksLead:
-      "The tool drives the Claude Code installed on this machine — it doesn't bundle it. Here is what has to be in place.",
+      "The tool drives the agents installed on this machine — Claude Code, Codex, or both. At least one is needed, installed and signed in.",
     recheck: "Check again",
     next: "Continue",
     youTitle: "Who are you?",

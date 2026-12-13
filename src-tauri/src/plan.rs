@@ -161,15 +161,6 @@ fn snapshot(app: &tauri::AppHandle) -> Plan {
     }
 }
 
-/// Y a-t-il un compte Claude connecté sur cette machine ?
-///
-/// **On ne le lit plus.** Le seul moyen de le savoir sans demander était le
-/// fichier de jetons de Claude Code, et on n'y touche plus. `None` veut dire
-/// « on ne sait pas » : l'accueil se tait plutôt que d'affirmer.
-pub(crate) fn account() -> Option<bool> {
-    None
-}
-
 /// Les derniers chiffres connus, sans rien demander à personne.
 #[tauri::command]
 pub fn plan_cached(app: tauri::AppHandle) -> Option<Plan> {

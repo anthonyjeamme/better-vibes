@@ -339,10 +339,18 @@ const fr: Partial_<Catalogue> = {
     off: "arrêté",
   },
 
+  providers: {
+    login: "Se connecter",
+    waitingLogin: "Connexion dans le navigateur…",
+    copy: "Copier",
+    copied: "Copié",
+  },
+
   onboarding: {
+    needOne: "Il faut au moins Claude Code ou Codex, installé et connecté, pour continuer.",
     hello: "Bienvenue dans better-vibes",
     checksLead:
-      "L'outil pilote le Claude Code installé sur cette machine — il ne l'embarque pas. Voici ce qui doit être en place.",
+      "L'outil pilote les agents installés sur cette machine — Claude Code, Codex, ou les deux. Il en faut au moins un, installé et connecté.",
     recheck: "Revérifier",
     next: "Continuer",
     youTitle: "Tu es qui ?",
