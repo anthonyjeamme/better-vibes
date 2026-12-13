@@ -2,6 +2,19 @@
 
 Statuts : **en cours** · **à faire** · **à réfléchir**
 
+## Prochains chantiers
+
+1. **Séparation serveur / client** — **à faire**
+   - But : les agents tournent dans un serveur indépendant de Tauri ; une seule interface web pour mobile et desktop.
+   - Périmètre : serveur en service système, interface de mobile.bettervibes.app, Tauri réduit à une coquille, installeur « serveur seulement ». La brique `agents` sans Tauri de la branche `codex-fournisseur` prépare le terrain.
+   - Détail : section « Architecture serveur / client ».
+2. **Profils par projet** — **à faire**
+   - Voir la section « Profils ».
+3. **Connexion directe téléphone ↔ PC par tunnel Cloudflare** — **à faire**
+   - But : le téléphone parle au serveur du PC sans passer par Supabase.
+   - Périmètre : tunnel Cloudflare (HTTPS, aucun port ouvert), authentification solide, connecteur MCP branché dessus, accès aux sites locaux. Supabase ne garde que comptes et historique.
+   - Détail : section « Architecture serveur / client ».
+
 ## Agents et fournisseurs
 
 - **en cours** — Support Codex via `codex app-server`, derrière une brique commune « fournisseur d'agent » avec un format d'événements à nous.
@@ -23,8 +36,8 @@ Statuts : **en cours** · **à faire** · **à réfléchir**
 
 ## Architecture serveur / client
 
-- **à réfléchir** — Séparer serveur et client : un serveur (service système, démarre avec la machine) fait tourner les agents ; une seule interface web responsive (celle de mobile.bettervibes.app, sur Vercel) pour mobile et desktop, connectée à son serveur ; Tauri devient une coquille qui lance/détecte le serveur local et s'y branche ; installeur avec option « serveur seulement ».
-- **à réfléchir** — Accès direct au serveur sans Supabase : adresse publique via tunnel Cloudflare (HTTPS, aucun port ouvert) avec authentification solide ; connecteur MCP branché directement dessus ; accès aux sites locaux de la machine. Alternative embarquée : iroh (pair-à-pair en Rust). Supabase ne garde que comptes et historique.
+- **à faire** — Séparer serveur et client : un serveur (service système, démarre avec la machine) fait tourner les agents ; une seule interface web responsive (celle de mobile.bettervibes.app, sur Vercel) pour mobile et desktop, connectée à son serveur ; Tauri devient une coquille qui lance/détecte le serveur local et s'y branche ; installeur avec option « serveur seulement ».
+- **à faire** — Accès direct au serveur sans Supabase : adresse publique via tunnel Cloudflare (HTTPS, aucun port ouvert) avec authentification solide ; connecteur MCP branché directement dessus ; accès aux sites locaux de la machine. Alternative embarquée : iroh (pair-à-pair en Rust). Supabase ne garde que comptes et historique.
 - **à réfléchir** — Répartition entre machines (mini PC toujours allumé pour les agents, gros PC pour le GPU) : Better Vibes choisit la machine.
 
 ## Distribution
