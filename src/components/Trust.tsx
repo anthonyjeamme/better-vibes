@@ -93,7 +93,7 @@ export default function Trust({ projectId }: { projectId: string }) {
         </p>
 
         <p {...cn("where")}>
-          <code>.better-vibes/settings.json</code>
+          <code>trust.json</code>
           <span>{t("trust.where")}</span>
         </p>
 

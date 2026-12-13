@@ -1181,8 +1181,7 @@ impl Host for AppHost {
     /// « Laisser faire », **pour ce fournisseur-ci** : relu à chaque demande,
     /// donc changer d'avis vaut tout de suite. Voir `trust.rs`.
     fn trusted(&self) -> bool {
-        let store = self.app.state::<crate::projects::SharedStore>();
-        crate::trust::trusted(&store, &self.project_id, &self.provider)
+        crate::trust::trusted(&self.app, &self.project_id, &self.provider)
     }
 }
 

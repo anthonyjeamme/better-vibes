@@ -15,6 +15,7 @@ pub mod fsgate;
 pub mod history;
 pub mod oneshot;
 pub mod rpc;
+pub mod scrub;
 pub mod session;
 pub mod testkit;
 

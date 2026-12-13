@@ -605,12 +605,12 @@ const fr: Partial_<Catalogue> = {
     subtitle: "Une fois pour ce projet, et on n'y revient plus.",
     lead: "Par défaut, Claude Code s'arrête devant chaque commande et chaque écriture pour réclamer un clic. Tu peux lui confier ce dossier une bonne fois : il agit sans demander, et tu lis ce qu'il a fait.",
     warn: "Ça vaut pour tout ce qu'il fait ici — écrire, supprimer, lancer des commandes, publier. Il n'y aura plus de fenêtre pour t'arrêter.",
-    where: "est écrit dans les réglages du projet, une réponse par fournisseur (Claude, Codex). Ce fichier est dans le dépôt : qui le clone hérite de la réponse.",
+    where: "reste sur cette machine, dans les réglages de l'application, une réponse par fournisseur (Claude, Codex) : il ne part pas avec le dépôt, et qui le clone se verra poser la question à son tour.",
     keepAsking: "Qu'il demande",
     grant: "Le laisser faire",
     setting: "Demandes de permission",
     settingHint:
-      "Écrit dans `.better-vibes/settings.json` (`trust.claude`, `trust.codex`). Il décide si l'agent s'arrête pour demander avant d'agir, relu à chaque demande.",
+      "Gardé sur cette machine (`trust.json`, dans les réglages de l'application), une réponse par fournisseur — jamais dans le dépôt. Il décide si l'agent s'arrête pour demander avant d'agir, relu à chaque demande.",
     otherMode: "Réglé sur « {mode} » dans .claude/settings.json ou settings.local.json.",
   },
 

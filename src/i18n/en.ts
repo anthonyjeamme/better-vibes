@@ -603,12 +603,12 @@ const en = {
     subtitle: "Once for this project, and never again.",
     lead: "By default Claude Code stops before every command and every write to ask for a click. You can hand it this folder once and for all: it acts without asking, and you read what it did.",
     warn: "This covers everything it does here — writing, deleting, running commands, publishing. No window will stop it.",
-    where: "is written in the project settings, one answer per provider (Claude, Codex). This file is in the repository: whoever clones it inherits the answer.",
+    where: "stays on this machine, in the application settings, one answer per provider (Claude, Codex): it doesn't travel with the repository, and whoever clones it gets asked in turn.",
     keepAsking: "Let it ask",
     grant: "Let it work",
     setting: "Permission prompts",
     settingHint:
-      "Written in `.better-vibes/settings.json` (`trust.claude`, `trust.codex`). It decides whether the agent stops to ask before acting, read again at every request.",
+      "Kept on this machine (`trust.json`, in the application settings), one answer per provider — never in the repository. It decides whether the agent stops to ask before acting, read again at every request.",
     otherMode: "Set to “{mode}” in .claude/settings.json or settings.local.json.",
   },
 

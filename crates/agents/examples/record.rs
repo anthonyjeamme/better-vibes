@@ -78,75 +78,29 @@ fn slow() -> &'static str {
     }
 }
 
-fn scrub(raw: &str, work: &Path) -> String {
-    let mut out = raw.to_string();
-    let mut swap = |from: &str, to: &str| {
-        if from.len() > 3 {
-            // Le chemin tel quel, avec ses barres doublées (JSON), et à l'endroit.
-            for v in [from.to_string(), from.replace('\\', "\\\\"), from.replace('\\', "/")] {
-                out = out.replace(&v, to);
-            }
-        }
-    };
-    swap(&work.to_string_lossy(), "<workspace>");
-    // Le dossier de travail tel que Claude Code le range (`C--Users-…`).
-    swap(&agents::history::claude::encode(work), "<workspace-encoded>");
-    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-        swap(&home.to_string_lossy(), "<home>");
-    }
-    // Le nom d'utilisateur, même découpé au milieu d'un chemin par le flux.
-    for var in ["USERNAME", "USER"] {
-        if let Some(name) = std::env::var(var).ok().filter(|n| n.len() > 2) {
-            out = out.replace(&name, "user");
-        }
-    }
-    // Toute adresse électronique : elle peut venir des instructions de
-    // l'humain, que le modèle reprend dans un résumé.
-    out = emails_out(&out);
-    // L'adresse du compte, où qu'elle apparaisse.
-    let key = "\"email\":\"";
-    let mut pos = 0;
-    while let Some(i) = out[pos..].find(key) {
-        let start = pos + i + key.len();
-        let Some(len) = out[start..].find('"') else { break };
-        out.replace_range(start..start + len, "user@example.invalid");
-        pos = start + "user@example.invalid".len();
-    }
-    out
-}
-
-/// Remplace tout ce qui ressemble à une adresse électronique.
-fn emails_out(s: &str) -> String {
-    let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-');
-    let chars: Vec<char> = s.chars().collect();
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '@' {
-            let mut a = out.len();
-            while a > 0 && out[..a].chars().last().is_some_and(word) {
-                a -= out[..a].chars().last().unwrap().len_utf8();
-            }
-            let mut b = i + 1;
-            while b < chars.len() && word(chars[b]) {
-                b += 1;
-            }
-            let domain: String = chars[i + 1..b].iter().collect();
-            if a < out.len() && domain.contains('.') {
-                out.truncate(a);
-                out.push_str("user@example.invalid");
-                i = b;
-                continue;
-            }
-        }
-        out.push(chars[i]);
-        i += 1;
-    }
-    out
+/// Ce qui est personnel ici : la machine, plus le dossier de travail (sous
+/// ses deux écritures, telle quelle et telle que Claude Code la range).
+fn personal(work: &Path) -> agents::scrub::Personal {
+    let mut p = agents::scrub::Personal::of_this_machine();
+    p.paths.insert(0, (work.to_string_lossy().to_string(), "<workspace>".into()));
+    p.paths.insert(1, (agents::history::claude::encode(work), "<workspace-encoded>".into()));
+    p
 }
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    // `record scrub <bande>…` : renettoie des bandes déjà enregistrées.
+    if a.first().map(String::as_str) == Some("scrub") {
+        let p = agents::scrub::Personal::of_this_machine();
+        for f in &a[1..] {
+            let raw = std::fs::read_to_string(f).expect("bande");
+            let clean = agents::scrub::tape(&raw, &p);
+            let left = agents::scrub::leaks(&clean, &p);
+            std::fs::write(f, &clean).unwrap();
+            println!("{f} : {}", if left.is_empty() { "propre".to_string() } else { format!("RESTE {left:?}") });
+        }
+        return;
+    }
     let (which, scenario, dir) = (a[0].as_str(), a[1].as_str(), PathBuf::from(&a[2]));
     let work = PathBuf::from(std::env::var("RECORD_WORKDIR").expect("RECORD_WORKDIR"));
     let _ = std::fs::remove_dir_all(&work);
@@ -181,6 +135,10 @@ fn main() {
     println!("{scenario} : {summary}");
 
     let raw = std::fs::read_to_string(&tape).expect("bande");
-    std::fs::write(&tape, scrub(&raw, &work)).unwrap();
+    let p = personal(&work);
+    let clean = agents::scrub::tape(&raw, &p);
+    let left = agents::scrub::leaks(&clean, &p);
+    assert!(left.is_empty(), "il reste du personnel dans la bande : {left:?}");
+    std::fs::write(&tape, clean).unwrap();
     println!("bande : {} ({} lignes)", tape.display(), raw.lines().count());
 }

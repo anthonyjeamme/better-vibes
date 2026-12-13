@@ -193,3 +193,20 @@ fn claude_limits() {
     assert!(limits.iter().any(|l| l.status.as_deref() == Some("rejected")), "{limits:?}");
     assert!(run.turns[0].is_err(), "un tour refusé pour limite atteinte est un échec");
 }
+
+/// Aucune bande ne garde rien de personnel : connecteurs, instructions,
+/// chemins, nom d'utilisateur, nom de la machine, adresses.
+#[test]
+fn les_bandes_ne_disent_rien_de_personnel() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("tapes");
+    let me = agents::scrub::Personal::of_this_machine();
+    let mut dirty = vec![];
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let raw = std::fs::read_to_string(entry.path()).unwrap_or_default();
+        let left = agents::scrub::leaks(&raw, &me);
+        if !left.is_empty() {
+            dirty.push(format!("{} : {left:?}", entry.file_name().to_string_lossy()));
+        }
+    }
+    assert!(dirty.is_empty(), "{dirty:#?}");
+}
