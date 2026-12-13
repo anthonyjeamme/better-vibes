@@ -3,28 +3,49 @@ import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Repo } from "./components/CommitConfirm";
 
-/** A raw notification from the agent, forwarded as it came by Rust. */
-export interface AcpNotification {
-  method: string;
-  params: {
-    sessionId?: string;
-    update?: Record<string, unknown>;
-    [k: string]: unknown;
-  };
+/**
+ * Ce que l'agent dit pendant qu'il travaille, **dans notre format** — celui de
+ * la brique `agents` (`crates/agents/src/event.rs`). Claude comme Codex y sont
+ * traduits côté Rust : ici, personne ne sait lequel parle.
+ */
+export type AgentEvent =
+  | { kind: "text"; text: string }
+  | { kind: "thought"; text: string }
+  | ({ kind: "tool" } & ToolEvent)
+  | { kind: "compaction"; state: "running" | "done" | "failed"; reason?: string }
+  | { kind: "plan"; entries: { text: string; status: string }[] }
+  | { kind: "config"; options: unknown }
+  | { kind: "commands"; commands: { name: string; description?: string }[] }
+  | { kind: "usage"; used: number; size: number; cost?: number };
+
+/** Un appel d'outil, annoncé ou mis à jour : seuls les champs présents changent. */
+export interface ToolEvent {
+  id: string;
+  title?: string;
+  status?: "pending" | "in_progress" | "completed" | "failed";
+  brief?: string;
+  said?: string;
+  input?: string;
+  agent?: string;
+  /** Une commande shell : on regarde git avant et après. */
+  shell?: boolean;
+  /** L'outil MCP appelé, serveur et nom séparés. */
+  mcp?: { server: string; tool: string };
+  diffs?: { path: string; oldText?: string; newText?: string; patch?: string }[];
 }
 
 export interface PermissionOption {
   optionId: string;
   name: string;
-  kind?: string;
+  kind?: "allow_once" | "allow_always" | "reject_once" | "reject_always";
 }
 
 export interface PermissionRequest {
   requestId: number;
-  params: {
-    toolCall?: { title?: string; kind?: string; rawInput?: unknown };
-    options?: PermissionOption[];
-  };
+  title: string;
+  /** La commande shell en jeu, quand c'en est une. */
+  command?: string;
+  options: PermissionOption[];
 }
 
 /** Un champ du formulaire qu'un serveur MCP demande de remplir. Le sous-ensemble
@@ -113,9 +134,18 @@ export const errorText = (e: unknown): string => {
   }
 };
 
+/** Ce qu'un tour a consommé, ce tour-là. `input` exclut ce qui vient du cache. */
+export interface TurnUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
 export interface TurnEnd {
   ok: boolean;
-  result?: { stopReason?: string; usage?: Record<string, number> };
+  stopReason?: string;
+  usage?: TurnUsage;
   error?: unknown;
   /** What the agent said during the turn — the turn is self-sufficient. */
   text?: string;
@@ -266,20 +296,30 @@ export const acp = {
       (e) => cb(e.payload.conversation, e.payload.requestId)
     ),
 
-  onNotification: (
-    cb: (conversation: string, n: AcpNotification) => void
+  onEvent: (
+    cb: (conversation: string, e: AgentEvent) => void
   ): Promise<UnlistenFn> =>
-    listen<AcpNotification & { conversation: string }>(
-      "acp://notification",
-      (e) => cb(e.payload.conversation, e.payload)
+    listen<{ conversation: string; event: AgentEvent }>("agent://event", (e) =>
+      cb(e.payload.conversation, e.payload.event)
     ),
 
   onPermission: (
     cb: (conversation: string, p: PermissionRequest) => void
   ): Promise<UnlistenFn> =>
-    listen<PermissionRequest & { conversation: string }>(
+    listen<{ conversation: string; request: PermissionRequest }>(
       "acp://permission",
-      (e) => cb(e.payload.conversation, e.payload)
+      (e) => cb(e.payload.conversation, e.payload.request)
+    ),
+
+  /**
+   * Le fil vient de changer de fournisseur (un modèle Codex choisi sur un fil
+   * Claude, ou l'inverse) : sa session est neuve, ses réglages aussi.
+   */
+  onSwitched: (
+    cb: (conversation: string, info: Record<string, unknown>) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ conversation: string; info: Record<string, unknown> }>("acp://switched", (e) =>
+      cb(e.payload.conversation, e.payload.info)
     ),
 
   /** Une permission vient d'être répondue — ici, dans une autre vue, ou depuis

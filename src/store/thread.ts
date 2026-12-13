@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { links, remote } from "./remote";
 import { imagePaths } from "../lib/agentImages";
 import { LateLink } from "../lib/lateLink";
+import type { ToolEvent } from "../acp";
 
 /**
  * Le fil d'une conversation, et ce qui s'y passe, portés au téléphone.
@@ -294,21 +295,17 @@ const activity = new Map<string, Step[]>();
 const dirty = new Set<string>();
 const STEPS = 6;
 
-export function step(conversation: string, u: Record<string, unknown>) {
+export function step(conversation: string, t: ToolEvent) {
   if (!links.has(conversation)) return;
   const steps = activity.get(conversation) ?? [];
-  if (u.sessionUpdate === "tool_call") {
-    steps.push({
-      id: String(u.toolCallId ?? ""),
-      title: String(u.title ?? u.kind ?? "outil"),
-      done: false,
-    });
-  } else if (u.sessionUpdate === "tool_call_update") {
-    const s = steps.find((x) => x.id === String(u.toolCallId));
-    if (!s) return;
-    if (typeof u.title === "string" && u.title) s.title = u.title;
-    if (u.status === "completed" || u.status === "failed") s.done = true;
-  } else return;
+  const over = t.status === "completed" || t.status === "failed";
+  const s = steps.find((x) => x.id === t.id);
+  if (!s) {
+    steps.push({ id: t.id, title: t.title ?? "outil", done: over });
+  } else {
+    if (t.title) s.title = t.title;
+    if (over) s.done = true;
+  }
   activity.set(conversation, steps.slice(-STEPS));
   dirty.add(conversation);
 }

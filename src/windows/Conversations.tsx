@@ -1371,10 +1371,10 @@ function Thread({
       {s.permission && (
         <div {...cn("permission")}>
           <div {...cn("what")}>
-            {s.permission.params.toolCall?.title ?? t("conversation.permission")}
+            {s.permission.title || t("conversation.permission")}
           </div>
           <div {...cn("options")}>
-            {(s.permission.params.options ?? []).map((o) => (
+            {s.permission.options.map((o) => (
               <button
                 key={o.optionId}
                 {...cn(":btn", ":sm")}

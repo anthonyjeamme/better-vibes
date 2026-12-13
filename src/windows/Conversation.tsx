@@ -110,12 +110,10 @@ export default function Conversation({
           <div {...cn("permission")}>
             <div {...cn("permissionTitle")}>
               {t("conversation.permission")}
-              {s.permission.params.toolCall?.title
-                ? ` · ${s.permission.params.toolCall.title}`
-                : ""}
+              {s.permission.title ? ` · ${s.permission.title}` : ""}
             </div>
             <div {...cn("permissionActions")}>
-              {(s.permission.params.options ?? []).map((o) => (
+              {s.permission.options.map((o) => (
                 <button
                   key={o.optionId}
                   {...cn(

@@ -222,8 +222,8 @@ async function ask(conversation: string, p: PermissionRequest) {
     .from("asks")
     .insert({
       conversation_id: l.row,
-      question: p.params.toolCall?.title || "Permission",
-      options: (p.params.options ?? []).map((o) => ({
+      question: p.title || "Permission",
+      options: p.options.map((o) => ({
         id: o.optionId,
         label: o.name,
         kind: o.kind ?? "",
@@ -980,16 +980,13 @@ export function startBridge() {
       conversation: string;
       said: { text: string; phone?: boolean; steering?: boolean; by?: string };
     }>("acp://said", (e) => void thread.said(e.payload.conversation, e.payload.said));
-    void acp.onNotification((conversation, n) => {
-      if (n.params.update) thread.step(conversation, n.params.update);
+    void acp.onEvent((conversation, e) => {
+      if (e.kind === "tool") thread.step(conversation, e);
+      else if (e.kind === "config") void setKnobs(conversation, e.options);
     });
     setInterval(() => void thread.flush(), 3_000);
     void acp.onConfig((conversation, raw) => void setKnobs(conversation, raw));
-    void acp.onNotification((conversation, n) => {
-      if (n.params.update?.sessionUpdate === "config_option_update") {
-        void setKnobs(conversation, n.params.update.configOptions);
-      }
-    });
+    void acp.onSwitched((conversation, info) => void setKnobs(conversation, info.config));
     void acp.onPermission((conversation, p) => void ask(conversation, p));
     void acp.onPermissionDone((conversation, id) => void done(conversation, id));
     void acp.onElicitation((conversation, e) => void elicit(conversation, e));

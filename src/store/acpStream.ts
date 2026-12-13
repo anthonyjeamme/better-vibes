@@ -8,8 +8,10 @@ import {
   type Ask,
   type ElicitationAction,
   type ElicitationRequest,
+  type AgentEvent,
   type PermissionRequest,
   type Said,
+  type ToolEvent,
 } from "../acp";
 import { translate } from "../i18n";
 import { subscribe } from "../lib/subscribe";
@@ -139,6 +141,8 @@ export type Entry =
        * what we don't want.
        */
       diffs?: Diff[];
+      /** L'outil MCP appelé, quand c'en est un : serveur et nom séparés. */
+      mcp?: { server: string; tool: string };
     }
   | { kind: "service"; serviceId: string }
   /** Une confirmation d'outil acceptée d'office — le projet a dit de ne pas
@@ -281,23 +285,21 @@ export interface Diff {
   path: string;
   oldText: string;
   newText: string;
+  /**
+   * Un patch unifié, quand le fournisseur ne donne que lui (Codex, pour une
+   * modification) : l'avant et l'après sont alors vides.
+   */
+  patch?: string;
 }
 
-/** Extracts the changes from a tool call's content. */
-function diffsOf(content: unknown): Diff[] {
-  if (!Array.isArray(content)) return [];
-  return content
-    .filter(
-      (c): c is { type: string; path?: string; oldText?: string; newText?: string } =>
-        !!c && typeof c === "object" && (c as { type?: string }).type === "diff"
-    )
-    .map((c) => ({
-      path: String(c.path ?? ""),
-      // `oldText` is null for a creation: that's a whole addition, not missing
-      // data.
-      oldText: c.oldText ?? "",
-      newText: c.newText ?? "",
-    }));
+/** Les changements d'un appel, dans la forme du fil. */
+function diffsOf(diffs: ToolEvent["diffs"]): Diff[] {
+  return (diffs ?? []).map((d) => ({
+    path: d.path,
+    oldText: d.oldText ?? "",
+    newText: d.newText ?? "",
+    ...(d.patch ? { patch: d.patch } : {}),
+  }));
 }
 
 export type Status = "idle" | "starting" | "ready" | "busy" | "dead";
@@ -466,73 +468,14 @@ function readConfig(raw: unknown): ConfigOption[] {
 }
 
 /**
- * The field that says what a call is **about**.
- *
- * Ordered, not guessed: a `Read` is about its path, a `Grep` about its pattern,
- * a `Bash` about its command. Falling back to the first string in the object is
- * the honest last resort — better an approximate word than a row that says
- * nothing at all. Nothing invented: it is always a value the agent sent.
+ * Un appel à l'un des outils de service de l'atelier (`service_start`,
+ * `service_stop`, `service_restart`) : il devient une ligne de service, pas un
+ * outil. Reconnu par son serveur MCP et son nom, que la brique `agents` sépare
+ * quel que soit le fournisseur.
  */
-const TELLING = [
-  "file_path",
-  "path",
-  "pattern",
-  "command",
-  "query",
-  "url",
-  "description",
-  "prompt",
-  "name",
-  "id",
-];
-
-function briefOf(raw: unknown): string {
-  if (!raw || typeof raw !== "object") return "";
-  const o = raw as Record<string, unknown>;
-  const pick =
-    TELLING.map((k) => o[k]).find((v) => typeof v === "string" && v.trim()) ??
-    Object.values(o).find((v) => typeof v === "string" && v.trim());
-  // One line: a multi-line command would break the row it is meant to fill.
-  if (typeof pick !== "string") return "";
-  const [head = ""] = pick.trim().split(/\r?\n/);
-  return head.trim().slice(0, 200);
-}
-
-function saidOf(raw: unknown): string | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const d = (raw as Record<string, unknown>).description;
-  return typeof d === "string" && d.trim() ? d.trim().split(/\r?\n/)[0] : undefined;
-}
-
-/** The whole input, for the fold. Capped: a transcript is written to disk. */
-/**
- * The kind of subagent a call spawns, if it spawns one.
- *
- * `subagent_type` and not the tool's name: the adapter already answers to two
- * names for the same thing (`Task` and `Agent`), and matching on a name is
- * matching on the one part that is allowed to change.
- */
-function agentOf(raw: unknown): string | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const kind = (raw as Record<string, unknown>).subagent_type;
-  return typeof kind === "string" && kind.trim() ? kind.trim() : undefined;
-}
-
-function inputOf(raw: unknown): string {
-  if (!raw || typeof raw !== "object" || !Object.keys(raw).length) return "";
-  try {
-    return JSON.stringify(raw, null, 2).slice(0, 4000);
-  } catch {
-    return "";
-  }
-}
-
-const SERVICE_ACTION = /better-vibes__service_(start|stop|restart)$/;
-
-/** Une commande shell : Bash comme PowerShell portent leur texte dans `command`. */
-const isShell = (kind: unknown, raw: unknown): boolean =>
-  kind === "execute" ||
-  (!!raw && typeof (raw as { command?: unknown }).command === "string");
+const SERVICE_TOOLS = new Set(["service_start", "service_stop", "service_restart"]);
+const isServiceCall = (t: ToolEvent): boolean =>
+  t.mcp?.server === "better-vibes" && SERVICE_TOOLS.has(t.mcp.tool);
 
 interface Marks {
   at: number;
@@ -562,12 +505,12 @@ const gitMarks = new Map<string, Promise<Marks | null>>();
  * Une autre conversation qui commit pendant la même commande lui serait
  * attribuée : rien dans git ne dit qui a écrit un commit.
  */
-function watchGit(key: string, id: string, kind: unknown, raw: unknown, status: string) {
+function watchGit(key: string, id: string, shell: boolean, status: string) {
   const projectId = projects.get(key);
   if (!projectId || !id) return;
   const over = status === "completed" || status === "failed";
   if (!gitMarks.has(id)) {
-    if (over || !isShell(kind, raw)) return;
+    if (over || !shell) return;
     gitMarks.set(
       id,
       invoke<Marks>("git_mark", { projectId }).catch(() => null)
@@ -967,35 +910,6 @@ function persist(key: string, entries: Entry[]) {
 }
 
 /**
- * A compaction, recognised in the one place it shows itself: its text.
- *
- * The adapter **flattens it**. Whatever the SDK signals — `status:
- * "compacting"`, `compact_result`, `compact_boundary` — it comes out of
- * `acp-agent.js` as three ordinary `agent_message_chunk`s carrying three
- * literal English sentences, and nothing else crosses the wire. Manual
- * `/compact`, the ring, the agent compacting on its own: same three strings.
- *
- * So matching them is not a heuristic on the model's prose — the model never
- * writes these. They are constants in a `switch`, in a dependency we pin
- * (`@agentclientprotocol/claude-agent-acp`, see `package.json`). The coupling
- * is real and it is to a version, not to a mood. Should it drift, the failure
- * is visible and harmless: the sentence renders as the message it already was.
- */
-function compaction(
-  text: string
-): { state: "running" | "done" | "failed"; reason?: string } | null {
-  const s = text.trim();
-  if (s === "Compacting...") return { state: "running" };
-  if (s === "Compacting completed.") return { state: "done" };
-  if (s.startsWith("Compacting failed")) {
-    // `: aborted` or a bare `.` — we keep what it says, we don't invent one.
-    const reason = s.slice("Compacting failed".length).replace(/^[:.\s]+/, "").trim();
-    return { state: "failed", ...(reason ? { reason } : {}) };
-  }
-  return null;
-}
-
-/**
  * One seam per compaction, not one per announcement.
  *
  * The end **flips the line that was already there** rather than adding a
@@ -1268,13 +1182,7 @@ export function withUnseen(errors: readonly string[], text: string): string {
  * plein tour » s'il est le dernier avertissement du fil, et on rouvre le tour
  * — sa vraie fin le refermera, `onTurnEnd` ne descend jamais sous zéro.
  */
-const TURN_UPDATES = new Set([
-  "agent_message_chunk",
-  "agent_thought_chunk",
-  "tool_call",
-  "tool_call_update",
-  "plan",
-]);
+const TURN_EVENTS = new Set<AgentEvent["kind"]>(["text", "thought", "tool", "plan"]);
 
 function revive(key: string) {
   const st = stateOf(key);
@@ -1417,151 +1325,136 @@ function wire(): Promise<unknown> {
   };
 
   on(
-    acp.onNotification((key, n) => {
-      if (n.method !== "session/update" || !n.params.update) return;
+    acp.onEvent((key, ev) => {
       // L'agent parle : le tour est vivant, le message suivant peut y entrer.
       steeredMute.delete(key);
-      const u = n.params.update as Record<string, never> & {
-        sessionUpdate: string;
-      };
       // Seulement ce qui est un tour en train de se faire : une annonce de
       // commandes ou de réglages arrive aussi d'un agent qui n'a pas démarré.
-      if (TURN_UPDATES.has(u.sessionUpdate)) revive(key);
+      if (TURN_EVENTS.has(ev.kind)) revive(key);
 
-      switch (u.sessionUpdate) {
-        case "agent_message_chunk": {
+      switch (ev.kind) {
+        case "text": {
           // The marking happens here, at the source: the turn knows what it is,
           // and the rendering has nothing left to infer from the text.
-          const text = textOf(u.content);
-
-          // Before anything else: a compaction is not speech, and letting it
-          // through here is what made it look different depending on how it
-          // was triggered — prose when the agent did it alone, folded inside a
-          // command when we asked. Same event, one rendering.
-          const c = compaction(text);
-          if (c) {
-            markCompaction(key, c);
-            break;
-          }
-
           const cmd = stateOf(key).commandTurn;
 
           // A `/compact` we asked for: what arrives between the two banners is
           // the summary it just wrote. Its text joins the row we already drew
           // rather than becoming a second thing about the same event.
           if (cmd === COMPACT) {
-            appendSummary(key, text);
+            appendSummary(key, ev.text);
             break;
           }
 
           push(key, {
             kind: "agent",
-            text,
+            text: ev.text,
             ...(cmd ? { command: cmd } : {}),
           });
           break;
         }
-        case "agent_thought_chunk":
-          push(key, { kind: "thought", text: textOf(u.content) });
+        case "thought":
+          push(key, { kind: "thought", text: ev.text });
           break;
-        case "tool_call": {
-          const name = String(u.title ?? u.kind ?? "outil");
-          const serviceId = (u.rawInput as { id?: string } | undefined)?.id;
-          if (serviceId && SERVICE_ACTION.test(name)) {
-            push(key, { kind: "service", serviceId });
+        // Un compactage n'est pas une parole : la brique le reconnaît chez
+        // chaque fournisseur et nous le donne à part. Même rendu, qu'il vienne
+        // de l'agent seul ou d'un `/compact` demandé.
+        case "compaction":
+          markCompaction(key, {
+            state: ev.state,
+            ...(ev.reason ? { reason: ev.reason } : {}),
+          });
+          break;
+        case "tool": {
+          const status = ev.status ?? "";
+          watchGit(key, ev.id, Boolean(ev.shell), status);
+          const known = stateOf(key).entries.some(
+            (e) => e.kind === "tool" && e.id === ev.id
+          );
+          if (!known) {
+            // Un outil de service de l'atelier devient une ligne de service.
+            const serviceId = isServiceCall(ev) ? ev.brief : undefined;
+            if (serviceId) {
+              push(key, { kind: "service", serviceId });
+              break;
+            }
+            set(key, {
+              entries: [
+                ...stateOf(key).entries,
+                {
+                  kind: "tool",
+                  id: ev.id,
+                  title: ev.title ?? "outil",
+                  status: status || "pending",
+                  brief: ev.brief ?? "",
+                  said: ev.said,
+                  input: ev.input ?? "",
+                  agent: ev.agent,
+                  diffs: diffsOf(ev.diffs),
+                  ...(ev.mcp ? { mcp: ev.mcp } : {}),
+                },
+              ],
+            });
             break;
           }
           set(key, {
-            entries: [
-              ...stateOf(key).entries,
-              {
-                kind: "tool",
-                id: String(u.toolCallId ?? ""),
-                title: name,
-                status: String(u.status ?? "pending"),
-                brief: briefOf(u.rawInput),
-                said: saidOf(u.rawInput),
-                input: inputOf(u.rawInput),
-                agent: agentOf(u.rawInput),
-                diffs: diffsOf(u.content),
-              },
-            ],
-          });
-          watchGit(key, String(u.toolCallId ?? ""), u.kind, u.rawInput, String(u.status ?? ""));
-          break;
-        }
-        case "tool_call_update":
-          watchGit(key, String(u.toolCallId ?? ""), u.kind, u.rawInput, String(u.status ?? ""));
-          set(key, {
             entries: stateOf(key).entries.map((e) =>
-              e.kind === "tool" && e.id === String(u.toolCallId)
+              e.kind === "tool" && e.id === ev.id
                 ? {
                     ...e,
-                    status: String(u.status ?? e.status),
-                    // **The refined title.** The adapter announces a call before
-                    // its input has finished streaming, then sends the same
-                    // call again with the whole of it — that second one is
-                    // where “Read File” becomes “Read src/x.tsx”. We used to
-                    // drop it and keep the stub.
-                    title: u.title ? String(u.title) : e.title,
-                    brief: briefOf(u.rawInput) || e.brief,
-                    said: saidOf(u.rawInput) || e.said,
-                    input: inputOf(u.rawInput) || e.input,
-                    agent: agentOf(u.rawInput) || e.agent,
+                    status: status || e.status,
+                    // **The refined title.** A call is announced before its
+                    // input has finished streaming, then sent again whole —
+                    // that second one is where “Read File” becomes
+                    // “Read src/x.tsx”.
+                    title: ev.title ?? e.title,
+                    brief: ev.brief || e.brief,
+                    said: ev.said || e.said,
+                    input: ev.input || e.input,
+                    agent: ev.agent || e.agent,
                     // The diff arrives with the update, not with the call: only
                     // once the write is done do we know the before.
-                    diffs: diffsOf(u.content).length ? diffsOf(u.content) : e.diffs,
+                    diffs: ev.diffs?.length ? diffsOf(ev.diffs) : e.diffs,
+                    ...(ev.mcp ? { mcp: ev.mcp } : {}),
                   }
                 : e
             ),
           });
           break;
+        }
         case "plan":
-          set(key, {
-            plan: (
-              (u.entries as { content?: string; status?: string }[] | undefined) ??
-              []
-            )
-              .filter((e) => e?.content)
-              .map((e) => ({
-                text: String(e.content),
-                status: String(e.status ?? "pending"),
-              })),
-          });
+          set(key, { plan: ev.entries.filter((e) => e.text) });
           break;
-        case "config_option_update":
-          set(key, { config: readConfig(u.configOptions) });
+        case "config":
+          set(key, { config: readConfig(ev.options) });
           break;
-        case "available_commands_update":
-          set(key, {
-            commands: (
-              (u.availableCommands as
-                | { name: string; description?: string }[]
-                | undefined) ?? []
-            ).filter((c) => c?.name),
-          });
+        case "commands":
+          set(key, { commands: ev.commands.filter((c) => c?.name) });
           break;
-        case "usage_update": {
-          // Only what this notification carries. The running totals are ours
-          // and are kept — an update that reset them would empty the panel
-          // every few seconds.
+        case "usage": {
+          // Only what this event carries. The running totals are ours and are
+          // kept — an update that reset them would empty the panel every few
+          // seconds.
           const usage: Usage = {
             ...stateOf(key).usage,
-            used: Number(u.used ?? 0),
-            size: Number(u.size ?? 0),
-            cost:
-              (u.cost as { amount?: number } | undefined)?.amount ??
-              stateOf(key).usage.cost,
+            used: ev.used,
+            size: ev.size,
+            cost: ev.cost ?? stateOf(key).usage.cost,
             at: Date.now(),
           };
           set(key, { usage });
           localStorage.setItem(USAGE(key), JSON.stringify(usage));
           break;
         }
-        default:
-          break;
       }
     })
+  );
+
+  // Un autre fournisseur, une autre session : ses réglages remplacent tout.
+  on(
+    acp.onSwitched((key, info) =>
+      set(key, { config: readConfig(info.config), canSteer: Boolean(info.steer) })
+    )
   );
 
   subscribe(
@@ -1577,7 +1470,7 @@ function wire(): Promise<unknown> {
       let relaunching = false;
       /** Combien de relances ce fil avait déjà consommées avant celle-ci. */
       let tries = 0;
-      const u = t.result?.usage as Record<string, number> | undefined;
+      const u = t.usage;
       // The stamp goes on even when the turn carried no tally: a turn that ends
       // is a call that was made, so the cache was refreshed whether or not
       // anyone told us what it cost. Dating only the turns that report would
@@ -1586,10 +1479,10 @@ function wire(): Promise<unknown> {
       const usage: Usage = u
         ? {
             ...before.usage,
-            input: (before.usage.input ?? 0) + (u.inputTokens ?? 0),
-            output: (before.usage.output ?? 0) + (u.outputTokens ?? 0),
-            cacheRead: (before.usage.cacheRead ?? 0) + (u.cachedReadTokens ?? 0),
-            cacheWrite: (before.usage.cacheWrite ?? 0) + (u.cachedWriteTokens ?? 0),
+            input: (before.usage.input ?? 0) + u.input,
+            output: (before.usage.output ?? 0) + u.output,
+            cacheRead: (before.usage.cacheRead ?? 0) + u.cacheRead,
+            cacheWrite: (before.usage.cacheWrite ?? 0) + u.cacheWrite,
             turns: (before.usage.turns ?? 0) + 1,
             at: Date.now(),
           }
@@ -1907,11 +1800,6 @@ async function catchUpTurns() {
   }
 }
 
-function textOf(content: unknown): string {
-  const c = content as { type?: string; text?: string } | undefined;
-  return c?.type === "text" && c.text ? c.text : "";
-}
-
 // ----------------------------------------------------------------- actions
 
 /**
@@ -1947,7 +1835,7 @@ export function streamOf(key: string) {
           const reopened = info as {
             resumed?: boolean;
             interrupted?: boolean;
-            session?: { sessionId?: string };
+            sessionId?: string;
           } | null;
           let saved = await invoke<Entry[]>("transcript_read", {
             projectId,
@@ -1958,7 +1846,7 @@ export function streamOf(key: string) {
           // fil rouvrait vide alors que la session avait dix minutes de
           // travail. On montre alors la fin de la session elle-même, comme à
           // l'adoption d'une session du terminal.
-          const sessionId = reopened?.session?.sessionId;
+          const sessionId = reopened?.sessionId;
           if (saved.length === 0 && reopened?.resumed && sessionId) {
             saved = await invoke<Entry[]>("session_tail", {
               projectId,
@@ -2010,17 +1898,13 @@ export function streamOf(key: string) {
           resumed: Boolean(info?.resumed),
           // The opening reply already carries the options: no need for one more
           // request to know which models exist.
-          config: readConfig(
-            (info as { session?: { configOptions?: unknown } } | null)?.session
-              ?.configOptions
-          ),
-          canSteer: Boolean(
-            (
-              info as {
-                initialize?: { _meta?: { steering?: { supported?: boolean } } };
-              } | null
-            )?.initialize?._meta?.steering?.supported
-          ),
+          config: readConfig(info?.config),
+          canSteer: Boolean(info?.steer),
+          // Ce qu'il comprend, quand il le dit à l'ouverture ; sinon on garde
+          // ce qu'il a annoncé en route.
+          ...(Array.isArray(info?.commands) && info.commands.length
+            ? { commands: info.commands as StreamState["commands"] }
+            : {}),
         });
       } catch (e) {
         // `errorText`, not `String`: a JSON-RPC error object through `String`

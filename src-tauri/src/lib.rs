@@ -347,6 +347,9 @@ pub fn run() {
              * interfaces figées ensemble, dix-sept minutes. Voir `acp::reclaim`. */
             if engine {
                 acp::sweep(app.handle().clone());
+                // Les modèles de Codex, demandés en arrière-plan pour que le
+                // sélecteur du premier fil les ait sans l'attendre.
+                acp::warm_offers(app.handle());
             }
 
             /* Le ménage de `.better-vibes/` : journaux d'exécution, fils fermés,

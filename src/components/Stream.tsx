@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { ArrowUpFromLine, Brain, Check, ShieldCheck, ChevronRight, ListChecks, PenLine, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, GitCommitHorizontal, Hammer, Layers, RotateCw, Smartphone, Terminal, TriangleAlert } from "lucide-react";
-import { diffLines, type Row } from "../lib/linediff";
+import { diffLines, patchLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { asked } from "../lib/commands";
 import { baseName } from "../lib/path";
@@ -40,9 +40,16 @@ type Group =
   | { kind: "tools"; at: number; items: ToolEntry[] }
   | { kind: "plan"; at: number; tool: ToolEntry; answer: string | null };
 
-/** L'appel de l'outil `plan` de better-vibes, quel que soit le préfixe. */
+/**
+ * L'appel de l'outil `plan` de better-vibes, quel que soit le fournisseur.
+ * Le titre reste regardé pour les transcrits écrits avant que l'outil MCP soit
+ * porté à part (`mcp__better-vibes__plan`, la forme de Claude).
+ */
 const isPlan = (e: Entry): boolean =>
-  e.kind === "tool" && /better-vibes__plan$/.test(e.title);
+  e.kind === "tool" &&
+  (e.mcp
+    ? e.mcp.server === "better-vibes" && e.mcp.tool === "plan"
+    : /better-vibes__plan$/.test(e.title));
 
 /**
  * One turn: what you asked, and everything that followed until you spoke again.
@@ -1098,13 +1105,14 @@ function DiffViewBase({ diff, projectId }: { diff: Diff; projectId: string }) {
    * order is the right one — you come back to a conversation to see where you
    * were, not to read a diff.
    */
-  const key = `${diff.path}\u0000${diff.oldText}\u0000${diff.newText}`;
+  const key = `${diff.path}\u0000${diff.oldText}\u0000${diff.newText}\u0000${diff.patch ?? ""}`;
   const [rows, setRows] = useState<Row[] | null>(() => diffs.get(key) ?? null);
 
   useEffect(() => {
     if (rows) return;
     const compute = () => {
-      const found = diffLines(diff.oldText, diff.newText);
+      // Un patch donné tel quel se lit ; sinon on compare l'avant et l'après.
+      const found = diff.patch ? patchLines(diff.patch) : diffLines(diff.oldText, diff.newText);
       diffs.set(key, found);
       setRows(found);
     };
@@ -1119,7 +1127,7 @@ function DiffViewBase({ diff, projectId }: { diff: Diff; projectId: string }) {
       return () => window.clearTimeout(t);
     }
     return () => window.cancelIdleCallback?.(idle);
-  }, [key, rows, open, diff.oldText, diff.newText]);
+  }, [key, rows, open, diff.oldText, diff.newText, diff.patch]);
 
   const added = (rows ?? []).filter((r) => r.op === "+").length;
   const removed = (rows ?? []).filter((r) => r.op === "-").length;
@@ -1171,5 +1179,6 @@ const DiffView = memo(
     // Le projet ne change pas de la vie d'une fenêtre, mais l'oublier ici
     // serait un bloc qui garde pour toujours celui de son premier rendu.
     a.projectId === b.projectId &&
-    a.diff.newText === b.diff.newText
+    a.diff.newText === b.diff.newText &&
+    a.diff.patch === b.diff.patch
 );
