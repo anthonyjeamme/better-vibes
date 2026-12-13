@@ -435,7 +435,7 @@ export default function ProjectSettings({
               </div>
             </div>
             {/* Les « tu confirmes ? » des outils MCP : sans réponse, le tour
-                attend un humain absent. Lu côté Rust (`acp.rs`, elicitation). */}
+                attend un humain absent. Lu côté Rust (`agentIpc.rs`, elicitation). */}
             <div {...cn("setting")}>
               <p {...cn("label")}>
                 {t("projectSettings.confirmations")}

@@ -119,7 +119,7 @@ fn claude_account(raw: &str) -> (Requirement, Option<String>) {
 
 fn claude() -> Provider {
     let login_command = "claude auth login".to_string();
-    let Some(exe) = crate::acp::claude_exe() else {
+    let Some(exe) = crate::agent::claude_exe() else {
         return Provider {
             id: "claude".into(),
             name: "Claude Code".into(),
@@ -150,7 +150,7 @@ fn claude() -> Provider {
 
 fn codex() -> Provider {
     let login_command = "codex login".to_string();
-    let Some(launcher) = crate::acp::codex_launcher() else {
+    let Some(launcher) = crate::agent::codex_launcher() else {
         return Provider {
             id: "codex".into(),
             name: "Codex".into(),
@@ -162,7 +162,7 @@ fn codex() -> Provider {
         };
     };
     let where_ = launcher.args.last().cloned().unwrap_or_else(|| launcher.program.to_string_lossy().to_string());
-    let probe = agents::codex::Codex { launcher, procs: crate::acp::app_procs() };
+    let probe = agents::codex::Codex { launcher, procs: crate::agent::app_procs() };
     let cwd = std::env::temp_dir().to_string_lossy().to_string();
     let (account, plan) = match probe.account(&cwd) {
         Ok(Some(a)) if a.kind == "chatgpt" => (found("signed in (ChatGPT)".into()), a.plan),
@@ -227,8 +227,8 @@ pub async fn about(app: tauri::AppHandle) -> About {
 #[tauri::command]
 pub async fn codex_login(app: tauri::AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let launcher = crate::acp::codex_launcher().ok_or("Codex is not installed")?;
-        let codex = agents::codex::Codex { launcher, procs: crate::acp::app_procs() };
+        let launcher = crate::agent::codex_launcher().ok_or("Codex is not installed")?;
+        let codex = agents::codex::Codex { launcher, procs: crate::agent::app_procs() };
         let cwd = std::env::temp_dir().to_string_lossy().to_string();
         let account = codex.login(
             &cwd,
@@ -249,7 +249,7 @@ pub async fn codex_login(app: tauri::AppHandle) -> Result<Option<String>, String
 /// **Found the same way it is launched.** Diagnosing something differently
 /// from how you use it is how a diagnostic starts lying.
 fn node_version() -> Option<String> {
-    let exe = crate::acp::node_exe()?;
+    let exe = crate::agent::node_exe()?;
     let mut cmd = std::process::Command::new(&exe);
     cmd.arg("--version");
     let v = output(cmd, Duration::from_secs(10))?.trim().to_string();

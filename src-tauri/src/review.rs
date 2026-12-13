@@ -408,7 +408,7 @@ Diff :
 
     // Allowed to read around the diff, so slower than the grouping: five
     // minutes, and nobody is blocked meanwhile.
-    let raw = match crate::acp::oneshot(
+    let raw = match crate::agent::oneshot(
         app,
         &cwd.to_string_lossy(),
         "relecture",

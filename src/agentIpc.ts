@@ -185,7 +185,7 @@ export interface Addressed<T> {
 /**
  * Un message d'humain, tel qu'il entre dans le déroulé.
  *
- * Les champs de l'entrée `user` de `acpStream`, sans le `kind` que le
+ * Les champs de l'entrée `user` de `agentStream`, sans le `kind` que le
  * destinataire remet. Décrit ici plutôt qu'importé de là-bas : cette couche ne
  * dépend d'aucune autre, et c'est ce qui lui permet d'être la seule à parler
  * d'événements.
@@ -216,9 +216,9 @@ const label = () => {
   return me;
 };
 
-export const acp = {
+export const agentIpc = {
   start: (projectId: string, conversation: string) =>
-    invoke<Record<string, unknown>>("acp_start", {
+    invoke<Record<string, unknown>>("agent_start", {
       projectId,
       conversation,
       kind: kindOf(conversation),
@@ -233,17 +233,17 @@ export const acp = {
     conversation: string,
     text: string,
     bare = false
-  ) => invoke<void>("acp_prompt", { projectId, conversation, text, bare }),
+  ) => invoke<void>("agent_prompt", { projectId, conversation, text, bare }),
 
   cancel: (projectId: string, conversation: string) =>
-    invoke<void>("acp_cancel", { projectId, conversation }),
+    invoke<void>("agent_cancel", { projectId, conversation }),
 
   stop: (projectId: string, conversation: string) =>
-    invoke<void>("acp_stop", { projectId, conversation }),
+    invoke<void>("agent_stop", { projectId, conversation }),
 
   /** A new session: this is the real “start over”. */
   reset: (projectId: string, conversation: string) =>
-    invoke<void>("acp_reset", { projectId, conversation }),
+    invoke<void>("agent_reset", { projectId, conversation }),
 
   respondPermission: (
     projectId: string,
@@ -251,7 +251,7 @@ export const acp = {
     requestId: number,
     optionId: string | null
   ) =>
-    invoke<void>("acp_respond_permission", {
+    invoke<void>("agent_respond_permission", {
       projectId,
       conversation,
       requestId,
@@ -265,7 +265,7 @@ export const acp = {
     action: ElicitationAction,
     content: Record<string, unknown> | null
   ) =>
-    invoke<void>("acp_respond_elicitation", {
+    invoke<void>("agent_respond_elicitation", {
       projectId,
       conversation,
       requestId,
@@ -276,7 +276,7 @@ export const acp = {
   onElicitation: (
     cb: (conversation: string, e: ElicitationRequest) => void
   ): Promise<UnlistenFn> =>
-    listen<ElicitationRequest & { conversation: string }>("acp://elicitation", (e) =>
+    listen<ElicitationRequest & { conversation: string }>("agent://elicitation", (e) =>
       cb(e.payload.conversation, e.payload)
     ),
 
@@ -284,7 +284,7 @@ export const acp = {
   onAutoConfirmed: (
     cb: (conversation: string, message: string) => void
   ): Promise<UnlistenFn> =>
-    listen<{ conversation: string; message: string }>("acp://auto-confirmed", (e) =>
+    listen<{ conversation: string; message: string }>("agent://auto-confirmed", (e) =>
       cb(e.payload.conversation, e.payload.message)
     ),
 
@@ -292,7 +292,7 @@ export const acp = {
     cb: (conversation: string, requestId: number) => void
   ): Promise<UnlistenFn> =>
     listen<{ conversation: string; requestId: number }>(
-      "acp://elicitation-done",
+      "agent://elicitation-done",
       (e) => cb(e.payload.conversation, e.payload.requestId)
     ),
 
@@ -307,7 +307,7 @@ export const acp = {
     cb: (conversation: string, p: PermissionRequest) => void
   ): Promise<UnlistenFn> =>
     listen<{ conversation: string; request: PermissionRequest }>(
-      "acp://permission",
+      "agent://permission",
       (e) => cb(e.payload.conversation, e.payload.request)
     ),
 
@@ -318,7 +318,7 @@ export const acp = {
   onSwitched: (
     cb: (conversation: string, info: Record<string, unknown>) => void
   ): Promise<UnlistenFn> =>
-    listen<{ conversation: string; info: Record<string, unknown> }>("acp://switched", (e) =>
+    listen<{ conversation: string; info: Record<string, unknown> }>("agent://switched", (e) =>
       cb(e.payload.conversation, e.payload.info)
     ),
 
@@ -328,7 +328,7 @@ export const acp = {
     cb: (conversation: string, requestId: number) => void
   ): Promise<UnlistenFn> =>
     listen<{ conversation: string; requestId: number }>(
-      "acp://permission-done",
+      "agent://permission-done",
       (e) => cb(e.payload.conversation, e.payload.requestId)
     ),
 
@@ -337,7 +337,7 @@ export const acp = {
   onConfig: (
     cb: (conversation: string, configOptions: unknown) => void
   ): Promise<UnlistenFn> =>
-    listen<{ conversation: string; configOptions: unknown }>("acp://config", (e) =>
+    listen<{ conversation: string; configOptions: unknown }>("agent://config", (e) =>
       cb(e.payload.conversation, e.payload.configOptions)
     ),
 
@@ -352,13 +352,13 @@ export const acp = {
     cb: (conversation: string, r: { serviceId: string; serviceName: string }) => void
   ): Promise<UnlistenFn> =>
     listen<{ conversation: string; serviceId: string; serviceName: string }>(
-      "acp://redirect",
+      "agent://redirect",
       (e) => cb(e.payload.conversation, e.payload)
     ),
 
   /** The agent asks a question and waits: see the `ask` tool. */
   onAsk: (cb: (conversation: string, a: Ask) => void): Promise<UnlistenFn> =>
-    listen<Ask & { conversation: string }>("acp://ask", (e) =>
+    listen<Ask & { conversation: string }>("agent://ask", (e) =>
       cb(e.payload.conversation, e.payload)
     ),
 
@@ -369,14 +369,14 @@ export const acp = {
   /**
    * Une question tranchée — ici, dans une autre fenêtre, ou au téléphone.
    * Chaque fenêtre retire son encadré, et le pont efface la ligne de `asks`.
-   * Sans l'étiquette d'`acp.said` : celle qui répond s'entend aussi, et c'est
+   * Sans l'étiquette d'`agentIpc.said` : celle qui répond s'entend aussi, et c'est
    * sans conséquence — l'encadré est déjà parti.
    */
   askDone: (conversation: string, askId: number) =>
-    emit("acp://ask-done", { conversation, askId }),
+    emit("agent://ask-done", { conversation, askId }),
 
   onAskDone: (cb: (conversation: string, askId: number) => void): Promise<UnlistenFn> =>
-    listen<{ conversation: string; askId: number }>("acp://ask-done", (e) =>
+    listen<{ conversation: string; askId: number }>("agent://ask-done", (e) =>
       cb(e.payload.conversation, e.payload.askId)
     ),
 
@@ -389,14 +389,14 @@ export const acp = {
    * others have nothing else.
    */
   onTurnStart: (cb: (conversation: string) => void): Promise<UnlistenFn> =>
-    listen<{ conversation: string }>("acp://turn-start", (e) =>
+    listen<{ conversation: string }>("agent://turn-start", (e) =>
       cb(e.payload.conversation)
     ),
 
   onTurnEnd: (
     cb: (conversation: string, t: TurnEnd) => void
   ): Promise<UnlistenFn> =>
-    listen<{ conversation: string; turn: TurnEnd }>("acp://turn-end", (e) =>
+    listen<{ conversation: string; turn: TurnEnd }>("agent://turn-end", (e) =>
       cb(e.payload.conversation, e.payload.turn)
     ),
 
@@ -413,7 +413,7 @@ export const acp = {
     cb: (conversation: string, epoch: number, current?: boolean) => void
   ): Promise<UnlistenFn> =>
     listen<{ conversation: string; epoch?: number; current?: boolean }>(
-      "acp://closed",
+      "agent://closed",
       (e) => cb(e.payload.conversation, e.payload.epoch ?? 0, e.payload.current)
     ),
 
@@ -428,20 +428,20 @@ export const acp = {
    * Ce que ça donnait dans la seconde vue : sa dernière entrée restait la
    * réponse précédente, alors la réponse suivante s'y fondait — deux réponses
    * dans une seule bulle, la question disparue entre les deux (la fusion vit
-   * dans `push`, côté `acpStream`). Le fil ne voulait plus rien dire, et il
+   * dans `push`, côté `agentStream`). Le fil ne voulait plus rien dire, et il
    * n'était pourtant pas abîmé : le fichier, lui, était intact.
    *
    * Même famille que `onTurnStart` juste au-dessus, et même raison — une vue
    * qui suit sans piloter n'apprend que ce qu'on lui dit.
    */
   said: (conversation: string, said: Said) =>
-    emit("acp://said", { conversation, from: label(), said }),
+    emit("agent://said", { conversation, from: label(), said }),
 
   onSaid: (
     cb: (conversation: string, said: Said) => void
   ): Promise<UnlistenFn> =>
     listen<{ conversation: string; from: string; said: Said }>(
-      "acp://said",
+      "agent://said",
       (e) => {
         // L'émettrice s'entend elle-même : elle a déjà posé le message avant
         // d'appeler. Par l'étiquette plutôt que par un registre de messages en

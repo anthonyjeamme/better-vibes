@@ -10,8 +10,8 @@ import { useContextMenu } from "./ContextMenu";
 import { ipc } from "../ipc";
 import Said from "./Said";
 import { invoke } from "@tauri-apps/api/core";
-import { GIT_PUSHED, type Diff, type Entry } from "../store/acpStream";
-import type { Plan } from "../acp";
+import { GIT_PUSHED, type Diff, type Entry } from "../store/agentStream";
+import type { Plan } from "../agentIpc";
 import { Markdown } from "./Markdown";
 import ServiceWidget from "./ServiceWidget";
 import PlanCard from "./PlanCard";
@@ -33,7 +33,7 @@ type ToolEntry = Extract<Entry, { kind: "tool" }>;
  * Un bloc à l'écran, et **le rang qui le désigne**.
  *
  * `at` est la position absolue de sa première entrée — celle que `dropped`
- * conserve quand le fil se fait couper la tête (`store/acpStream`). C'est la
+ * conserve quand le fil se fait couper la tête (`store/agentStream`). C'est la
  * seule chose ici qui ne bouge pas : l'indice dans le tableau affiché, lui,
  * recule d'un cran à chaque entrée retirée, et une clé bâtie dessus fait
  * remonter tout le transcrit à chaque jeton reçu — plis refermés, Markdown

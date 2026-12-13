@@ -1,7 +1,7 @@
 import { useState } from "react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
-import type { ElicitationAction, ElicitationField, ElicitationRequest } from "../acp";
+import type { ElicitationAction, ElicitationField, ElicitationRequest } from "../agentIpc";
 import styles from "./Elicitation.module.scss";
 
 const cn = getClassName(styles);

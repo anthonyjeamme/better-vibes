@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check, ListChecks } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
-import type { Plan } from "../acp";
+import type { Plan } from "../agentIpc";
 import styles from "./PlanCard.module.scss";
 
 const cn = getClassName(styles);

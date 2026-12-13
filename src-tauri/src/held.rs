@@ -5,7 +5,7 @@
 //! `.unwrap()` derrière panique à son tour. Une faute unique, dans un coin,
 //! devient donc une panne **permanente et globale** — et globale au sens le plus
 //! fort, puisque cinq états sont partagés par toutes les fenêtres : les projets,
-//! le registre des fenêtres, l'état ACP, le superviseur, le serveur MCP.
+//! le registre des fenêtres, l'état des agents, le superviseur, le serveur MCP.
 //!
 //! Concrètement : une panique dans une conversation d'un projet, et plus aucune
 //! conversation d'aucun projet ne repart jusqu'au redémarrage. C'est exactement

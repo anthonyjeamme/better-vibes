@@ -3,8 +3,8 @@ import { CircleStop, RotateCcw, Send, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { all, CLEAR, route } from "../lib/commands";
-import { MAIN } from "../acp";
-import { streamOf, useAcpStream } from "../store/acpStream";
+import { MAIN } from "../agentIpc";
+import { streamOf, useAgentStream } from "../store/agentStream";
 import Stream from "../components/Stream";
 import Elicitation from "../components/Elicitation";
 import styles from "./Conversation.module.scss";
@@ -33,7 +33,7 @@ export default function Conversation({
   thread?: string;
 }) {
   const t = useT();
-  const s = useAcpStream(thread);
+  const s = useAgentStream(thread);
   const api = streamOf(thread);
   const [input, setInput] = useState("");
   /** The command we refused to send, if there is one. */

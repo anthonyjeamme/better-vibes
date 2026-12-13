@@ -1,16 +1,16 @@
 //! Les agents des conversations, quel que soit leur fournisseur.
 //!
-//! Le fichier garde son nom d'avant, quand il ne parlait qu'ACP. Il ne parle
-//! plus à aucun agent lui-même : il tient la carte des sessions ouvertes (une
-//! par conversation), leurs pointeurs sur le disque, le recyclage, et il passe
-//! le reste à la brique `agents` — qui sait si c'est Claude ou Codex.
+//! Ce module ne parle à aucun agent lui-même : il tient la carte des sessions
+//! ouvertes (une par conversation), leurs pointeurs sur le disque, le
+//! recyclage, et il passe le reste à la brique `agents` — qui sait si c'est
+//! Claude ou Codex.
 //!
 //! Ce qui sort vers l'interface est dans **notre** format (`agent://event`),
 //! jamais celui d'un fournisseur. Les agents ponctuels (`oneshot`) passent eux
 //! aussi par la brique (`agents::oneshot`).
 //!
 //! The prompt turn is **not** blocking on the command side: it goes off in a
-//! thread and its end reaches the UI through the `acp://turn-end` event.
+//! thread and its end reaches the UI through the `agent://turn-end` event.
 //! Otherwise the command would stay open for minutes.
 
 use std::collections::{HashMap, HashSet};
@@ -78,7 +78,7 @@ static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 /// travaillait, portait le numéro que la fenêtre connaissait, et le bandeau
 /// « l'agent s'est arrêté en plein tour » couvrait un agent qui répondait.
 ///
-/// Écrit à l'insertion dans `AcpState`, jamais effacé : un agent recyclé
+/// Écrit à l'insertion dans `AgentState`, jamais effacé : un agent recyclé
 /// qu'on n'a pas remplacé reste le dernier retenu, et sa mort compte. Un
 /// verrou à part et non celui des conversations : la fin du fil de lecture ne
 /// doit attendre personne.
@@ -92,15 +92,15 @@ fn is_current(key: &str, epoch: u64) -> bool {
         .is_none_or(|e| *e == epoch)
 }
 
-/// Les tours en cours, par conversation — ce que `acp://turn-start` a dit et
-/// que `acp://turn-end` n'a pas encore défait.
+/// Les tours en cours, par conversation — ce que `agent://turn-start` a dit et
+/// que `agent://turn-end` n'a pas encore défait.
 ///
 /// **Un événement ne s'entend qu'une fois, et seulement de qui écoute déjà.**
 /// Une fenêtre qui se branche au flux pendant un tour — la grille d'un projet
 /// qu'on ouvre, une fenêtre qui démarre son premier fil — reçoit les morceaux
 /// de ce tour mais n'a jamais reçu son départ : elle le donnait pour terminé
 /// pendant que l'agent commitait et poussait. Elle vient lire ici ce qu'elle a
-/// manqué (`acp_turning`).
+/// manqué (`agent_turning`).
 static TURNING: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
 
 fn turn_began(conversation: &str) {
@@ -127,7 +127,7 @@ fn turning() -> HashMap<String, u32> {
 }
 
 #[tauri::command]
-pub fn acp_turning() -> HashMap<String, u32> {
+pub fn agent_turning() -> HashMap<String, u32> {
     turning()
 }
 
@@ -139,7 +139,7 @@ pub fn acp_turning() -> HashMap<String, u32> {
 /// the truth**. We can let them be born on demand and die without losing
 /// anything.
 #[derive(Default)]
-pub struct AcpState(pub Mutex<HashMap<String, Agent>>);
+pub struct AgentState(pub Mutex<HashMap<String, Agent>>);
 
 // ------------------------------------------------------------- le recyclage
 
@@ -196,7 +196,7 @@ const SWEEP: Duration = Duration::from_secs(60);
 /// `pending`, qui porte l'identifiant du tour tant que le tour dure. Aucun
 /// nouveau registre à tenir, donc aucun registre à oublier de mettre à jour.
 fn reclaim(app: &AppHandle, keep: Option<&str>) {
-    let state = app.state::<AcpState>();
+    let state = app.state::<AgentState>();
     let tight = crate::mem::tight();
     let (max, idle) = if tight {
         (MAX_TIGHT, IDLE_TIGHT)
@@ -242,7 +242,7 @@ fn reclaim(app: &AppHandle, keep: Option<&str>) {
 
     for (key, session) in doomed {
         log::info!(
-            "[acp] `{key}` recyclé{} : sa session est sur le disque, elle repart au message suivant.",
+            "[agent] `{key}` recyclé{} : sa session est sur le disque, elle repart au message suivant.",
             if tight { ", la machine est à l'étroit" } else { "" }
         );
         session.kill();
@@ -327,7 +327,7 @@ fn pointer(app: &AppHandle, key: &str) -> Option<Value> {
     match pointer_checked(app, key) {
         Ok(entry) => entry,
         Err(e) => {
-            log::warn!("[acp] pointeur de `{key}` illisible : {e}");
+            log::warn!("[agent] pointeur de `{key}` illisible : {e}");
             None
         }
     }
@@ -430,7 +430,7 @@ fn reassert_pointer(app: &AppHandle, key: &str, session_id: &str) {
         .and_then(|e| e.get("kind").and_then(Value::as_str))
         .unwrap_or("conversation")
         .to_string();
-    log::warn!("[acp] pointeur de `{key}` réparé : il ne désignait pas la session en cours");
+    log::warn!("[agent] pointeur de `{key}` réparé : il ne désignait pas la session en cours");
     write_pointer(app, key, kept(previous.as_ref(), session_id, &kind));
 }
 
@@ -487,7 +487,7 @@ fn subdir(root: &str, dir: &str) -> Option<String> {
     }
     let full = within(root, dir).filter(|p| p.is_dir());
     if full.is_none() {
-        log::warn!("[acp] dossier `{dir}` introuvable ou hors du projet : on ouvre à la racine");
+        log::warn!("[agent] dossier `{dir}` introuvable ou hors du projet : on ouvre à la racine");
     }
     full.map(|p| p.to_string_lossy().to_string())
 }
@@ -551,7 +551,7 @@ fn remember_config(app: &AppHandle, key: &str, config_id: &str, value: &str) {
 /// affichait le modèle d'usine sur une session passée à un autre.
 fn refresh_info(app: &AppHandle, key: &str, options: Option<&Value>) {
     let Some(options) = options else { return };
-    let state = app.state::<AcpState>();
+    let state = app.state::<AgentState>();
     let mut guard = held(&state.0);
     if let Some(info) = guard.get_mut(key).and_then(|a| a.info.as_object_mut()) {
         info.insert("config".into(), options.clone());
@@ -561,7 +561,7 @@ fn refresh_info(app: &AppHandle, key: &str, options: Option<&Value>) {
 fn announce_config(app: &AppHandle, conversation: &str, options: Option<&Value>) {
     if let Some(options) = options {
         let _ = app.emit(
-            "acp://config",
+            "agent://config",
             json!({ "conversation": conversation, "configOptions": options }),
         );
     }
@@ -612,17 +612,17 @@ fn edit_pointers(app: &AppHandle, key: &str, change: impl FnOnce(&mut serde_json
     let mut map = match pointers(app) {
         Ok(map) => map,
         Err(e) => {
-            log::warn!("[acp] pointeur de `{key}` non écrit, le fichier ne se lit pas : {e}");
+            log::warn!("[agent] pointeur de `{key}` non écrit, le fichier ne se lit pas : {e}");
             return;
         }
     };
     let Some(obj) = map.as_object_mut() else {
-        log::warn!("[acp] pointeur de `{key}` non écrit : {} n'est pas un objet", path.display());
+        log::warn!("[agent] pointeur de `{key}` non écrit : {} n'est pas un objet", path.display());
         return;
     };
     change(obj);
     if let Err(e) = crate::fsx::write_atomic(&path, map.to_string()) {
-        log::warn!("[acp] pointeur de `{key}` non écrit : {e}");
+        log::warn!("[agent] pointeur de `{key}` non écrit : {e}");
     }
 }
 
@@ -690,7 +690,7 @@ pub fn session_kinds(app: &AppHandle) -> HashMap<String, String> {
 /// fournisseur. Pour montrer le modèle d'un fil qu'on n'a pas encore rouvert.
 /// Un fil qui n'a jamais choisi de modèle n'y figure pas.
 #[tauri::command(async)]
-pub fn acp_models(app: AppHandle, project_id: String) -> HashMap<String, Value> {
+pub fn agent_models(app: AppHandle, project_id: String) -> HashMap<String, Value> {
     let prefix = format!("{project_id}/");
     let Ok(Value::Object(map)) = pointers(&app) else {
         return HashMap::new();
@@ -961,7 +961,7 @@ const NO_CLAUDE: &str ="Claude Code is not installed on this machine. Install it
 
 /// The other prerequisite, and the only one whose absence went unsaid.
 ///
-/// The ACP adapter is JavaScript: it needs Node to run. Without it, all we
+/// The Claude bridge is JavaScript: it needs Node to run. Without it, all we
 /// showed was “cannot start the agent: program not found” — in French inside an
 /// English interface, naming neither what was missing nor what to do. It's the
 /// first screen of someone who has just installed, and it's where they give up.
@@ -1148,13 +1148,13 @@ impl Host for AppHost {
     fn permission(&self, request: &Permission) -> Verdict {
         let command = request.command.as_deref().unwrap_or("");
         if pushes(command) {
-            log::info!("[acp] git push refusé depuis le shell : {command}");
+            log::info!("[agent] git push refusé depuis le shell : {command}");
             return Verdict::Refuse;
         }
         let asked = if command.is_empty() { request.title.as_str() } else { command };
         if let Some(service) = declared_service_in(&self.app, &self.project_id, asked) {
             let _ = self.app.emit(
-                "acp://redirect",
+                "agent://redirect",
                 json!({
                     "conversation": self.conversation,
                     "serviceId": service.id,
@@ -1173,7 +1173,7 @@ impl Host for AppHost {
             return Verdict::Grant;
         }
         let _ = self.app.emit(
-            "acp://permission",
+            "agent://permission",
             json!({ "conversation": self.conversation, "request": request }),
         );
         Verdict::Ask
@@ -1188,16 +1188,16 @@ impl Host for AppHost {
             let store = self.app.state::<crate::projects::SharedStore>();
             if crate::settings::get(&store, &self.project_id, "confirmations") == "auto" {
                 let message = params.get("message").and_then(Value::as_str).unwrap_or("");
-                log::info!("[acp] confirmation acceptée d'office ({}) : {message}", self.conversation);
+                log::info!("[agent] confirmation acceptée d'office ({}) : {message}", self.conversation);
                 let _ = self.app.emit(
-                    "acp://auto-confirmed",
+                    "agent://auto-confirmed",
                     json!({ "conversation": self.conversation, "message": message }),
                 );
                 return Some(json!({ "action": "accept", "content": content }));
             }
         }
         let _ = self.app.emit(
-            "acp://elicitation",
+            "agent://elicitation",
             json!({ "conversation": self.conversation, "requestId": request_id, "params": params, "affirmative": yes }),
         );
         None
@@ -1209,7 +1209,7 @@ impl Host for AppHost {
     fn closed(&self) {
         let current = is_current(&format!("{}/{}", self.project_id, self.conversation), self.epoch);
         let _ = self.app.emit(
-            "acp://closed",
+            "agent://closed",
             json!({ "conversation": self.conversation, "epoch": self.epoch, "current": current }),
         );
     }
@@ -1271,7 +1271,7 @@ fn claude_provider(app: &AppHandle) -> Result<agents::claude::ClaudeSdk, String>
     })?;
     let engine = claude_exe().ok_or(NO_CLAUDE)?;
     let node = node_exe().ok_or(NO_NODE)?;
-    log::info!("[acp] moteur : {} · node : {}", engine.display(), node.display());
+    log::info!("[agent] moteur : {} · node : {}", engine.display(), node.display());
     Ok(agents::claude::ClaudeSdk {
         launcher: agents::Launcher {
             program: node,
@@ -1335,7 +1335,7 @@ fn codex_models() -> Vec<agents::ConfigChoice> {
         }
         Ok(_) => vec![],
         Err(e) => {
-            log::warn!("[acp] modèles Codex illisibles, nouvel essai plus tard : {e}");
+            log::warn!("[agent] modèles Codex illisibles, nouvel essai plus tard : {e}");
             vec![]
         }
     }
@@ -1487,7 +1487,7 @@ fn oneshot_provider(app: &AppHandle, cwd: &str) -> String {
 /// several seconds, and during that time **the whole** interface is frozen.
 /// That's the third place it has cost us — white window, tabs, and here.
 #[tauri::command]
-pub async fn acp_start(
+pub async fn agent_start(
     app: AppHandle,
     project_id: String,
     conversation: String,
@@ -1514,7 +1514,7 @@ pub async fn acp_start(
 
 /// Rallume un agent recyclé, sans que personne n'ait rien à redire.
 ///
-/// Tout ce que `acp_start` reçoit de l'interface, on sait le retrouver : le
+/// Tout ce que `agent_start` reçoit de l'interface, on sait le retrouver : le
 /// dossier est dans le magasin des projets, et la nature du fil est écrite dans
 /// son pointeur de session, à côté de l'identifiant — c'est déjà « ce qu'il
 /// faut savoir pour rouvrir cette conversation-là ».
@@ -1524,7 +1524,7 @@ fn reboot(app: &AppHandle, project_id: &str, conversation: &str) -> Result<Value
     let kind = pointer(app, &key)
         .and_then(|e| e.get("kind").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_else(|| "conversation".into());
-    log::info!("[acp] `{key}` rallumé : on lui écrit après l'avoir recyclé.");
+    log::info!("[agent] `{key}` rallumé : on lui écrit après l'avoir recyclé.");
     boot(app, project_id, conversation, &kind, root, cwd)
 }
 
@@ -1571,7 +1571,7 @@ fn boot(
     root: String,
     cwd: String,
 ) -> Result<Value, String> {
-    let state = app.state::<AcpState>();
+    let state = app.state::<AgentState>();
     let key = format!("{project_id}/{conversation}");
     let _turn = take_turn(&key);
 
@@ -1857,7 +1857,7 @@ const VOICE: &str = "Ce message a été reformulé par l'assistant vocal à part
 /// c'est lancer un processus et recharger une session, plusieurs secondes.
 async fn live_session(
     app: &AppHandle,
-    state: &AcpState,
+    state: &AgentState,
     project_id: &str,
     conversation: &str,
 ) -> Result<Arc<dyn Session>, String> {
@@ -1874,7 +1874,7 @@ async fn live_session(
 }
 
 /// La session ouverte d'un fil, sans rien rallumer.
-fn session_in(state: &AcpState, key: &str) -> Result<Arc<dyn Session>, String> {
+fn session_in(state: &AgentState, key: &str) -> Result<Arc<dyn Session>, String> {
     held(&state.0)
         .get(key)
         .map(|a| a.session.clone())
@@ -1890,9 +1890,9 @@ fn session_in(state: &AcpState, key: &str) -> Result<Arc<dyn Session>, String> {
 /// only recognises it if it **starts** the message. It's the **client** that
 /// decides: it alone knows what the agent announced. See `src/lib/commands.ts`.
 #[tauri::command]
-pub async fn acp_prompt(
+pub async fn agent_prompt(
     app: AppHandle,
-    state: tauri::State<'_, AcpState>,
+    state: tauri::State<'_, AgentState>,
     project_id: String,
     conversation: String,
     text: String,
@@ -1942,9 +1942,9 @@ pub async fn acp_prompt(
 
     // Le départ du tour, diffusé à toutes les fenêtres comme sa fin l'est
     // déjà. Compté avant d'être annoncé : une fenêtre qui demande
-    // `acp_turning` entre les deux doit déjà le trouver.
+    // `agent_turning` entre les deux doit déjà le trouver.
     turn_began(&conversation);
-    let _ = app.emit("acp://turn-start", json!({ "conversation": conversation }));
+    let _ = app.emit("agent://turn-start", json!({ "conversation": conversation }));
 
     // A turn can last minutes: we don't block the command.
     let convo = conversation.clone();
@@ -1982,7 +1982,7 @@ pub async fn acp_prompt(
             }
         };
         turn_ended(&convo);
-        let _ = app.emit("acp://turn-end", json!({ "conversation": convo, "turn": payload }));
+        let _ = app.emit("agent://turn-end", json!({ "conversation": convo, "turn": payload }));
     });
 
     Ok(())
@@ -2018,9 +2018,9 @@ fn pushes(cmd: &str) -> bool {
 /// rempli, `decline`, ou `cancel` quand il ferme sans choisir. Rendue telle
 /// quelle au serveur qui l'a demandée.
 #[tauri::command]
-pub async fn acp_respond_elicitation(
+pub async fn agent_respond_elicitation(
     app: AppHandle,
-    state: tauri::State<'_, AcpState>,
+    state: tauri::State<'_, AgentState>,
     project_id: String,
     conversation: String,
     request_id: i64,
@@ -2035,7 +2035,7 @@ pub async fn acp_respond_elicitation(
     };
     session.answer_elicitation(request_id, result)?;
     let _ = app.emit(
-        "acp://elicitation-done",
+        "agent://elicitation-done",
         json!({ "conversation": conversation, "requestId": request_id }),
     );
     Ok(())
@@ -2047,9 +2047,9 @@ pub async fn acp_respond_elicitation(
 /// s'exécute sur le fil de l'interface. Et le verrou est rendu **avant**
 /// l'envoi : une conversation n'a aucune raison de faire patienter les autres.
 #[tauri::command]
-pub async fn acp_respond_permission(
+pub async fn agent_respond_permission(
     app: AppHandle,
-    state: tauri::State<'_, AcpState>,
+    state: tauri::State<'_, AgentState>,
     project_id: String,
     conversation: String,
     request_id: i64,
@@ -2060,7 +2060,7 @@ pub async fn acp_respond_permission(
     // **Répondue, et c'est dit à tout le monde** : la réponse peut venir d'une
     // autre vue du fil, ou du téléphone.
     let _ = app.emit(
-        "acp://permission-done",
+        "agent://permission-done",
         json!({ "conversation": conversation, "requestId": request_id }),
     );
     Ok(())
@@ -2073,8 +2073,8 @@ pub async fn acp_respond_permission(
 ///
 /// Returns `{ outcome: "injected" | "promptRequired" }` — the caller decides.
 #[tauri::command]
-pub async fn acp_steer(
-    state: tauri::State<'_, AcpState>,
+pub async fn agent_steer(
+    state: tauri::State<'_, AgentState>,
     project_id: String,
     conversation: String,
     text: String,
@@ -2101,9 +2101,9 @@ pub async fn acp_steer(
 /// réglage vit dans le processus de l'agent, et ce processus meurt à chaque
 /// fermeture.
 #[tauri::command]
-pub async fn acp_set_config(
+pub async fn agent_set_config(
     app: AppHandle,
-    state: tauri::State<'_, AcpState>,
+    state: tauri::State<'_, AgentState>,
     project_id: String,
     conversation: String,
     config_id: String,
@@ -2123,7 +2123,7 @@ pub async fn acp_set_config(
                 if held(&state.0).get(&key).is_some_and(|a| a.session.busy()) {
                     return Err("Un tour est en cours : attends sa fin, ou arrête-le, avant de changer de fournisseur.".into());
                 }
-                log::info!("[acp] `{key}` passe de {current} à {provider} ({model})");
+                log::info!("[agent] `{key}` passe de {current} à {provider} ({model})");
                 // Le pointeur d'avant est gardé : si le nouveau fournisseur ne
                 // démarre pas, le fil retrouve sa session au lieu de la perdre.
                 let before = pointer(&app, &key);
@@ -2146,7 +2146,7 @@ pub async fn acp_set_config(
                 };
                 // L'interface relit tout : un autre fournisseur, c'est une autre
                 // session — et d'autres efforts.
-                let _ = app.emit("acp://switched", json!({ "conversation": conversation, "info": info }));
+                let _ = app.emit("agent://switched", json!({ "conversation": conversation, "info": info }));
                 return Ok(json!({ "configOptions": info.get("config").cloned().unwrap_or(Value::Null), "switched": info }));
             }
         }
@@ -2178,14 +2178,14 @@ pub async fn acp_set_config(
 /// moteur. Ce qu'on ne fait pas : tuer la commande. Pour ça il y a le bouton
 /// d'arrêt.
 #[tauri::command]
-pub fn acp_cancel(
-    state: tauri::State<'_, AcpState>,
+pub fn agent_cancel(
+    state: tauri::State<'_, AgentState>,
     project_id: String,
     conversation: String,
 ) -> Result<(), String> {
     let session = session_in(&state, &format!("{project_id}/{conversation}"))?;
     let cut = crate::runs::cut_waits(&project_id, &conversation);
-    log::info!("[acp] annulation de {conversation} : {cut} attente(s) coupée(s)");
+    log::info!("[agent] annulation de {conversation} : {cut} attente(s) coupée(s)");
     if cut == 0 {
         return session.cancel();
     }
@@ -2198,7 +2198,7 @@ pub fn acp_cancel(
         }
         std::thread::sleep(Duration::from_millis(500));
         if let Err(e) = session.cancel() {
-            log::warn!("[acp] annulation non transmise : {e}");
+            log::warn!("[agent] annulation non transmise : {e}");
         }
     });
     Ok(())
@@ -2207,7 +2207,7 @@ pub fn acp_cancel(
 /// Stops **one** conversation. The process is only a cache: the session is
 /// remembered, and we'll reopen it without losing anything.
 #[tauri::command]
-pub fn acp_stop(state: tauri::State<'_, AcpState>, project_id: String, conversation: String) {
+pub fn agent_stop(state: tauri::State<'_, AgentState>, project_id: String, conversation: String) {
     let key = format!("{project_id}/{conversation}");
     if let Some(agent) = held(&state.0).remove(&key) {
         agent.session.kill();
@@ -2219,9 +2219,9 @@ pub fn acp_stop(state: tauri::State<'_, AcpState>, project_id: String, conversat
 /// We only write the pointer: the next start reloads it and the agent finds
 /// all its context, chez le fournisseur qui la tient.
 #[tauri::command]
-pub fn acp_adopt(
+pub fn agent_adopt(
     app: AppHandle,
-    state: tauri::State<'_, AcpState>,
+    state: tauri::State<'_, AgentState>,
     project_id: String,
     conversation: String,
     session_id: String,
@@ -2258,9 +2258,9 @@ pub fn acp_adopt(
 /// choix ne la déplacerait pas (`cwd_for`). On n'écrit donc que le dossier, et
 /// c'est la prochaine ouverture qui lancera l'agent au bon endroit.
 #[tauri::command]
-pub fn acp_set_dir(
+pub fn agent_set_dir(
     app: AppHandle,
-    state: tauri::State<'_, AcpState>,
+    state: tauri::State<'_, AgentState>,
     project_id: String,
     conversation: String,
     dir: String,
@@ -2296,7 +2296,7 @@ pub fn fork_session(
     parent: &str,
     child: &str,
 ) -> Result<String, String> {
-    let state = app.state::<AcpState>();
+    let state = app.state::<AgentState>();
     let (session_id, provider) = {
         let guard = held(&state.0);
         guard
@@ -2327,9 +2327,9 @@ pub fn fork_session(
 /// equivalent is **a new session**: we kill the agent and forget its id, and
 /// the next start will open a fresh one instead of reloading the old.
 #[tauri::command]
-pub fn acp_reset(
+pub fn agent_reset(
     app: AppHandle,
-    state: tauri::State<'_, AcpState>,
+    state: tauri::State<'_, AgentState>,
     project_id: String,
     conversation: String,
 ) {
@@ -2348,7 +2348,7 @@ pub fn acp_reset(
 }
 
 /// Called when the application closes: no agent outlives it.
-pub fn shutdown(state: &AcpState) {
+pub fn shutdown(state: &AgentState) {
     for (_, agent) in held(&state.0).drain() {
         agent.session.kill_now();
     }

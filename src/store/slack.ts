@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { acp } from "../acp";
+import { agentIpc } from "../agentIpc";
 import { inbox } from "./inbox";
 import { prefs } from "./prefs";
 import { MACHINE_ID, remote } from "./remote";
@@ -132,7 +132,7 @@ export function startSlack() {
       await invoke("mcp_reply", { id: replyId, text: JSON.stringify(out) });
     }
   );
-  void acp.onTurnEnd((conversation) => {
+  void agentIpc.onTurnEnd((conversation) => {
     if (!replied.delete(conversation)) return;
     if (conversation.startsWith("inbox:")) {
       void inbox.done(conversation.slice("inbox:".length)).catch((e) =>

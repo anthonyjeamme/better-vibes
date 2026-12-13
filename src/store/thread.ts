@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { links, remote } from "./remote";
 import { imagePaths } from "../lib/agentImages";
 import { LateLink } from "../lib/lateLink";
-import type { ToolEvent } from "../acp";
+import type { ToolEvent } from "../agentIpc";
 
 /**
  * Le fil d'une conversation, et ce qui s'y passe, portés au téléphone.

@@ -1,5 +1,5 @@
 mod about;
-mod acp;
+mod agent;
 mod attachments;
 mod avatar;
 mod bookmarks;
@@ -117,7 +117,7 @@ pub fn run() {
      * coûté une session : deux processus, deux plafonds d'agents au lieu d'un,
      * la mémoire de la machine demandée deux fois, et deux guetteurs écrivant
      * dans le même fichier de journal sans qu'on puisse les distinguer. La
-     * réunion en un seul processus est ce qui rend le plafond de `acp::reclaim`
+     * réunion en un seul processus est ce qui rend le plafond de `agent::reclaim`
      * vrai — sinon il compte pour la moitié de ce qui tourne.
      *
      * On ne se contente pas de remonter la fenêtre existante : quelqu'un qui
@@ -283,7 +283,7 @@ pub fn run() {
                 });
             }
 
-            app.manage(acp::AcpState::default());
+            app.manage(agent::AgentState::default());
             app.manage(services::Supervisor::default());
             match welcome {
                 // Le serveur MCP tourne dans le service ; d'ici on n'en garde
@@ -345,12 +345,12 @@ pub fn run() {
              * ne les fermait jamais. Douze fils ouverts dans la journée, c'était
              * douze processus Node vivants jusqu'au soir, et deux better-vibes
              * ouverts ont fini par épuiser la mémoire de la machine : les deux
-             * interfaces figées ensemble, dix-sept minutes. Voir `acp::reclaim`. */
+             * interfaces figées ensemble, dix-sept minutes. Voir `agent::reclaim`. */
             if engine {
-                acp::sweep(app.handle().clone());
+                agent::sweep(app.handle().clone());
                 // Les modèles de Codex, demandés en arrière-plan pour que le
                 // sélecteur du premier fil les ait sans l'attendre.
-                acp::warm_offers(app.handle());
+                agent::warm_offers(app.handle());
             }
 
             /* Le ménage de `.better-vibes/` : journaux d'exécution, fils fermés,
@@ -546,21 +546,21 @@ pub fn run() {
             service::service_mounted,
             link::link_role,
             link::link_before_install,
-            acp::acp_start,
-            acp::transcript_read,
-            acp::transcript_write,
-            acp::acp_prompt,
-            acp::acp_respond_permission,
-            acp::acp_respond_elicitation,
-            acp::acp_cancel,
-            acp::acp_set_config,
-            acp::acp_steer,
-            acp::acp_turning,
-            acp::acp_stop,
-            acp::acp_reset,
-            acp::acp_adopt,
-            acp::acp_set_dir,
-            acp::acp_models,
+            agent::agent_start,
+            agent::transcript_read,
+            agent::transcript_write,
+            agent::agent_prompt,
+            agent::agent_respond_permission,
+            agent::agent_respond_elicitation,
+            agent::agent_cancel,
+            agent::agent_set_config,
+            agent::agent_steer,
+            agent::agent_turning,
+            agent::agent_stop,
+            agent::agent_reset,
+            agent::agent_adopt,
+            agent::agent_set_dir,
+            agent::agent_models,
             sessions::sessions_list,
             sessions::threads_weigh,
             sessions::session_tail,
@@ -585,8 +585,8 @@ pub fn run() {
             // An agent must never outlive the application.
             if let tauri::RunEvent::Exit = event {
                 link::retire(handle);
-                if let Some(state) = handle.try_state::<acp::AcpState>() {
-                    acp::shutdown(&state);
+                if let Some(state) = handle.try_state::<agent::AgentState>() {
+                    agent::shutdown(&state);
                 }
                 if let Some(sup) = handle.try_state::<services::Supervisor>() {
                     services::shutdown(&sup);

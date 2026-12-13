@@ -13,7 +13,7 @@ type Unlisten = () => void;
  *    (`Cannot read properties of undefined (reading 'handlerId')`).
  *
  * ```ts
- * useEffect(() => subscribe(acp.onTurnEnd(handler)), [handler]);
+ * useEffect(() => subscribe(agentIpc.onTurnEnd(handler)), [handler]);
  * ```
  */
 export function subscribe(pending: Promise<Unlisten>): Unlisten {

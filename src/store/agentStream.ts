@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
-  acp,
+  agentIpc,
   errorText,
   MAIN,
   type Ask,
@@ -12,7 +12,7 @@ import {
   type PermissionRequest,
   type Said,
   type ToolEvent,
-} from "../acp";
+} from "../agentIpc";
 import { translate } from "../i18n";
 import { subscribe } from "../lib/subscribe";
 import { COLD_TTL } from "../lib/compactRule";
@@ -600,7 +600,7 @@ const rebuilding = new Set<string>();
  *
  * Un fil en use plusieurs sans le dire : deux fenêtres qui l'ouvrent en même
  * temps démarrent chacune le sien, et le perdant de la course est tué aussitôt.
- * Or `acp://closed` ne portait que l'identifiant du fil — la mort du perdant se
+ * Or `agent://closed` ne portait que l'identifiant du fil — la mort du perdant se
  * lisait donc comme la mort du fil, une seconde après l'envoi du message. Le
  * bandeau rouge « l'agent s'est arrêté en plein tour » s'affichait par-dessus un
  * agent qui travaillait, et restait là toute la réponse.
@@ -645,7 +645,7 @@ const loaded = new Set<string>();
  * cycle détaché. Mesuré sur le moteur nu : chaque message glissé tuait le
  * travail en cours, souvent le tour entier. On rapièce l'adaptateur pour glisser
  * à `next`, qui attend la fin de l'outil en cours et n'avorte rien — voir
- * `acp_steer` côté Rust et `patches/`. Tout ce qui suit (relance, sourdine)
+ * `agent_steer` côté Rust et `patches/`. Tout ce qui suit (relance, sourdine)
  * reste en place au cas où un tour mourrait quand même : ça ne coûte rien tant
  * que ça ne sert pas.
  */
@@ -736,7 +736,7 @@ function rememberedUsage(key: string): Usage {
  * Ce qu'on sait d'un fil **sans s'y abonner**.
  *
  * Pour trier une liste, pas pour l'afficher : une ligne qui montre un chiffre
- * passe par `useAcpStream` et se réveille quand il bouge. Ici on veut seulement
+ * passe par `useAgentStream` et se réveille quand il bouge. Ici on veut seulement
  * comparer, une fois, au moment du rendu — et un crochet par élément dans un
  * tri n'existe pas.
  */
@@ -1125,7 +1125,7 @@ export const COMPACT = "/compact";
  * produit. Elle veut dire que la commande n'est pas arrivée là où on croyait —
  * et la seule fois où elle s'est produite, c'est parce que le message partait
  * précédé d'un séparateur, ce qui suffisait à ce que la commande ne soit plus
- * en tête (`acp.rs`, `acp_prompt`).
+ * en tête (`agentIpc.rs`, `agent_prompt`).
  */
 const NOTHING_COMPACTED = "rien n'a été compacté — la commande n'a pas été reconnue";
 
@@ -1152,11 +1152,11 @@ function appendSummary(key: string, text: string) {
  * Un seul passage pour les trois façons de parler — écrire, réorienter,
  * répondre à une question — parce qu'une quatrième ajoutée un jour n'en ferait
  * que la moitié, et que la moitié manquante est invisible depuis la fenêtre où
- * l'on tape. Voir `acp.said` pour ce que la seconde vue affichait sans ça.
+ * l'on tape. Voir `agentIpc.said` pour ce que la seconde vue affichait sans ça.
  */
 function said(key: string, s: Said) {
   push(key, { kind: "user", ...s });
-  void acp.said(key, s).catch(() => {});
+  void agentIpc.said(key, s).catch(() => {});
 }
 
 /**
@@ -1251,7 +1251,7 @@ function rebuild(key: string, projectId: string): Promise<void> {
   const done = (async () => {
     rebuilding.add(key);
     try {
-      await acp.stop(projectId, key);
+      await agentIpc.stop(projectId, key);
       // `start` refuse de rien faire tant qu'on se dit prêt : on est mort, on
       // le dit.
       set(key, { status: "idle", inFlight: 0, busySince: 0 });
@@ -1331,7 +1331,7 @@ function wire(): Promise<unknown> {
   };
 
   on(
-    acp.onEvent((key, ev) => {
+    agentIpc.onEvent((key, ev) => {
       // L'agent parle : le tour est vivant, le message suivant peut y entrer.
       steeredMute.delete(key);
       // Seulement ce qui est un tour en train de se faire : une annonce de
@@ -1458,13 +1458,13 @@ function wire(): Promise<unknown> {
 
   // Un autre fournisseur, une autre session : ses réglages remplacent tout.
   on(
-    acp.onSwitched((key, info) =>
+    agentIpc.onSwitched((key, info) =>
       set(key, { config: readConfig(info.config), canSteer: Boolean(info.steer) })
     )
   );
 
   subscribe(
-    acp.onTurnEnd((key, t) => {
+    agentIpc.onTurnEnd((key, t) => {
       catchUp.heard(key);
       steeredMute.delete(key);
       const before = stateOf(key);
@@ -1671,33 +1671,33 @@ function wire(): Promise<unknown> {
   // Une autre vue du même fil vient de parler. On ne filtre pas sur les fils
   // qu'on affiche : un état existe ici pour chaque fil qu'on a touché, et celui
   // qu'on n'a jamais ouvert n'a pas d'entrées à décaler.
-  on(acp.onSaid((key, s) => push(key, { kind: "user", ...s })));
+  on(agentIpc.onSaid((key, s) => push(key, { kind: "user", ...s })));
 
   // Un modèle choisi depuis le téléphone : le sélecteur d'ici doit le montrer.
-  on(acp.onConfig((key, raw) => set(key, { config: readConfig(raw) })));
-  on(acp.onPermission((key, p) => set(key, { permission: p })));
+  on(agentIpc.onConfig((key, raw) => set(key, { config: readConfig(raw) })));
+  on(agentIpc.onPermission((key, p) => set(key, { permission: p })));
   on(
-    acp.onPermissionDone((key, id) => {
+    agentIpc.onPermissionDone((key, id) => {
       if (stateOf(key).permission?.requestId === id) set(key, { permission: null });
     })
   );
-  on(acp.onElicitation((key, e) => set(key, { elicitation: e })));
+  on(agentIpc.onElicitation((key, e) => set(key, { elicitation: e })));
   on(
-    acp.onElicitationDone((key, id) => {
+    agentIpc.onElicitationDone((key, id) => {
       if (stateOf(key).elicitation?.requestId === id) set(key, { elicitation: null });
     })
   );
-  on(acp.onRedirect((key, r) => set(key, { redirect: r })));
-  on(acp.onAutoConfirmed((key, text) => push(key, { kind: "confirmed", text })));
-  on(acp.onAsk((key, a) => set(key, { ask: a })));
+  on(agentIpc.onRedirect((key, r) => set(key, { redirect: r })));
+  on(agentIpc.onAutoConfirmed((key, text) => push(key, { kind: "confirmed", text })));
+  on(agentIpc.onAsk((key, a) => set(key, { ask: a })));
   on(
-    acp.onAskDone((key, id) => {
+    agentIpc.onAskDone((key, id) => {
       if (stateOf(key).ask?.askId === id) set(key, { ask: null });
     })
   );
 
   on(
-    acp.onTurnStart((key) => {
+    agentIpc.onTurnStart((key) => {
       catchUp.heard(key);
       // Un tour neuf est vivant par définition : ce qu'on y glissera aura sa
       // chance, quel que soit le silence du tour d'avant.
@@ -1722,7 +1722,7 @@ function wire(): Promise<unknown> {
   );
 
   on(
-    acp.onClosed((key, epoch, current) => {
+    agentIpc.onClosed((key, epoch, current) => {
       // **Un processus qu'on a déjà remplacé n'a plus le droit de parler pour
       // le fil.** Deux fenêtres qui ouvrent la même conversation démarrent
       // chacune un agent ; le second à finir se voit tué sur place, et sa
@@ -1791,7 +1791,7 @@ function wire(): Promise<unknown> {
  */
 async function catchUpTurns() {
   catchUp.begin();
-  const turning = await invoke<Record<string, number>>("acp_turning").catch(
+  const turning = await invoke<Record<string, number>>("agent_turning").catch(
     () => ({}) as Record<string, number>
   );
   for (const [key, n] of catchUp.settle(turning, (k) => stateOf(k).inFlight)) {
@@ -1826,7 +1826,7 @@ export function streamOf(key: string) {
       if (st.status === "ready" || st.status === "busy") return;
       set(key, { status: "starting", error: null });
       try {
-        const info = await acp.start(projectId, key);
+        const info = await agentIpc.start(projectId, key);
         // Avant tout le reste : c'est ce numéro qui décide, jusqu'au prochain
         // démarrage, quelle mort concerne ce fil.
         const epoch = (info as { epoch?: number } | null)?.epoch;
@@ -1886,7 +1886,7 @@ export function streamOf(key: string) {
             // The whole transcript, capped by `MAX_ENTRIES` like any other.
             //
             // A lower ceiling was tried here, on a wrong diagnosis: reopening a
-            // project was slow because `acp_start` held the lock for every
+            // project was slow because `agent_start` held the lock for every
             // conversation while it booted, not because of what was drawn. The
             // cap cured nothing and cost something real — you scrolled to the
             // top and your own request wasn't there, so the conversation began
@@ -1950,7 +1950,7 @@ export function streamOf(key: string) {
      * information que le préambule de situation lui donnera gratuitement au
      * prochain message.
      *
-     * L'adaptateur refuse déjà de lui-même : `acp_steer` demande
+     * L'adaptateur refuse déjà de lui-même : `agent_steer` demande
      * `idleBehavior: promptRequired`, donc un tour qui vient de finir rend la
      * main au lieu d'en démarrer un fantôme. On ne rattrape pas ce refus, et
      * c'est la seule différence qui compte.
@@ -1965,7 +1965,7 @@ export function streamOf(key: string) {
       const st = stateOf(key);
       if (!st.canSteer || st.inFlight === 0 || steeredMute.has(key)) return;
       steeredMute.add(key);
-      await invoke("acp_steer", { projectId, conversation: key, text }).catch(
+      await invoke("agent_steer", { projectId, conversation: key, text }).catch(
         () => {}
       );
     },
@@ -2081,7 +2081,7 @@ export function streamOf(key: string) {
       try {
         // Une commande (`/compact`…) part telle quelle : on n'y colle rien.
         const errors = opts.command ? [] : (unseen.get(key) ?? []);
-        await acp.prompt(projectId, key, withUnseen(errors, text), !!opts.command);
+        await agentIpc.prompt(projectId, key, withUnseen(errors, text), !!opts.command);
         // Seulement celles qui sont parties : le tour a pu en afficher d'autres.
         // Une occurrence retirée par erreur envoyée, et pas par position : le
         // plafond a pu en éjecter pendant l'envoi, et deux erreurs peuvent
@@ -2132,7 +2132,7 @@ export function streamOf(key: string) {
 
     cancel: () => {
       const projectId = projects.get(key);
-      return projectId ? acp.cancel(projectId, key) : Promise.resolve();
+      return projectId ? agentIpc.cancel(projectId, key) : Promise.resolve();
     },
 
     /**
@@ -2180,7 +2180,7 @@ export function streamOf(key: string) {
       ) {
         try {
           steeredMute.add(key);
-          const res = await invoke<{ outcome?: string }>("acp_steer", {
+          const res = await invoke<{ outcome?: string }>("agent_steer", {
             projectId,
             conversation: key,
             text,
@@ -2209,7 +2209,7 @@ export function streamOf(key: string) {
     setConfig: async (configId: string, value: string) => {
       const projectId = projects.get(key);
       if (!projectId) return;
-      const res = await invoke<{ configOptions?: unknown }>("acp_set_config", {
+      const res = await invoke<{ configOptions?: unknown }>("agent_set_config", {
         projectId,
         conversation: key,
         configId,
@@ -2221,14 +2221,14 @@ export function streamOf(key: string) {
     /** The process is only a cache: we kill it without losing anything. */
     stop: () => {
       const projectId = projects.get(key);
-      return projectId ? acp.stop(projectId, key) : Promise.resolve();
+      return projectId ? agentIpc.stop(projectId, key) : Promise.resolve();
     },
 
     answerPermission(optionId: string | null) {
       const p = stateOf(key).permission;
       const projectId = projects.get(key);
       if (!p || !projectId) return;
-      void acp.respondPermission(projectId, key, p.requestId, optionId);
+      void agentIpc.respondPermission(projectId, key, p.requestId, optionId);
       set(key, { permission: null });
     },
 
@@ -2236,7 +2236,7 @@ export function streamOf(key: string) {
       const e = stateOf(key).elicitation;
       const projectId = projects.get(key);
       if (!e || !projectId) return;
-      void acp.respondElicitation(projectId, key, e.requestId, action, content);
+      void agentIpc.respondElicitation(projectId, key, e.requestId, action, content);
       set(key, { elicitation: null });
     },
 
@@ -2255,8 +2255,8 @@ export function streamOf(key: string) {
       // disappears with the question, and on re-reading you no longer know what
       // was settled.
       said(key, { text, question: a.question });
-      void acp.askDone(key, a.askId);
-      void acp.answerAsk(a.askId, text, picked).then((delivered) => {
+      void agentIpc.askDone(key, a.askId);
+      void agentIpc.answerAsk(a.askId, text, picked).then((delivered) => {
         if (delivered) return;
         // **Answered after the agent stopped waiting** (ten minutes, see
         // `wait_human`): its turn is over, the question was still on screen.
@@ -2333,7 +2333,7 @@ export function streamOf(key: string) {
       const projectId = projects.get(key);
       if (!projectId) return;
       await persist(key, []);
-      await acp.reset(projectId, key).catch(() => {});
+      await agentIpc.reset(projectId, key).catch(() => {});
       await this.start(projectId).catch(() => {});
     },
     get: () => stateOf(key),
@@ -2345,7 +2345,7 @@ export const stream = streamOf(MAIN);
 
 // ------------------------------------------------------------------- hook
 
-export function useAcpStream(key: string = MAIN): StreamState {
+export function useAgentStream(key: string = MAIN): StreamState {
   return useSyncExternalStore(
     (l) => {
       listenersOf(key).add(l);
@@ -2358,7 +2358,7 @@ export function useAcpStream(key: string = MAIN): StreamState {
 /**
  * Où en est le tour — sans rien savoir de ce qui s'y dit.
  *
- * `useAcpStream` rend l'état entier, donc réveille son abonné à chaque jeton
+ * `useAgentStream` rend l'état entier, donc réveille son abonné à chaque jeton
  * reçu : c'est ce qu'on veut pour un transcrit qui l'affiche, et c'est un coût
  * pur pour qui attend seulement la fin d'un tour. L'atelier redessinait tout son
  * tableau de tâches à chaque morceau de phrase produit par la tâche en cours.
@@ -2408,7 +2408,7 @@ function turnViewOf(key: string): TurnState {
   return view;
 }
 
-export function useAcpTurn(key: string = MAIN): TurnState {
+export function useAgentTurn(key: string = MAIN): TurnState {
   return useSyncExternalStore(
     (l) => {
       listenersOf(key).add(l);
@@ -2444,7 +2444,7 @@ function isCold(key: string, now: number): boolean {
  *
  * **Un crochet pour une liste, et pas un par fil.** Une rangée d'onglets est
  * dessinée par le parent, en une passe : il n'y a pas d'endroit où poser dix
- * `useAcpStream`. Alors celui-ci s'abonne aux dix d'un coup et ne rend qu'un
+ * `useAgentStream`. Alors celui-ci s'abonne aux dix d'un coup et ne rend qu'un
  * ensemble d'identifiants — l'ensemble reste **le même objet** tant que
  * personne n'a changé d'état, sans quoi le parent se redessinerait à chaque
  * jeton reçu dans n'importe lequel de ses onglets.

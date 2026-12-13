@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Snowflake } from "lucide-react";
 import getClassName from "../lib/classname";
 import { locale, useT } from "../i18n";
-import { COLD_TTL, type Usage } from "../store/acpStream";
+import { COLD_TTL, type Usage } from "../store/agentStream";
 import styles from "./ColdNotice.module.scss";
 
 const cn = getClassName(styles);

@@ -32,7 +32,7 @@ pub async fn usage_read(
     let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
         return Ok(Usage::default());
     };
-    let kinds = crate::acp::session_kinds(&app);
+    let kinds = crate::agent::session_kinds(&app);
     tauri::async_runtime::spawn_blocking(move || usage::collect(&Homes::detect(), &root, &kinds))
         .await
         .map_err(|e| format!("reading usage was interrupted: {e}"))

@@ -95,21 +95,21 @@ pub fn wants_service(args: impl Iterator<Item = String>) -> bool {
 /// processus, et n'arrive jamais aux fenêtres en deux : `events_listed`, dans
 /// les tests, relit le code pour l'empêcher.
 pub const EVENTS: &[&str] = &[
-    "acp://ask",
-    "acp://ask-done",
-    "acp://auto-confirmed",
-    "acp://closed",
-    "acp://config",
-    "acp://elicitation",
-    "acp://elicitation-done",
+    "agent://ask",
+    "agent://ask-done",
+    "agent://auto-confirmed",
+    "agent://closed",
+    "agent://config",
+    "agent://elicitation",
+    "agent://elicitation-done",
     "agent://event",
-    "acp://switched",
-    "acp://permission",
-    "acp://permission-done",
-    "acp://redirect",
-    "acp://said",
-    "acp://turn-end",
-    "acp://turn-start",
+    "agent://switched",
+    "agent://permission",
+    "agent://permission-done",
+    "agent://redirect",
+    "agent://said",
+    "agent://turn-end",
+    "agent://turn-start",
     "chain://act",
     "chain://gone",
     "chain://view",
@@ -993,7 +993,7 @@ mod tests {
 
     #[test]
     fn injecte_puis_tait() {
-        let key = ("acp://said", "{\"a\":1}");
+        let key = ("agent://said", "{\"a\":1}");
         *held(injected())
             .entry((key.0.to_string(), key.1.to_string()))
             .or_insert(0) += 2;
@@ -1061,6 +1061,6 @@ mod tests {
     fn local_ne_part_pas() {
         assert!(local("open_project"));
         assert!(local("plugin:window|close"));
-        assert!(!local("acp_prompt"));
+        assert!(!local("agent_prompt"));
     }
 }

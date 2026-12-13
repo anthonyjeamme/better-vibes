@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, MessageSquare } from "lucide-react";
 import getClassName from "../lib/classname";
 import { locale, useT } from "../i18n";
-import type { Entry } from "../store/acpStream";
+import type { Entry } from "../store/agentStream";
 import Stream from "./Stream";
 import { providerName } from "../lib/providers";
 import styles from "./Consumption.module.scss";

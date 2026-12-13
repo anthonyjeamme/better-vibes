@@ -19,7 +19,7 @@ import { useT } from "../i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { ipc } from "../ipc";
 import ModelBadge from "../components/ModelBadge";
-import { useAcpStream, type StreamState } from "../store/acpStream";
+import { useAgentStream, type StreamState } from "../store/agentStream";
 import type { Reason } from "../store/attention";
 import { summarize, useThreadRows } from "../lib/threadGit";
 import { GAP, gridLayout } from "../lib/gridLayout";
@@ -93,7 +93,7 @@ type Remembered = Record<string, { provider: string; model: string }>;
 function useRemembered(projectId: string): Remembered {
   const [models, setModels] = useState<Remembered>({});
   useEffect(() => {
-    void invoke<Remembered>("acp_models", { projectId })
+    void invoke<Remembered>("agent_models", { projectId })
       .then(setModels)
       .catch(() => {});
   }, [projectId]);
@@ -191,7 +191,7 @@ function Card({
   onRemove?: () => void;
 }) {
   const t = useT();
-  const s = useAcpStream(tile.id);
+  const s = useAgentStream(tile.id);
   const agent = isAgent(tile);
   const phase: Phase = agent ? phaseOf(s, attention) : { is: "idle" };
   const model = agent

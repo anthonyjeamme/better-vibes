@@ -4,7 +4,7 @@ import { Inbox as InboxIcon, Send } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { draftOf, inbox, inboxThread, useInbox, type InboxItem } from "../store/inbox";
-import { streamOf, useAcpStream, type Entry } from "../store/acpStream";
+import { streamOf, useAgentStream, type Entry } from "../store/agentStream";
 import { NEVER_BLOB, writeAttachments } from "../lib/attachments";
 import Modal from "./Modal";
 import { Markdown } from "./Markdown";
@@ -74,7 +74,7 @@ function Opened({
 }) {
   const t = useT();
   const thread = inboxThread(item.id);
-  const s = useAcpStream(thread);
+  const s = useAgentStream(thread);
   const composer = useRef<ComposerHandle>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState("");

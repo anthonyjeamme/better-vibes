@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { COMPACT, peek, streamOf, type Auto } from "./acpStream";
+import { COMPACT, peek, streamOf, type Auto } from "./agentStream";
 import { whyCompact } from "../lib/compactRule";
 
 /**

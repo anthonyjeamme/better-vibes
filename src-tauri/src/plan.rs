@@ -197,8 +197,8 @@ pub async fn plan_read(app: tauri::AppHandle, refresh: Option<bool>) -> Result<P
             let app = app.clone();
             let cwd = cwd.clone();
             move || {
-                if let Some(launcher) = crate::acp::codex_launcher() {
-                    let codex = agents::codex::Codex { launcher, procs: crate::acp::app_procs() };
+                if let Some(launcher) = crate::agent::codex_launcher() {
+                    let codex = agents::codex::Codex { launcher, procs: crate::agent::app_procs() };
                     match codex.limits(&cwd) {
                         Ok(l) => remember(&app, "codex", &l),
                         Err(e) => log::warn!("[plan] limites Codex illisibles : {e}"),
@@ -208,7 +208,7 @@ pub async fn plan_read(app: tauri::AppHandle, refresh: Option<bool>) -> Result<P
         });
         // Repli propre : rien d'utilisable, on garde ce que les tours ont
         // rapporté (un état sans pourcentage).
-        match crate::acp::claude_limits(&app, &cwd) {
+        match crate::agent::claude_limits(&app, &cwd) {
             Ok(l) if !l.is_empty() => remember(&app, "claude", &l),
             Ok(_) => log::info!("[plan] Claude ne donne pas ses pourcentages : on garde l'état connu"),
             Err(e) => log::warn!("[plan] pourcentages Claude illisibles : {e}"),

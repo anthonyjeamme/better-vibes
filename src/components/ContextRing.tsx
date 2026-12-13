@@ -2,7 +2,7 @@ import { Blocks, Layers, Lock, LockOpen } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
-import type { Usage } from "../store/acpStream";
+import type { Usage } from "../store/agentStream";
 import styles from "./ContextRing.module.scss";
 
 const cn = getClassName(styles);

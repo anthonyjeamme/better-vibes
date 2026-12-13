@@ -15,7 +15,7 @@
 //! que Claude Code garde (`.claude/settings*.json`, `permissions.defaultMode`).
 //! On n'y écrit jamais, et on ne la relit plus une fois reprise.
 //!
-//! La règle s'applique à chaque demande d'autorisation (`acp::AppHost`) :
+//! La règle s'applique à chaque demande d'autorisation (`agent::AppHost`) :
 //! changer d'avis vaut tout de suite, sans reconstruire l'agent.
 
 use std::collections::BTreeMap;

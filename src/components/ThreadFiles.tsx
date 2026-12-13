@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronRight, FileText, GitCommitHorizontal } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
-import { streamOf } from "../store/acpStream";
+import { streamOf } from "../store/agentStream";
 import { openDoc } from "../store/openDoc";
 import { useThreadRows } from "../lib/threadGit";
 import styles from "./ThreadFiles.module.scss";

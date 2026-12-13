@@ -15,8 +15,8 @@ import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { subscribe } from "../lib/subscribe";
 import { blockedBy, schedulable } from "../lib/footprint";
-import { MAIN } from "../acp";
-import { peek, streamOf, useAcpTurn, written } from "../store/acpStream";
+import { MAIN } from "../agentIpc";
+import { peek, streamOf, useAgentTurn, written } from "../store/agentStream";
 import { act as chainActOf, chain, peekChain, stakeOf } from "../store/chain";
 import CommitConfirm, { type Repo } from "../components/CommitConfirm";
 import Deploys from "../components/Deploys";
@@ -125,7 +125,7 @@ type Run = {
  * Un guetteur, un fil.
  *
  * **Pourquoi un composant plutôt qu'une boucle.** Surveiller un fil, c'est
- * `useAcpTurn`, et un crochet ne se met pas dans une boucle : React exige le
+ * `useAgentTurn`, et un crochet ne se met pas dans une boucle : React exige le
  * même nombre d'appels, dans le même ordre, à chaque rendu — un tableau de
  * tâches qui grandit ferait varier ce nombre, et l'écran serait remplacé par
  * une trace. Ce qu'on ne peut pas faire **dans** un composant, on le fait
@@ -151,7 +151,7 @@ function Watch({
   // Le tour, et rien de ce qui s'y dit : l'atelier attend une fin de tour, il
   // n'affiche pas le transcrit. S'abonner à celui-ci redessinerait tout le
   // tableau des tâches à chaque jeton produit.
-  const s = useAcpTurn(thread);
+  const s = useAgentTurn(thread);
   // Les rappels changent d'identité à chaque rendu du parent ; en dépendance,
   // ils rejoueraient l'effet sans qu'il ne se soit rien passé.
   const end = useRef(onEnd);
@@ -171,7 +171,7 @@ function Watch({
   /**
    * **Le processus est mort, et aucune fin de tour ne viendra.**
    *
-   * Emporter un tour en mourant est déjà traité : `acpStream` incrémente
+   * Emporter un tour en mourant est déjà traité : `agentStream` incrémente
    * `turnSeq` dans ce cas précis, et l'effet du dessus range la tâche sur un
    * texte vide. Mourir **entre** deux tours ne bouge rien du tout — ni le
    * numéro, ni le compteur en vol — donc rien ne se déclenche, la place reste

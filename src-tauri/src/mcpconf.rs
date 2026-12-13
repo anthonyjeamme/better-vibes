@@ -10,7 +10,7 @@
 //! son fichier à lui : un serveur écrit ici serait déclaré sans être forcément
 //! branché, et rien à l'écran ne saurait dire lequel des deux états est vrai.
 //! On passe donc la liste nous-mêmes à l'ouverture de chaque session — voir
-//! `acp.rs` — et ce qui est écrit là est exactement ce que l'agent reçoit.
+//! `agent.rs` — et ce qui est écrit là est exactement ce que l'agent reçoit.
 //!
 //! **Un secret n'a pas sa place dans un fichier versionné.** Une valeur écrite
 //! `${JETON}` est lue dans l'environnement de l'application au lancement : la
@@ -30,7 +30,7 @@ const FILE: &str = "mcp.json";
 ///
 /// Le moteur range les serveurs par nom : un homonyme prendrait la place du
 /// nôtre, c'est-à-dire des services, des commandes et des tâches. Refusé à
-/// l'écriture ici, écarté à l'ouverture de la session dans `acp.rs`.
+/// l'écriture ici, écarté à l'ouverture de la session dans `agent.rs`.
 pub const OURS: &str = "better-vibes";
 
 /// Un serveur, à plat — la forme que l'écran manipule.
@@ -280,12 +280,12 @@ impl agents::Procs for EngineProcs {
 fn cli(engine: Engine) -> Result<agents::engine::Cli, String> {
     let launcher = match engine {
         Engine::Claude => agents::Launcher {
-            program: crate::acp::claude_exe()
+            program: crate::agent::claude_exe()
                 .ok_or("Claude Code est introuvable sur cette machine.".to_string())?,
             args: vec![],
             env: vec![],
         },
-        Engine::Codex => crate::acp::codex_launcher()
+        Engine::Codex => crate::agent::codex_launcher()
             .ok_or("Codex est introuvable sur cette machine.".to_string())?,
     };
     Ok(agents::engine::Cli { launcher, procs: std::sync::Arc::new(EngineProcs) })
@@ -301,7 +301,7 @@ fn home() -> PathBuf {
 /// Codex est-il là ? L'écran ne propose son onglet qu'à cette condition.
 #[tauri::command(async)]
 pub fn codex_installed() -> bool {
-    crate::acp::codex_launcher().is_some()
+    crate::agent::codex_launcher().is_some()
 }
 
 /// Les serveurs écrits dans les fichiers du moteur, **tout de suite**, sans

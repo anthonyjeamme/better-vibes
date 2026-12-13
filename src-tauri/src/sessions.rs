@@ -134,7 +134,7 @@ pub fn stamp(app: &tauri::AppHandle, project_id: &str, conversation: &str) {
         return;
     };
     let Some(title) = named(&title) else { return };
-    let Some(session) = crate::acp::session_of(app, &format!("{project_id}/{conversation}"))
+    let Some(session) = crate::agent::session_of(app, &format!("{project_id}/{conversation}"))
     else {
         return;
     };
@@ -234,7 +234,7 @@ pub async fn sessions_list(
     let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
         return Ok(Vec::new());
     };
-    let kinds = crate::acp::session_kinds(&app);
+    let kinds = crate::agent::session_kinds(&app);
     // Les onglets ouverts par-dessus : leur titre est le plus frais, même quand
     // il n'a pas encore été laissé à la session.
     let mut names = titles(&app);
@@ -242,7 +242,7 @@ pub async fn sessions_list(
     for c in crate::conversations::load_all(&store, &project_id) {
         if let (Some(t), Some(s)) = (
             named(&c.title),
-            crate::acp::session_of(&app, &format!("{project_id}/{}", c.id)),
+            crate::agent::session_of(&app, &format!("{project_id}/{}", c.id)),
         ) {
             names.insert(s, t.to_string());
         }
@@ -297,7 +297,7 @@ pub async fn threads_weigh(
     let Some(root) = held(&store).get(&project_id).map(|p| p.path) else {
         return Ok(Vec::new());
     };
-    let ids = crate::acp::session_ids(&app);
+    let ids = crate::agent::session_ids(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let homes = homes();
         ids.into_iter()

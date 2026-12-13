@@ -125,7 +125,7 @@ pub fn purge(root: &Path, now: SystemTime) -> Freed {
 /// Les fils ouverts, sous le nom que porte leur transcription.
 ///
 /// `main` en plus : c'est le fil des exécutions, il n'est jamais dans la liste
-/// et ne se ferme jamais. Même tirets que `acp::transcript_path`, sans quoi un
+/// et ne se ferme jamais. Même tirets que `agent::transcript_path`, sans quoi un
 /// identifiant exotique ne se reconnaîtrait pas dans son propre fichier.
 fn open_threads(base: &Path) -> Vec<String> {
     let raw = std::fs::read_to_string(base.join("conversations.json")).unwrap_or_default();

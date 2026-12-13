@@ -21,7 +21,7 @@ import {
 import getClassName from "../lib/classname";
 import { useContextMenu } from "./ContextMenu";
 import { useT } from "../i18n";
-import { streamOf, useAcpStream } from "../store/acpStream";
+import { streamOf, useAgentStream } from "../store/agentStream";
 import { Markdown } from "./Markdown";
 import Modal from "./Modal";
 import Said from "./Said";
@@ -29,7 +29,7 @@ import Stream from "./Stream";
 import Composer, { type ComposerHandle } from "./composer/Composer";
 import { NEVER_BLOB, writeAttachments } from "../lib/attachments";
 import { tasks as api, taskThread, type Task, type TaskState } from "../tasks";
-import type { Entry } from "../store/acpStream";
+import type { Entry } from "../store/agentStream";
 
 /** Une remarque posée sur un but. Le reste de la capture ne nous sert pas ici. */
 interface Capture {
@@ -201,11 +201,11 @@ export default function TaskDetail({
    * transcrit qui apparaît d'un coup une fois close.
    *
    * Le même défaut existait côté Rust, corrigé une fois déjà : « sending the
-   * key made the whole stream land in a slot nobody was watching » (`acp.rs`).
+   * key made the whole stream land in a slot nobody was watching » (`agentIpc.rs`).
    * C'est la même erreur, du côté qui écoute.
    */
   const thread = taskThread(task.id);
-  const s = useAcpStream(thread);
+  const s = useAgentStream(thread);
   /** Le texte du champ, pour savoir s'il y a quelque chose à envoyer. Ce qui
    *  part est relu dans l'éditeur : c'est lui qui sait où sont les images. */
   const [steer, setSteer] = useState("");
@@ -331,7 +331,7 @@ export default function TaskDetail({
     composer.current?.clear();
     setSteer("");
     // `steer`, not `prompt`: the field promised to join the running turn, and
-    // it actually queued a second turn behind it. See `acp_steer`.
+    // it actually queued a second turn behind it. See `agent_steer`.
     //
     // **Et dans le fil de la tâche**, comme l'affichage au-dessus. Ce champ
     // partait sur `MAIN` : ce qu'on écrivait pour orienter une tâche atterrissait

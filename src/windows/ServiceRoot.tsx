@@ -2,7 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ErrorBoundary from "../components/ErrorBoundary";
-import { acp } from "../acp";
+import { agentIpc } from "../agentIpc";
 import { hidden } from "../store/hidden";
 import Workspace from "./Workspace";
 
@@ -40,11 +40,11 @@ export default function ServiceRoot() {
   // tromper tuerait un travail en cours.
   useEffect(() => {
     let turning = 0;
-    const offStart = acp.onTurnStart(() => {
+    const offStart = agentIpc.onTurnStart(() => {
       turning++;
       for (const p of hidden.list()) hidden.touch(p);
     });
-    const offEnd = acp.onTurnEnd(() => {
+    const offEnd = agentIpc.onTurnEnd(() => {
       turning = Math.max(0, turning - 1);
       for (const p of hidden.list()) hidden.touch(p);
     });

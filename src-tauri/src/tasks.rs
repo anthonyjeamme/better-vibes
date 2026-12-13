@@ -688,7 +688,7 @@ pub async fn tasks_decompose(
     // extraction. It's where quality matters most.
     let handle = app.clone();
     let answer = tauri::async_runtime::spawn_blocking(move || {
-        crate::acp::oneshot(
+        crate::agent::oneshot(
             &handle,
             &cwd,
             "breakdown",
@@ -871,7 +871,7 @@ pub async fn captures_resolve(
 
     let handle = app.clone();
     let answer = tauri::async_runtime::spawn_blocking(move || {
-        crate::acp::oneshot(
+        crate::agent::oneshot(
             &handle,
             &cwd,
             "captures",

@@ -4,7 +4,7 @@ import { Activity, Boxes, ChevronRight } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import Modal from "./Modal";
-import { useAcpStream } from "../store/acpStream";
+import { useAgentStream } from "../store/agentStream";
 import styles from "./Technique.module.scss";
 
 const cn = getClassName(styles);
@@ -36,7 +36,7 @@ export default function Technique({
   onClose: () => void;
 }) {
   const t = useT();
-  const s = useAcpStream();
+  const s = useAgentStream();
   const [domains, setDomains] = useState<Domain[] | null>(null);
   const [situation, setSituation] = useState("");
   const [open, setOpen] = useState<string | null>(null);

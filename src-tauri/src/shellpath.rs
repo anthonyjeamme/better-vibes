@@ -9,7 +9,7 @@
 //! trouve parfaitement depuis un terminal, ce qui rend le symptôme
 //! incompréhensible : « j'ai pnpm, je viens de le taper ».
 //!
-//! On l'a d'abord corrigé pour Node, dans `acp.rs`. Puis `pnpm: command not
+//! On l'a d'abord corrigé pour Node, dans `agent.rs`. Puis `pnpm: command not
 //! found` est tombé au démarrage d'un service. C'était le signal : ce n'est pas
 //! un défaut de la recherche de Node, c'est un défaut de **notre
 //! environnement**, et il touche tout ce qui lance un processus — les services,
@@ -168,7 +168,7 @@ pub fn repair() {
 /// Il n'y a donc ni shell à interroger, ni `login_path` — la fonction n'existe
 /// pas de ce côté-ci, plutôt que d'exister en rendant toujours `None`. Un talon
 /// que personne n'appelle est du code mort, et le compilateur le disait.
-/// L'appelant unique, dans `acp.rs`, est déjà coupé par `#[cfg]` et n'attendait
+/// L'appelant unique, dans `agent.rs`, est déjà coupé par `#[cfg]` et n'attendait
 /// aucune symétrie.
 #[cfg(windows)]
 pub fn repair() {}

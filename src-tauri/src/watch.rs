@@ -24,7 +24,7 @@
 //! accident (`ExecutionContext::Blocking`). Il y en a quatre-vingt-quinze chez
 //! nous. En les nommant à l'entrée et en les chronométrant à la sortie, le
 //! guetteur peut dire non seulement « ça ne répond plus » mais « ça ne répond
-//! plus **dans `acp_respond_permission`, depuis douze secondes** ». La
+//! plus **dans `agent_respond_permission`, depuis douze secondes** ». La
 //! différence entre un symptôme et une adresse.
 //!
 //! Le chronométrage sert aussi quand tout va bien : une commande qui tient le

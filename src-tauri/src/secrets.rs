@@ -31,7 +31,7 @@ pub fn read(project_id: &str, name: &str) -> Result<String, String> {
  * service du système, hors de notre processus. Une commande déclarée sans
  * `async` s'exécute sur le fil de l'interface — c'est le défaut de Tauri — et
  * une attente hors processus posée là est exactement ce qui gelait
- * l'application deux fois par jour ailleurs dans ce code (voir `acp::spawn_writer`).
+ * l'application deux fois par jour ailleurs dans ce code (voir `agent::spawn_writer`).
  *
  * `spawn_blocking` et pas seulement `async` : le corps bloque pour de vrai, et
  * le laisser sur un fil de l'exécuteur asynchrone déplacerait la panne au lieu

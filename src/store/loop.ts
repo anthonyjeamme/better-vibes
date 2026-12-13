@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
  * **Une boucle tenue par nous, pas par Claude Code.**
  *
  * Le `/loop` de Claude Code repose sur un réveil que le CLI se programme
- * lui-même (`ScheduleWakeup`, `CronCreate`) ; à travers l'adaptateur ACP, rien
+ * lui-même (`ScheduleWakeup`, `CronCreate`) ; à travers le SDK, rien
  * ne le relance, et la boucle s'arrête au premier tour. Ici c'est l'interface
  * qui tient le minuteur : elle renvoie le même message quand le délai est
  * écoulé **et** que l'agent ne travaille pas.
