@@ -1,0 +1,3 @@
+# Les patchs s'appliquent à des fichiers npm en fins de ligne LF : convertis en
+# CRLF au checkout Windows (core.autocrlf), ils ne s'appliquent plus.
+*.patch text eol=lf
