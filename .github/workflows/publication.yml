@@ -9,7 +9,7 @@
 # Même chaîne que `scripts/release.ps1`, étendue à macOS :
 #   1. vérifier que la version du dépôt et les notes tiennent ;
 #   2. construire et signer en parallèle sur Windows et macOS (Apple Silicon
-#      et Intel ; Linux est prêt mais désactivé), les installateurs attachés
+#      seulement ; Linux est prêt mais désactivé), les installateurs attachés
 #      à une release GitHub en brouillon ;
 #   3. pousser sur R2 (dl.bettervibes.app) les fichiers, `history.json`, puis
 #      `latest.json` — c'est lui que lisent les installations existantes pour
@@ -115,10 +115,7 @@ jobs:
             os: macos-latest
             args: "--target aarch64-apple-darwin"
             tests: true
-          - nom: macos-intel
-            os: macos-latest
-            args: "--target x86_64-apple-darwin"
-            tests: false # compilé en croisé sur une machine Apple Silicon
+          # Pas de Mac Intel : on ne publie que pour les puces Apple.
           # Linux : désactivé, on ne publie que Windows et macOS pour
           # l'instant. Pour le réactiver, décommenter ces quatre lignes — les
           # dépendances système, `tauri.linux.conf.json` et l'entrée
@@ -148,7 +145,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
