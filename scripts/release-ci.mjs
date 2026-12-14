@@ -46,7 +46,7 @@ function versions() {
 // Mêmes filets que `release.ps1`, pour les mêmes raisons : les notes partent
 // telles quelles dans l'application et sur le site.
 function checkNotes(notes) {
-  if (!notes) fail("Notes de version absentes : le message du tag annoté les porte (git tag -a vX.Y.Z -m \"...\").");
+  if (!notes) fail("Notes de version absentes : notes-de-version.txt est vide.");
   const words = notes.toLowerCase().split(/[^\p{L}']+/u).filter(Boolean);
   if (words.length < 3) fail(`Notes trop courtes : « ${notes} »`);
   const en = ["the", "and", "is", "are", "now", "with", "for", "no", "longer", "when", "from", "to", "of", "in", "it", "its", "be", "can", "your", "you"];

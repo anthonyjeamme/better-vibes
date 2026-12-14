@@ -1,0 +1,1 @@
+La publication passe désormais par GitHub, et une version Mac est disponible.

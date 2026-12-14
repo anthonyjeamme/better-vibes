@@ -1,10 +1,13 @@
-# Publier une version à la création d'un tag `vX.Y.Z` annoté.
+# Publier à chaque push sur master **si la version a monté**.
 #
-#   git tag -a v0.5.2 -m "Ce qui a changé, en français"
-#   git push origin v0.5.2
+#   1. monter la version (tauri.conf.json, Cargo.toml, package.json) ;
+#   2. réécrire `notes-de-version.txt`, en français ;
+#   3. pousser sur master.
+#
+# Version identique à celle en ligne : le run s'arrête sans rien faire.
 #
 # Même chaîne que `scripts/release.ps1`, étendue à macOS :
-#   1. vérifier que le tag, la version du dépôt et les notes tiennent ;
+#   1. vérifier que la version du dépôt et les notes tiennent ;
 #   2. construire et signer en parallèle sur Windows et macOS (Apple Silicon
 #      et Intel ; Linux est prêt mais désactivé), les installateurs attachés
 #      à une release GitHub en brouillon ;
@@ -20,7 +23,7 @@ name: Publication
 
 on:
   push:
-    tags: ["v*.*.*"]
+    branches: [master]
 
 permissions:
   contents: write
@@ -33,44 +36,65 @@ jobs:
   preparer:
     runs-on: ubuntu-latest
     outputs:
+      publier: ${{ steps.nouvelle.outputs.publier }}
       version: ${{ steps.check.outputs.version }}
       notes: ${{ steps.check.outputs.notes }}
       release_id: ${{ steps.release.outputs.id }}
     steps:
       - uses: actions/checkout@v4
 
-      # `actions/checkout` réécrit le tag en tag léger : on le reprend tel
-      # qu'il a été poussé pour lire son message.
-      - name: Notes du tag
-        id: tag
-        env:
-          TAG: ${{ github.ref_name }}
+      # **La seule question de chaque push : la version a-t-elle bougé ?**
+      # On compare à ce que lisent les installations, `latest.json` en ligne —
+      # pas à un tag ni à un fichier local, qui peuvent mentir.
+      - name: Nouvelle version ?
+        id: nouvelle
         run: |
-          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
-          if [ "$(git cat-file -t "$TAG")" != "tag" ]; then
-            echo "::error::$TAG est un tag léger : les notes viennent du message d'un tag annoté (git tag -a $TAG -m \"...\")."
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          online=$(curl -fsSL https://dl.bettervibes.app/releases/latest.json | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version" || true)
+          echo "Dépôt : $version — en ligne : ${online:-rien}"
+          if [ -n "$online" ] && [ "$(printf '%s\n%s\n' "$online" "$version" | sort -V | tail -n1)" = "$online" ]; then
+            echo "Version $version déjà publiée (ou plus ancienne) : rien à faire."
+            echo "publier=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publier=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Les notes vivent dans `notes-de-version.txt`, réécrit à chaque montée
+      # de version. Identiques à celles en ligne, c'est qu'on a oublié de le
+      # réécrire : on refuse plutôt que de republier l'ancien texte.
+      - name: Notes
+        id: notes
+        if: steps.nouvelle.outputs.publier == 'true'
+        run: |
+          notes=$(cat notes-de-version.txt)
+          online=$(curl -fsSL https://dl.bettervibes.app/releases/latest.json | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).notes" || true)
+          # Espaces et retours à la ligne ramenés à un seul blanc (pas `xargs` :
+          # une apostrophe française le fait échouer).
+          trim() { printf '%s' "$1" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'; }
+          if [ "$(trim "$notes")" = "$(trim "$online")" ]; then
+            echo "::error::notes-de-version.txt n'a pas changé depuis la version publiée."
             exit 1
           fi
-          {
-            echo 'notes<<__FIN__'
-            git for-each-ref "refs/tags/$TAG" --format='%(contents:subject)%0a%(contents:body)'
-            echo '__FIN__'
-          } >> "$GITHUB_OUTPUT"
+          { echo 'notes<<__FIN__'; echo "$notes"; echo '__FIN__'; } >> "$GITHUB_OUTPUT"
 
       - name: Version et notes
         id: check
+        if: steps.nouvelle.outputs.publier == 'true'
         env:
-          NOTES: ${{ steps.tag.outputs.notes }}
-        run: node scripts/release-ci.mjs check "${{ github.ref_name }}"
+          NOTES: ${{ steps.notes.outputs.notes }}
+        run: node scripts/release-ci.mjs check "v$(node -p "require('./src-tauri/tauri.conf.json').version")"
 
+      # Le tag `vX.Y.Z` est créé par la release, sur le commit poussé.
       - name: Release en brouillon
         id: release
+        if: steps.nouvelle.outputs.publier == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ steps.check.outputs.notes }}
         run: |
           id=$(gh api "repos/${{ github.repository }}/releases" \
-            -f tag_name="${{ github.ref_name }}" \
+            -f tag_name="v${{ steps.check.outputs.version }}" \
+            -f target_commitish="${{ github.sha }}" \
             -f name="better-vibes ${{ steps.check.outputs.version }}" \
             -f body="$NOTES" \
             -F draft=true --jq .id)
@@ -78,6 +102,7 @@ jobs:
 
   construire:
     needs: preparer
+    if: needs.preparer.outputs.publier == 'true'
     strategy:
       fail-fast: false
       matrix:
