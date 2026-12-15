@@ -192,6 +192,21 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
+            /* **Le service n'a pas sa place dans le Dock.**
+             *
+             * Sur Mac, le service est un second processus du même .app : sans
+             * consigne, le Dock lui donne sa propre icône — better-vibes
+             * apparaissait deux fois dans la barre, et une de plus parmi les
+             * apps récentes. « Accessoire » : il tourne, il peut avoir son
+             * icône de notification, mais ni Dock ni Cmd-Tab. Le client, lui,
+             * reste l'application qu'on voit. */
+            #[cfg(target_os = "macos")]
+            if link::role() == link::Role::Service {
+                let _ = app
+                    .handle()
+                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+
             /* **Le journal existe aussi en version installée.**
              *
              * Il était réservé au développement, et c'est exactement l'inverse
