@@ -385,6 +385,15 @@ export interface StreamState {
   /** The service we've just sent the agent back to, if there is one. */
   redirect: { serviceId: string; serviceName: string } | null;
   error: string | null;
+  /**
+   * **`dead` dit que le processus n'est plus là, pas que quelque chose a
+   * cassé.** La plupart des fins sont normales : on l'a arrêté, une tâche
+   * finie le coupe, le poste recycle les agents au repos. Seules deux sont des
+   * pannes — le démarrage qui échoue, et le processus qui meurt en plein tour.
+   * C'est ce drapeau qui les distingue, et c'est sur lui, pas sur `status`,
+   * que l'affichage décide du rouge. Toujours `false` hors de `dead`.
+   */
+  failed: boolean;
   /** Index where the current turn started — so we only show that one. */
   turnStart: number;
   /** Number of turns sent and not yet finished. */
@@ -548,6 +557,7 @@ const EMPTY: StreamState = {
   plan: [],
   redirect: null,
   error: null,
+  failed: false,
   turnStart: 0,
   inFlight: 0,
   busySince: 0,
@@ -862,6 +872,8 @@ const cutWritten = new Map<string, Set<string>>();
 
 function set(key: string, patch: Partial<StreamState>) {
   const next = { ...stateOf(key), ...patch };
+  // Une panne ne survit pas au fil qui repart, par quelque chemin que ce soit.
+  if (next.status !== "dead") next.failed = false;
 
   // Done here rather than at every place that writes: there are five, and the
   // one you'd forget would be exactly the one that overflows.
@@ -1203,6 +1215,7 @@ function revive(key: string) {
   set(key, {
     status: "busy",
     error: null,
+    failed: false,
     inFlight: Math.max(1, st.inFlight),
     busySince: st.busySince || Date.now(),
     entries,
@@ -1756,6 +1769,8 @@ function wire(): Promise<unknown> {
       // with it: the counters, the pending permission, the open question.
       set(key, {
         status: "dead",
+        // Au repos, une fin de processus est un arrêt ; en plein tour, une panne.
+        failed: before.inFlight > 0,
         inFlight: 0,
         busySince: 0,
         permission: null,
@@ -1824,7 +1839,7 @@ export function streamOf(key: string) {
       projects.set(key, projectId);
       const st = stateOf(key);
       if (st.status === "ready" || st.status === "busy") return;
-      set(key, { status: "starting", error: null });
+      set(key, { status: "starting", error: null, failed: false });
       try {
         const info = await agentIpc.start(projectId, key);
         // Avant tout le reste : c'est ce numéro qui décide, jusqu'au prochain
@@ -1924,7 +1939,7 @@ export function streamOf(key: string) {
       } catch (e) {
         // `errorText`, not `String`: a JSON-RPC error object through `String`
         // is exactly the `[object Object]` the boundary exists to prevent.
-        set(key, { status: "dead", error: errorText(e) });
+        set(key, { status: "dead", error: errorText(e), failed: true });
         throw e;
       }
     },

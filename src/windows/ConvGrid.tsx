@@ -5,6 +5,7 @@ import {
   CircleCheck,
   GitCommitHorizontal,
   CircleDashed,
+  CircleStop,
   FileText,
   ListChecks,
   ListOrdered,
@@ -49,7 +50,10 @@ type Phase =
   | { is: "busy" }
   | { is: "done"; unseen: boolean }
   | { is: "idle" }
-  | { is: "dead" };
+  // Deux fins, deux couleurs : un arrêt est neutre, seule une panne est rouge.
+  // La distinction vient de l'état (`failed`), pas d'ici.
+  | { is: "stopped" }
+  | { is: "failed" };
 
 function phaseOf(s: StreamState, attention: Reason | undefined): Phase {
   if (s.permission) return { is: "needs", why: "permission" };
@@ -63,7 +67,7 @@ function phaseOf(s: StreamState, attention: Reason | undefined): Phase {
   if (s.status === "busy" || s.status === "starting" || s.inFlight > 0) {
     return { is: "busy" };
   }
-  if (s.status === "dead") return { is: "dead" };
+  if (s.status === "dead") return { is: s.failed ? "failed" : "stopped" };
   if (s.entries.length > 0 || s.turnSeq > 0) {
     return { is: "done", unseen: attention === "done" };
   }
@@ -125,8 +129,10 @@ function StateIcon({ phase }: { phase: Phase }) {
     case "needs":
     case "done":
       return <CircleCheck {...p} />;
-    case "dead":
+    case "failed":
       return <TriangleAlert {...p} />;
+    case "stopped":
+      return <CircleStop {...p} />;
     default:
       return <CircleDashed {...p} />;
   }
@@ -216,8 +222,10 @@ function Card({
         return t("grid.working");
       case "done":
         return t(phase.unseen ? "grid.unseen" : "grid.done");
-      case "dead":
-        return t("grid.dead");
+      case "stopped":
+        return t("grid.stopped");
+      case "failed":
+        return t("grid.failed");
       default:
         return t("grid.idle");
     }

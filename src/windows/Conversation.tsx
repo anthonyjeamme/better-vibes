@@ -148,12 +148,12 @@ export default function Conversation({
       </div>
 
       <div {...cn("bar")}>
-        <span {...cn("statusDot", { status: s.status })} />
+        <span {...cn("statusDot", { status: s.status, failed: s.failed })} />
         <span>
           {s.status === "ready" && t("conversation.ready")}
           {s.status === "busy" && t("conversation.working")}
           {s.status === "starting" && t("conversation.startingShort")}
-          {s.status === "dead" && t("conversation.dead")}
+          {s.status === "dead" && t(s.failed ? "conversation.failed" : "conversation.dead")}
           {s.status === "idle" && "—"}
         </span>
         {s.usage.used !== undefined && s.usage.size ? (

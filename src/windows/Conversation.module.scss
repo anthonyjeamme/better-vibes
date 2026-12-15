@@ -85,7 +85,11 @@
   &.status-busy {
     background: var(--warn);
   }
+  // Un arrêt est neutre ; seule une panne passe au rouge.
   &.status-dead {
+    background: var(--n-500);
+  }
+  &.status-dead.failed {
     background: var(--danger);
   }
   &.status-starting {
