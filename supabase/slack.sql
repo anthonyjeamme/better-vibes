@@ -43,6 +43,13 @@ create table if not exists public.slack_threads (
   foreign key (link_id, user_id) references public.slack_links (id, user_id) on delete cascade
 );
 
+-- Au nom de qui Slack parle. Le lien reste au compte du poste — c'est lui qui
+-- lit l'inbox et répond dans le fil — mais une demande venue de Slack est
+-- signée de ce compte-là (`actor`), et le poste ne la passe que s'il a au moins
+-- « écrire » sur le projet. Un compte dédié, membre de l'organisation : Slack
+-- n'a que les droits qu'on lui donne. Vide : le compte du poste, comme avant.
+alter table public.slack_links add column if not exists actor uuid references auth.users on delete set null;
+
 create index if not exists slack_links_user_idx on public.slack_links (user_id);
 create index if not exists slack_threads_conv_idx on public.slack_threads (machine_id, conversation);
 

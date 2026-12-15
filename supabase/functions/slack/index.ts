@@ -160,7 +160,7 @@ async function fromSlack(req: Request, url: URL, raw: string): Promise<Response>
   if (!/^[0-9a-f-]{36}$/i.test(id)) return reply(404, { error: "unknown link" });
   const link = await db
     .from("slack_links")
-    .select("id,user_id,machine_id,local_id,signing_secret,bot_token")
+    .select("id,user_id,machine_id,local_id,signing_secret,bot_token,actor")
     .eq("id", id)
     .maybeSingle();
   if (!link.data) return reply(404, { error: "unknown link" });
@@ -200,7 +200,14 @@ interface Link {
   machine_id: string;
   local_id: string;
   bot_token: string;
+  /** Le compte au nom duquel Slack parle (`slack.sql`). Sans lui, c'est le
+   *  compte du poste, comme avant. Avec lui, ce sont ses droits sur le projet
+   *  qui comptent : le poste refuse ce qu'il n'a pas le droit d'écrire. */
+  actor: string | null;
 }
+
+/** L'auteur tamponné sur la demande : le trigger `requests_stamp` le garde. */
+const actorOf = (L: Link) => (L.actor ? { actor: L.actor } : {});
 
 /** L'expéditeur « Slack » du projet, dans `inbox_senders` : une demande de
  *  l'inbox en a un. Créé au premier message ; son jeton ne sert à rien (on
@@ -292,6 +299,7 @@ async function handle(L: Link, e: SlackEvent & { channel: string; ts: string }) 
       user_id: L.user_id,
       project_id: project.data.id,
       conversation_id: conv.data.id,
+      ...actorOf(L),
       kind: "message",
       payload: { text: signed, ...images },
     });
@@ -330,6 +338,7 @@ async function handle(L: Link, e: SlackEvent & { channel: string; ts: string }) 
   await db.from("requests").insert({
     user_id: L.user_id,
     project_id: project.data.id,
+    ...actorOf(L),
     kind: "message",
     payload: { inbox: item, first, text: first ? `${BRIEF}\n\n---\n\n${signed}` : signed, ...images },
   });
