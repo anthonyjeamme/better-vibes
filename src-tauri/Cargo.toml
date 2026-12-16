@@ -32,6 +32,10 @@ tiny_http = "0.12"
 # L'aléa du système, et rien d'autre : les jetons du serveur local sont ce qui
 # sépare notre script d'une page web qui balaierait la boucle locale.
 getrandom = "0.4"
+# La porte (`gate.rs`) : vérifier la signature ECDSA P-256 de chaque appareil.
+# Déjà tirés par rustls ; on les nomme pour s'en servir.
+ring = "0.17"
+base64 = "0.22"
 # Client HTTP bloquant et léger : tous nos appels sortants tournent déjà dans
 # un `spawn_blocking`, un runtime asynchrone complet ne servirait à rien.
 ureq = "3"

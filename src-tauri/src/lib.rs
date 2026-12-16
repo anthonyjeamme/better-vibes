@@ -15,6 +15,7 @@ mod files;
 mod fsx;
 mod icon;
 mod git;
+mod gate;
 mod held;
 mod jobs;
 mod jsonfile;
@@ -306,6 +307,12 @@ pub fn run() {
                 Some(w) => app.manage(mcp::stub(w.mcp_port, w.mcp_gate)),
                 None => app.manage(mcp::start(app.handle().clone())?),
             };
+            // La porte : là où tourne le moteur, et seulement là (`gate.rs`).
+            if engine {
+                if let Err(e) = gate::open(app.handle()) {
+                    log::warn!("[porte] {e}");
+                }
+            }
             if as_service {
                 let mcp = app.state::<mcp::McpServer>();
                 if let Err(e) = link::serve(app.handle(), (mcp.port, mcp.gate.clone())) {
@@ -394,6 +401,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(link::routed(watched(tauri::generate_handler![
+            gate::gate_trust_set,
+            gate::gate_reply,
+            gate::gate_port,
             projects::list_projects,
             projects::get_project,
             projects::add_project,

@@ -1038,7 +1038,9 @@ mod tests {
                 continue;
             }
             // Du service à sa propre fenêtre cachée : ne sort jamais du processus.
-            const INSIDE: &[&str] = &["service://mount"];
+            // La porte non plus : ses demandes vont au pont, qui vit dans le
+            // processus du moteur, et ne regardent aucune fenêtre.
+            const INSIDE: &[&str] = &["service://mount", "gate://request"];
             let text = std::fs::read_to_string(&path).unwrap();
             for (i, _) in text.match_indices(".emit(") {
                 let mut end = (i + 200).min(text.len());

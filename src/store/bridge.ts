@@ -6,6 +6,7 @@ import { links, onLinked, projectRows, remote } from "./remote";
 import { lateAnswer, streamOf } from "./agentStream";
 import { inboxThread } from "./inbox";
 import { startSlack } from "./slack";
+import { startGate } from "./gate";
 import * as thread from "./thread";
 import * as work from "./work";
 
@@ -585,6 +586,9 @@ async function claim(r: Request): Promise<boolean> {
   const c = remote.client();
   if (!c || inflight.has(r.id)) return false;
   inflight.add(r.id);
+  // Venue par la porte : pas de ligne à réserver, l'aléa signé l'a déjà
+  // rendue unique (`gate.rs`).
+  if (direct.has(r.id)) return true;
   const got = await c
     .from("requests")
     .update({ handled_at: new Date().toISOString() })
@@ -594,6 +598,68 @@ async function claim(r: Request): Promise<boolean> {
   return !got.error && (got.data?.length ?? 0) > 0;
 }
 
+/**
+ * **Deux chemins, une issue.** Une demande arrive par la base (une ligne de
+ * `requests`) ou par la porte du poste (`gate.ts`), sans ligne. Ce qu'on en
+ * fait est le même ; seule change la façon de dire comment ça s'est fini :
+ * effacer ou marquer la ligne, ou répondre à qui attend à la porte.
+ */
+export const direct = new Map<string, (ok: boolean, result: unknown) => void>();
+
+/** Réussie : la ligne s'efface (ou garde son résultat, `result`). */
+async function succeed(r: Request, result?: unknown) {
+  const reply = direct.get(r.id);
+  if (reply) {
+    direct.delete(r.id);
+    return reply(true, result ?? null);
+  }
+  const c = remote.client();
+  if (!c) return;
+  if (result === undefined) await c.from("requests").delete().eq("id", r.id);
+  else await c.from("requests").update({ status: "done", result }).eq("id", r.id);
+}
+
+/** Échouée : la ligne reste, pour que le téléphone puisse le dire. */
+async function fail(r: Request, error: string) {
+  const reply = direct.get(r.id);
+  if (reply) {
+    direct.delete(r.id);
+    return reply(false, error);
+  }
+  const c = remote.client();
+  if (!c) return;
+  await c
+    .from("requests")
+    .update({ status: "failed", result: { error }, handled_at: new Date().toISOString() })
+    .eq("id", r.id);
+}
+
+/**
+ * **Le fil est-il bien du projet nommé ?** Les droits se vérifient par projet :
+ * une demande qui nomme un projet où l'on peut écrire et le fil d'un autre ne
+ * doit rien faire. La base le refuse déjà (`requests_stamp`) ; la porte n'a
+ * pas de base sur son chemin, on le vérifie donc ici, pour les deux.
+ */
+const sameProject = (r: Request, local: string) =>
+  !!r.project_id && projectRows.get(r.project_id) === local;
+
+/**
+ * Une réponse à une question ou une permission, venue par la porte. Par la
+ * base, la réponse est écrite dans la ligne de `asks` (`listenAnswers`) ;
+ * ici, elle arrive en demande, et la question doit être de ce projet.
+ */
+async function answer(r: Request) {
+  const row = String(r.payload.ask ?? "");
+  const said = typeof r.payload.answer === "string" ? r.payload.answer : "";
+  if (!row || !said) return fail(r, "réponse vide");
+  const of =
+    [...questions.values()].find((x) => x.row === row)?.project ??
+    [...pending.values()].find((x) => x.row === row)?.project;
+  if (!of || !sameProject(r, of)) return fail(r, "aucune question en attente à ce nom");
+  answered(row, said, authorOf(r));
+  return succeed(r);
+}
+
 /** Le projet de la demande est-il sur ce poste ? Sinon, un autre PC du même
  *  compte s'en charge, et on n'y touche pas — pas même pour la réserver. */
 const ours = (r: Request) => !!r.project_id && projectRows.has(r.project_id);
@@ -601,11 +667,13 @@ const ours = (r: Request) => !!r.project_id && projectRows.has(r.project_id);
 async function handle(r: Request, claimed = false) {
   const c = remote.client();
   if (!c || r.status !== "pending") return;
+  // Par la porte, une demande n'a pas d'autre poste où aller.
+  if (direct.has(r.id) && !ours(r)) return fail(r, "projet inconnu sur ce poste");
 
   const refused = ours(r) ? refusedHere(r) : null;
   if (refused) {
     if (!(await claim(r))) return;
-    await c.from("requests").update({ status: "failed", result: { error: refused } }).eq("id", r.id);
+    await fail(r, refused);
     return;
   }
 
@@ -617,25 +685,23 @@ async function handle(r: Request, claimed = false) {
     );
     // Pas un projet de ce poste : un autre PC du même compte s'en charge.
     if (failed === "skip") return;
-    if (failed) {
-      await c.from("requests").update({ status: "failed", result: { error: failed } }).eq("id", r.id);
-    } else {
-      await c.from("requests").delete().eq("id", r.id);
-    }
+    if (failed) await fail(r, failed);
+    else await succeed(r);
     return;
   }
 
+  if (r.kind === "answer") {
+    if (!direct.has(r.id) || !(await claim(r))) return;
+    return answer(r);
+  }
   if (r.kind === "rename") return rename(r);
   if (r.kind === "command") return command(r);
   if (r.kind !== "message") return;
   if (r.payload.inbox) {
     if (!ours(r) || !(await claim(r))) return;
     const failed = await toInbox(r).catch((e) => String(e));
-    if (failed) {
-      await c.from("requests").update({ status: "failed", result: { error: failed } }).eq("id", r.id);
-    } else {
-      await c.from("requests").delete().eq("id", r.id);
-    }
+    if (failed) await fail(r, failed);
+    else await succeed(r);
     return;
   }
   if (r.payload.fresh) {
@@ -644,9 +710,14 @@ async function handle(r: Request, claimed = false) {
   }
   // Pas un fil de ce poste : un autre PC du même compte s'en charge.
   const found = [...links.entries()].find(([, l]) => l.row === r.conversation_id);
-  if (!found) return;
+  if (!found) {
+    // Par la porte, personne d'autre ne la prendra : on le dit.
+    if (direct.has(r.id)) await fail(r, "conversation inconnue sur ce poste");
+    return;
+  }
   if (!claimed && !(await claim(r))) return;
   const [conversation, l] = found;
+  if (!sameProject(r, l.project)) return fail(r, "cette conversation n'est pas de ce projet");
   const typed = r.payload.text?.trim() ?? "";
   const images = r.payload.images ?? [];
   try {
@@ -654,7 +725,7 @@ async function handle(r: Request, claimed = false) {
     // Un changement de modèle seul (le connecteur vocal) : posé, rien à dire
     // à l'agent.
     if (!typed && !images.length) {
-      await c.from("requests").delete().eq("id", r.id);
+      await succeed(r);
       return;
     }
     // Les chemins à la suite du texte, une ligne chacun : c'est ainsi qu'une
@@ -695,16 +766,9 @@ async function handle(r: Request, claimed = false) {
         origin: voice ? "voice" : "phone",
       });
     }
-    await c.from("requests").delete().eq("id", r.id);
+    await succeed(r);
   } catch (e) {
-    await c
-      .from("requests")
-      .update({
-        status: "failed",
-        result: { error: String(e) },
-        handled_at: new Date().toISOString(),
-      })
-      .eq("id", r.id);
+    await fail(r, String(e));
   }
 }
 
@@ -747,20 +811,19 @@ async function rename(r: Request) {
   const c = remote.client();
   // Pas un fil de ce poste : un autre PC du même compte s'en charge.
   const found = [...links.entries()].find(([, l]) => l.row === r.conversation_id);
+  if (!found && direct.has(r.id)) return fail(r, "conversation inconnue sur ce poste");
   if (!c || !found || !(await claim(r))) return;
   const [conversation, l] = found;
+  if (!sameProject(r, l.project)) return fail(r, "cette conversation n'est pas de ce projet");
   const title = r.payload.title?.trim().slice(0, 60) ?? "";
   try {
     if (!title) throw new Error("titre vide");
     await invoke("conversation_rename", { projectId: l.project, id: conversation, title });
     await emit("conversations://changed", { projectId: l.project });
     await remote.sync();
-    await c.from("requests").delete().eq("id", r.id);
+    await succeed(r);
   } catch (e) {
-    await c
-      .from("requests")
-      .update({ status: "failed", result: { error: String(e) } })
-      .eq("id", r.id);
+    await fail(r, String(e));
   }
 }
 
@@ -778,20 +841,18 @@ async function command(r: Request) {
   const c = remote.client();
   const project = r.project_id ? projectRows.get(r.project_id) : undefined;
   if (!c || !project || !(await claim(r))) return;
-  const fail = (error: string) =>
-    c.from("requests").update({ status: "failed", result: { error } }).eq("id", r.id);
   const expires = Date.parse(String(r.payload.expires ?? ""));
   if (!Number.isFinite(expires) || Date.now() > expires) {
-    await fail("demande périmée : pas exécutée");
+    await fail(r, "demande périmée : pas exécutée");
     return;
   }
   const id = String(r.payload.command ?? "");
   const args = (r.payload.args ?? {}) as Record<string, unknown>;
   try {
     const out = await invoke<unknown>("command_run", { projectId: project, id, args });
-    await c.from("requests").update({ status: "done", result: out }).eq("id", r.id);
+    await succeed(r, out ?? null);
   } catch (e) {
-    await fail(String(e));
+    await fail(r, String(e));
   }
 }
 
@@ -826,19 +887,17 @@ async function open(r: Request) {
     await remote.sync();
     const l = links.get(id);
     if (!l) throw new Error("le nouveau fil n'a pas été publié");
-    await c
-      .from("requests")
-      .update({
-        conversation_id: l.row,
-        payload: { ...r.payload, fresh: false },
-      })
-      .eq("id", r.id);
+    if (!direct.has(r.id))
+      await c
+        .from("requests")
+        .update({
+          conversation_id: l.row,
+          payload: { ...r.payload, fresh: false },
+        })
+        .eq("id", r.id);
     await handle({ ...r, conversation_id: l.row, payload: { ...r.payload, fresh: false } }, true);
   } catch (e) {
-    await c
-      .from("requests")
-      .update({ status: "failed", result: { error: String(e) } })
-      .eq("id", r.id);
+    await fail(r, String(e));
   }
 }
 
@@ -1021,6 +1080,8 @@ export function startBridge() {
     });
     work.startWork();
     startSlack();
+    // La porte du poste : ses demandes passent par le même `handle`.
+    startGate<Request>((r) => handle(r), direct);
     void reset();
     // Une session qui expire ou qu'on rouvre : l'écoute suit le client.
     setInterval(() => {

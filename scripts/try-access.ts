@@ -46,7 +46,7 @@ await db.exec(`
   create publication supabase_realtime;
 `);
 
-for (const f of ["schema", "transcript", "extras", "config", "attachments", "inbox", "orgs", "access"]) {
+for (const f of ["schema", "transcript", "extras", "config", "attachments", "inbox", "orgs", "access", "devices"]) {
   try {
     await db.exec(readFileSync(`supabase/${f}.sql`, "utf8"));
   } catch (e) {
@@ -60,6 +60,12 @@ try {
   check("access.sql se rejoue", true);
 } catch (e) {
   check("access.sql se rejoue", false, (e as Error).message);
+}
+try {
+  await db.exec(readFileSync("supabase/devices.sql", "utf8"));
+  check("devices.sql se rejoue", true);
+} catch (e) {
+  check("devices.sql se rejoue", false, (e as Error).message);
 }
 
 await db.exec(`
@@ -513,10 +519,56 @@ check(
 );
 check("révoquée : elle ne lit plus", (await as("mini", "select 1 from machines")).length === 0);
 
+// ─── Les clés des appareils : ce que le poste lit pour décider seul ─────────
+
+/** Une clé publique de forme valide (87 caractères base64url), distincte par graine. */
+const pub = (seed: string) => ("B" + seed.repeat(87)).slice(0, 87);
+await as("tony", "insert into device_keys (name, public_key) values ('tel Tony', $1)", [pub("t")]);
+const [anneKey] = await as(
+  "anne",
+  "insert into device_keys (name, public_key) values ('tel Anne', $1) returning id",
+  [pub("a")]
+);
+await as("bob", "insert into device_keys (name, public_key) values ('tel Bob', $1)", [pub("b")]);
+check(
+  "une clé ne se dépose pas au nom d'un autre",
+  await refused("anne", "insert into device_keys (user_id, public_key) values ($1, $2)", [ID.tony, pub("x")])
+);
+check(
+  "une clé mal formée est refusée",
+  await refused("anne", "insert into device_keys (public_key) values ('pas-une-cle')")
+);
+check(
+  "chacun ne voit que ses clés",
+  (await as("anne", "select name from device_keys")).map((r) => r.name).join() === "tel Anne"
+);
+
+const trust = async (who: Who, m = M) =>
+  (await as(who, "select * from machine_trust($1) order by user_name, project_id", [m])) as Row[];
+const t = await trust("tony");
+const of = (key: string, project: string) =>
+  t.find((r) => r.public_key === pub(key) && r.project_id === P[project]);
+check("le poste connaît sa propre clé, niveau 4, sur chaque projet", ["V3", "Site", "Maison"].every((p) => of("t", p)?.level === 4 && of("t", p)?.commands === true));
+check("il connaît Anne sur Site, au niveau que la base lui donne", of("a", "Site")?.level === 3, JSON.stringify(of("a", "Site")));
+check("avec son nom", of("a", "Site")?.user_name === "Anne-Catherine");
+check("et ses commandes sur Maison, sous le plafond", of("a", "Maison")?.commands === true && of("a", "Maison")?.level === 2, JSON.stringify(of("a", "Maison")));
+check("mais pas sur la V3", !of("a", "V3"));
+check(
+  "Bob, d'une autre organisation, n'y est que pour la V3 qu'on lui a ouverte",
+  !!of("b", "V3") && !t.some((r) => r.public_key === pub("b") && r.project_id !== P.V3)
+);
+check("personne d'autre ne lit la liste du poste", (await trust("anne")).length === 0 && (await trust("carl")).length === 0);
+check("une machine révoquée ne la lit plus", (await trust("mini", M2)).length === 0);
+check("on ne révoque pas la clé d'un autre", await refused("tony", "select revoke_device($1)", [anneKey.id]));
+await as("anne", "select revoke_device($1)", [anneKey.id]);
+check("une clé révoquée sort de la liste", !(await trust("tony")).some((r) => r.public_key === pub("a")));
+await as("anne", "insert into device_keys (name, public_key) values ('tel Anne 2', $1)", [pub("c")]);
+
 // ─── Partir ──────────────────────────────────────────────────────────────────
 
 await as("tony", "delete from org_members where org_id = $1 and email = 'anne@x.fr'", [ORG]);
 check("retirée de l'organisation : plus rien", (await names("anne", "projects")) === "" && (await names("anne", "machines")) === "");
+check("et le poste ne connaît plus ses clés", !(await trust("tony")).some((r) => r.public_key === pub("c")));
 check(
   "et plus aucune demande",
   await refused("anne", "insert into requests (project_id, kind, payload) values ($1, 'message', '{}')", [

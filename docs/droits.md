@@ -103,7 +103,9 @@ Dans l'ordre, sur le projet Supabase :
 1. Coller `supabase/access.sql` dans le SQL Editor (après `orgs.sql` ;
    rejouable). Les comptes existants ne perdent rien : chacun voit toujours ses
    lignes, et rien n'est ouvert à personne.
-2. Déployer les fonctions :
+2. Coller `supabase/devices.sql` (après `access.sql` ; rejouable) : les clés
+   des appareils, pour la porte du poste (`docs/porte.md`).
+3. Déployer les fonctions :
 
        supabase functions deploy voice --no-verify-jwt
        supabase functions deploy pair --no-verify-jwt
@@ -111,7 +113,7 @@ Dans l'ordre, sur le projet Supabase :
    `voice` ne lit plus avec la clé de service : elle voit la base comme celui
    qui parle. **Elle a besoin de `access.sql`** (`my_level`, `my_commands`) —
    déployer la base d'abord.
-3. Publier l'app web (`mobile/`), puis l'application.
+4. Publier l'app web (`mobile/`), puis l'application.
 
 Un poste pas encore mis à jour continue de marcher : il ignore l'auteur des
 demandes et les traite comme les siennes — la base, elle, a déjà vérifié.
