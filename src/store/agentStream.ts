@@ -1863,6 +1863,13 @@ export function lateAnswer(question: string, plan: boolean, text: string) {
   return `Réponse à ${what}, donnée après la fin de ton tour (elle est toujours valable) :\n\n${text}`;
 }
 
+/** **Ce fil travaille-t-il, ou attend-il une réponse ?** Un tour en vol, une
+ *  permission, une question ou un plan ouvert : on ne le range pas. */
+export function isBusy(key: string): boolean {
+  const s = stateOf(key);
+  return s.inFlight > 0 || !!s.permission || !!s.ask;
+}
+
 export function streamOf(key: string) {
   return {
     async start(projectId: string) {

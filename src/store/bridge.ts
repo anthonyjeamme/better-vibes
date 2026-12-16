@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { agentIpc, type Ask, type ElicitationRequest, type PermissionRequest } from "../agentIpc";
-import { links, onLinked, projectRows, remote } from "./remote";
+import { archivedLocal, links, onLinked, projectRows, remote } from "./remote";
 import { lateAnswer, streamOf } from "./agentStream";
 import { inboxThread } from "./inbox";
 import { startSlack } from "./slack";
@@ -695,6 +695,11 @@ async function handle(r: Request, claimed = false) {
     return answer(r);
   }
   if (r.kind === "rename") return rename(r);
+  if (r.kind === "archive" || r.kind === "unarchive") return archive(r);
+  if (r.kind === "search") {
+    if (!direct.has(r.id) || !(await claim(r))) return;
+    return search(r);
+  }
   if (r.kind === "command") return command(r);
   if (r.kind !== "message") return;
   if (r.payload.inbox) {
@@ -735,6 +740,14 @@ async function handle(r: Request, claimed = false) {
     const voice = r.payload.source === "voice";
     const by = authorOf(r);
     const told = forAgent(text, voice, by);
+    // Une conversation rangée : écrire dedans la ressort, comme on rouvre un
+    // dossier pour y ajouter une feuille.
+    if (archivedLocal.has(conversation)) {
+      await invoke("conversation_unarchive", { projectId: l.project, id: conversation });
+      archivedLocal.delete(conversation);
+      await emit("conversations://changed", { projectId: l.project });
+      void remote.sync();
+    }
     // Un tour en cours : le message s'y glisse, entre deux outils, comme depuis
     // le PC. S'il vient de finir, l'agent le refuse (`promptRequired`) et on
     // l'envoie normalement.
@@ -822,6 +835,66 @@ async function rename(r: Request) {
     await emit("conversations://changed", { projectId: l.project });
     await remote.sync();
     await succeed(r);
+  } catch (e) {
+    await fail(r, String(e));
+  }
+}
+
+/**
+ * **Archiver, désarchiver, de loin.** Le poste range la conversation
+ * (`conversations.rs`) et republie : la marque arrive au téléphone et au
+ * connecteur vocal. Refusé pour une conversation qui travaille ou attend une
+ * réponse — on ne range pas un dossier ouvert sur le bureau de quelqu'un.
+ */
+export function busyReason(conversation: string): string | null {
+  if (running.has(conversation)) return "elle est en cours : attends la fin du tour";
+  const waiting =
+    [...questions.values()].some((q) => q.conversation === conversation) ||
+    [...pending.values()].some((p) => p.conversation === conversation);
+  return waiting ? "elle attend une réponse (plan, question ou permission)" : null;
+}
+
+async function archive(r: Request) {
+  const found = [...links.entries()].find(([, l]) => l.row === r.conversation_id);
+  if (!found && direct.has(r.id)) return fail(r, "conversation inconnue sur ce poste");
+  if (!found || !(await claim(r))) return;
+  const [conversation, l] = found;
+  if (!sameProject(r, l.project)) return fail(r, "cette conversation n'est pas de ce projet");
+  try {
+    if (r.kind === "archive") {
+      const busy = busyReason(conversation);
+      if (busy) return fail(r, `pas archivée : ${busy}`);
+      await streamOf(conversation).stop();
+      await invoke("conversation_archive", { projectId: l.project, id: conversation });
+      archivedLocal.add(conversation);
+    } else {
+      await invoke("conversation_unarchive", { projectId: l.project, id: conversation });
+      archivedLocal.delete(conversation);
+    }
+    await emit("conversations://changed", { projectId: l.project });
+    await remote.sync();
+    await succeed(r);
+  } catch (e) {
+    await fail(r, String(e));
+  }
+}
+
+/** Une recherche dans tout l'historique du poste (la porte seulement : la
+ *  base n'en a qu'une copie partielle). Les fils trouvés sont rendus avec
+ *  leur ligne, pour que l'appelant les nomme. */
+async function search(r: Request) {
+  const local = r.project_id ? projectRows.get(r.project_id) : undefined;
+  const query = String(r.payload.query ?? "").trim();
+  if (!local || !query) return fail(r, "recherche vide");
+  try {
+    const hits = await invoke<
+      { id: string; title: string; archived: boolean; snippet: string; at: number }[]
+    >("conversations_search", { projectId: local, query });
+    const rowOf = new Map([...links.entries()].map(([k, v]) => [k, v.row]));
+    await succeed(
+      r,
+      hits.map((h) => ({ ...h, row: rowOf.get(h.id) ?? null }))
+    );
   } catch (e) {
     await fail(r, String(e));
   }

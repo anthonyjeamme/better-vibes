@@ -106,6 +106,30 @@ Réglage `tunnelMode` (prefs) : vide, le tunnel nommé ; `quick`, un tunnel
 éphémère `*.trycloudflare.com` pour les essais (son adresse met **une dizaine
 de minutes** à exister dans le DNS : inutilisable en vrai) ; `off`, rien.
 
+## Archiver, chercher
+
+Une conversation archivée quitte les onglets et part dans
+`.better-vibes/archived.json` ; rien n'est supprimé (son déroulé est gardé
+par le ménage comme celui d'un onglet). Le poste publie la marque
+(`conversations.archived_at`, `supabase/archive.sql`) : la liste reste juste
+PC éteint.
+
+- **PC** : « Archiver » dans le menu d'un onglet ; l'icône d'archive de la
+  barre des onglets ouvre les archivées, avec la recherche.
+- **Téléphone** : « Archiver » / « Désarchiver » sous le titre d'une
+  conversation ; une section « Archivées » dans le menu.
+- **Vocal** : `archiver`, `desarchiver` ; `voir_conversations` cache les
+  archivées (`archivees` pour les voir) et cherche (`recherche`).
+
+Refusé si la conversation travaille ou attend une réponse. Écrire dans une
+archivée la ressort. Qui peut écrire peut archiver. PC éteint : la demande
+attend dans la base.
+
+**La recherche** (geste `search`, niveau lire) passe par la porte et parcourt
+les déroulés entiers sur le poste (`conversations_search`). Sans porte, le
+connecteur vocal cherche dans ce que la base en a — titres, dernières
+réponses, derniers messages — et le dit.
+
 ## Les replis
 
 Le téléphone et le connecteur vocal passent par la porte quand le poste a

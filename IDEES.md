@@ -10,10 +10,11 @@ Statuts : **en cours** · **à faire** · **à réfléchir**
    - Détail : section « Architecture serveur / client ».
 2. **Profils par projet** — **à faire**
    - Voir la section « Profils ».
-3. **Connexion directe téléphone ↔ PC par tunnel Cloudflare** — **à faire**
-   - But : le téléphone parle au serveur du PC sans passer par Supabase.
-   - Périmètre : tunnel Cloudflare (HTTPS, aucun port ouvert), authentification solide, connecteur MCP branché dessus, accès aux sites locaux. Supabase ne garde que comptes et historique.
-   - Détail : section « Architecture serveur / client ».
+3. **Connexion directe téléphone ↔ PC par tunnel Cloudflare** — **en cours**
+   - Fait : la porte du poste (demandes signées par une clé par appareil, droits vérifiés par le PC), le tunnel (cloudflared, `tunnel-<id>.bettervibes.app`), le téléphone et le connecteur vocal qui l'empruntent avec repli sur Supabase. Voir `docs/porte.md`.
+   - Reste : le jeton Cloudflare du compte qui tient bettervibes.app (sans lui, aucun tunnel nommé n'est créé) ; les lectures et le temps réel encore par Supabase ; un écran pour voir et révoquer ses appareils ; le balayage des tunnels de machines révoquées ; l'accès aux sites locaux.
+4. **Archivage des conversations** — **fait**
+   - Archiver / désarchiver sur PC, mobile et vocal ; recherche dans tout l'historique du PC par la porte. Voir `docs/porte.md` et `conversations.rs`.
 
 ## Agents et fournisseurs
 

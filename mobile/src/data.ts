@@ -33,7 +33,7 @@ export interface Data {
 /** Ce qu'on lit d'une conversation pour les listes. Le fil, le document et
  *  la file d'enchaînement pèsent : ils se lisent à part, à l'ouverture. */
 const CONVERSATION = "id,project_id,local_id,title,state,last_reply,activity,updated_at";
-const CONVERSATION_EXTRAS = ["kind", "config"];
+const CONVERSATION_EXTRAS = ["kind", "config", "archived_at"];
 const CONVERSATION_KEYS = [...CONVERSATION.split(","), ...CONVERSATION_EXTRAS];
 
 const TABLES = ["machines", "projects", "conversations", "asks", "requests", "project_access", "project_shares", "org_members"] as const;
@@ -450,6 +450,20 @@ export async function send(
 /** L'identifiant d'un fil ouvert d'ici — même forme que ceux du PC. C'est à
  *  lui qu'on reconnaît le fil une fois que le poste l'a publié. */
 export const freshId = () => `c${Date.now().toString(36)}m`;
+
+/**
+ * Range une conversation, ou la ressort. Le poste la refuse si elle travaille
+ * ou attend une réponse ; PC éteint, la demande attend son retour.
+ */
+export async function setArchived(conv: { id: string; project_id: string }, archived: boolean) {
+  const kind = archived ? "archive" : "unarchive";
+  const sent = await direct({ kind, project_id: conv.project_id, conversation_id: conv.id, payload: {} });
+  if (sent !== null) return sent || null;
+  const { error } = await supabase
+    .from("requests")
+    .insert({ project_id: conv.project_id, conversation_id: conv.id, kind, payload: {} });
+  return error?.message ?? null;
+}
 
 /** Retire un échec qu'on a lu. */
 export async function dismiss(id: string) {

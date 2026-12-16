@@ -1043,7 +1043,21 @@ const fr: Partial_<Catalogue> = {
     decline: "Ne pas publier",
   },
 
+  archive: {
+    title: "Conversations archivées",
+    subtitle: "Rangées, rien n'est perdu. La recherche parcourt tout l'historique du projet.",
+    search: "Chercher dans les titres et les échanges…",
+    none: "Aucune conversation archivée.",
+    noHit: "Rien trouvé.",
+    untitled: "Sans titre",
+    badge: "archivée",
+    restore: "Désarchiver",
+    since: "Archivée le {date}",
+  },
   conversation: {
+    archive: "Archiver",
+    archived: "Conversations archivées",
+    archiveBusy: "Pas archivée : elle travaille ou attend une réponse. Réessaie à la fin du tour.",
     taskGone: "Cette tâche n'existe plus.",
     noColour: "Sans couleur",
     outline: "Tes messages",

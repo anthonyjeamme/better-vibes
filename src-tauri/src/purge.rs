@@ -128,8 +128,13 @@ pub fn purge(root: &Path, now: SystemTime) -> Freed {
 /// et ne se ferme jamais. Même tirets que `agent::transcript_path`, sans quoi un
 /// identifiant exotique ne se reconnaîtrait pas dans son propre fichier.
 fn open_threads(base: &Path) -> Vec<String> {
-    let raw = std::fs::read_to_string(base.join("conversations.json")).unwrap_or_default();
-    let list: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap_or_default();
+    // Les archives aussi : archiver, c'est ranger sans rien perdre — leur
+    // déroulé est tout ce qui reste à relire ou à chercher.
+    let read = |name: &str| -> Vec<serde_json::Value> {
+        let raw = std::fs::read_to_string(base.join(name)).unwrap_or_default();
+        serde_json::from_str(&raw).unwrap_or_default()
+    };
+    let list: Vec<serde_json::Value> = read("conversations.json").into_iter().chain(read("archived.json")).collect();
     list.iter()
         .filter_map(|c| c.get("id").and_then(|v| v.as_str()))
         .chain(std::iter::once("main"))
@@ -256,6 +261,16 @@ mod tests {
         purge(&root, later(15));
         assert!(!run.exists());
         assert!(service.exists(), "le journal d'un service déclaré se réécrit, il ne se purge pas");
+    }
+
+    #[test]
+    fn une_conversation_archivee_garde_son_deroule() {
+        let root = project("archives");
+        put(&root, ".better-vibes/conversations.json", "[]");
+        put(&root, ".better-vibes/archived.json", r#"[{"id":"rangee","title":"x","archivedAt":"2026-01-01T00:00:00Z"}]"#);
+        let kept = put(&root, ".better-vibes/logs/transcript-rangee.json", "[]");
+        purge(&root, later(365));
+        assert!(kept.exists());
     }
 
     #[test]

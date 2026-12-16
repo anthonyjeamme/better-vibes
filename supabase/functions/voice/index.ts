@@ -16,7 +16,7 @@
 //
 //   supabase functions deploy voice --no-verify-jwt
 //
-// Peu d'outils (huit), exprès : en vocal, l'app Claude n'en montre qu'une partie
+// Peu d'outils (dix), exprès : en vocal, l'app Claude n'en montre qu'une partie
 // quand un connecteur en a beaucoup. Et chaque appel rend la main vite : elle
 // abandonne un outil au bout d'une trentaine de secondes.
 //
@@ -116,6 +116,15 @@ const TOOLS = [
           type: "string",
           description: "facultatif : une partie du nom du projet, pour ne voir que lui",
         },
+        archivees: {
+          type: "boolean",
+          description: "facultatif : vrai pour montrer aussi les conversations archivées (cachées par défaut)",
+        },
+        recherche: {
+          type: "string",
+          description:
+            "facultatif : des mots à chercher dans les titres et les échanges, archivées comprises ; les plus récentes d'abord",
+        },
       },
     },
     annotations: { readOnlyHint: true },
@@ -175,6 +184,27 @@ const TOOLS = [
         titre: { type: "string", description: "le nouveau titre, court" },
       },
       required: ["conversation_id", "titre"],
+    },
+  },
+  {
+    name: "archiver",
+    title: "Archiver une conversation",
+    description:
+      "Range une conversation finie : elle sort de la liste, rien n'est supprimé, et la recherche la retrouve. Refusé si elle est en cours ou attend une réponse. Envoyer un message dedans la désarchive.",
+    inputSchema: {
+      type: "object",
+      properties: { conversation_id: { type: "string" } },
+      required: ["conversation_id"],
+    },
+  },
+  {
+    name: "desarchiver",
+    title: "Désarchiver une conversation",
+    description: "Remet une conversation archivée dans la liste.",
+    inputSchema: {
+      type: "object",
+      properties: { conversation_id: { type: "string" } },
+      required: ["conversation_id"],
     },
   },
   {
@@ -276,6 +306,8 @@ interface Conv {
   last_reply: string | null;
   updated_at: string;
   config?: Knob[] | null;
+  /** Rangée sur le poste (`supabase/archive.sql`). */
+  archived_at?: string | null;
 }
 
 /** Un réglage tel que le poste le publie (`bridge.ts`, `setKnobs`) : annoncé
@@ -359,8 +391,13 @@ async function convsOf(user: Db) {
       .order("updated_at", { ascending: false })
       .limit(200);
   const base = "id,project_id,title,state,last_reply,updated_at";
-  const r = await q(`${base},config`);
-  return r.error ? await q(base) : r;
+  // Le plus complet d'abord ; une base sans `archive.sql` ou `config.sql`
+  // n'a pas ces colonnes, et on se passe d'elles.
+  for (const cols of [`${base},config,archived_at`, `${base},config`]) {
+    const r = await q(cols);
+    if (!r.error) return r;
+  }
+  return await q(base);
 }
 
 // ─── Le modèle ───────────────────────────────────────────────────────────────
@@ -420,7 +457,8 @@ const modelName = (c: Conv) => {
   return plain(k.options.find((o) => o.value === k.currentValue)?.name ?? k.currentValue);
 };
 
-async function seeConversations(user: Db, args: { projet?: string }) {
+async function seeConversations(user: Db, args: { projet?: string; archivees?: boolean; recherche?: string }) {
+  if (args.recherche?.trim()) return searchConversations(user, args.recherche.trim(), args.projet);
   const [machines, p, c] = await Promise.all([
     machinesOf(user),
     user.from("projects").select("id,machine_id,name").order("name"),
@@ -452,7 +490,12 @@ async function seeConversations(user: Db, args: { projet?: string }) {
         ? `  Modèles disponibles : ${models.map((o) => `${plain(o.name)} [modele: ${o.value}]`).join(", ")}`
         : "  Modèles disponibles : pas encore connus (aucune conversation ne les a publiés)"
     );
-    const mine = convs.filter((x) => x.project_id === pr.id).slice(0, 12);
+    const all = convs.filter((x) => x.project_id === pr.id);
+    const hidden = all.filter((x) => x.archived_at).length;
+    const mine = all.filter((x) => args.archivees || !x.archived_at).slice(0, 12);
+    if (hidden && !args.archivees) {
+      out.push(`  (${hidden} archivée${hidden > 1 ? "s" : ""}, cachée${hidden > 1 ? "s" : ""} : archivees=vrai pour les voir)`);
+    }
     if (!mine.length) out.push("  (aucune conversation)");
     for (const x of mine) {
       // La fin de la réponse, pas son début : une liste de douze réponses
@@ -460,11 +503,148 @@ async function seeConversations(user: Db, args: { projet?: string }) {
       const last = x.last_reply ? ` Fin de la dernière réponse : « ${tail(x.last_reply, 400)} »` : "";
       const model = modelName(x);
       out.push(
-        `  - « ${x.title || "Sans titre"} » [conversation_id: ${x.id}] — ${STATE[x.state] ?? x.state}, ${ago(x.updated_at)}${model ? `, modèle ${model}` : ""}.${last}`
+        `  - « ${x.title || "Sans titre"} » [conversation_id: ${x.id}]${x.archived_at ? " [archivée]" : ""} — ${STATE[x.state] ?? x.state}, ${ago(x.updated_at)}${model ? `, modèle ${model}` : ""}.${last}`
       );
     }
   }
   return out.join("\n");
+}
+
+// ─── Chercher, archiver ───────────────────────────────────────────────────────
+
+/** Sans accents ni majuscules : « été » trouve « Ete ». */
+const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+/** Le texte d'un déroulé, tel que la base le garde (les derniers messages). */
+function textOf(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (Array.isArray(v)) return v.map(textOf).join(" ");
+  if (v && typeof v === "object") return Object.values(v as Record<string, unknown>).map(textOf).join(" ");
+  return "";
+}
+
+/**
+ * **Toute l'histoire quand le PC est joignable en direct** : on lui demande de
+ * chercher dans ses déroulés entiers (`conversations_search`, par la porte).
+ * Sinon, ce que la base en a : titres, dernières réponses et derniers
+ * messages recopiés — et on le dit.
+ */
+async function searchConversations(user: Db, query: string, projet?: string) {
+  const [p, c, machines] = await Promise.all([
+    user.from("projects").select("id,machine_id,name").order("name"),
+    convsOf(user),
+    machinesOf(user),
+  ]);
+  if (p.error || c.error) throw new Error((p.error ?? c.error)!.message);
+  const filter = projet?.trim().toLowerCase();
+  const projects = (p.data as Project[]).filter((x) => !filter || x.name.toLowerCase().includes(filter));
+  const convs = c.data as unknown as Conv[];
+  const words = fold(query).split(/\s+/).filter((w) => w.length >= 2);
+  if (!words.length) throw new Error("recherche vide : donne au moins un mot de deux lettres.");
+
+  type Found = { conv: Conv; project: Project; snippet: string; at: number };
+  const found: Found[] = [];
+  const partial: string[] = [];
+  for (const pr of projects) {
+    const mine = convs.filter((x) => x.project_id === pr.id);
+    const via = alive(machines.get(pr.machine_id))
+      ? await relay(user, actorOf(user), pr.machine_id, { kind: "search", project_id: pr.id, payload: { query } })
+      : null;
+    if (via?.ok && Array.isArray(via.result)) {
+      for (const h of via.result as { row: string | null; snippet: string; at: number }[]) {
+        const conv = mine.find((x) => x.id === h.row);
+        if (conv) found.push({ conv, project: pr, snippet: h.snippet, at: h.at || Date.parse(conv.updated_at) });
+      }
+      continue;
+    }
+    partial.push(pr.name);
+    const t = await user.from("conversations").select("id,transcript").eq("project_id", pr.id).eq("kind", "");
+    const tx = new Map(
+      ((t.data ?? []) as { id: string; transcript: unknown }[]).map((r) => [r.id, textOf(r.transcript)])
+    );
+    for (const conv of mine) {
+      const body = `${conv.last_reply ?? ""} ${tx.get(conv.id) ?? ""}`;
+      const folded = fold(body);
+      if (!words.every((w) => fold(conv.title).includes(w) || folded.includes(w))) continue;
+      const hit = words.find((w) => folded.includes(w));
+      const i = hit ? folded.indexOf(hit) : -1;
+      const snippet = i >= 0 ? body.slice(Math.max(0, i - 80), i + 140).replace(/\s+/g, " ") : "";
+      found.push({ conv, project: pr, snippet, at: Date.parse(conv.updated_at) });
+    }
+  }
+  found.sort((a, b) => b.at - a.at);
+  const lines = found.slice(0, 15).map(
+    (f) =>
+      `- « ${f.conv.title || "Sans titre"} » [conversation_id: ${f.conv.id}]${f.conv.archived_at ? " [archivée]" : ""} — projet « ${f.project.name} », ${ago(f.conv.updated_at)}.${f.snippet ? ` Extrait : « ${f.snippet.trim()} »` : ""}`
+  );
+  const head = found.length
+    ? `${found.length} conversation${found.length > 1 ? "s" : ""} pour « ${query} », la plus récente d'abord :`
+    : `Aucune conversation pour « ${query} ».`;
+  const note = partial.length
+    ? `\n(Pour ${partial.map((n) => `« ${n} »`).join(", ")} : PC injoignable en direct, recherche limitée aux titres et aux derniers échanges.)`
+    : "";
+  return [head, ...lines].join("\n") + note;
+}
+
+/**
+ * Archiver ou désarchiver. Refusé ici pour une conversation qui travaille ou
+ * attend une réponse — le poste le revérifie. PC éteint : la demande attend
+ * son retour, comme un renommage.
+ */
+async function archive(user: Db, args: { conversation_id?: string }, on: boolean) {
+  const c = await user
+    .from("conversations")
+    .select("id,project_id,title,state")
+    .eq("id", args.conversation_id ?? "")
+    .maybeSingle();
+  if (!c.data) {
+    throw new Error("Conversation introuvable : relis voir_conversations (archivees=vrai pour les archivées).");
+  }
+  const name = `« ${c.data.title || "Sans titre"} »`;
+  if (on && c.data.state !== "ready") {
+    throw new Error(
+      `Pas archivée : ${name} est ${c.data.state === "running" ? "en cours" : "en attente d'une réponse"}. On l'archivera quand elle aura fini.`
+    );
+  }
+  const project = await projectOf(user, c.data.project_id);
+  if (!project) throw new Error("Projet introuvable : relis voir_conversations.");
+  const kind = on ? "archive" : "unarchive";
+  const done = on
+    ? `${name} est archivée : elle sort de la liste, rien n'est perdu.`
+    : `${name} revient dans la liste.`;
+  const via = await relay(user, actorOf(user), project.machine_id, {
+    kind,
+    project_id: project.id,
+    conversation_id: c.data.id,
+    payload: {},
+  });
+  if (via) {
+    if (!via.ok) throw new Error(`Le PC a refusé : ${via.error}`);
+    return done;
+  }
+  const ins = await user
+    .from("requests")
+    .insert({ project_id: project.id, conversation_id: c.data.id, kind, payload: {} })
+    .select("id")
+    .single();
+  if (ins.error) throw refusal(ins.error, on ? "archiver" : "désarchiver");
+  return await settle(user, ins.data.id, project, {
+    done,
+    offline: `Demande déposée pour ${name}, mais le PC est éteint ou better-vibes est fermé : elle se fera à sa réouverture.`,
+    late: `Demande déposée pour ${name}, pas encore faite. Si ça dure, better-vibes sur le PC n'est peut-être pas à jour.`,
+  });
+}
+
+/** Envoyer dans une conversation archivée la ressort (le poste le fait,
+ *  `bridge.ts`) : on le dit, pour que l'humain ne la cherche pas aux archives. */
+async function sendAndSay(user: Db, args: Parameters<typeof send>[1]) {
+  const was = args.conversation_id
+    ? await user.from("conversations").select("archived_at").eq("id", args.conversation_id).maybeSingle()
+    : null;
+  const said = await send(user, args);
+  return (was?.data as { archived_at?: string | null } | null)?.archived_at
+    ? `${said} Elle était archivée : elle revient dans la liste.`
+    : said;
 }
 
 // ─── Ce que l'agent attend ───────────────────────────────────────────────────
@@ -1285,9 +1465,13 @@ async function call(user: Db, name: string, args: Record<string, unknown>) {
     case "lire_conversation":
       return readConversation(user, args);
     case "envoyer":
-      return send(user, args);
+      return sendAndSay(user, args);
     case "renommer":
       return rename(user, args);
+    case "archiver":
+      return archive(user, args, true);
+    case "desarchiver":
+      return archive(user, args, false);
     case "repondre":
       return respond(user, args);
     case "noter":

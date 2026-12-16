@@ -46,7 +46,7 @@ await db.exec(`
   create publication supabase_realtime;
 `);
 
-for (const f of ["schema", "transcript", "extras", "config", "attachments", "inbox", "orgs", "access", "devices"]) {
+for (const f of ["schema", "transcript", "extras", "config", "attachments", "inbox", "orgs", "access", "devices", "tunnels", "archive"]) {
   try {
     await db.exec(readFileSync(`supabase/${f}.sql`, "utf8"));
   } catch (e) {
@@ -584,6 +584,22 @@ check("on ne révoque pas la clé d'un autre", await refused("tony", "select rev
 await as("anne", "select revoke_device($1)", [anneKey.id]);
 check("une clé révoquée sort de la liste", !(await trust("tony")).some((r) => r.public_key === pub("a")));
 await as("anne", "insert into device_keys (name, public_key) values ('tel Anne 2', $1)", [pub("c")]);
+
+// ─── Archiver : qui peut écrire peut archiver ─────────────────────────────────
+
+check(
+  "Anne (écrire sur Site) demande d'archiver une conversation de Site",
+  !(await refused("anne", "insert into requests (project_id, conversation_id, kind, payload) values ($1, $2, 'archive', '{}')", [P.Site, C.Site]))
+);
+check(
+  "pas une de la V3",
+  await refused("anne", "insert into requests (project_id, conversation_id, kind, payload) values ($1, $2, 'unarchive', '{}')", [P.V3, C.V3])
+);
+await as("tony", "update conversations set archived_at = now() where id = $1", [C.Site]);
+check(
+  "la marque d'archive se lit avec la conversation",
+  (await as("anne", "select archived_at from conversations where id = $1", [C.Site]))[0]?.archived_at != null
+);
 
 // ─── Partir ──────────────────────────────────────────────────────────────────
 

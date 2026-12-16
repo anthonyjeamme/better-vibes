@@ -386,7 +386,12 @@ async function sync(): Promise<void> {
       listed = false;
       return [] as LocalConversation[];
     });
-    lists.set(r.local_id, list.filter((x) => !x.pending && SHOWN.has(x.kind)));
+    // Les archives aussi : rangées, elles restent lisibles et cherchables de
+    // loin, marquées comme telles.
+    const archived = await invoke<LocalConversation[]>("conversations_archived", { projectId: r.local_id }).catch(
+      () => [] as LocalConversation[]
+    );
+    lists.set(r.local_id, [...list, ...archived].filter((x) => !x.pending && SHOWN.has(x.kind)));
   }
   const said = sameSay.key(
     // Le serveur aussi : en changer, c'est une base qui n'a rien entendu.
@@ -395,7 +400,12 @@ async function sync(): Promise<void> {
     rows.map((r) => ({
       id: r.local_id,
       name: r.name,
-      conversations: (lists.get(r.local_id) ?? []).map((x) => ({ id: x.id, title: x.title, kind: x.kind })),
+      conversations: (lists.get(r.local_id) ?? []).map((x) => ({
+        id: x.id,
+        title: x.title,
+        kind: x.kind,
+        archived: x.archivedAt ?? "",
+      })),
     }))
   );
   const light = listed && sameSay.same(said, Date.now());
@@ -474,7 +484,13 @@ interface LocalConversation {
   kind: string;
   pending: boolean;
   doc: string;
+  /** Rangée dans les archives (`conversations.rs`) : quand, en RFC 3339. */
+  archivedAt?: string;
 }
+
+/** Les conversations rangées de ce poste, par leur identifiant local : un
+ *  message pour l'une d'elles la ressort d'abord (`bridge.ts`). */
+export const archivedLocal = new Set<string>();
 
 /** Un document plus long est coupé : c'est une lecture sur téléphone. */
 const DOC_MAX = 200_000;
@@ -549,6 +565,17 @@ async function syncConversations(
       await publishOnce(`kinds:${p.id}`, JSON.stringify(kinds), () =>
         c.from("conversations").upsert(kinds, { onConflict: "project_id,local_id" })
       );
+
+      // La marque d'archive, à part aussi : sans `archive.sql`, pas de colonne.
+      const marks = shown.map((x) => ({
+        project_id: p.id,
+        local_id: x.id,
+        title: x.title,
+        archived_at: x.archivedAt || null,
+      }));
+      await publishOnce(`archived:${p.id}`, JSON.stringify(marks), () =>
+        c.from("conversations").upsert(marks, { onConflict: "project_id,local_id" })
+      );
     }
 
     // Les documents ouverts en onglet : leur texte, pour les lire d'ici.
@@ -607,6 +634,10 @@ async function syncConversations(
     }
   }
 
+  if (!light) {
+    archivedLocal.clear();
+    for (const list of lists.values()) for (const x of list) if (x.archivedAt) archivedLocal.add(x.id);
+  }
   const added = [...next.keys()].filter((k) => !links.has(k));
   links.clear();
   next.forEach((v, k) => links.set(k, v));

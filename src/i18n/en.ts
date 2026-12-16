@@ -1048,7 +1048,21 @@ const en = {
     decline: "Don't push",
   },
 
+  archive: {
+    title: "Archived conversations",
+    subtitle: "Put away, nothing lost. Search covers the project's whole history.",
+    search: "Search titles and exchanges…",
+    none: "No archived conversation.",
+    noHit: "Nothing found.",
+    untitled: "Untitled",
+    badge: "archived",
+    restore: "Unarchive",
+    since: "Archived on {date}",
+  },
   conversation: {
+    archive: "Archive",
+    archived: "Archived conversations",
+    archiveBusy: "Not archived: it is working or waiting for an answer. Try again when the turn ends.",
     taskGone: "This task no longer exists.",
     noColour: "No colour",
     outline: "Your messages",

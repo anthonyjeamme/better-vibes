@@ -565,3 +565,250 @@ pub async fn conversation_suggest_title(
     Ok(title)
 }
 
+
+// ─── Les archives ───────────────────────────────────────────────────────────
+//
+// **Archiver, c'est ranger sans rien perdre.** La conversation quitte les
+// onglets — et donc la liste qu'on parcourt chaque jour — mais tout reste :
+// sa ligne ici, dans `archived.json` à côté, sa session, son déroulé
+// (`purge.rs` le garde comme celui d'un onglet ouvert). La désarchiver la
+// remet en onglet, dans un cadre à elle, et elle reprend où elle était.
+//
+// Un fichier à part plutôt qu'un drapeau dans `conversations.json` : tout ce
+// qui lit les onglets — l'écran, le compactage, la publication — continue de
+// lire des onglets, sans avoir à apprendre à sauter les archives.
+
+const ARCHIVE: &str = "archived.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Archived {
+    #[serde(flatten)]
+    pub conversation: Conversation,
+    /// Quand, en RFC 3339.
+    pub archived_at: String,
+}
+
+fn archive_path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
+    jsonfile::path_in(store, project_id, ARCHIVE)
+}
+
+pub fn archived_all(store: &SharedStore, project_id: &str) -> Vec<Archived> {
+    archive_path(store, project_id)
+        .map(|p| jsonfile::read(&p))
+        .unwrap_or_default()
+}
+
+#[tauri::command(async)]
+pub fn conversations_archived(store: tauri::State<'_, SharedStore>, project_id: String) -> Vec<Archived> {
+    archived_all(&store, &project_id)
+}
+
+/// Range un onglet. L'agent est arrêté par l'appelant, comme à la fermeture ;
+/// c'est lui aussi qui refuse un fil qui travaille ou attend une réponse.
+#[tauri::command(async)]
+pub fn conversation_archive(
+    app: tauri::AppHandle,
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    id: String,
+) -> Result<(), String> {
+    crate::sessions::stamp(&app, &project_id, &id);
+    let mut taken = None;
+    update(&store, &project_id, |list| {
+        let Some(i) = list.iter().position(|c| c.id == id) else { return false };
+        taken = Some(list.remove(i));
+        true
+    })?;
+    let Some(mut conversation) = taken else {
+        // Déjà rangée : rien à faire, ce n'est pas une erreur.
+        return if archived_all(&store, &project_id).iter().any(|a| a.conversation.id == id) {
+            Ok(())
+        } else {
+            Err("conversation inconnue".into())
+        };
+    };
+    // Un cadre à elle au retour : celui d'où elle vient a pu disparaître.
+    conversation.pane = String::new();
+    conversation.pending = false;
+    let at = chrono::Utc::now().to_rfc3339();
+    jsonfile::update(&archive_path(&store, &project_id)?, |list: &mut Vec<Archived>| {
+        list.retain(|a| a.conversation.id != id);
+        list.push(Archived { conversation, archived_at: at });
+        true
+    })?;
+    Ok(())
+}
+
+/// La remet en onglet, à la fin.
+#[tauri::command(async)]
+pub fn conversation_unarchive(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    id: String,
+) -> Result<(), String> {
+    let mut taken = None;
+    jsonfile::update(&archive_path(&store, &project_id)?, |list: &mut Vec<Archived>| {
+        let Some(i) = list.iter().position(|a| a.conversation.id == id) else { return false };
+        taken = Some(list.remove(i).conversation);
+        true
+    })?;
+    let Some(conversation) = taken else {
+        return if load(&store, &project_id).iter().any(|c| c.id == id) {
+            Ok(())
+        } else {
+            Err("conversation inconnue".into())
+        };
+    };
+    update(&store, &project_id, |list| {
+        if list.iter().any(|c| c.id == conversation.id) {
+            return false;
+        }
+        list.push(conversation);
+        true
+    })?;
+    Ok(())
+}
+
+/// Un fil trouvé par la recherche.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hit {
+    pub id: String,
+    pub title: String,
+    pub archived: bool,
+    /// Un extrait autour du premier mot trouvé dans le déroulé ; vide si
+    /// seul le titre correspond.
+    pub snippet: String,
+    /// Dernière écriture du déroulé, ms depuis l'époque : le plus récent
+    /// d'abord.
+    pub at: u64,
+}
+
+/// Les mots d'une recherche, sans accents ni majuscules.
+fn words(q: &str) -> Vec<String> {
+    fold(q).split_whitespace().filter(|w| w.chars().count() >= 2).map(String::from).collect()
+}
+
+fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'â' | 'ä' | 'á' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' | 'í' => 'i',
+            'ô' | 'ö' | 'ó' => 'o',
+            'ù' | 'û' | 'ü' | 'ú' => 'u',
+            'ç' => 'c',
+            c => c,
+        })
+        .collect()
+}
+
+/// Le texte lisible d'un déroulé : les chaînes de son JSON, mises bout à bout.
+/// On ne suppose rien de sa forme — elle change avec les fournisseurs.
+fn text_of(v: &serde_json::Value, out: &mut String) {
+    match v {
+        serde_json::Value::String(s) => {
+            out.push_str(s);
+            out.push(' ');
+        }
+        serde_json::Value::Array(a) => a.iter().for_each(|x| text_of(x, out)),
+        serde_json::Value::Object(o) => o
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "id" | "input" | "diffs" | "brief"))
+            .for_each(|(_, x)| text_of(x, out)),
+        _ => {}
+    }
+}
+
+/// **Toute l'histoire du poste**, pas seulement ce que la base en a recopié :
+/// titres, puis déroulés entiers, des onglets comme des archives. Tous les
+/// mots doivent y être. Le plus récent d'abord, `limit` au plus.
+pub fn search(store: &SharedStore, project_id: &str, query: &str, limit: usize) -> Result<Vec<Hit>, String> {
+    let want = words(query);
+    if want.is_empty() {
+        return Ok(Vec::new());
+    }
+    let root = crate::projects::root_of(store, project_id)?;
+    let logs = root.join(jsonfile::DIR).join("logs");
+    let all = load(store, project_id)
+        .into_iter()
+        .map(|c| (c, false))
+        .chain(archived_all(store, project_id).into_iter().map(|a| (a.conversation, true)))
+        .filter(|(c, _)| c.kind.is_empty());
+    let mut hits = Vec::new();
+    for (c, archived) in all {
+        let slug: String = c
+            .id
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+            .collect();
+        let file = logs.join(format!("transcript-{slug}.json"));
+        let at = std::fs::metadata(&file)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let title = fold(&c.title);
+        let body = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .map(|v| {
+                let mut s = String::new();
+                text_of(&v, &mut s);
+                s
+            })
+            .unwrap_or_default();
+        let folded = fold(&body);
+        if !want.iter().all(|w| title.contains(w.as_str()) || folded.contains(w.as_str())) {
+            continue;
+        }
+        let snippet = want
+            .iter()
+            .find_map(|w| folded.find(w.as_str()))
+            .map(|i| {
+                // Le texte plié garde le même nombre de caractères que l'original.
+                let start = folded[..i].chars().count().saturating_sub(80);
+                body.chars().skip(start).take(220).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+            })
+            .unwrap_or_default();
+        hits.push(Hit { id: c.id, title: c.title, archived, snippet, at });
+    }
+    hits.sort_by(|a, b| b.at.cmp(&a.at));
+    hits.truncate(limit);
+    Ok(hits)
+}
+
+#[tauri::command(async)]
+pub fn conversations_search(
+    store: tauri::State<'_, SharedStore>,
+    project_id: String,
+    query: String,
+) -> Result<Vec<Hit>, String> {
+    search(&store, &project_id, &query, 20)
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+
+    #[test]
+    fn la_recherche_ignore_accents_et_majuscules() {
+        assert_eq!(words("Écran  d'Été x"), vec!["ecran", "d'ete"]);
+        assert_eq!(fold("Ça"), "ca");
+    }
+
+    #[test]
+    fn le_texte_d_un_deroule_ne_prend_que_ce_qui_se_lit() {
+        let v = serde_json::json!([
+            { "kind": "user", "text": "Le tunnel Cloudflare", "id": "toolu_x" },
+            { "kind": "tool", "input": "{\"secret\": 1}", "title": "grep porte" }
+        ]);
+        let mut s = String::new();
+        text_of(&v, &mut s);
+        assert!(s.contains("tunnel Cloudflare") && s.contains("grep porte"));
+        assert!(!s.contains("toolu_x") && !s.contains("secret"));
+    }
+}

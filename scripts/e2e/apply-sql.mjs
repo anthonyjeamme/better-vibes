@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 const DB = "supabase_db_better-vibes-droits";
 export const FILES = [
   "schema", "transcript", "extras", "config", "attachments",
-  "inbox", "loop", "slack", "orgs", "access", "devices", "tunnels",
+  "inbox", "loop", "slack", "orgs", "access", "devices", "tunnels", "archive",
 ];
 
 for (const f of FILES) {

@@ -27,4 +27,4 @@ alter table public.projects add column if not exists commands jsonb;
 -- vocal, `functions/voice`).
 alter table public.requests drop constraint if exists requests_kind_check;
 alter table public.requests add constraint requests_kind_check
-  check (kind in ('message', 'task', 'note', 'chain', 'rename', 'command'));
+  check (kind in ('message', 'task', 'note', 'chain', 'rename', 'command', 'archive', 'unarchive'));

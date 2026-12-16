@@ -115,6 +115,8 @@ export interface Conversation {
   /** Le modèle et l'effort : ce que l'agent propose, ce qui est en place.
    *  Absent tant que le fil n'a pas été ouvert sur le poste. */
   config?: Knob[] | null;
+  /** Rangée sur le poste : quand. Absent ou vide : dans la liste. */
+  archived_at?: string | null;
   updated_at: string;
 }
 

@@ -24,7 +24,7 @@ import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ChevronDown, ChevronUp, Columns2, Copy, CornerUpLeft, FileText, Hash, List, ListChecks, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Repeat, Send, Square, X } from "lucide-react";
+import { Archive, ChevronDown, ChevronUp, Columns2, Copy, CornerUpLeft, FileText, Hash, List, ListChecks, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Repeat, Send, Square, X } from "lucide-react";
 import ColdNotice from "../components/ColdNotice";
 import ContextRing from "../components/ContextRing";
 import Elicitation from "../components/Elicitation";
@@ -41,6 +41,7 @@ import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
 import Chain from "../components/Chain";
 import Modal from "../components/Modal";
+import ArchivedConversations from "../components/ArchivedConversations";
 import { act as chainAct, peekChain, stakeOf } from "../store/chain";
 import Stream, { asksOf } from "../components/Stream";
 import TabStrip, { TabGhost } from "../components/TabStrip";
@@ -64,6 +65,7 @@ import {
   peek,
   spawnFork,
   startRun,
+  isBusy,
   streamOf,
   useAgentStream,
   useAgentTurn,
@@ -2208,6 +2210,7 @@ export default function Conversations({
    * Seulement s'il reste quelque chose en jeu : un onglet dont tout est fini se
    * ferme sans rien demander — c'est ce qu'on veut encourager.
    */
+  const [showArchived, setShowArchived] = useState(false);
   const [closing, setClosing] = useState<{
     chains: string[];
     running: number;
@@ -3319,6 +3322,18 @@ export default function Conversations({
             list.filter((c) => c.id === id),
             () => drop(id)
           );
+        // **Ranger sans rien perdre** : l'onglet part, la conversation reste,
+        // cherchable et désarchivable (`ArchivedConversations`). Pas pendant
+        // qu'elle travaille ou attend une réponse.
+        const archive = (id: string) => {
+          if (isBusy(id)) {
+            window.alert(t("conversation.archiveBusy"));
+            return;
+          }
+          setList((l) => l.filter((c) => c.id !== id));
+          void streamOf(id).stop();
+          void invoke("conversation_archive", { projectId, id }).catch(() => {});
+        };
         const drop = (id: string) => {
           setList((l) => l.filter((c) => c.id !== id));
           // The process has no reason to exist any more, and there's
@@ -3350,6 +3365,11 @@ export default function Conversations({
                 closable={list.length > 1}
                 onSelect={(id) => setActive((a) => ({ ...a, [pane.id]: id }))}
                 onClose={(id) => void remove(id)}
+                menuOf={(id) =>
+                  list.find((c) => c.id === id)?.kind
+                    ? []
+                    : [{ label: t("conversation.archive"), onSelect: () => archive(id) }]
+                }
                 onReorder={(id, to) => void reorder(id, to)}
                 // A conversation has only one name, the file's: here there is no
                 // distinction between the tab and the place, since a thread is
@@ -3381,6 +3401,15 @@ export default function Conversations({
                 >
                   <Columns2 size={13} strokeWidth={1.75} />
                 </button>
+                {i === 0 && (
+                  <button
+                    {...cn(":icon")}
+                    title={t("conversation.archived")}
+                    onClick={() => setShowArchived(true)}
+                  >
+                    <Archive size={13} strokeWidth={1.75} />
+                  </button>
+                )}
                 {/* Closing the frame means closing its tabs. Without this button,
                     a frame of six conversations closes six times. */}
                 <button
@@ -3461,6 +3490,9 @@ export default function Conversations({
       {closingModal}
         {gitClosingModal}
         {pushModal}
+      {showArchived && (
+        <ArchivedConversations projectId={projectId} onClose={() => setShowArchived(false)} />
+      )}
 
       {/* Ce qu'on porte, dessiné hors de tout découpage. */}
       <DragOverlay dropAnimation={null}>

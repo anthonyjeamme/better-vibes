@@ -1581,3 +1581,18 @@ button.small.danger {
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
 }
+
+/* Les conversations rangées : là, mais en retrait. */
+.drawer-conv.archived {
+  opacity: 0.7;
+}
+.archive-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: inherit;
+  vertical-align: middle;
+}
+.picker-chevron.open {
+  transform: rotate(180deg);
+}

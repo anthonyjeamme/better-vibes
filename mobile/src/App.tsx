@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { Check, ChevronDown, ListChecks, Paperclip, Plus, Send, Smartphone, Users, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, ChevronDown, ListChecks, Paperclip, Plus, Send, Smartphone, Users, X } from "lucide-react";
 import {
   supabase,
   type Ask,
@@ -30,6 +30,7 @@ import {
   ONLINE,
   reply,
   send,
+  setArchived,
   tagOf,
   useData,
   useThread,
@@ -307,8 +308,68 @@ const ORDER: Record<ConvState, number> = { waiting: 0, running: 1, ready: 2 };
 
 const convsOf = (data: Data, projectId: string) =>
   data.conversations
-    .filter((c) => c.project_id === projectId)
+    .filter((c) => c.project_id === projectId && !c.archived_at)
     .sort((a, b) => ORDER[a.state] - ORDER[b.state]);
+
+/** Les rangées, la plus récemment rangée d'abord. */
+const archivedOf = (data: Data, projectId: string) =>
+  data.conversations
+    .filter((c) => c.project_id === projectId && !!c.archived_at)
+    .sort((a, b) => (b.archived_at ?? "").localeCompare(a.archived_at ?? ""));
+
+/**
+ * Archiver ou désarchiver, depuis la conversation. Refusé tant qu'elle
+ * travaille ou attend une réponse — le poste le refuserait aussi.
+ */
+function ArchiveToggle({ conv }: { conv: Conversation }) {
+  const [busy, setBusy] = useState(false);
+  const archived = !!conv.archived_at;
+  const act = async () => {
+    if (!archived && conv.state !== "ready") {
+      window.alert("Pas archivée : elle travaille ou attend une réponse.");
+      return;
+    }
+    setBusy(true);
+    const err = await setArchived(conv, !archived);
+    setBusy(false);
+    if (err) window.alert(err);
+  };
+  return (
+    <button className="link archive-toggle" disabled={busy} onClick={() => void act()}>
+      {archived ? <ArchiveRestore size={13} strokeWidth={1.75} /> : <Archive size={13} strokeWidth={1.75} />}
+      {archived ? " Désarchiver" : " Archiver"}
+    </button>
+  );
+}
+
+/** La section « Archivées » du menu : repliée, elle ne compte qu'un chiffre. */
+function ArchivedList(props: { data: Data; project: string; route: Route; go: (r: Route) => void }) {
+  const [open, setOpen] = useState(false);
+  const list = archivedOf(props.data, props.project);
+  if (!list.length) return null;
+  return (
+    <>
+      <button className="drawer-new drawer-archived" onClick={() => setOpen(!open)}>
+        <Archive size={16} strokeWidth={1.75} />
+        Archivées ({list.length})
+        <ChevronDown size={14} strokeWidth={1.75} className={open ? "picker-chevron open" : "picker-chevron"} />
+      </button>
+      {open &&
+        list.map((c) => (
+          <button
+            key={c.id}
+            className={
+              props.route.screen === "conv" && props.route.id === c.id ? "drawer-conv archived on" : "drawer-conv archived"
+            }
+            onClick={() => props.go({ screen: "conv", id: c.id })}
+          >
+            <Lead conv={c} />
+            <span className="row-title">{c.title || "Sans titre"}</span>
+          </button>
+        ))}
+    </>
+  );
+}
 
 /** Le dernier projet choisi dans le menu, retrouvé à la prochaine ouverture. */
 const FOCUS = "better-vibes.focus";
@@ -461,6 +522,7 @@ function Drawer(props: {
                 </button>
               ))
             ))}
+          {project && <ArchivedList data={data} project={project.id} route={route} go={go} />}
         </div>
 
         <button
@@ -696,6 +758,8 @@ function threadScreen(data: Data, conv: Conversation): Screen {
     subtitle: (
       <>
         <span className={`state ${conv.state}`} /> {project?.name} · {STATE_LABEL[conv.state]}
+        {conv.archived_at && " · archivée"}
+        {canWrite(data, conv.project_id) && <> · <ArchiveToggle conv={conv} /></>}
       </>
     ),
     body: <ThreadBody data={data} conv={conv} />,
