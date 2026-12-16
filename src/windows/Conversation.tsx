@@ -3,8 +3,8 @@ import { CircleStop, RotateCcw, Send, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { all, CLEAR, route } from "../lib/commands";
-import { MAIN } from "../acp";
-import { streamOf, useAcpStream } from "../store/acpStream";
+import { MAIN } from "../agentIpc";
+import { streamOf, useAgentStream } from "../store/agentStream";
 import Stream from "../components/Stream";
 import Elicitation from "../components/Elicitation";
 import styles from "./Conversation.module.scss";
@@ -33,7 +33,7 @@ export default function Conversation({
   thread?: string;
 }) {
   const t = useT();
-  const s = useAcpStream(thread);
+  const s = useAgentStream(thread);
   const api = streamOf(thread);
   const [input, setInput] = useState("");
   /** The command we refused to send, if there is one. */
@@ -110,12 +110,10 @@ export default function Conversation({
           <div {...cn("permission")}>
             <div {...cn("permissionTitle")}>
               {t("conversation.permission")}
-              {s.permission.params.toolCall?.title
-                ? ` · ${s.permission.params.toolCall.title}`
-                : ""}
+              {s.permission.title ? ` · ${s.permission.title}` : ""}
             </div>
             <div {...cn("permissionActions")}>
-              {(s.permission.params.options ?? []).map((o) => (
+              {s.permission.options.map((o) => (
                 <button
                   key={o.optionId}
                   {...cn(
@@ -150,12 +148,12 @@ export default function Conversation({
       </div>
 
       <div {...cn("bar")}>
-        <span {...cn("statusDot", { status: s.status })} />
+        <span {...cn("statusDot", { status: s.status, failed: s.failed })} />
         <span>
           {s.status === "ready" && t("conversation.ready")}
           {s.status === "busy" && t("conversation.working")}
           {s.status === "starting" && t("conversation.startingShort")}
-          {s.status === "dead" && t("conversation.dead")}
+          {s.status === "dead" && t(s.failed ? "conversation.failed" : "conversation.dead")}
           {s.status === "idle" && "—"}
         </span>
         {s.usage.used !== undefined && s.usage.size ? (

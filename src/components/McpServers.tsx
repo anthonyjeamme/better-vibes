@@ -230,6 +230,13 @@ export default function McpServers({
   const [armed, setArmed] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pasted, setPasted] = useState("");
+  /** Le moteur dont on montre les serveurs. Codex n'est proposé que s'il est
+   *  installé : un onglet qui ne mène qu'à une erreur n'est pas un choix. */
+  const [provider, setProvider] = useState<"claude" | "codex">("claude");
+  const [hasCodex, setHasCodex] = useState(false);
+  useEffect(() => {
+    void invoke<boolean>("codex_installed").then(setHasCodex).catch(() => {});
+  }, []);
 
   /**
    * Le numéro de la demande en cours.
@@ -261,14 +268,14 @@ export default function McpServers({
      *  complète : rien ne doit repasser par-dessus. */
     let answered = false;
 
-    void invoke<Known[]>("mcp_engine_files", { projectId })
+    void invoke<Known[]>("mcp_engine_files", { projectId, provider })
       .then((list) => {
         if (turn.current === mine && !answered) setKnown(list);
       })
       .catch(() => {});
 
     try {
-      const list = await invoke<Known[]>("mcp_engine_list", { projectId });
+      const list = await invoke<Known[]>("mcp_engine_list", { projectId, provider });
       answered = true;
       if (turn.current === mine) setKnown(list);
     } catch (e) {
@@ -283,14 +290,14 @@ export default function McpServers({
     // Une seule fois par projet : la question coûte quelques secondes et
     // quelques processus, elle ne se repose qu'à la demande.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId]);
+  }, [projectId, provider]);
 
   /** Un geste du moteur, puis la liste relue : c'est elle qui dit le résultat. */
   const act = async (action: string, name: string) => {
     setBusy(name);
     setError("");
     try {
-      await invoke<string>("mcp_engine_do", { projectId, action, name });
+      await invoke<string>("mcp_engine_do", { projectId, action, name, provider });
       setBusy("");
       await ask();
     } catch (e) {
@@ -308,6 +315,7 @@ export default function McpServers({
         projectId,
         server: toServer(draft),
         scope: draft.scope,
+        provider,
       });
       setDraft(null);
       setBusy("");
@@ -332,13 +340,35 @@ export default function McpServers({
       <div {...cn("McpServers")}>
         {error && <p {...cn("error")}>{error}</p>}
 
+        {!draft && hasCodex && (
+          <div {...cn("kinds")}>
+            {(
+              [
+                ["claude", "mcp.engineClaude"],
+                ["codex", "mcp.engineCodex"],
+              ] as const
+            ).map(([p, label]) => (
+              <button
+                key={p}
+                {...cn("kind", { on: provider === p })}
+                onClick={() => setProvider(p)}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </div>
+        )}
+
         {!draft && (
           <>
             {checking && <p {...cn("hint")}>{t("mcp.checking")}</p>}
             {known?.length === 0 && <p {...cn("hint")}>{t("mcp.empty")}</p>}
 
             {known?.map((k) => {
-              const on = k.state === "ok";
+              // Codex ne vérifie pas qui répond : un serveur allumé chez lui
+              // est « actif », sans prétendre qu'il est joint.
+              const enabled = provider === "codex" && k.state === "";
+              const on = k.state === "ok" || enabled;
               const working = busy === k.name;
               return (
                 <div key={k.name} {...cn("row", { off: !on })}>
@@ -361,7 +391,9 @@ export default function McpServers({
                         ? k.note
                         : k.state === "ko"
                           ? t("mcp.stateKo")
-                          : on
+                          : enabled
+                            ? t("mcp.stateEnabled")
+                            : on
                             ? t("mcp.stateOk")
                             : ""}
                   </span>
@@ -373,7 +405,7 @@ export default function McpServers({
 
                       Se connecter est d'ailleurs le seul geste qui prenne des
                       minutes : il attend qu'on revienne du navigateur. */}
-                  {!checking && !on && (
+                  {!checking && !on && (provider === "claude" || k.state === "wait") && (
                     <button
                       {...cn(":icon")}
                       disabled={working}
@@ -383,7 +415,7 @@ export default function McpServers({
                       <PlugZap size={13} strokeWidth={1.75} />
                     </button>
                   )}
-                  {!checking && on && (
+                  {!checking && on && provider === "claude" && (
                     <button
                       {...cn(":icon")}
                       disabled={working}
@@ -546,6 +578,7 @@ export default function McpServers({
 
             {/* Pour ce projet, ou pour tous. Le moteur range selon ce cran, et
                 c'est la seule chose que l'ajout décide à notre place. */}
+            {provider === "claude" && (
             <div {...cn("field")}>
               <span>{t("mcp.scope")}</span>
               <div {...cn("kinds")}>
@@ -563,6 +596,7 @@ export default function McpServers({
                 ))}
               </div>
             </div>
+            )}
 
             <div {...cn("actions")}>
               <button {...cn(":btn", ":ghost")} onClick={() => setDraft(null)}>

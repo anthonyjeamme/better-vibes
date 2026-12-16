@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Repo } from "../components/CommitConfirm";
-import { GIT_PUSHED, useAcpStream, written } from "../store/acpStream";
+import { GIT_PUSHED, useAgentStream, written } from "../store/agentStream";
 
 /**
  * **Où en est, dans git, ce qu'un fil a écrit.**
@@ -185,7 +185,7 @@ export const settled = (s: GitSummary) => s.dirty.length === 0 && s.commits === 
  * un terminal ne finit aucun tour ici), et après un commit ou un push.
  */
 export function useThreadRows(projectId: string, thread: string, enabled = true) {
-  const { turnSeq } = useAcpStream(thread);
+  const { turnSeq } = useAgentStream(thread);
   const [rows, setRows] = useState<Row[]>([]);
   // `written` lit le déroulé du fil ; le tour qui finit est le moment où il a
   // changé, d'où la dépendance à `turnSeq` plutôt qu'aux entrées.

@@ -5,6 +5,7 @@ import {
   CircleCheck,
   GitCommitHorizontal,
   CircleDashed,
+  CircleStop,
   FileText,
   ListChecks,
   ListOrdered,
@@ -16,8 +17,10 @@ import {
 } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
+import { invoke } from "@tauri-apps/api/core";
 import { ipc } from "../ipc";
-import { useAcpStream, type StreamState } from "../store/acpStream";
+import ModelBadge from "../components/ModelBadge";
+import { useAgentStream, type StreamState } from "../store/agentStream";
 import type { Reason } from "../store/attention";
 import { summarize, useThreadRows } from "../lib/threadGit";
 import { GAP, gridLayout } from "../lib/gridLayout";
@@ -47,7 +50,10 @@ type Phase =
   | { is: "busy" }
   | { is: "done"; unseen: boolean }
   | { is: "idle" }
-  | { is: "dead" };
+  // Deux fins, deux couleurs : un arrêt est neutre, seule une panne est rouge.
+  // La distinction vient de l'état (`failed`), pas d'ici.
+  | { is: "stopped" }
+  | { is: "failed" };
 
 function phaseOf(s: StreamState, attention: Reason | undefined): Phase {
   if (s.permission) return { is: "needs", why: "permission" };
@@ -61,7 +67,7 @@ function phaseOf(s: StreamState, attention: Reason | undefined): Phase {
   if (s.status === "busy" || s.status === "starting" || s.inFlight > 0) {
     return { is: "busy" };
   }
-  if (s.status === "dead") return { is: "dead" };
+  if (s.status === "dead") return { is: s.failed ? "failed" : "stopped" };
   if (s.entries.length > 0 || s.turnSeq > 0) {
     return { is: "done", unseen: attention === "done" };
   }
@@ -73,12 +79,29 @@ function phaseOf(s: StreamState, attention: Reason | undefined): Phase {
  * que sa valeur, et sans la parenthèse qui l'explique : la tuile n'a la place
  * que pour un mot discret.
  */
-function modelOf(s: StreamState): string {
+function modelOf(s: StreamState): { value: string; label: string } | null {
   const o = s.config.find((c) => c.id === "model");
-  if (!o?.currentValue) return "";
+  if (!o?.currentValue) return null;
   const name =
     o.options?.find((x) => x.value === o.currentValue)?.name ?? o.currentValue;
-  return name.replace(/\s*\(.*\)\s*$/, "");
+  return { value: o.currentValue, label: name.replace(/\s*\(.*\)\s*$/, "") };
+}
+
+type Remembered = Record<string, { provider: string; model: string }>;
+
+/**
+ * Le modèle retenu pour les fils qu'on n'a pas encore rouverts : leur agent ne
+ * l'a pas annoncé, mais le pointeur de session s'en souvient. Lu une fois par
+ * projet.
+ */
+function useRemembered(projectId: string): Remembered {
+  const [models, setModels] = useState<Remembered>({});
+  useEffect(() => {
+    void invoke<Remembered>("agent_models", { projectId })
+      .then(setModels)
+      .catch(() => {});
+  }, [projectId]);
+  return models;
 }
 
 function KindIcon({ tile, hex }: { tile: Tile; hex: string }) {
@@ -106,8 +129,10 @@ function StateIcon({ phase }: { phase: Phase }) {
     case "needs":
     case "done":
       return <CircleCheck {...p} />;
-    case "dead":
+    case "failed":
       return <TriangleAlert {...p} />;
+    case "stopped":
+      return <CircleStop {...p} />;
     default:
       return <CircleDashed {...p} />;
   }
@@ -160,20 +185,30 @@ function Card({
   attention,
   onOpen,
   onRemove,
+  remembered,
 }: {
   tile: Tile;
   projectId: string;
   project: string;
   hex: string;
+  remembered?: { provider: string; model: string };
   attention: Reason | undefined;
   onOpen: () => void;
   onRemove?: () => void;
 }) {
   const t = useT();
-  const s = useAcpStream(tile.id);
+  const s = useAgentStream(tile.id);
   const agent = isAgent(tile);
   const phase: Phase = agent ? phaseOf(s, attention) : { is: "idle" };
-  const model = agent ? modelOf(s) : "";
+  const model = agent
+    ? modelOf(s) ??
+      (remembered
+        ? {
+            value: remembered.provider === "codex" ? `codex:${remembered.model}` : remembered.model,
+            label: remembered.model,
+          }
+        : null)
+    : null;
 
   const label = (() => {
     if (!agent) {
@@ -187,8 +222,10 @@ function Card({
         return t("grid.working");
       case "done":
         return t(phase.unseen ? "grid.unseen" : "grid.done");
-      case "dead":
-        return t("grid.dead");
+      case "stopped":
+        return t("grid.stopped");
+      case "failed":
+        return t("grid.failed");
       default:
         return t("grid.idle");
     }
@@ -230,7 +267,7 @@ function Card({
           <span {...cn("label")}>{label}</span>
           <span {...cn("meta")}>
             <span {...cn("project")}>{project}</span>
-            {model && <span {...cn("model")}>{model}</span>}
+            {model && <ModelBadge {...cn("model")} value={model.value} label={model.label} />}
           </span>
         </div>
         {agent && <GitBadge projectId={projectId} thread={tile.id} />}
@@ -304,6 +341,7 @@ export default function ConvGrid({
   }, [opened, onClose]);
 
   const current = tiles.find((x) => x.id === opened) ?? null;
+  const remembered = useRemembered(projectId);
 
   // La largeur décide des colonnes (`gridLayout`) : on la lit, et on la relit
   // quand la fenêtre change de taille.
@@ -343,6 +381,7 @@ export default function ConvGrid({
               project={project}
               hex={hexOf(tile.color)}
               attention={attention[tile.id]}
+              remembered={remembered[tile.id]}
               onOpen={() => onOpen(tile.id)}
               onRemove={
                 onRemove && tiles.length > 1

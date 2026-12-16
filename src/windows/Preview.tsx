@@ -27,7 +27,7 @@ import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { subscribe } from "../lib/subscribe";
-import { stream } from "../store/acpStream";
+import { stream } from "../store/agentStream";
 import { usePreviewTabs } from "../store/previewTabs";
 import { tasks as api } from "../tasks";
 import styles from "./Preview.module.scss";

@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { acp, type Ask, type ElicitationRequest, type PermissionRequest } from "../acp";
+import { agentIpc, type Ask, type ElicitationRequest, type PermissionRequest } from "../agentIpc";
 import { links, onLinked, projectRows, remote } from "./remote";
-import { streamOf } from "./acpStream";
+import { streamOf } from "./agentStream";
 import { inboxThread } from "./inbox";
 import { startSlack } from "./slack";
 import * as thread from "./thread";
@@ -20,7 +20,7 @@ import * as work from "./work";
  *
  * Une permission fait l'aller-retour entier : l'agent la demande, on l'écrit
  * dans `asks` ; le téléphone remplit `answer` ; on la rend à l'agent par le
- * même chemin qu'un clic sur le PC, et `acp://permission-done` efface la
+ * même chemin qu'un clic sur le PC, et `agent://permission-done` efface la
  * ligne — que la réponse soit venue d'ici ou de là-bas.
  *
  * Un message tapé sur le téléphone arrive dans `requests` ; on l'envoie à
@@ -73,14 +73,14 @@ export const idle = () => running.size === 0;
  * **Un fil que personne n'a ouvert a quand même une mémoire.**
  *
  * Le déroulé d'une conversation est tenu par la fenêtre qui la suit, et écrit
- * sur le disque en fin de tour (`acpStream.ts`, `persist`). Un message du
+ * sur le disque en fin de tour (`agentStream.ts`, `persist`). Un message du
  * téléphone pour un projet sans fenêtre — le cas normal d'un poste qui sert —
  * lançait donc un tour dont rien ne gardait la trace : en rouvrant le projet,
  * le fil était vide.
  *
  * Avant d'envoyer, celui qui porte le pont se met donc à suivre le fil, si
  * aucune fenêtre ne montre le projet. Dès qu'une fenêtre l'ouvre, c'est elle
- * qui écrit (`holds_pen`, `acp.rs`).
+ * qui écrit (`holds_pen`, `agentIpc.rs`).
  */
 /** Les projets dont le pont suit au moins un fil : le service y veille au
  *  compactage, que plus aucune fenêtre ne fait pour eux. */
@@ -190,7 +190,7 @@ async function applyKnobs(project: string, conversation: string, wanted: Record<
     const now = knobs.get(conversation)?.find((k) => k.id === id)?.currentValue;
     if (now === value) continue;
     const set = () =>
-      invoke<{ configOptions?: unknown }>("acp_set_config", {
+      invoke<{ configOptions?: unknown }>("agent_set_config", {
         projectId: project,
         conversation,
         configId: id,
@@ -222,8 +222,8 @@ async function ask(conversation: string, p: PermissionRequest) {
     .from("asks")
     .insert({
       conversation_id: l.row,
-      question: p.params.toolCall?.title || "Permission",
-      options: (p.params.options ?? []).map((o) => ({
+      question: p.title || "Permission",
+      options: p.options.map((o) => ({
         id: o.optionId,
         label: o.name,
         kind: o.kind ?? "",
@@ -306,7 +306,7 @@ function answered(row: string, answer: string | null, by?: string) {
   if (!p) return;
   if (p.elicitation) {
     const accept = answer === "accept" && p.elicitation.yes;
-    void invoke("acp_respond_elicitation", {
+    void invoke("agent_respond_elicitation", {
       projectId: p.project,
       conversation: p.conversation,
       requestId: p.requestId,
@@ -315,7 +315,7 @@ function answered(row: string, answer: string | null, by?: string) {
     }).catch((e) => console.warn("[bridge] respond", e));
     return;
   }
-  void invoke("acp_respond_permission", {
+  void invoke("agent_respond_permission", {
     projectId: p.project,
     conversation: p.conversation,
     requestId: p.requestId,
@@ -326,7 +326,7 @@ function answered(row: string, answer: string | null, by?: string) {
 /**
  * Les questions de nos outils — `ask`, `plan`, `push` —, portées au téléphone
  * dans la même table que les permissions. Ce qui les distingue voyage dans
- * `options` : une permission y a ses choix ACP, une question les siens avec
+ * `options` : une permission y a ses choix d.autorisation, une question les siens avec
  * `kind: "ask"`, un plan une seule entrée `kind: "plan"` qui le porte, une
  * publication une entrée `kind: "push"`. Pas de colonne de plus : une base
  * sans migration les reçoit telles quelles.
@@ -405,7 +405,7 @@ async function askDone(conversation: string, askId: number) {
 
 /**
  * La réponse du téléphone, rendue comme un clic sur le PC (`answerAsk` dans
- * `acpStream.ts`) : elle entre dans le fil, l'encadré se retire partout, et
+ * `agentStream.ts`) : elle entre dans le fil, l'encadré se retire partout, et
  * l'agent la reçoit. Arrivée après son délai d'attente, elle part en message.
  */
 async function answerQuestion(q: Question, raw: string, by?: string) {
@@ -421,7 +421,7 @@ async function answerQuestion(q: Question, raw: string, by?: string) {
     // Une réponse en texte brut reste une réponse.
   }
   if (!text.trim()) return;
-  await emit("acp://said", {
+  await emit("agent://said", {
     conversation: q.conversation,
     from: "phone",
     said: {
@@ -432,12 +432,12 @@ async function answerQuestion(q: Question, raw: string, by?: string) {
       ...(by ? { by } : {}),
     },
   });
-  await acp.askDone(q.conversation, q.askId);
+  await agentIpc.askDone(q.conversation, q.askId);
   const told = forAgent(text, voice, by);
-  const delivered = await acp.answerAsk(q.askId, told, picked).catch(() => false);
+  const delivered = await agentIpc.answerAsk(q.askId, told, picked).catch(() => false);
   if (delivered) return;
   const late = `Réponse à ta question « ${q.question} », arrivée après ton délai d'attente :\n\n${told}`;
-  await invoke("acp_prompt", {
+  await invoke("agent_prompt", {
     projectId: q.project,
     conversation: q.conversation,
     text: late,
@@ -449,7 +449,7 @@ async function answerQuestion(q: Question, raw: string, by?: string) {
  * Ce que l'agent lit sous un message venu de l'assistant vocal (le connecteur
  * `supabase/functions/voice`) quand il n'a pas de situation où le dire : une
  * réponse à sa question, un message glissé en cours de tour. Un tour neuf le
- * reçoit dans la situation (`acp.rs`, `VOICE`). Pas une dictée : l'assistant a
+ * reçoit dans la situation (`agentIpc.rs`, `VOICE`). Pas une dictée : l'assistant a
  * compris la demande et l'a reformulée. L'humain, lui, voit un badge.
  */
 const VOICE_NOTE =
@@ -668,10 +668,10 @@ async function handle(r: Request, claimed = false) {
     await follow(l.project, conversation);
     const steered =
       running.has(conversation) &&
-      (await invoke<unknown>("acp_steer", { projectId: l.project, conversation, text: told })
+      (await invoke<unknown>("agent_steer", { projectId: l.project, conversation, text: told })
         .then((r) => JSON.stringify(r).includes("injected"))
         .catch(() => false));
-    await emit("acp://said", {
+    await emit("agent://said", {
       conversation,
       from: "phone",
       said: {
@@ -683,10 +683,10 @@ async function handle(r: Request, claimed = false) {
       },
     });
     if (!steered) {
-      // Un tour neuf : l'indication part dans la situation (`acp.rs`, `VOICE`),
+      // Un tour neuf : l'indication part dans la situation (`agentIpc.rs`, `VOICE`),
       // le message reste tel qu'il a été déposé. L'auteur, lui, n'a pas de
       // place dans la situation : il part sous le message.
-      await invoke("acp_prompt", {
+      await invoke("agent_prompt", {
         projectId: l.project,
         conversation,
         text: by ? forAgent(text, false, by) : text,
@@ -968,34 +968,31 @@ export function startBridge() {
   if (started) return;
   started = true;
   void navigator.locks.request("better-vibes.remote.bridge", () => {
-    void acp.onTurnStart((conversation) => void setState(conversation, "running"));
-    void acp.onTurnEnd((conversation, t) => {
+    void agentIpc.onTurnStart((conversation) => void setState(conversation, "running"));
+    void agentIpc.onTurnEnd((conversation, t) => {
       void setState(conversation, "ready", t.text ?? "");
       void thread.replied(conversation, t.text ?? "");
       void thread.idle(conversation);
     });
-    // Brut, sans le filtre d'`acp.onSaid` : celui-ci tait ce que sa propre
+    // Brut, sans le filtre d'`agentIpc.onSaid` : celui-ci tait ce que sa propre
     // fenêtre a dit, et le pont doit tout entendre, y compris lui-même.
     void listen<{
       conversation: string;
       said: { text: string; phone?: boolean; steering?: boolean; by?: string };
-    }>("acp://said", (e) => void thread.said(e.payload.conversation, e.payload.said));
-    void acp.onNotification((conversation, n) => {
-      if (n.params.update) thread.step(conversation, n.params.update);
+    }>("agent://said", (e) => void thread.said(e.payload.conversation, e.payload.said));
+    void agentIpc.onEvent((conversation, e) => {
+      if (e.kind === "tool") thread.step(conversation, e);
+      else if (e.kind === "config") void setKnobs(conversation, e.options);
     });
     setInterval(() => void thread.flush(), 3_000);
-    void acp.onConfig((conversation, raw) => void setKnobs(conversation, raw));
-    void acp.onNotification((conversation, n) => {
-      if (n.params.update?.sessionUpdate === "config_option_update") {
-        void setKnobs(conversation, n.params.update.configOptions);
-      }
-    });
-    void acp.onPermission((conversation, p) => void ask(conversation, p));
-    void acp.onPermissionDone((conversation, id) => void done(conversation, id));
-    void acp.onElicitation((conversation, e) => void elicit(conversation, e));
-    void acp.onElicitationDone((conversation, id) => void done(conversation, id));
-    void acp.onAsk((conversation, a) => void relayAsk(conversation, a));
-    void acp.onAskDone((conversation, id) => void askDone(conversation, id));
+    void agentIpc.onConfig((conversation, raw) => void setKnobs(conversation, raw));
+    void agentIpc.onSwitched((conversation, info) => void setKnobs(conversation, info.config));
+    void agentIpc.onPermission((conversation, p) => void ask(conversation, p));
+    void agentIpc.onPermissionDone((conversation, id) => void done(conversation, id));
+    void agentIpc.onElicitation((conversation, e) => void elicit(conversation, e));
+    void agentIpc.onElicitationDone((conversation, id) => void done(conversation, id));
+    void agentIpc.onAsk((conversation, a) => void relayAsk(conversation, a));
+    void agentIpc.onAskDone((conversation, id) => void askDone(conversation, id));
     listenAnswers();
     // Une conversation qui apparaît après le démarrage — projet coché, compte
     // changé — part avec son fil, pas vide jusqu'au prochain tour.

@@ -16,7 +16,7 @@ import getClassName from "../lib/classname";
 import { translate, useT } from "../i18n";
 import { useFold } from "../lib/fold";
 import { subscribe } from "../lib/subscribe";
-import { stream } from "../store/acpStream";
+import { stream } from "../store/agentStream";
 import Modal from "./Modal";
 import StatusDot, { type Status } from "./StatusDot";
 import styles from "./Deploys.module.scss";

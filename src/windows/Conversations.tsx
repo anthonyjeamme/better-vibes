@@ -65,12 +65,12 @@ import {
   spawnFork,
   startRun,
   streamOf,
-  useAcpStream,
-  useAcpTurn,
+  useAgentStream,
+  useAgentTurn,
   useCold,
   written,
   type Entry,
-} from "../store/acpStream";
+} from "../store/agentStream";
 import { gitChanged, summarize, threadRows, type GitSummary } from "../lib/threadGit";
 import type { Repo } from "../components/CommitConfirm";
 import { looking, raise, settle, settleNeeds, useAttention } from "../store/attention";
@@ -203,7 +203,7 @@ function Chip({
 /**
  * What **this** surface knows how to do itself.
  *
- * They never go to the agent: the ACP adapter doesn't interpret them, it takes
+ * They never go to the agent: the agent doesn't interpret them, it takes
  * them for text and answers beside the point. Everything else comes from what
  * it **announces** it can do — routing and suggestions are in `lib/commands`,
  * so the two surfaces can no longer diverge.
@@ -214,7 +214,7 @@ const LOCAL = [RENAME, CLEAR, LOOP];
  * Ce qui retient un tour de boucle dû, ou `null` s'il peut partir.
  *
  * **Un agent mort ne retient rien.** Au repos, le poste recycle les agents
- * (`acp.rs`, après quelques minutes) : le fil passe à `dead`, et un message le
+ * (`agentIpc.rs`, après quelques minutes) : le fil passe à `dead`, et un message le
  * rallume comme si de rien n'était. Le compter comme un obstacle bloquait la
  * boucle après son premier tour, dès que l'intervalle dépassait le délai de
  * recyclage.
@@ -416,7 +416,7 @@ function Thread({
   ) => Promise<void>;
 }) {
   const t = useT();
-  const s = useAcpStream(conv.id);
+  const s = useAgentStream(conv.id);
   const api = streamOf(conv.id);
 
   /* **C'est à toi.** Le flux dit quand le tour revient à l'humain (`handed`) ;
@@ -781,11 +781,11 @@ function Thread({
    * en route. Retaper « Continue » faisait le même travail en laissant dans le
    * fil une phrase qui ne veut rien dire une fois relue.
    */
-  const relaunch = useCallback(() => {
+  const relaunch = useCallback((text?: string) => {
     stick.current = true;
     pin();
     void streamOf(conv.id)
-      .prompt("", { echo: false })
+      .prompt(text ?? "", { echo: false })
       .catch(() => {});
   }, [conv.id, pin]);
 
@@ -1371,10 +1371,10 @@ function Thread({
       {s.permission && (
         <div {...cn("permission")}>
           <div {...cn("what")}>
-            {s.permission.params.toolCall?.title ?? t("conversation.permission")}
+            {s.permission.title || t("conversation.permission")}
           </div>
           <div {...cn("options")}>
-            {(s.permission.params.options ?? []).map((o) => (
+            {s.permission.options.map((o) => (
               <button
                 key={o.optionId}
                 {...cn(":btn", ":sm")}
@@ -1401,7 +1401,7 @@ function Thread({
         />
       )}
 
-      {/* An ACP refusal carries no text: without this line, the human sees a
+      {/* A refusal carries no text: without this line, the human sees a
           command fail without knowing why. */}
       {s.redirect && (
         <div {...cn("redirect")}>
@@ -2016,9 +2016,9 @@ function ColorDot({
   const [open, setOpen] = useState(false);
   const dot = useRef<HTMLButtonElement>(null);
   /* **Le point tourne quand le fil travaille.** Le tour, pas le transcrit :
-     `useAcpTurn` ne redessine qu'au début et à la fin d'un tour, pas à chaque
+     `useAgentTurn` ne redessine qu'au début et à la fin d'un tour, pas à chaque
      jeton — une rangée de dix onglets n'a pas à suivre dix flux. */
-  const busy = useAcpTurn(conv.id).inFlight > 0;
+  const busy = useAgentTurn(conv.id).inFlight > 0;
   const palette = useRef<HTMLDivElement>(null);
 
   /** Stuck to the dot: measured, never inferred from a parent. */
@@ -2497,10 +2497,12 @@ export default function Conversations({
       if (resume) {
         // Adoption comes before the first start, or the agent would open a fresh
         // session and we'd have resumed for nothing.
-        await invoke("acp_adopt", {
+        await invoke("agent_adopt", {
           projectId,
           conversation: id,
           sessionId: resume.id,
+          // Chez qui vit la session : Claude ou Codex.
+          provider: (resume as { provider?: string }).provider ?? null,
         }).catch(() => {});
 
         // The end of the thread, read from the end of the file: we show what the
@@ -2520,7 +2522,7 @@ export default function Conversations({
       // Le dossier avant le premier démarrage, comme l'adoption : l'agent naît
       // là où on le lance. Un dossier refusé laisse l'onglet en attente — le
       // sélecteur montre l'erreur, rien ne part à la racine en silence.
-      if (dir) await invoke("acp_set_dir", { projectId, conversation: id, dir });
+      if (dir) await invoke("agent_set_dir", { projectId, conversation: id, dir });
       // Lifting the wait is the gesture that starts the agent: it must show
       // straight away. Resuming a session keeps its reading time — we can't show
       // a thread we haven't read yet — but starting from scratch waits for

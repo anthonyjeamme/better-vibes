@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MessageCircleQuestion, Send } from "lucide-react";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
-import { stream, useAcpStream } from "../store/acpStream";
+import { stream, useAgentStream } from "../store/agentStream";
 import Stream from "./Stream";
 import styles from "./AskPanel.module.scss";
 
@@ -32,7 +32,7 @@ export default function AskPanel({
   placeholder?: string;
 }) {
   const t = useT();
-  const s = useAcpStream();
+  const s = useAgentStream();
   const [q, setQ] = useState("");
   const [asked, setAsked] = useState(false);
   const [start, setStart] = useState(0);

@@ -10,7 +10,7 @@
 //! son fichier à lui : un serveur écrit ici serait déclaré sans être forcément
 //! branché, et rien à l'écran ne saurait dire lequel des deux états est vrai.
 //! On passe donc la liste nous-mêmes à l'ouverture de chaque session — voir
-//! `acp.rs` — et ce qui est écrit là est exactement ce que l'agent reçoit.
+//! `agent.rs` — et ce qui est écrit là est exactement ce que l'agent reçoit.
 //!
 //! **Un secret n'a pas sa place dans un fichier versionné.** Une valeur écrite
 //! `${JETON}` est lue dans l'environnement de l'application au lancement : la
@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 
 use crate::projects::SharedStore;
 
@@ -31,7 +30,7 @@ const FILE: &str = "mcp.json";
 ///
 /// Le moteur range les serveurs par nom : un homonyme prendrait la place du
 /// nôtre, c'est-à-dire des services, des commandes et des tâches. Refusé à
-/// l'écriture ici, écarté à l'ouverture de la session dans `acp.rs`.
+/// l'écriture ici, écarté à l'ouverture de la session dans `agent.rs`.
 pub const OURS: &str = "better-vibes";
 
 /// Un serveur, à plat — la forme que l'écran manipule.
@@ -209,13 +208,13 @@ pub fn load(store: &SharedStore, project_id: &str) -> Result<Vec<Server>, String
     parse(&std::fs::read_to_string(&p).unwrap_or_default())
 }
 
-/// Ce qu'on passe à l'agent à l'ouverture d'une session, à la forme que
-/// l'adaptateur ACP attend.
+/// Ce qu'on passe à l'agent à l'ouverture d'une session, quel que soit son
+/// fournisseur : la brique le met à la forme de chacun.
 ///
 /// Un serveur éteint, sans commande ou sans adresse ne part pas : une entrée à
 /// moitié écrite ferait échouer l'ouverture de la session entière, et c'est la
 /// conversation tout entière qui n'existerait plus.
-pub fn acp_servers(store: &SharedStore, project_id: &str) -> Vec<Value> {
+pub fn servers(store: &SharedStore, project_id: &str) -> Vec<agents::McpServer> {
     match load(store, project_id) {
         Ok(list) => list.iter().filter(|s| !s.off).filter_map(shape).collect(),
         Err(e) => {
@@ -225,427 +224,162 @@ pub fn acp_servers(store: &SharedStore, project_id: &str) -> Vec<Value> {
     }
 }
 
-fn shape(s: &Server) -> Option<Value> {
+fn shape(s: &Server) -> Option<agents::McpServer> {
     let pairs = |m: &BTreeMap<String, String>| {
-        m.iter()
-            .map(|(k, v)| json!({ "name": k, "value": expand(v) }))
-            .collect::<Vec<_>>()
+        m.iter().map(|(k, v)| (k.clone(), expand(v))).collect::<Vec<_>>()
     };
     if s.kind == "http" || s.kind == "sse" {
         let url = expand(s.url.trim());
         if url.is_empty() {
             return None;
         }
-        return Some(json!({
-            "name": s.name,
-            "type": s.kind,
-            "url": url,
-            "headers": pairs(&s.headers),
-        }));
+        return Some(agents::McpServer {
+            name: s.name.clone(),
+            transport: agents::McpTransport::Http { url, headers: pairs(&s.headers) },
+        });
     }
     let command = expand(s.command.trim());
     if command.is_empty() {
         return None;
     }
-    // **Pas de champ `type` ici.** L'adaptateur ne reconnaît un processus à
-    // lancer qu'à l'absence de cette clé (`!("type" in server)`) ; écrire
-    // `"stdio"` fait sauter le serveur sans un mot.
-    Some(json!({
-        "name": s.name,
-        "command": command,
-        "args": s.args.iter().map(|a| expand(a)).collect::<Vec<_>>(),
-        "env": pairs(&s.env),
-    }))
+    Some(agents::McpServer {
+        name: s.name.clone(),
+        transport: agents::McpTransport::Stdio {
+            command,
+            args: s.args.iter().map(|a| expand(a)).collect(),
+            env: pairs(&s.env),
+        },
+    })
 }
 
 // --------------------------------------------------------- ce que le moteur a
+//
+// Les serveurs que Claude Code ou Codex tiennent dans leur propre
+// configuration. Toute la langue de chaque moteur est dans la brique
+// (`agents::engine`) ; ici on ne fait que trouver le moteur et lui passer le
+// geste. `provider` absent vaut `claude` : c'était le seul avant.
 
-/// Un serveur que Claude Code connaît, **tel qu'il le dit lui-même**.
-///
-/// Pas notre lecture de ses fichiers : sa réponse. La moitié de ce qu'il a
-/// branché ne vient d'aucun fichier de cette machine — les connecteurs d'un
-/// compte claude.ai arrivent par le compte — et une liste reconstituée depuis
-/// `~/.claude.json` en aurait montré un sur cinq en prétendant les montrer
-/// tous.
-#[derive(Debug, Clone, Serialize)]
-pub struct Known {
-    pub name: String,
-    /// La commande ou l'adresse, telle qu'il l'écrit.
-    pub target: String,
-    /// `ok` il répond, `ko` il ne répond pas, `wait` il attend quelque chose
-    /// de nous — une autorisation, une approbation. Vide : la ligne ne se
-    /// prononce pas.
-    pub state: String,
-    /// Les mots du moteur quand il n'a dit ni oui ni non : « Pending
-    /// authentication », « Pending approval ». On les montre tels quels
-    /// plutôt que de traduire un état qu'on n'a pas constaté.
-    pub note: String,
+use agents::engine::{Engine, Known, NewServer};
+
+/// Isoler l'arbre du moteur et le tuer en entier, comme pour les agents.
+struct EngineProcs;
+
+impl agents::Procs for EngineProcs {
+    fn prepare(&self, cmd: &mut std::process::Command) {
+        crate::jobs::isolate(cmd);
+    }
+    fn adopt(&self, child: &std::process::Child) {
+        crate::jobs::adopt(child);
+    }
+    fn kill(&self, mut child: std::process::Child) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
-/// Les couleurs du terminal, enlevées. La sortie n'en porte pas quand elle est
-/// redirigée, mais ça dépend de la version et personne ne veut relire ça.
-fn plain(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        if c != '\u{1b}' {
-            out.push(c);
-            continue;
-        }
-        for c in chars.by_ref() {
-            if c.is_ascii_alphabetic() {
-                break;
-            }
-        }
-    }
-    out
+fn cli(engine: Engine) -> Result<agents::engine::Cli, String> {
+    let launcher = match engine {
+        Engine::Claude => agents::Launcher {
+            program: crate::agent::claude_exe()
+                .ok_or("Claude Code est introuvable sur cette machine.".to_string())?,
+            args: vec![],
+            env: vec![],
+        },
+        Engine::Codex => crate::agent::codex_launcher()
+            .ok_or("Codex est introuvable sur cette machine.".to_string())?,
+    };
+    Ok(agents::engine::Cli { launcher, procs: std::sync::Arc::new(EngineProcs) })
 }
 
-/// `nom: cible - ✔ Connected`
-///
-/// Le nom peut porter des espaces (« claude.ai Gmail »), la cible porte des
-/// deux-points (`https://`) : on coupe au **premier** `: ` pour le nom, au
-/// **dernier** ` - ` pour l'état. Une ligne qui ne dit pas d'état garde une
-/// cible et rien d'autre — on n'invente pas qu'elle répond.
-fn parse_list(raw: &str) -> Vec<Known> {
-    let mut out = Vec::new();
-    for line in plain(raw).lines() {
-        let line = line.trim();
-        let Some((name, rest)) = line.split_once(": ") else {
-            continue;
-        };
-        if name.is_empty() || rest.is_empty() {
-            continue;
-        }
-        // **Un état qu'on ne connaît pas reste un état.** La version d'avant
-        // ne reconnaissait que « Connected » et « Failed » : un serveur en
-        // « ⏸ Pending authentication » gardait sa mention collée à son
-        // adresse, où elle se faisait couper par la largeur de la ligne. Or
-        // c'est justement celui-là qui demande un geste.
-        let (target, tail) = match rest.rsplit_once(" - ") {
-            // Une fin courte est un verdict ; un tiret dans une adresse ou une
-            // ligne de commande précède autre chose.
-            Some((t, s)) if s.chars().count() <= 60 => (t, s.trim()),
-            _ => (rest, ""),
-        };
-        let state = match tail {
-            "" => "",
-            s if s.contains("Connected") => "ok",
-            s if s.contains("Failed") || s.contains("failed") => "ko",
-            _ => "wait",
-        };
-        out.push(Known {
-            name: name.to_string(),
-            target: target.trim().to_string(),
-            // Le glyphe est enlevé, les mots restent : « ⏸ » ne se lit pas
-            // dans une phrase, « Pending authentication » si.
-            note: if state == "wait" {
-                tail.trim_start_matches(|c: char| !c.is_alphanumeric()).to_string()
-            } else {
-                String::new()
-            },
-            state: state.to_string(),
-        });
-    }
-    out
+fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
-/// Au-delà, on rend la main sans réponse.
-///
-/// La vérification ouvre chaque serveur pour lui parler : une adresse qui ne
-/// répond pas tient le panneau ouvert sur un « on vérifie » qui ne finit
-/// jamais. Le moteur a ses propres délais, celui-ci est le nôtre.
-const HEALTH_MAX: std::time::Duration = std::time::Duration::from_secs(25);
-
-/// Une connexion passe par un navigateur et par quelqu'un qui s'y identifie :
-/// ce n'est pas une commande qui répond, c'est une personne qui revient.
-const LOGIN_MAX: std::time::Duration = std::time::Duration::from_secs(300);
-
-/// Appelle Claude Code et rend ce qu'il a écrit, sortie d'erreur comprise.
-///
-/// **Un délai, toujours.** Ces commandes ouvrent des connexions : sans borne,
-/// un serveur muet laisse un processus et un panneau en attente pour la
-/// journée. Au bout du compte on tue et on le dit.
-fn claude(root: &std::path::Path, args: &[&str], max: std::time::Duration) -> Result<(bool, String), String> {
-    let exe = crate::acp::claude_exe()
-        .ok_or("Claude Code est introuvable sur cette machine.".to_string())?;
-    let said = format!("claude {}", args.join(" "));
-
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.args(args)
-        .current_dir(root)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    crate::jobs::isolate(&mut cmd);
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("« {said} » n'a pas pu démarrer : {e}"))?;
-    crate::jobs::adopt(&child);
-
-    let until = std::time::Instant::now() + max;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if std::time::Instant::now() < until => {
-                std::thread::sleep(std::time::Duration::from_millis(120));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                return Err(format!("« {said} » n'a pas répondu à temps."));
-            }
-            Err(e) => return Err(format!("« {said} » : {e}")),
-        }
-    }
-
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("« {said} » : {e}"))?;
-    Ok((
-        out.status.success(),
-        plain(&format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        )),
-    ))
+/// Codex est-il là ? L'écran ne propose son onglet qu'à cette condition.
+#[tauri::command(async)]
+pub fn codex_installed() -> bool {
+    crate::agent::codex_launcher().is_some()
 }
 
-/// Les serveurs écrits dans les fichiers, **tout de suite**.
-///
-/// `claude mcp list` met des secondes parce qu'il fait deux choses de plus :
-/// il demande au compte ses connecteurs, et il ouvre chaque serveur pour
-/// savoir s'il répond. Les définitions, elles, sont sur le disque et se lisent
-/// en un clin d'œil — trois fichiers, aucun processus.
-///
-/// On les rend donc d'abord, sans état : la liste s'affiche pendant que le
-/// moteur travaille, et sa réponse la remplace quand elle arrive. Un nom sans
-/// état vaut mieux qu'un écran vide, et mentir sur l'état serait pire que les
-/// deux.
-///
-/// **Incomplet par construction** : les connecteurs d'un compte claude.ai ne
-/// sont dans aucun fichier d'ici. C'est l'autre moitié, et elle n'arrive
-/// qu'avec la réponse du moteur.
+/// Les serveurs écrits dans les fichiers du moteur, **tout de suite**, sans
+/// état : la liste s'affiche pendant que le moteur vérifie, et sa réponse la
+/// remplace quand elle arrive. Incomplet par construction pour Claude : les
+/// connecteurs d'un compte claude.ai ne sont dans aucun fichier d'ici.
 #[tauri::command(async)]
 pub fn mcp_engine_files(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
+    provider: Option<String>,
 ) -> Result<Vec<Known>, String> {
     let root = crate::projects::root_of(&store, &project_id)?;
-    let mut out: Vec<Known> = Vec::new();
-
-    let mut take = |value: &Value| {
-        let Some(map) = value.as_object() else { return };
-        for (name, entry) in map {
-            if out.iter().any(|k| k.name == *name) {
-                continue;
-            }
-            let target = entry
-                .get("url")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    let cmd = entry.get("command").and_then(Value::as_str).unwrap_or("");
-                    let args: Vec<&str> = entry
-                        .get("args")
-                        .and_then(Value::as_array)
-                        .map(|a| a.iter().filter_map(Value::as_str).collect())
-                        .unwrap_or_default();
-                    format!("{cmd} {}", args.join(" ")).trim().to_string()
-                });
-            out.push(Known {
-                name: name.clone(),
-                target,
-                // Rien : on n'a ouvert aucune connexion, on ne prétend pas
-                // savoir qui répond.
-                state: String::new(),
-                note: String::new(),
-            });
-        }
-    };
-
-    // Le projet d'abord — c'est le plus précis —, puis la machine.
-    if let Some(v) = read_json(&root.join(".mcp.json")) {
-        take(&v["mcpServers"]);
-    }
-    if let Some(v) = read_json(&home_config()) {
-        // La portée `local` : les serveurs de ce dossier, rangés par chemin.
-        if let Some(projects) = v.get("projects").and_then(Value::as_object) {
-            let mine = root.to_string_lossy().replace('\\', "/").to_lowercase();
-            for (path, node) in projects {
-                if path.replace('\\', "/").to_lowercase() == mine {
-                    take(&node["mcpServers"]);
-                }
-            }
-        }
-        take(&v["mcpServers"]);
-    }
-
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    Ok(out)
+    Ok(agents::engine::files(Engine::from_id(provider.as_deref()), &root, &home()))
 }
 
-fn read_json(p: &std::path::Path) -> Option<Value> {
-    serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
-}
-
-fn home_config() -> PathBuf {
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    home.join(".claude.json")
-}
-
-/// Ce que `/mcp` compte, et que `claude mcp list` détaille.
-///
-/// **On demande, on ne déduit pas.** C'est le moteur qui tient cette liste : il
-/// y met ses fichiers à lui, ceux du projet, et les connecteurs du compte.
-///
-/// Ça coûte : la commande ouvre chaque serveur pour savoir s'il répond, donc
-/// quelques secondes et quelques processus. C'est pour ça qu'elle part à
-/// l'ouverture du panneau et nulle part ailleurs — jamais au démarrage, jamais
-/// en fond.
-///
-/// **L'atelier n'y figure pas, et c'est normal** : on le passe nous-mêmes à
-/// l'ouverture de la session, il n'est écrit dans aucune configuration du
-/// moteur. Même chose pour les serveurs de ce projet. L'écran le dit.
+/// Ce que le moteur tient, **d'après lui**. Ça coûte — Claude ouvre chaque
+/// serveur pour savoir s'il répond — d'où l'appel à l'ouverture du panneau et
+/// nulle part ailleurs. L'atelier n'y figure pas : on le passe nous-mêmes à
+/// chaque session.
 #[tauri::command]
 pub async fn mcp_engine_list(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
+    provider: Option<String>,
 ) -> Result<Vec<Known>, String> {
     let root = crate::projects::root_of(&store, &project_id)?;
-
-    tauri::async_runtime::spawn_blocking(move || {
-        let (ok, text) = claude(&root, &["mcp", "list"], HEALTH_MAX)?;
-        let list = parse_list(&text);
-        // Sortie illisible : on le dit plutôt que de rendre une liste vide,
-        // qui se lirait comme « le moteur n'a rien ».
-        if list.is_empty() && !ok {
-            return Err(text.trim().to_string());
-        }
-        Ok(list)
-    })
-    .await
-    .map_err(|e| format!("lecture interrompue : {e}"))?
+    let engine = Engine::from_id(provider.as_deref());
+    tauri::async_runtime::spawn_blocking(move || agents::engine::list(engine, &cli(engine)?, &root))
+        .await
+        .map_err(|e| format!("lecture interrompue : {e}"))?
 }
 
-/// Les trois gestes que le moteur offre sur un serveur qu'il tient.
-///
-/// **Aucun n'est de nous.** On ne réécrit pas sa configuration à sa place : on
-/// appelle la commande qu'une personne taperait dans un terminal, et on montre
-/// ce qu'elle a répondu. C'est la même règle que pour la liste — le moteur est
-/// l'autorité, nous sommes la surface.
-///
-/// Il n'y a pas de « relancer » : la connexion se refait en redemandant la
-/// liste, qui vérifie chaque serveur. Un bouton de plus aurait nommé deux
-/// choses pour un seul geste.
+/// Les trois gestes que le moteur offre sur un serveur qu'il tient : `login`,
+/// `logout`, `remove`. Aucun n'est de nous : on appelle sa commande.
 #[tauri::command]
 pub async fn mcp_engine_do(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     action: String,
     name: String,
+    provider: Option<String>,
 ) -> Result<String, String> {
     let root = crate::projects::root_of(&store, &project_id)?;
-    // La liste est fermée ici, pas côté écran : ce qui part dans un processus
-    // ne se décide pas dans une fenêtre.
-    let max = match action.as_str() {
-        "login" => LOGIN_MAX,
-        "logout" | "remove" => HEALTH_MAX,
-        _ => return Err(format!("geste inconnu : {action}")),
-    };
-
+    let engine = Engine::from_id(provider.as_deref());
     tauri::async_runtime::spawn_blocking(move || {
-        let (ok, text) = claude(&root, &["mcp", &action, &name], max)?;
-        let text = text.trim().to_string();
-        if ok {
-            Ok(text)
-        } else {
-            Err(if text.is_empty() {
-                format!("« claude mcp {action} » a échoué sans rien dire.")
-            } else {
-                text
-            })
-        }
+        agents::engine::act(engine, &cli(engine)?, &root, &action, &name)
     })
     .await
     .map_err(|e| format!("geste interrompu : {e}"))?
 }
 
-/// Ajoute un serveur **chez le moteur**, par la commande qu'on taperait.
+/// Ajoute un serveur **chez le moteur**, par la commande qu'on taperait. On
+/// n'écrit pas dans ses fichiers : il sait où ranger et quoi refuser.
 ///
-/// On n'écrit pas dans ses fichiers : `claude mcp add` sait où ranger selon la
-/// portée, approuver ce qui doit l'être, et refuser un nom déjà pris. Un JSON
-/// posé par nous à côté aurait été une seconde vérité, qui dérive au premier
-/// changement de format.
-///
-/// Portée `local` — ce projet, cette machine — ou `user`, partout. Pas de
-/// `project` : celui-là écrit un `.mcp.json` que le moteur n'utilise qu'une
-/// fois approuvé, et l'approbation se demande dans un terminal.
+/// Portée `local` (ce projet) ou `user` (partout) pour Claude ; Codex n'en a
+/// qu'une, la machine.
 #[tauri::command]
 pub async fn mcp_engine_add(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
     server: Server,
     scope: String,
+    provider: Option<String>,
 ) -> Result<String, String> {
     let root = crate::projects::root_of(&store, &project_id)?;
-    let name = server.name.trim().to_string();
-    if name.is_empty() {
-        return Err("Un serveur a besoin d'un nom.".into());
-    }
-    let scope = if scope == "user" { "user" } else { "local" };
-    let http = server.kind == "http" || server.kind == "sse";
-
-    let mut args: Vec<String> = vec!["mcp".into(), "add".into(), name, "-s".into(), scope.into()];
-    if http {
-        if server.url.trim().is_empty() {
-            return Err("Une adresse manque.".into());
-        }
-        args.push("-t".into());
-        args.push(server.kind.clone());
-        args.push(server.url.trim().to_string());
-        for (k, v) in &server.headers {
-            args.push("-H".into());
-            args.push(format!("{k}: {v}"));
-        }
-    } else {
-        if server.command.trim().is_empty() {
-            return Err("Une commande manque.".into());
-        }
-        for (k, v) in &server.env {
-            args.push("-e".into());
-            args.push(format!("{k}={v}"));
-        }
-        // `--` avant la commande : sans lui, ses propres options seraient lues
-        // comme celles de `claude mcp add`.
-        args.push("--".into());
-        args.push(server.command.trim().to_string());
-        args.extend(server.args.iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()));
-    }
-
+    let engine = Engine::from_id(provider.as_deref());
+    let new = NewServer {
+        name: server.name,
+        kind: server.kind,
+        command: server.command,
+        args: server.args,
+        env: server.env.into_iter().collect(),
+        url: server.url,
+        headers: server.headers.into_iter().collect(),
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-        let (ok, text) = claude(&root, &borrowed, HEALTH_MAX)?;
-        let text = text.trim().to_string();
-        if ok {
-            Ok(text)
-        } else {
-            Err(if text.is_empty() {
-                "« claude mcp add » a échoué sans rien dire.".to_string()
-            } else {
-                text
-            })
-        }
+        agents::engine::add(engine, &cli(engine)?, &root, &new, &scope)
     })
     .await
     .map_err(|e| format!("ajout interrompu : {e}"))?
@@ -801,21 +535,29 @@ mod tests {
         assert_eq!(acme.headers.get("Authorization").unwrap(), "Bearer x");
     }
 
-    /// La forme attendue par l'adaptateur, et le piège qu'elle porte : un
-    /// processus ne se déclare pas, il s'écrit sans `type`.
+    /// Ce qui part vers la session : un processus garde sa commande, ses
+    /// arguments et son environnement, valeurs lues dans l'environnement.
     #[test]
-    fn un_processus_part_sans_type() {
-        let v = shape(&Server {
+    fn un_processus_part_avec_sa_commande() {
+        std::env::set_var("BV_TEST_SHAPE", "v");
+        let s = shape(&Server {
             name: "c7".into(),
             kind: "stdio".into(),
             command: "npx".into(),
             args: vec!["-y".into()],
+            env: [("K".to_string(), "${BV_TEST_SHAPE}".to_string())].into_iter().collect(),
             ..Default::default()
         })
         .unwrap();
-        assert!(v.get("type").is_none(), "{v}");
-        assert_eq!(v["command"], "npx");
-        assert!(v["env"].is_array(), "l'adaptateur veut des paires nommées");
+        assert_eq!(
+            s.transport,
+            agents::McpTransport::Stdio {
+                command: "npx".into(),
+                args: vec!["-y".into()],
+                env: vec![("K".into(), "v".into())],
+            }
+        );
+        std::env::remove_var("BV_TEST_SHAPE");
     }
 
     #[test]
@@ -843,31 +585,6 @@ mod tests {
         // Ce qu'on ne sait pas lire n'est pas mutilé.
         assert_eq!(expand("100$ ${pas-ferme"), "100$ ${pas-ferme");
         std::env::remove_var("BV_TEST_JETON");
-    }
-
-    /// La sortie réelle de `claude mcp list`, telle qu'elle est tombée ici.
-    #[test]
-    fn la_liste_du_moteur_se_lit() {
-        let raw = "Checking MCP server health…\n\n\
-            claude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - \u{2714} Connected\n\
-            mongodb-atlas: cmd /c npx -y mongodb-mcp-server - \u{2714} Connected\n\
-            cassé: node serveur.js - \u{2718} Failed to connect\n";
-        let list = parse_list(raw);
-        assert_eq!(list.len(), 3, "{list:?}");
-        // Un nom à espaces, une adresse à deux-points : la coupe tient.
-        assert_eq!(list[0].name, "claude.ai Gmail");
-        assert_eq!(list[0].target, "https://gmailmcp.googleapis.com/mcp/v1");
-        assert_eq!(list[0].state, "ok");
-        assert_eq!(list[1].target, "cmd /c npx -y mongodb-mcp-server");
-        assert_eq!(list[2].state, "ko");
-    }
-
-    #[test]
-    fn les_couleurs_du_terminal_ne_se_lisent_pas() {
-        let raw = "\u{1b}[1mx\u{1b}[0m: node a.js - \u{1b}[32m\u{2714} Connected\u{1b}[0m";
-        let list = parse_list(raw);
-        assert_eq!(list[0].name, "x");
-        assert_eq!(list[0].state, "ok");
     }
 
     #[test]

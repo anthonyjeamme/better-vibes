@@ -7,6 +7,7 @@ import { tasks as taskApi, type Task } from "../tasks";
 import { limitName, until, usePlan, type Plan } from "../store/plan";
 import Modal from "./Modal";
 import SessionList, { type Cost } from "./SessionList";
+import { providerName } from "../lib/providers";
 import styles from "./Consumption.module.scss";
 
 const cn = getClassName(styles);
@@ -17,13 +18,17 @@ interface Bucket {
   cacheWrite: number;
   cacheRead: number;
   output: number;
-  cost: number;
-  costUncached: number;
+  /** `null` quand aucun modèle du lot n'a de prix connu — un forfait (Codex)
+   *  n'est pas gratuit, il est sans prix à l'unité. */
+  cost: number | null;
+  costUncached: number | null;
   partial: boolean;
 }
 
 interface Slice extends Bucket {
   name: string;
+  /** Le fournisseur, pour un modèle ou un fil. */
+  provider?: string;
 }
 
 interface Usage {
@@ -32,6 +37,8 @@ interface Usage {
   bySource: Slice[];
   byTool: Slice[];
   bySession: Slice[];
+  /** Le total par fournisseur : `claude`, `codex`. */
+  byProvider: Slice[];
   sessions: number;
   sidechains: number;
   unpriced: string[];
@@ -85,7 +92,9 @@ const tokens = (v: number) => {
  *
  * Below ten dollars the cents say something; above it they don't.
  */
-const money = (v: number) => {
+const money = (v: number | null) => {
+  // Sans prix connu : un tiret, pas zéro — zéro se lirait « gratuit ».
+  if (v === null) return "—";
   const fr = locale() === "fr";
   const n =
     v === 0
@@ -116,7 +125,7 @@ function Row({ s, of, note }: { s: Slice; of: number; note?: string }) {
       <span {...cn("bar")}>
         <span
           {...cn("fill")}
-          style={{ width: `${of > 0 ? (s.cost / of) * 100 : 0}%` }}
+          style={{ width: `${of > 0 ? ((s.cost ?? 0) / of) * 100 : 0}%` }}
         />
       </span>
       <span {...cn("num")}>{tokens(s.messages)}</span>
@@ -167,10 +176,12 @@ function PlanSection({ plan }: { plan: Plan | null }) {
                 <span {...cn("bar")}>
                   <span
                     {...cn("fill", { warn: l.severity !== "normal" })}
-                    style={{ width: `${Math.min(100, l.percent)}%` }}
+                    style={{ width: `${Math.min(100, l.percent ?? 0)}%` }}
                   />
                 </span>
-                <span {...cn("num", "strong")}>{l.percent} %</span>
+                <span {...cn("num", "strong")}>
+                  {l.percent !== null ? `${l.percent} %` : t(`plan.state.${l.severity}`)}
+                </span>
               </div>
             ))}
         </div>
@@ -234,7 +245,12 @@ export default function Consumption({
   const inputAll = total
     ? total.input + total.cacheWrite + total.cacheRead
     : 0;
-  const saved = total ? total.costUncached - total.cost : 0;
+  const saved =
+    total && total.cost !== null && total.costUncached !== null
+      ? total.costUncached - total.cost
+      : null;
+  /** L'échelle des barres : le coût total, ou rien s'il est inconnu. */
+  const scale = total?.cost ?? 0;
 
   /**
    * Les trois rapports, dérivés de ce qui est déjà là.
@@ -245,6 +261,7 @@ export default function Consumption({
    */
   const work = (u?.bySource ?? []).find((s) => s.name === "execution");
   const kpi = thermometer(u?.bySession ?? [], work?.cost ?? 0, list);
+  const byProvider = u?.byProvider ?? [];
 
   // Cost per thread, indexed so the right-hand column only has to join on the
   // identifier. It describes the threads, we price them: two reads, neither
@@ -302,7 +319,9 @@ export default function Consumption({
               <div {...cn("figure", "muted")}>
                 <span {...cn("cost")}>{money(total.costUncached)}</span>
                 <span {...cn("since")}>
-                  {t("usage.withoutCache", { saved: money(saved) })}
+                  {saved === null
+                    ? t("usage.withoutCacheUnknown")
+                    : t("usage.withoutCache", { saved: money(saved) })}
                 </span>
               </div>
             </section>
@@ -387,7 +406,7 @@ export default function Consumption({
                   <Row
                     key={s.name}
                     s={s}
-                    of={total.cost}
+                    of={scale}
                     note={HINTS[s.name] && t(HINTS[s.name])}
                   />
                 ))}
@@ -409,7 +428,20 @@ export default function Consumption({
                 <h3 {...cn("section")}>{t("usage.background")}</h3>
                 <div {...cn("rows")}>
                   {u.byTool.map((s) => (
-                    <Row key={s.name} s={s} of={total.cost} />
+                    <Row key={s.name} s={s} of={scale} />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Chez qui ces jetons ont été pris. Une seule ligne ne dit rien :
+                la tranche ne paraît que quand les deux ont travaillé. */}
+            {byProvider.length > 1 && (
+              <section>
+                <h3 {...cn("section")}>{t("usage.provider")}</h3>
+                <div {...cn("rows")}>
+                  {byProvider.map((s) => (
+                    <Row key={s.name} s={{ ...s, name: providerName(s.name) }} of={scale} />
                   ))}
                 </div>
               </section>
@@ -419,7 +451,7 @@ export default function Consumption({
               <h3 {...cn("section")}>{t("usage.model")}</h3>
               <div {...cn("rows")}>
                 {u.byModel.map((s) => (
-                  <Row key={s.name} s={s} of={total.cost} />
+                  <Row key={s.name} s={s} of={scale} />
                 ))}
               </div>
             </section>

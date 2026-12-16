@@ -112,7 +112,13 @@
     }
   }
 
-  &.state-dead {
+  // Arrêté normalement : rien à réparer, donc rien d'alarmant.
+  &.state-stopped {
+    --tone: var(--text-muted);
+  }
+
+  // Le rouge est réservé aux pannes — démarrage raté, mort en plein tour.
+  &.state-failed {
     --tone: var(--danger);
   }
 

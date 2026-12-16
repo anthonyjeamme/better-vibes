@@ -3,14 +3,17 @@ import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, MessageSquare } from "lucide-react";
 import getClassName from "../lib/classname";
 import { locale, useT } from "../i18n";
-import type { Entry } from "../store/acpStream";
+import type { Entry } from "../store/agentStream";
 import Stream from "./Stream";
+import { providerName } from "../lib/providers";
 import styles from "./Consumption.module.scss";
 
 const cn = getClassName(styles);
 
 interface PastSession {
   id: string;
+  /** `claude` ou `codex`. */
+  provider: string;
   started: string;
   title: string;
   preview: string;
@@ -23,7 +26,8 @@ interface PastSession {
 
 /** What a thread cost, when we know it. */
 export interface Cost {
-  cost: number;
+  /** `null` : jetons comptés, prix inconnu (un forfait, Codex). */
+  cost: number | null;
   messages: number;
 }
 
@@ -66,7 +70,8 @@ const when = (ms: string) => {
 };
 
 /** Same rule as the left column: `$1.20` in English, `1,20 $` in French. */
-const money = (v: number) => {
+const money = (v: number | null) => {
+  if (v === null) return "—";
   const n = v < 10 ? v.toFixed(2) : String(Math.round(v));
   return locale() === "fr" ? `${n.replace(".", ",")} $` : `$${n}`;
 };
@@ -163,6 +168,7 @@ export default function SessionList({
                   {t(`usage.kind${KEY[kind]}`)}
                 </span>
                 <span {...cn("date")}>{when(s.started)}</span>
+                <span {...cn("provider")}>{providerName(s.provider)}</span>
                 {c && <span {...cn("sessionCost")}>{money(c.cost)}</span>}
               </span>
               <span {...cn("sessionName")}>

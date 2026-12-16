@@ -210,14 +210,27 @@ pub fn window_closed(app: &AppHandle, closed: &str) {
 #[serde(rename_all = "camelCase")]
 pub struct BootInfo {
     pair: Option<String>,
+    /// La version d'essai (`tauri.trial.conf.json`) : elle tourne à côté de
+    /// l'application de tous les jours, et ne doit ni parler au téléphone ni
+    /// répondre à sa place. Le pont reste éteint.
+    trial: bool,
+}
+
+/// L'identifiant de la version d'essai : réglages, sessions et données de la
+/// fenêtre à elle, rangés à part de ceux de l'application installée.
+pub const TRIAL_IDENTIFIER: &str = "dev.bettervibes.trial";
+
+pub fn is_trial(app: &AppHandle) -> bool {
+    app.config().identifier == TRIAL_IDENTIFIER
 }
 
 /// Ce que la fenêtre de service doit faire en naissant. Le code d'appairage
 /// n'est rendu qu'une fois.
 #[tauri::command]
-pub fn service_boot(boot: tauri::State<'_, Boot>) -> BootInfo {
+pub fn service_boot(app: AppHandle, boot: tauri::State<'_, Boot>) -> BootInfo {
     BootInfo {
         pair: held(&boot.pair).take(),
+        trial: is_trial(&app),
     }
 }
 

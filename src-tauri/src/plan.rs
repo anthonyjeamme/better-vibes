@@ -1,325 +1,100 @@
-//! What's left of the Claude plan.
+//! Ce qu'il reste du forfait, par fournisseur.
 //!
-//! Nothing to do with `usage`, and the two must above all not be mixed up:
+//! Rien à voir avec `usage`, et les deux ne doivent surtout pas se mélanger :
+//! `usage` mesure **ce que ce projet a coûté**, depuis le disque ; ici on dit
+//! **ce qu'il reste avant que le travail s'arrête**, pour tout le compte.
 //!
-//! - `usage` measures **what this project cost**, in dollars, from disk. It's a
-//!   local fact, final, needing nobody;
-//! - here we read **what's left before work stops**. That can't be computed,
-//!   it has to be asked, and it covers the whole account — every project,
-//!   terminal included.
+//! ## D'où viennent les chiffres
 //!
-//! Hence two separate commands, two separate calls, two separate sections on
-//! screen. If this one fails, the local measurement stays whole.
+//! **Des fournisseurs eux-mêmes, en passant.** Claude annonce ses limites avec
+//! ses messages (`rate_limit_event`, voir `agents::claude`), Codex aussi
+//! (`account/rateLimits/updated`). La brique les traduit en `Event::Limits`,
+//! l'hôte les range ici (`remember`), et on garde **la dernière valeur connue**
+//! sur le disque pour la jauge.
 //!
-//! ## What it commits us to
-//!
-//! We read the account's OAuth token from Claude Code's storage and query
-//! Anthropic with it — exactly the call Claude Code makes for its `/usage`, on
-//! the user's account, from their machine. Nothing goes anywhere else, nothing
-//! is logged, and **we never write** into Claude Code's storage: an expired
-//! token leaves a section empty, it doesn't refresh itself — refreshing would
-//! mean rewriting their credentials.
-//!
-//! The address isn't published. So it can change without warning, and that is
-//! the reason for the rule that follows: **when in doubt, we show nothing.** A
-//! wrong quota is worse than a missing one, because it answers “yes” to “can I
-//! keep working?”.
+//! **On ne lit pas le jeton de Claude Code**, et on n'appelle aucune adresse
+//! nous-mêmes. Les événements de Claude ne donnent souvent qu'un état
+//! (« autorisé », « proche », « atteint ») ; ses **pourcentages** viennent des
+//! chiffres de `/usage`, demandés au SDK après chaque tour et au bouton
+//! « rafraîchir » — ⚠ une fonction expérimentale du SDK, isolée dans
+//! `agents::claude::usage` et `planUsage` (`sidecar/claude.mjs`). Si elle
+//! échoue ou disparaît, on garde l'état : on n'invente pas de pourcentage.
+//! Codex donne les siens sans tour (`account/rateLimits/read`).
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
-const ENDPOINT: &str = "https://api.anthropic.com/api/oauth/usage";
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limit {
-    /// `session`, `weekly_all`, `weekly_scoped`… As the service names it: an
-    /// unknown value will show under its raw name rather than disappear.
+    /// `session`, `weekly_all`, `weekly_scoped` : les noms que l'écran sait
+    /// traduire ; un autre s'affiche tel quel.
     pub kind: String,
-    /// `session` or `weekly` — which lets us group them on screen without
-    /// knowing the list of `kind`s.
+    /// `session` ou `weekly`.
     pub group: String,
-    pub percent: f64,
-    /// `normal`, and whatever else the service cares to invent.
+    /// Utilisé, en pourcentage — absent quand le fournisseur ne l'a pas dit.
+    pub percent: Option<f64>,
+    /// `normal`, `warning` ou `blocked`.
     pub severity: String,
+    /// Quand elle repart de zéro, RFC 3339 ; vide si on ne sait pas.
     pub resets_at: String,
-    /// The scope when the limit isn't general — “Fable”.
+    /// La portée quand la limite n'est pas générale — « Opus ».
     pub scope: Option<String>,
+    /// `claude` ou `codex`.
+    pub provider: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
-    /// The tier, made readable: “Max (20x)”.
     pub tier: String,
     pub limits: Vec<Limit>,
-    /// **A code, never a sentence.**
-    ///
-    /// §3 says it: the model produces data, the client produces the display —
-    /// and a translatable sentence **is** display. Returning “session expired”
-    /// from here would lock the application into one language and force us to
-    /// translate in two languages instead of one.
-    ///
-    /// The values are the keys of `i18n/en.ts`, section `plan`.
+    /// **Un code, jamais une phrase** : une clé de `i18n`, section `plan`.
     pub unavailable: Option<String>,
 }
 
-/// The tier as read from the credentials, rendered the way Claude Code shows
-/// it. An unknown tier is returned as it came — we don't lose the information
-/// on the grounds that we can't translate it.
-fn tier_label(tier: &str, subscription: &str) -> String {
-    match tier {
-        "default_claude_max_20x" => "Max (20x)".into(),
-        "default_claude_max_5x" => "Max (5x)".into(),
-        t if t.contains("pro") => "Pro".into(),
-        "" => subscription.to_string(),
-        t => t.to_string(),
-    }
-}
-
-fn now_ms() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0)
-}
-
-/// Where Claude Code keeps its credentials — which is not the same place
-/// everywhere.
-///
-/// A file under `~/.claude/` on Linux and Windows, and on macOS **the
-/// Keychain**. We only ever read the file, so on a Mac there were no
-/// credentials, therefore no limits, therefore no panel — and the panel hides
-/// itself when it has nothing certain to say. Nothing was broken and nothing
-/// was said either, which is the worst pair.
-///
-/// `security` rather than reading the keychain file: it is the supported door,
-/// and the only one. It can put up a dialog the first time — the item belongs
-/// to Claude Code, and macOS asks before letting another application read it.
-/// That's legitimate, it happens once, and we are on a background thread
-/// (`plan_read` spawns blocking), so nothing else freezes while it waits.
-fn credentials() -> Result<String, &'static str> {
-    let home = crate::sessions::home().ok_or("noHome")?;
-
-    if let Ok(raw) = std::fs::read_to_string(home.join(".claude").join(".credentials.json")) {
-        return Ok(raw);
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        let out = std::process::Command::new("security")
-            .args(["find-generic-password", "-s", "Claude Code-credentials", "-w"])
-            .output()
-            .map_err(|_| "noSession")?;
-        if out.status.success() {
-            let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !raw.is_empty() {
-                return Ok(raw);
-            }
+/// Une limite de la brique, dans la forme de l'écran.
+fn shaped(provider: &str, l: &agents::Limit) -> Limit {
+    let (kind, scope) = match (provider, l.kind.as_str()) {
+        (_, "five_hour") | ("codex", "300min") => ("session".to_string(), None),
+        (_, "seven_day") | (_, "seven_day_overage_included") | ("codex", "10080min") => {
+            ("weekly_all".to_string(), None)
         }
-    }
-
-    Err("noSession")
-}
-
-/// Y a-t-il un compte Claude connecté sur cette machine ?
-///
-/// **`None` veut dire « on ne sait pas », et c'est une réponse.** La règle de
-/// ce module — dans le doute, on ne montre rien — vaut doublement ici : la
-/// réponse s'affiche sur le tout premier écran, et affirmer « pas de compte »
-/// à quelqu'un qui en a un est la façon la plus sûre de le faire désinstaller.
-///
-/// Sur macOS les identifiants sont au trousseau, et les lire demande
-/// `security`, qui peut lever une fenêtre système. À l'accueil, ce serait une
-/// demande de mot de passe posée à quelqu'un qui vient d'installer et n'a
-/// encore rien demandé. On lit donc le fichier, jamais le trousseau : présent,
-/// il tranche ; absent sur un Mac, on ne sait pas et on se tait.
-///
-/// Volontairement séparé de `credentials()` : celui-là sert le panneau de
-/// consommation, où l'on a le droit de déranger parce que l'humain vient de
-/// cliquer pour savoir.
-pub(crate) fn account() -> Option<bool> {
-    // Se connecter par jeton d'environnement ne laisse **aucune trace** dans
-    // le fichier : quelqu'un de parfaitement configuré s'y verrait accusé de
-    // ne pas l'être. On ne sait pas, donc on se tait — la même règle que pour
-    // le trousseau, pour la même raison.
-    for var in ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] {
-        if std::env::var_os(var).is_some_and(|v| !v.is_empty()) {
-            return None;
-        }
-    }
-
-    let home = crate::sessions::home()?;
-    let file = home.join(".claude").join(".credentials.json");
-
-    match std::fs::read_to_string(&file) {
-        Ok(raw) => Some(
-            serde_json::from_str::<serde_json::Value>(&raw)
-                .ok()
-                .and_then(|v| v.get("claudeAiOauth").cloned())
-                .is_some(),
-        ),
-        // Pas de fichier : sur un Mac il peut être au trousseau, ailleurs il
-        // n'y a nulle part où se cacher.
-        Err(_) if cfg!(target_os = "macos") => None,
-        Err(_) => Some(false),
+        ("claude", "seven_day_opus") => ("weekly_scoped".to_string(), Some("Opus".to_string())),
+        ("claude", "seven_day_sonnet") => ("weekly_scoped".to_string(), Some("Sonnet".to_string())),
+        (_, other) if l.group == "session" => (format!("session:{other}"), None),
+        (_, other) => (other.to_string(), None),
+    };
+    let severity = match l.status.as_deref() {
+        Some("rejected") => "blocked",
+        Some("allowed_warning") => "warning",
+        _ if l.percent.is_some_and(|p| p >= 90.0) => "warning",
+        _ => "normal",
+    };
+    Limit {
+        kind,
+        group: l.group.clone(),
+        percent: l.percent.map(|p| (p * 10.0).round() / 10.0),
+        severity: severity.into(),
+        resets_at: l
+            .resets_at
+            .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+            .map(|d| d.to_rfc3339())
+            .unwrap_or_default(),
+        scope,
+        provider: provider.to_string(),
     }
 }
 
-fn fetch() -> Plan {
-    let mut out = Plan::default();
+/// Ce qu'on sait, par fournisseur puis par limite.
+type Known = BTreeMap<String, BTreeMap<String, Limit>>;
 
-    let raw = match credentials() {
-        Ok(raw) => raw,
-        Err(why) => {
-            out.unavailable = Some(why.into());
-            return out;
-        }
-    };
-    let Ok(creds) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        out.unavailable = Some("unreadable".into());
-        return out;
-    };
-    let Some(oauth) = creds.get("claudeAiOauth") else {
-        out.unavailable = Some("noAccount".into());
-        return out;
-    };
-
-    // The tier is on disk: it shows even if the call fails.
-    out.tier = tier_label(
-        oauth
-            .get("rateLimitTier")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(""),
-        oauth
-            .get("subscriptionType")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(""),
-    );
-
-    let Some(token) = oauth.get("accessToken").and_then(serde_json::Value::as_str) else {
-        out.unavailable = Some("noToken".into());
-        return out;
-    };
-
-    // **We do not refresh.** The refresh token is right there, but using it
-    // would mean rewriting Claude Code's credentials — and we never write into
-    // its storage. Expired, we say so; the user restarts Claude Code and it
-    // picks up again.
-    let expires = oauth
-        .get("expiresAt")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(0) as u128;
-    if expires > 0 && expires < now_ms() {
-        out.unavailable = Some("expired".into());
-        return out;
-    }
-
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(15)))
-        .http_status_as_error(false)
-        .build()
-        .into();
-
-    let Ok(mut resp) = agent
-        .get(ENDPOINT)
-        .header("Authorization", &format!("Bearer {token}"))
-        .header("anthropic-beta", "oauth-2025-04-20")
-        .call()
-    else {
-        out.unavailable = Some("unreachable".into());
-        return out;
-    };
-
-    let status = resp.status();
-    let Ok(text) = resp.body_mut().read_to_string() else {
-        out.unavailable = Some("badAnswer".into());
-        return out;
-    };
-    if status.as_u16() == 429 {
-        out.unavailable = Some("rateLimited".into());
-        return out;
-    }
-    if !status.is_success() {
-        out.unavailable = Some("unreachable".into());
-        return out;
-    }
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
-        out.unavailable = Some("badAnswer".into());
-        return out;
-    };
-
-    // We read `limits`, not the fields named beside it: that array describes
-    // itself, so a limit that appears tomorrow will show without us touching
-    // this file. It's also what lets us invent nothing when the shape changes —
-    // the list is empty, the section doesn't show.
-    let Some(list) = v.get("limits").and_then(serde_json::Value::as_array) else {
-        out.unavailable = Some("badAnswer".into());
-        return out;
-    };
-
-    for l in list {
-        let s = |k: &str| {
-            l.get(k)
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        };
-        let Some(percent) = l.get("percent").and_then(serde_json::Value::as_f64) else {
-            continue;
-        };
-        out.limits.push(Limit {
-            kind: s("kind"),
-            group: s("group"),
-            percent,
-            severity: s("severity"),
-            resets_at: s("resets_at"),
-            scope: l
-                .pointer("/scope/model/display_name")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
-        });
-    }
-
-    if out.limits.is_empty() {
-        out.unavailable = Some("noLimits".into());
-    }
-    out
-}
-
-/// **Le dernier forfait lu reste sur le disque, et c'est lui qu'on montre
-/// d'abord.**
-///
-/// L'adresse du forfait refuse d'être lue trop souvent (429), et chaque fenêtre
-/// a son propre cache JS : entre les fins de tour et les fenêtres ouvertes, on
-/// se faisait refuser, et le panneau n'avait plus rien à dire. Au démarrage il
-/// disait « chargement » le temps d'un aller-retour réseau.
-///
-/// Désormais, un seul endroit décide quand on sort sur le réseau — ici, pour
-/// toutes les fenêtres —, pas plus d'une fois par [`GAP`], et on se tait
-/// [`BACKOFF`] après un refus. Entre deux, on rend ce qu'on sait.
+static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
 const FILE: &str = "plan.json";
-const GAP: Duration = Duration::from_secs(60);
-const BACKOFF: Duration = Duration::from_secs(5 * 60);
-
-struct Memo {
-    /// Le dernier forfait **avec des chiffres**.
-    known: Option<Plan>,
-    /// Ce que la dernière sortie réseau a rendu, chiffres ou motif.
-    last: Option<Plan>,
-    tried: Option<Instant>,
-    quiet_until: Option<Instant>,
-}
-
-static MEMO: Mutex<Memo> = Mutex::new(Memo {
-    known: None,
-    last: None,
-    tried: None,
-    quiet_until: None,
-});
 
 fn path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     let dir = app.path().app_config_dir().ok()?;
@@ -327,90 +102,142 @@ fn path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     Some(dir.join(FILE))
 }
 
+fn known(app: &tauri::AppHandle) -> std::sync::MutexGuard<'static, Option<Known>> {
+    let mut guard = KNOWN.lock().unwrap_or_else(|p| p.into_inner());
+    if guard.is_none() {
+        // L'ancien fichier (le forfait lu chez Anthropic) n'a pas cette forme :
+        // illisible ici, il est simplement oublié.
+        *guard = Some(
+            path(app)
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|raw| serde_json::from_str::<Known>(&raw).ok())
+                .unwrap_or_default(),
+        );
+    }
+    guard
+}
+
+/// Range ce qu'un fournisseur vient d'annoncer. Une limite remplace celle du
+/// même nom ; les autres restent. Écrit sur le disque, pour la prochaine fois.
+pub fn remember(app: &tauri::AppHandle, provider: &str, limits: &[agents::Limit]) {
+    let mut guard = known(app);
+    let map = guard.get_or_insert_with(Known::new);
+    let mine = map.entry(provider.to_string()).or_default();
+    for l in limits {
+        let mut s = shaped(provider, l);
+        let key = s.kind.clone() + s.scope.as_deref().unwrap_or("");
+        // Un état sans pourcentage (ce que les tours de Claude rapportent)
+        // ne fait pas oublier le pourcentage qu'on avait pour la même
+        // fenêtre : il n'en dit simplement pas plus.
+        if s.percent.is_none() {
+            if let Some(old) = mine.get(&key).filter(|o| o.resets_at == s.resets_at || s.resets_at.is_empty()) {
+                s.percent = old.percent;
+                if s.severity == "normal" {
+                    s.severity = old.severity.clone();
+                }
+            }
+        }
+        mine.insert(key, s);
+    }
+    if let (Some(p), Ok(raw)) = (path(app), serde_json::to_string(&*map)) {
+        let _ = crate::fsx::write_atomic(p, raw);
+    }
+}
+
 /// Une limite dont l'échéance est passée est repartie de zéro : son
 /// pourcentage est faux, on la retire plutôt que de le montrer.
-fn current(mut plan: Plan) -> Plan {
+fn current(limits: Vec<Limit>) -> Vec<Limit> {
     let now = chrono::Utc::now();
-    plan.limits.retain(|l| {
-        chrono::DateTime::parse_from_rfc3339(&l.resets_at)
-            .map(|d| d > now)
-            .unwrap_or(true)
-    });
-    plan
+    limits
+        .into_iter()
+        .filter(|l| {
+            chrono::DateTime::parse_from_rfc3339(&l.resets_at)
+                .map(|d| d > now)
+                .unwrap_or(true)
+        })
+        .collect()
 }
 
-fn known(app: &tauri::AppHandle, memo: &mut Memo) -> Option<Plan> {
-    if memo.known.is_none() {
-        memo.known = path(app)
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|raw| serde_json::from_str::<Plan>(&raw).ok());
+fn snapshot(app: &tauri::AppHandle) -> Plan {
+    let guard = known(app);
+    let limits: Vec<Limit> = guard
+        .as_ref()
+        .map(|m| m.values().flat_map(|l| l.values().cloned()).collect())
+        .unwrap_or_default();
+    let limits = current(limits);
+    Plan {
+        tier: String::new(),
+        unavailable: limits.is_empty().then(|| "noLimits".to_string()),
+        limits,
     }
-    memo.known.clone().map(current).filter(|p| !p.limits.is_empty())
 }
 
-/// Les derniers chiffres connus, sans réseau : ce que le panneau montre avant
-/// même d'avoir demandé. `None` si l'on n'a jamais rien lu.
+/// Les derniers chiffres connus, sans rien demander à personne.
 #[tauri::command]
 pub fn plan_cached(app: tauri::AppHandle) -> Option<Plan> {
-    let mut memo = MEMO.lock().ok()?;
-    known(&app, &mut memo)
+    let plan = snapshot(&app);
+    (!plan.limits.is_empty()).then_some(plan)
 }
 
-fn read(app: &tauri::AppHandle) -> Plan {
-    let now = Instant::now();
-    {
-        let Ok(mut memo) = MEMO.lock() else {
-            return fetch();
-        };
-        let quiet = memo.quiet_until.is_some_and(|t| now < t);
-        let recent = memo.tried.is_some_and(|t| now.duration_since(t) < GAP);
-        if quiet || recent {
-            let last = memo.last.clone().unwrap_or_default();
-            return merge(app, &mut memo, last);
-        }
-        memo.tried = Some(now);
-    }
-
-    let fresh = fetch();
-
-    let Ok(mut memo) = MEMO.lock() else {
-        return fresh;
-    };
-    memo.last = Some(fresh.clone());
-    if fresh.unavailable.as_deref() == Some("rateLimited") {
-        memo.quiet_until = Some(Instant::now() + BACKOFF);
-    }
-    if !fresh.limits.is_empty() {
-        if let (Some(p), Ok(raw)) = (path(app), serde_json::to_string(&fresh)) {
-            let _ = std::fs::write(p, raw);
-        }
-        memo.known = Some(fresh.clone());
-        return fresh;
-    }
-    merge(app, &mut memo, fresh)
-}
-
-/// Une lecture sans chiffres n'efface pas ceux qu'on avait : on les rend,
-/// marqués du motif qui dit pourquoi ils n'ont pas été relus.
-fn merge(app: &tauri::AppHandle, memo: &mut Memo, fresh: Plan) -> Plan {
-    if !fresh.limits.is_empty() {
-        return current(fresh);
-    }
-    match known(app, memo) {
-        Some(k) => Plan {
-            tier: if fresh.tier.is_empty() { k.tier } else { fresh.tier },
-            limits: k.limits,
-            unavailable: fresh.unavailable,
-        },
-        None => fresh,
-    }
-}
-
-/// **`async` is mandatory.** A network call on the main thread freezes the
-/// whole window until it answers (charter §10).
+/// Le forfait. `refresh` (le bouton) va chercher des chiffres frais, sans
+/// aucun tour : Codex par `app-server`, Claude par `/usage` (expérimental).
+/// Sans `refresh` (une fin de tour), on rend ce que la session vient de
+/// rapporter.
+///
+/// **`async` is mandatory**: a process and a network call on the main thread
+/// would freeze the whole window (§10).
 #[tauri::command]
-pub async fn plan_read(app: tauri::AppHandle) -> Result<Plan, String> {
-    tauri::async_runtime::spawn_blocking(move || read(&app))
-        .await
-        .map_err(|e| format!("reading plan usage was interrupted: {e}"))
+pub async fn plan_read(app: tauri::AppHandle, refresh: Option<bool>) -> Result<Plan, String> {
+    if refresh != Some(true) {
+        return Ok(snapshot(&app));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let cwd = std::env::temp_dir().to_string_lossy().to_string();
+        let codex = std::thread::spawn({
+            let app = app.clone();
+            let cwd = cwd.clone();
+            move || {
+                if let Some(launcher) = crate::agent::codex_launcher() {
+                    let codex = agents::codex::Codex { launcher, procs: crate::agent::app_procs() };
+                    match codex.limits(&cwd) {
+                        Ok(l) => remember(&app, "codex", &l),
+                        Err(e) => log::warn!("[plan] limites Codex illisibles : {e}"),
+                    }
+                }
+            }
+        });
+        // Repli propre : rien d'utilisable, on garde ce que les tours ont
+        // rapporté (un état sans pourcentage).
+        match crate::agent::claude_limits(&app, &cwd) {
+            Ok(l) if !l.is_empty() => remember(&app, "claude", &l),
+            Ok(_) => log::info!("[plan] Claude ne donne pas ses pourcentages : on garde l'état connu"),
+            Err(e) => log::warn!("[plan] pourcentages Claude illisibles : {e}"),
+        }
+        let _ = codex.join();
+        snapshot(&app)
+    })
+    .await
+    .map_err(|e| format!("reading plan usage was interrupted: {e}"))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lim(kind: &str, group: &str, percent: Option<f64>, status: Option<&str>) -> agents::Limit {
+        agents::Limit { kind: kind.into(), group: group.into(), percent, status: status.map(str::to_string), resets_at: Some(1_900_000_000) }
+    }
+
+    #[test]
+    fn les_limites_prennent_les_noms_de_l_ecran() {
+        let s = shaped("claude", &lim("five_hour", "session", None, Some("allowed")));
+        assert_eq!((s.kind.as_str(), s.severity.as_str(), s.percent), ("session", "normal", None));
+        let s = shaped("claude", &lim("seven_day_opus", "weekly", Some(82.0), Some("allowed_warning")));
+        assert_eq!((s.kind.as_str(), s.scope.as_deref(), s.severity.as_str()), ("weekly_scoped", Some("Opus"), "warning"));
+        let s = shaped("codex", &lim("10080min", "weekly", Some(3.0), None));
+        assert_eq!(s.kind, "weekly_all");
+        assert!(s.resets_at.starts_with("2030-"));
+        assert_eq!(shaped("claude", &lim("five_hour", "session", None, Some("rejected"))).severity, "blocked");
+    }
 }

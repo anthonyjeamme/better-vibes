@@ -491,7 +491,7 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
     // --- le push
     //
     // **Said in the preamble for the same reason as above**: the refusal of
-    // `git push` in the shell can't carry a message (see `acp::refuse`), and
+    // `git push` in the shell can't carry a message (see `agent::refuse`), and
     // the `push` tool may be deferred. Without this line, an agent refused
     // twice concludes that pushing is impossible and says so.
     state.push_str(

@@ -53,7 +53,7 @@ export default function Quota() {
   // its wait is shown, unlike gestures that only write a file (§7).
   const refresh = () => {
     setBusy(true);
-    void readPlan(true).finally(() => setBusy(false));
+    void readPlan(true, true).finally(() => setBusy(false));
   };
 
   const limits = plan?.limits ?? [];
@@ -103,10 +103,14 @@ export default function Quota() {
             <span {...cn("bar")}>
               <span
                 {...cn("fill", { warn })}
-                style={{ width: `${Math.min(100, l.percent)}%` }}
+                style={{ width: `${Math.min(100, l.percent ?? 0)}%` }}
               />
             </span>
-            <span {...cn("pct", { warn })}>{l.percent} %</span>
+            {/* Sans pourcentage, l'état que le fournisseur a donné : on
+                n'invente pas de chiffre. */}
+            <span {...cn("pct", { warn })}>
+              {l.percent !== null ? `${l.percent} %` : t(`plan.state.${l.severity}`)}
+            </span>
           </div>
         );
       })}

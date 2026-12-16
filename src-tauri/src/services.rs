@@ -1141,7 +1141,7 @@ pub(crate) fn kill_tree(child: &mut Child) {
     }
     // Elsewhere, the process group — which is exactly the tree this comment is
     // about: `sh` starts pnpm, pnpm starts vite, vite starts node. Alive only,
-    // for the reason spelled out in `acp::kill_tree`: a reaped pid is a number
+    // for the reason spelled out in `agent::kill_tree`: a reaped pid is a number
     // the system has taken back. See `jobs::isolate`.
     #[cfg(not(windows))]
     if matches!(child.try_wait(), Ok(None)) {

@@ -10,20 +10,8 @@ import { useT } from "../i18n";
 
 const cn = getClassName(styles);
 
-interface Requirement {
-  ok: boolean;
-  detail: string;
-  fix: string;
-}
-
-interface Info {
-  version: string;
-  claude: Requirement;
-  node: Requirement;
-  /** Le compte connecté. **Absent quand on ne sait pas** — voir
-   *  `plan::account` : sur un Mac, l'affirmer demanderait le trousseau. */
-  account: Requirement | null;
-}
+import ProviderChecks from "./ProviderChecks";
+import type { About as Info, Requirement } from "../lib/about";
 
 /** A released version, as the release wrote it. */
 interface Release {
@@ -188,13 +176,11 @@ export default function About({ onClose }: { onClose: () => void }) {
         <section>
           <h3 {...cn("section")}>{t("about.requirements")}</h3>
           {info ? (
-            <>
-              <Line name="Claude Code" req={info.claude} />
-              <Line name="Node" req={info.node} />
-              {info.account && (
-                <Line name={t("about.account")} req={info.account} />
-              )}
-            </>
+            <ProviderChecks
+              about={info}
+              line={(name, req) => <Line key={name} name={name} req={req} />}
+              onChange={() => void invoke<Info>("about").then(setInfo).catch(() => {})}
+            />
           ) : (
             <p {...cn("hint")}>{t("about.checking")}</p>
           )}

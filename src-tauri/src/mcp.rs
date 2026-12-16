@@ -9,7 +9,7 @@
 //! carries a random token identifying the project: a session only has access to
 //! the services of its own.
 //!
-//! Every call goes through `session/request_permission` on the ACP side — so
+//! Every call goes through a permission request on the agent side — so
 //! through the interface, so through the human. We never decide in their place.
 
 use std::collections::HashMap;
@@ -882,7 +882,7 @@ fn wait_human(
     held(&server.asks).insert(ask_id, tx);
 
     let _ = app.emit(
-        "acp://ask",
+        "agent://ask",
         json!({
             "conversation": caller.conversation,
             "askId": ask_id,
@@ -1659,7 +1659,7 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
             // remembered — and works from the brief alone. That is a degraded
             // fork, not a dead one, and we say which of the two the caller got:
             // it is the only one who could compensate.
-            let inherited = match crate::acp::fork_session(
+            let inherited = match crate::agent::fork_session(
                 app,
                 project_id,
                 &caller.conversation,

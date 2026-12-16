@@ -1,11 +1,11 @@
 /**
  * Les tours qu'une fenêtre a manqués en se branchant au flux.
  *
- * `acp://turn-start` ne s'entend qu'une fois, et seulement de qui écoute déjà.
+ * `agent://turn-start` ne s'entend qu'une fois, et seulement de qui écoute déjà.
  * Une fenêtre qui se branche pendant un tour reçoit ses morceaux — les outils,
  * le texte — sans avoir jamais reçu son départ : la grille le donnait pour
  * terminé pendant que l'agent commitait et poussait. Une fois à l'écoute, elle
- * demande à Rust quels tours sont en cours (`acp_turning`) et les rouvre.
+ * demande à Rust quels tours sont en cours (`agent_turning`) et les rouvre.
  *
  * **Le piège est l'entre-deux.** La réponse est une photo prise pendant que les
  * événements continuent d'arriver : un tour qui finit pendant la question

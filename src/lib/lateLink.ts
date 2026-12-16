@@ -8,7 +8,7 @@
  * partaient qu'à l'instant où ils arrivaient : sans ligne, ils tombaient. Le
  * téléphone montrait alors le fil « prêt » et vide jusqu'à la fin du tour, et
  * le disque ne rattrapait rien : le déroulé n'y est écrit qu'en fin de tour
- * (`persist`, `acpStream.ts`).
+ * (`persist`, `agentStream.ts`).
  *
  * Pur, sans Tauri ni Supabase : le pont (`bridge.ts`) et le fil (`thread.ts`)
  * s'en servent, `scripts/try-latelink.ts` l'exerce.

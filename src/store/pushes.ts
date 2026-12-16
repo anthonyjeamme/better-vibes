@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Pushed } from "../components/PushConfirm";
-import { GIT_PUSHED } from "./acpStream";
+import { GIT_PUSHED } from "./agentStream";
 
 /**
  * Les envois en cours, hors de la fenêtre qui les a lancés.

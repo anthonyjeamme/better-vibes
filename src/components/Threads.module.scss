@@ -22,6 +22,11 @@
   color: var(--text-muted);
 }
 
+/* Le fournisseur du fil, après son titre : un nom propre, discret. */
+.provider {
+  color: var(--text-faint);
+}
+
 .bar {
   position: relative;
   flex: 0 0 72px;

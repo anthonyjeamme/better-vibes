@@ -4,10 +4,13 @@ import { invoke } from "@tauri-apps/api/core";
 export interface Limit {
   kind: string;
   group: string;
-  percent: number;
+  /** Absent quand le fournisseur n'a dit qu'un état (« proche », « atteinte »). */
+  percent: number | null;
   severity: string;
   resetsAt: string;
   scope: string | null;
+  /** `claude` ou `codex` : chaque fournisseur a son forfait. */
+  provider?: string;
 }
 
 export interface Plan {
@@ -72,11 +75,16 @@ function keeping(fresh: Plan): Plan {
   };
 }
 
-export function readPlan(force = false): Promise<Plan> {
+/**
+ * `refresh` va chercher des chiffres frais (le bouton) : Codex sans tour, Claude
+ * par un « OK » sur son modèle le moins cher. Sans lui, on relit ce que les
+ * tours ont rapporté en passant — c'est ce qu'une fin de tour demande.
+ */
+export function readPlan(force = false, refresh = false): Promise<Plan> {
   if (!force && cached && Date.now() - at < FRESH) return Promise.resolve(cached);
   if (inflight) return inflight;
 
-  inflight = invoke<Plan>("plan_read")
+  inflight = invoke<Plan>("plan_read", { refresh })
     .catch((): Plan => ({ tier: "", limits: [], unavailable: "unreadable" }))
     .then((fresh) => {
       const p = keeping(fresh);
@@ -161,10 +169,12 @@ export function limitName(
   short = false,
   t: (k: string) => string = (k) => k
 ): string {
-  // A scope carries its own name — “Fable” — and it isn't ours to translate.
-  if (l.scope) return l.scope;
+  // A scope carries its own name — “Opus” — and it isn't ours to translate.
   const pair = LIMIT_KEYS[l.kind];
-  return pair ? t(pair[short ? 1 : 0]) : l.kind;
+  const name = l.scope ?? (pair ? t(pair[short ? 1 : 0]) : l.kind);
+  // Deux forfaits côte à côte : on dit à qui est chaque limite.
+  const who = l.provider === "codex" ? "Codex" : l.provider === "claude" ? "Claude" : "";
+  return who ? `${who} · ${name}` : name;
 }
 
 /**

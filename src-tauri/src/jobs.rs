@@ -270,7 +270,7 @@ mod imp {
 /// `reap` ne peut pas se vérifier : elle lit une table de processus et envoie
 /// des signaux. Le jugement, lui, est une fonction de données — on lui donne
 /// une table et un numéro de groupe, elle rend oui ou non. C'est la même
-/// séparation que `choose` et `reclaim` dans `acp`, et pour la même raison :
+/// séparation que `choose` et `reclaim` dans `agent`, et pour la même raison :
 /// c'est la seule partie où une erreur se raconte, et la seule qu'un test peut
 /// tenir.
 ///
@@ -282,7 +282,7 @@ mod decide {
     /// one of the things standing between a recycled pid and a stranger's
     /// process group that we would kill by mistake.
     ///
-    /// `node` is the ACP adapter (`acp.rs`), `claude` the engine it starts, `sh`
+    /// `node` is the Claude bridge (`sidecar/claude.mjs`), `claude` the engine it starts, `sh`
     /// a service's command (`services.rs`) — and under that one, whatever the
     /// project declares. Which is why a group we cannot name entirely is
     /// refused: an unknown member means we are not looking at one of ours.

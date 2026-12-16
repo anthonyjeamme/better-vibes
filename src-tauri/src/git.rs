@@ -825,7 +825,7 @@ pub async fn git_pending_analysis(
     // for it to decide.
     let handle = app.clone();
     let raw_draft = tauri::async_runtime::spawn_blocking(move || {
-        crate::acp::oneshot(
+        crate::agent::oneshot(
             &handle,
             &cwd_str,
             "commits",

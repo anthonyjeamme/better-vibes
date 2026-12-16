@@ -23,6 +23,7 @@ import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import getClassName from "../lib/classname";
 import { translate, useT } from "../i18n";
 import logo from "../assets/logo.svg";
+import { providerName } from "../lib/providers";
 import styles from "./SessionPicker.module.scss";
 
 const cn = getClassName(styles);
@@ -30,6 +31,8 @@ const cn = getClassName(styles);
 
 export interface PastSession {
   id: string;
+  /** `claude` ou `codex` : chez qui la session vit, donc chez qui la rouvrir. */
+  provider: string;
   started: string;
   title: string;
   preview: string;
@@ -54,6 +57,7 @@ export interface PastSession {
 /** Un passage trouvé dans le contenu d'un fil, par `sessions_search`. */
 interface Hit {
   id: string;
+  provider: string;
   snippet: string;
   who: string;
 }
@@ -371,6 +375,8 @@ export default function SessionPicker({
             )}
             <span {...cn("meta")}>
               {ago(s.started)} · {weight(s.size)}
+              {/* Chez qui elle vit : une session Codex se rouvre chez Codex. */}
+              <span {...cn("tag", "provider")}>{providerName(s.provider)}</span>
               {/* `claude --resume` only shows terminal sessions: without
                   this marker the two lists look like they contradict
                   each other. */}

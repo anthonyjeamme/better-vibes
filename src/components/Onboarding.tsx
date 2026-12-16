@@ -11,21 +11,8 @@ import styles from "./Onboarding.module.scss";
 
 const cn = getClassName(styles);
 
-interface Requirement {
-  ok: boolean;
-  detail: string;
-  fix: string;
-}
-
-interface About {
-  version: string;
-  claude: Requirement;
-  node: Requirement;
-  /** Le compte connecté. **Absent quand on ne sait pas** — voir
-   *  `plan::account` : sur un Mac, l'affirmer demanderait le trousseau, et le
-   *  premier écran n'est pas l'endroit pour réclamer un mot de passe. */
-  account: Requirement | null;
-}
+import ProviderChecks from "./ProviderChecks";
+import type { About, Requirement } from "../lib/about";
 
 /**
  * The first launch, and the only one.
@@ -34,10 +21,11 @@ interface About {
  * **who is using it**. Nothing else — no tour, no sample project, no “you can
  * also…”. The list of projects is one screen away and explains itself.
  *
- * Neither step blocks. A missing prerequisite is shown with what to do about
- * it and you may walk past it: better-vibes without Claude Code is a workshop
- * with no agent, which is a bad afternoon and not a locked door. The charter
- * is plain about who decides (§1) — the machine reports, the human goes on.
+ * **One agent is enough.** Claude Code, Codex, or both: each shows whether it
+ * is installed and signed in, with what to do when it isn't. The first step
+ * only holds when **none** can work — a workshop with no agent at all is not
+ * a bad afternoon but an empty room, and saying so up front beats a first
+ * conversation that never answers.
  *
  * It shows when there is no name, which makes it self-repairing: clear the
  * name in `prefs.json` and it comes back, and nothing else has to remember
@@ -85,19 +73,17 @@ export default function Onboarding() {
 
             <div {...cn("checks")}>
               {about ? (
-                <>
-                  <Line name="Claude Code" req={about.claude} />
-                  <Line name="Node" req={about.node} />
-                  {/* Le compte, sous les deux binaires : c'est l'ordre dans
-                      lequel ça casse — installé, puis connecté. */}
-                  {about.account && (
-                    <Line name={t("about.account")} req={about.account} />
-                  )}
-                </>
+                <ProviderChecks
+                  about={about}
+                  line={(name, req) => <Line key={name} name={name} req={req} />}
+                  onChange={look}
+                />
               ) : (
                 <p {...cn("hint")}>{t("about.checking")}</p>
               )}
             </div>
+
+            {about && !about.usable && <p {...cn("hint")}>{t("onboarding.needOne")}</p>}
 
             <div {...cn("actions")}>
               <button {...cn(":btn", ":ghost")} onClick={look}>
@@ -106,6 +92,8 @@ export default function Onboarding() {
               </button>
               <button
                 {...cn(":btn", ":primary")}
+                disabled={!about?.usable}
+                title={about && !about.usable ? t("onboarding.needOne") : undefined}
                 onClick={() => setStep("you")}
               >
                 {t("onboarding.next")}

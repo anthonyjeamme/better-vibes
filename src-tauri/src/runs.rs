@@ -113,7 +113,7 @@ fn memos() -> &'static std::sync::Mutex<std::collections::HashMap<String, Memo>>
 ///
 /// Alors on prend les devants : `cut_waits` lève le drapeau de chaque attente
 /// de ce fil, l'attente rend la main **comme un dépassement de délai**, et
-/// `acp_cancel` ne coupe le tour qu'après. Le drapeau ne touche jamais au
+/// `agent_cancel` ne coupe le tour qu'après. Le drapeau ne touche jamais au
 /// processus : c'est l'attente qu'on abrège, pas la commande.
 fn waits() -> &'static std::sync::Mutex<Vec<(String, Arc<AtomicBool>)>> {
     static W: std::sync::OnceLock<std::sync::Mutex<Vec<(String, Arc<AtomicBool>)>>> =
@@ -121,7 +121,7 @@ fn waits() -> &'static std::sync::Mutex<Vec<(String, Arc<AtomicBool>)>> {
     W.get_or_init(Default::default)
 }
 
-/// La clé d'un fil, écrite comme `acp` l'écrit — les deux tables se répondent.
+/// La clé d'un fil, écrite comme `agent` l'écrit — les deux tables se répondent.
 fn thread_key(project_id: &str, conversation: &str) -> String {
     format!("{project_id}/{conversation}")
 }
@@ -145,7 +145,7 @@ pub fn cut_waits(project_id: &str, conversation: &str) -> usize {
 /// Reste-t-il une attente de ce fil qui n'a pas encore rendu la main ?
 ///
 /// L'entrée disparaît juste avant que la réponse ne parte : c'est le signal
-/// qu'attend `acp_cancel` pour savoir que l'agent a bien reçu son identifiant.
+/// qu'attend `agent_cancel` pour savoir que l'agent a bien reçu son identifiant.
 pub fn still_waiting(project_id: &str, conversation: &str) -> bool {
     let key = thread_key(project_id, conversation);
     held(&waits()).iter().any(|(k, _)| *k == key)
@@ -271,7 +271,7 @@ const WATCH_MAX: std::time::Duration = std::time::Duration::from_secs(86_400);
 /// Rien à voir avec la durée d'une commande, qui n'a pas de limite ici : c'est
 /// la durée pendant laquelle on tient son appel d'outil ouvert. Le moteur coupe
 /// à soixante secondes par défaut ; on lui donne quinze minutes à l'ouverture de
-/// la session (`acp::boot`, `MCP_TOOL_TIMEOUT`), et on se garde dix. L'écart
+/// la session (`agent::boot`, `MCP_TOOL_TIMEOUT`), et on se garde dix. L'écart
 /// n'est pas de la prudence, c'est la règle : **c'est nous qui devons répondre
 /// en premier**, toujours. Quand c'est le client qui tranche, l'appelant reçoit
 /// une erreur anglaise qui n'est pas la nôtre, sans identifiant et sans rien
@@ -321,7 +321,7 @@ enum Waited {
 /// coup d'œil, à la cadence de la maison — deux cents millisecondes, la sienne.
 /// Le drapeau, lui, se relit bien plus souvent : c'est une course contre le
 /// moteur, qui abandonne l'appel d'outil dès qu'il reçoit l'annulation. Voir
-/// `acp_cancel`, qui nous laisse gagner.
+/// `agent_cancel`, qui nous laisse gagner.
 fn wait_or_cut(
     sup: &Supervisor,
     project_id: &str,
@@ -556,7 +556,7 @@ pub async fn run_start(
                 let cut = Arc::new(AtomicBool::new(false));
                 held(&waits()).push((thread_key(&project_id, &conversation), cut.clone()));
                 let waited = wait_or_cut(&sup, &project_id, &watched, patience, &cut);
-                // Retirée **avant** de répondre : `acp_cancel` guette cette
+                // Retirée **avant** de répondre : `agent_cancel` guette cette
                 // disparition pour savoir qu'il peut couper le tour.
                 held(&waits()).retain(|(_, flag)| !Arc::ptr_eq(flag, &cut));
 

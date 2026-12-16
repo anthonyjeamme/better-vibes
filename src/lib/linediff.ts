@@ -67,3 +67,22 @@ export function diffLines(oldText: string, newText: string): Row[] {
   while (j < b.length) rows.push({ op: "+", text: b[j++] });
   return rows;
 }
+
+/**
+ * Les lignes d'un patch unifié, telles quelles.
+ *
+ * Certains fournisseurs (Codex) ne donnent d'une modification que son patch,
+ * pas l'avant et l'après : on ne recalcule rien, on lit. Les en-têtes (`---`,
+ * `+++`) et les marques de bloc (`@@`) ne sont pas des lignes du fichier.
+ */
+export function patchLines(patch: string): Row[] {
+  const rows: Row[] = [];
+  for (const line of patch.replace(/\n$/, "").split("\n")) {
+    if (line.startsWith("+++ ") || line.startsWith("--- ") || line.startsWith("@@")) continue;
+    if (line.startsWith("\\")) continue; // « \ No newline at end of file »
+    const op = line[0];
+    if (op === "+" || op === "-") rows.push({ op, text: line.slice(1) });
+    else rows.push({ op: " ", text: line.startsWith(" ") ? line.slice(1) : line });
+  }
+  return rows;
+}

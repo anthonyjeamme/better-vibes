@@ -3,9 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { Thermometer } from "lucide-react";
 import getClassName from "../lib/classname";
 import { locale, useT } from "../i18n";
-import { useAcpStream, usageOf } from "../store/acpStream";
+import { useAgentStream, usageOf } from "../store/agentStream";
 import { FLOOR_DEFAULT } from "../store/compact";
 import { COLD_TTL } from "../lib/compactRule";
+import { providerName } from "../lib/providers";
 import styles from "./Threads.module.scss";
 
 const cn = getClassName(styles);
@@ -51,6 +52,8 @@ interface Weight {
   used: number;
   /** Millisecondes depuis l'époque. `0` quand la ligne n'était pas datée. */
   at: number;
+  /** `claude` ou `codex` : chez qui vit la session. */
+  provider?: string;
 }
 
 /**
@@ -154,7 +157,7 @@ export default function Threads({ projectId }: { projectId: string }) {
 /**
  * Une ligne par fil, et le crochet est ici plutôt que dans la boucle.
  *
- * `useAcpStream` est un abonnement : en appeler N depuis le parent romprait la
+ * `useAgentStream` est un abonnement : en appeler N depuis le parent romprait la
  * règle des crochets dès qu'un onglet s'ouvre. Un composant par ligne, c'est un
  * abonnement par ligne, et chacun se réveille pour son fil seulement.
  */
@@ -170,7 +173,7 @@ function Row({
   rule: Rule;
 }) {
   const t = useT();
-  const s = useAcpStream(conv.id);
+  const s = useAgentStream(conv.id);
 
   /**
    * **Le plus récent des deux gagne, et ce n'est pas toujours le disque.**
@@ -296,7 +299,12 @@ function Row({
             : tip
       }
     >
-      <span {...cn("label")}>{conv.title || t("threads.untitled")}</span>
+      <span {...cn("label")}>
+        {conv.title || t("threads.untitled")}
+        {/* Chez qui vit le fil, quand on le sait : le poids et le cache ne
+            se lisent pas pareil chez Claude et chez Codex. */}
+        {disk?.provider && <small {...cn("provider")}> · {providerName(disk.provider)}</small>}
+      </span>
       {/* La barre porte le silence, la valeur porte le poids : l'un se remplit
           en une heure, l'autre reste. Les mettre dans la même colonne aurait
           obligé à choisir lequel des deux disparaît. */}

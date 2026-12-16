@@ -538,7 +538,7 @@ pub async fn conversation_suggest_title(
 
     let handle = app.clone();
     let said = tauri::async_runtime::spawn_blocking(move || {
-        crate::acp::oneshot(
+        crate::agent::oneshot(
             &handle,
             &cwd,
             "title",

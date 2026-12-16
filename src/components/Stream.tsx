@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { ArrowUpFromLine, Brain, Check, ShieldCheck, ChevronRight, ListChecks, PenLine, Copy, ExternalLink, FileDiff, FolderOpen, GitBranch, GitCommitHorizontal, Hammer, Layers, RotateCw, Smartphone, Terminal, TriangleAlert } from "lucide-react";
-import { diffLines, type Row } from "../lib/linediff";
+import { diffLines, patchLines, type Row } from "../lib/linediff";
 import getClassName from "../lib/classname";
 import { asked } from "../lib/commands";
 import { baseName } from "../lib/path";
@@ -10,8 +10,8 @@ import { useContextMenu } from "./ContextMenu";
 import { ipc } from "../ipc";
 import Said from "./Said";
 import { invoke } from "@tauri-apps/api/core";
-import { GIT_PUSHED, type Diff, type Entry } from "../store/acpStream";
-import type { Plan } from "../acp";
+import { GIT_PUSHED, type Diff, type Entry } from "../store/agentStream";
+import type { Plan } from "../agentIpc";
 import { Markdown } from "./Markdown";
 import ServiceWidget from "./ServiceWidget";
 import PlanCard from "./PlanCard";
@@ -24,12 +24,16 @@ import { workingWord } from "../i18n/working";
 
 const cn = getClassName(styles);
 
+/** Ce qu'on dit à l'agent quand l'humain reprend un tour coupé. */
+const RESUME_CUT =
+  "Le tour précédent a été coupé avant la fin (l'application ou l'agent s'est arrêté). Reprends là où tu t'étais arrêté.";
+
 type ToolEntry = Extract<Entry, { kind: "tool" }>;
 /**
  * Un bloc à l'écran, et **le rang qui le désigne**.
  *
  * `at` est la position absolue de sa première entrée — celle que `dropped`
- * conserve quand le fil se fait couper la tête (`store/acpStream`). C'est la
+ * conserve quand le fil se fait couper la tête (`store/agentStream`). C'est la
  * seule chose ici qui ne bouge pas : l'indice dans le tableau affiché, lui,
  * recule d'un cran à chaque entrée retirée, et une clé bâtie dessus fait
  * remonter tout le transcrit à chaque jeton reçu — plis refermés, Markdown
@@ -40,9 +44,16 @@ type Group =
   | { kind: "tools"; at: number; items: ToolEntry[] }
   | { kind: "plan"; at: number; tool: ToolEntry; answer: string | null };
 
-/** L'appel de l'outil `plan` de better-vibes, quel que soit le préfixe. */
+/**
+ * L'appel de l'outil `plan` de better-vibes, quel que soit le fournisseur.
+ * Le titre reste regardé pour les transcrits écrits avant que l'outil MCP soit
+ * porté à part (`mcp__better-vibes__plan`, la forme de Claude).
+ */
 const isPlan = (e: Entry): boolean =>
-  e.kind === "tool" && /better-vibes__plan$/.test(e.title);
+  e.kind === "tool" &&
+  (e.mcp
+    ? e.mcp.server === "better-vibes" && e.mcp.tool === "plan"
+    : /better-vibes__plan$/.test(e.title));
 
 /**
  * One turn: what you asked, and everything that followed until you spoke again.
@@ -297,7 +308,7 @@ export default function Stream({
    * on le retape, ici il est dans la mémoire de l'agent et c'est le tour qui
    * manque. Absent pour les mêmes raisons.
    */
-  onRelaunch?: () => void;
+  onRelaunch?: (text?: string) => void;
 }) {
   const groups = group(entries, from);
   // Le plan vivant prend la place du dernier plan sans réponse.
@@ -701,7 +712,7 @@ function EntryViewBase({
    */
   onResend?: (text: string) => void;
   /** Rouvrir le tour manquant sur un message déjà parvenu. Voir `Stream`. */
-  onRelaunch?: () => void;
+  onRelaunch?: (text?: string) => void;
 }) {
   if (e.kind === "tool") {
     return (
@@ -893,7 +904,7 @@ function EntryViewBase({
      * le geste qui restait à l'humain était de taper « Continue » à la main,
      * ce qui glisse une phrase de plus dans le fil pour ne rien dire.
      */
-    const resume = e.delivered && onRelaunch;
+    const resume = (e.delivered || e.cutOff) && onRelaunch;
     return (
       <div {...cn("error", { actionable: !!again || !!resume })}>
         <TriangleAlert size={14} strokeWidth={1.75} />
@@ -921,7 +932,12 @@ function EntryViewBase({
           </button>
         )}
         {resume && (
-          <button {...cn("resend")} onClick={() => onRelaunch()}>
+          <button
+            {...cn("resend")}
+            // Un tour coupé : on dit à l'agent de reprendre, sans que la
+            // phrase s'affiche dans le fil (ce n'est pas l'humain qui parle).
+            onClick={() => onRelaunch(e.cutOff ? RESUME_CUT : undefined)}
+          >
             <RotateCw size={11} strokeWidth={2} />
             {translate("stream.relaunch")}
           </button>
@@ -1098,13 +1114,14 @@ function DiffViewBase({ diff, projectId }: { diff: Diff; projectId: string }) {
    * order is the right one — you come back to a conversation to see where you
    * were, not to read a diff.
    */
-  const key = `${diff.path}\u0000${diff.oldText}\u0000${diff.newText}`;
+  const key = `${diff.path}\u0000${diff.oldText}\u0000${diff.newText}\u0000${diff.patch ?? ""}`;
   const [rows, setRows] = useState<Row[] | null>(() => diffs.get(key) ?? null);
 
   useEffect(() => {
     if (rows) return;
     const compute = () => {
-      const found = diffLines(diff.oldText, diff.newText);
+      // Un patch donné tel quel se lit ; sinon on compare l'avant et l'après.
+      const found = diff.patch ? patchLines(diff.patch) : diffLines(diff.oldText, diff.newText);
       diffs.set(key, found);
       setRows(found);
     };
@@ -1119,7 +1136,7 @@ function DiffViewBase({ diff, projectId }: { diff: Diff; projectId: string }) {
       return () => window.clearTimeout(t);
     }
     return () => window.cancelIdleCallback?.(idle);
-  }, [key, rows, open, diff.oldText, diff.newText]);
+  }, [key, rows, open, diff.oldText, diff.newText, diff.patch]);
 
   const added = (rows ?? []).filter((r) => r.op === "+").length;
   const removed = (rows ?? []).filter((r) => r.op === "-").length;
@@ -1171,5 +1188,6 @@ const DiffView = memo(
     // Le projet ne change pas de la vie d'une fenêtre, mais l'oublier ici
     // serait un bloc qui garde pour toujours celui de son premier rendu.
     a.projectId === b.projectId &&
-    a.diff.newText === b.diff.newText
+    a.diff.newText === b.diff.newText &&
+    a.diff.patch === b.diff.patch
 );
