@@ -3,7 +3,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { agentIpc, type Ask, type ElicitationRequest, type PermissionRequest } from "../agentIpc";
 import { links, onLinked, projectRows, remote } from "./remote";
-import { streamOf } from "./agentStream";
+import { lateAnswer, streamOf } from "./agentStream";
 import { inboxThread } from "./inbox";
 import { startSlack } from "./slack";
 import * as thread from "./thread";
@@ -340,6 +340,7 @@ interface Question {
   conversation: string;
   askId: number;
   question: string;
+  plan: boolean;
 }
 const questions = new Map<string, Question>();
 const qkey = (conversation: string, askId: number) => `${conversation}?${askId}`;
@@ -383,6 +384,7 @@ async function relayAsk(conversation: string, a: Ask) {
     conversation,
     askId: a.askId,
     question: a.question,
+    plan: !!a.plan,
   });
   await setState(conversation, "waiting");
 }
@@ -436,7 +438,7 @@ async function answerQuestion(q: Question, raw: string, by?: string) {
   const told = forAgent(text, voice, by);
   const delivered = await agentIpc.answerAsk(q.askId, told, picked).catch(() => false);
   if (delivered) return;
-  const late = `Réponse à ta question « ${q.question} », arrivée après ton délai d'attente :\n\n${told}`;
+  const late = lateAnswer(q.question, q.plan, told);
   await invoke("agent_prompt", {
     projectId: q.project,
     conversation: q.conversation,
@@ -970,7 +972,15 @@ export function startBridge() {
   void navigator.locks.request("better-vibes.remote.bridge", () => {
     void agentIpc.onTurnStart((conversation) => void setState(conversation, "running"));
     void agentIpc.onTurnEnd((conversation, t) => {
-      void setState(conversation, "ready", t.text ?? "");
+      // Un tour qui finit sur une question encore ouverte (plan, question
+      // rendus « en attente » par `wait_human`) n'est pas « prête » : elle
+      // attend sa réponse, et le téléphone comme l'assistant vocal doivent le
+      // voir.
+      const open = [...questions.values()].some((q) => q.conversation === conversation);
+      void setState(conversation, open ? "waiting" : "ready", t.text ?? "");
+      // Mais plus aucun tour ne tourne : un message s'y lance en tour neuf, et
+      // une question qui attend des heures ne retient pas le service (`idle`).
+      running.delete(conversation);
       void thread.replied(conversation, t.text ?? "");
       void thread.idle(conversation);
     });

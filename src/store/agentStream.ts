@@ -1775,7 +1775,11 @@ function wire(): Promise<unknown> {
         busySince: 0,
         permission: null,
         elicitation: null,
-        ask: null,
+        // **Sauf la question d'un fil au repos** : son tour est fini, elle
+        // attend l'humain sans limite (`wait_human`), et le recyclage d'un
+        // agent inactif ne doit pas l'effacer. Répondue, elle part en message
+        // et relance l'agent.
+        ask: before.inFlight > 0 ? null : before.ask,
         commandTurn: null,
         // Only when something was actually in flight: the bump is what
         // releases `waitTurn()`, and an idle death has nobody to release.
@@ -1829,6 +1833,17 @@ async function catchUpTurns() {
  * We make one view per identifier rather than a singleton: that's what lets
  * three columns live in parallel without talking to each other.
  */
+/**
+ * **Une réponse arrivée après la fin du tour** — l'outil a rendu « en attente »
+ * (`wait_human`), l'agent s'est arrêté. Elle part en message ordinaire et dit
+ * ce qu'elle tranche : un plan validé une heure plus tard depuis le téléphone
+ * reste un plan validé, et l'agent doit l'entendre comme tel.
+ */
+export function lateAnswer(question: string, plan: boolean, text: string) {
+  const what = plan ? `ton plan « ${question} »` : `ta question « ${question} »`;
+  return `Réponse à ${what}, donnée après la fin de ton tour (elle est toujours valable) :\n\n${text}`;
+}
+
 export function streamOf(key: string) {
   return {
     async start(projectId: string) {
@@ -2273,11 +2288,11 @@ export function streamOf(key: string) {
       void agentIpc.askDone(key, a.askId);
       void agentIpc.answerAsk(a.askId, text, picked).then((delivered) => {
         if (delivered) return;
-        // **Answered after the agent stopped waiting** (ten minutes, see
+        // **Answered after the agent stopped waiting** (a few minutes, see
         // `wait_human`): its turn is over, the question was still on screen.
         // The answer goes out as an ordinary message, saying which question
         // it settles — queued behind a running turn like any other.
-        const late = `Réponse à ta question « ${a.question} », arrivée après ton délai d'attente :\n\n${text}`;
+        const late = lateAnswer(a.question, !!a.plan, text);
         if (stateOf(key).inFlight > 0) {
           set(key, { queued: [...stateOf(key).queued, late] });
         } else {

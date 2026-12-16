@@ -1982,6 +1982,11 @@ pub async fn agent_prompt(
             }
         };
         turn_ended(&convo);
+        // Plus aucun tour : une question encore « en attente » côté outil n'a
+        // plus personne pour recevoir sa réponse — elle partira en message.
+        if !turning().contains_key(&convo) {
+            app.state::<crate::mcp::McpServer>().release_turn(&convo);
+        }
         let _ = app.emit("agent://turn-end", json!({ "conversation": convo, "turn": payload }));
     });
 

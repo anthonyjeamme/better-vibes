@@ -51,8 +51,15 @@ pub struct McpServer {
     /// token -> caller
     tokens: Mutex<HashMap<String, Caller>>,
     /// Questions in flight: id -> where the answer comes back.
-    asks: Mutex<HashMap<u64, std::sync::mpsc::SyncSender<String>>>,
+    asks: Mutex<HashMap<u64, Pending>>,
     next_ask: std::sync::atomic::AtomicU64,
+}
+
+/// Une attente en cours : où rendre la réponse, et — pour une question posée
+/// à l'humain — la conversation qui l'a posée (`release_turn`).
+struct Pending {
+    conversation: Option<String>,
+    tx: std::sync::mpsc::SyncSender<String>,
 }
 
 impl McpServer {
@@ -85,9 +92,20 @@ impl McpServer {
     /// to the caller to carry the answer some other way.
     pub fn answer(&self, ask_id: u64, text: String) -> bool {
         match held(&self.asks).remove(&ask_id) {
-            Some(tx) => tx.send(text).is_ok(),
+            Some(p) => p.tx.send(text).is_ok(),
             None => false,
         }
+    }
+
+    /// **Le tour de cette conversation est fini : ses questions n'ont plus
+    /// personne au bout du fil.** Un tour finit pendant une attente quand le
+    /// moteur coupe l'appel de son côté, ou qu'on l'arrête. Sans ce ménage, la
+    /// question restait dans la table : la réponse de l'humain y était « bien
+    /// remise » à un fil que plus rien n'écoutait, et se perdait. Retirée, elle
+    /// fait dire `false` à `answer`, et l'interface l'envoie en message.
+    pub fn release_turn(&self, conversation: &str) {
+        // Rendre l'émetteur réveille l'attente (`Disconnected`).
+        held(&self.asks).retain(|_, p| p.conversation.as_deref() != Some(conversation));
     }
 }
 
@@ -875,11 +893,18 @@ fn wait_human(
     push: Option<Value>,
 ) -> Result<Value, String> {
     let server = app.state::<McpServer>();
+    let is_plan = plan.is_some();
     let ask_id = server
         .next_ask
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    held(&server.asks).insert(ask_id, tx);
+    held(&server.asks).insert(
+        ask_id,
+        Pending {
+            conversation: Some(caller.conversation.clone()),
+            tx,
+        },
+    );
 
     let _ = app.emit(
         "agent://ask",
@@ -893,39 +918,53 @@ fn wait_human(
         }),
     );
 
-    // Long, because we're waiting for a human who is entitled to go and
-    // get a coffee. But bounded: a forgotten question must not keep an
-    // agent alive indefinitely.
+    // **On n'attend pas l'humain au bout d'un appel d'outil.** Il valide
+    // souvent plus tard, du téléphone ou à la voix ; or le moteur coupe un
+    // appel resté sans réponse au bout de cinq minutes environ, bien avant
+    // son `MCP_TOOL_TIMEOUT` — et la réponse arrivée entre les deux était
+    // remise à un fil que plus rien n'écoutait : perdue, la conversation
+    // semblait bloquée.
     //
-    // **Et borné par la même règle que tout le reste : on répond avant
-    // le client.** `runs::WAIT_MAX` la porte — dix minutes contre les
-    // quinze de `MCP_TOOL_TIMEOUT`, cinq de marge. Ici on attendait
-    // trente minutes, soit le double du plafond : à quinze, le moteur
-    // coupait l'appel et rendait à l'agent une erreur anglaise qui
-    // n'est pas la nôtre. Et comme le nettoyage n'a lieu qu'au retour
-    // de l'attente, la question restait encore un quart d'heure dans la
-    // table, prête à recevoir une réponse que plus personne n'écoutait.
+    // D'où deux temps. Quelques minutes d'attente, sous ce plafond : la
+    // réponse de qui est devant l'écran repart dans le même tour. Passé ce
+    // délai, l'outil rend « en attente », la question reste ouverte partout
+    // (PC, téléphone, assistant vocal), l'agent finit son tour, et la
+    // réponse, quand elle vient, part en message et relance le travail
+    // (`answerAsk`, `answerQuestion`). Sans limite de durée.
     //
     // The answer says **how** it was given. A bare string didn't tell a
     // click from a keystroke: over several questions in a row, nothing
     // recalled which one was being answered, nor whether “Section in the
     // task” was one of the choices or an idea of their own.
-    match rx.recv_timeout(crate::runs::WAIT_MAX) {
-        Ok(answer) => Ok(text_result(answer)),
-        // **Expirer ici ne ferme pas la question à l'écran** : l'humain peut
-        // encore y répondre, et sa réponse arrivera en message ordinaire
-        // (`answerAsk` côté interface). D'où la consigne : ne rien faire
-        // d'ici là, sans quoi un plan pas encore validé serait codé.
-        Err(_) => {
-            held(&server.asks).remove(&ask_id);
-            Err("pas encore de réponse. La question reste ouverte à l'écran : \
-                 la réponse de l'humain t'arrivera plus tard, en message. \
-                 Termine ton tour maintenant, sans rien faire de ce que la \
-                 question attendait."
-                .into())
+    let pending = |_| {
+        // Retirée **sous le verrou** : une réponse arrivée à la dernière
+        // milliseconde est déjà dans le tuyau, et on la prend.
+        if held(&server.asks).remove(&ask_id).is_none() {
+            if let Ok(answer) = rx.try_recv() {
+                return Ok(text_result(answer));
+            }
         }
+        Ok(text_result(if is_plan { PLAN_PENDING } else { ASK_PENDING }.to_string()))
+    };
+    match rx.recv_timeout(ASK_WAIT) {
+        Ok(answer) => Ok(text_result(answer)),
+        // Le délai, ou le tour fini sous nos pieds (`release_turn`).
+        Err(e) => pending(e),
     }
 }
+
+/// Combien de temps une question attend sa réponse **dans le tour**.
+///
+/// Sous les cinq minutes au bout desquelles le moteur abandonne un appel
+/// d'outil muet : c'est nous qui rendons la main, avec un état clair, et non
+/// lui avec une erreur qui n'est pas la nôtre.
+pub(crate) const ASK_WAIT: std::time::Duration = std::time::Duration::from_secs(4 * 60);
+
+/// Ce que lit l'agent quand son plan attend encore. Pas une erreur : un état.
+const PLAN_PENDING: &str = "En attente de validation. Ton plan est affiché à l'humain      (PC, téléphone, assistant vocal) et y reste ouvert sans limite de durée.      Termine ton tour maintenant, en une phrase qui dit que tu attends sa      validation : ne réécris pas le plan, n'en commence rien. Sa réponse      t'arrivera en message et relancera le travail.";
+
+/// Pareil pour une question.
+const ASK_PENDING: &str = "En attente de réponse. Ta question est affichée à l'humain      (PC, téléphone, assistant vocal) et y reste ouverte sans limite de durée.      Termine ton tour maintenant, en une phrase qui dit que tu attends sa      réponse, sans rien faire de ce que la question attendait. Sa réponse      t'arrivera en message et relancera le travail.";
 
 /// Les plans sont-ils coupés dans ce projet (`plans` = `off`) ?
 ///
@@ -1539,7 +1578,7 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 .next_ask
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            held(&server.asks).insert(id, tx);
+            held(&server.asks).insert(id, Pending { conversation: None, tx });
             let _ = app.emit(
                 "org://send",
                 json!({
@@ -1586,7 +1625,7 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 .next_ask
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            held(&server.asks).insert(id, tx);
+            held(&server.asks).insert(id, Pending { conversation: None, tx });
             let _ = app.emit(
                 "slack://reply",
                 json!({
@@ -1981,5 +2020,29 @@ mod push_settings_tests {
             push_settings(&map(&[("pushReview", "non"), ("pushAsk", "oui")])),
             (true, true)
         );
+    }
+}
+
+#[cfg(test)]
+mod ask_tests {
+    use super::{held, stub, Pending};
+
+    #[test]
+    fn une_question_sans_tour_ne_recoit_plus_rien_en_direct() {
+        let server = stub(0, String::new());
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        held(&server.asks).insert(1, Pending { conversation: Some("a".into()), tx });
+        let (tx, _rx2) = std::sync::mpsc::sync_channel(1);
+        held(&server.asks).insert(2, Pending { conversation: Some("b".into()), tx });
+        let (tx, _rx3) = std::sync::mpsc::sync_channel(1);
+        held(&server.asks).insert(3, Pending { conversation: None, tx });
+
+        server.release_turn("a");
+        // L'attente est réveillée, et la réponse part en message.
+        assert!(rx.recv().is_err());
+        assert!(!server.answer(1, "validé".into()));
+        // Les autres fils, et les envois sans conversation, n'y perdent rien.
+        assert!(server.answer(2, "oui".into()));
+        assert!(server.answer(3, "{}".into()));
     }
 }
