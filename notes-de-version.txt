@@ -1,1 +1,1 @@
-La publication passe désormais par GitHub, et une version Mac est disponible.
+Sur Mac, Better Vibes n'affiche plus qu'une seule icône dans le Dock.
