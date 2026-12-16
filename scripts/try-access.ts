@@ -543,8 +543,14 @@ check(
   (await as("anne", "select name from device_keys")).map((r) => r.name).join() === "tel Anne"
 );
 
-const trust = async (who: Who, m = M) =>
-  (await as(who, "select * from machine_trust($1) order by user_name, project_id", [m])) as Row[];
+/** Ce que lit le poste : ses droits, et les clés qui vont avec. */
+const trust = async (who: Who, m = M) => {
+  const rights = (await as(who, "select * from machine_rights($1)", [m])) as Row[];
+  const keys = (await as(who, "select * from machine_keys($1)", [m])) as Row[];
+  return rights.flatMap((r) =>
+    keys.filter((k) => k.user_id === r.user_id).map((k): Row => ({ ...r, public_key: k.public_key }))
+  );
+};
 const t = await trust("tony");
 const of = (key: string, project: string) =>
   t.find((r) => r.public_key === pub(key) && r.project_id === P[project]);
@@ -557,8 +563,23 @@ check(
   "Bob, d'une autre organisation, n'y est que pour la V3 qu'on lui a ouverte",
   !!of("b", "V3") && !t.some((r) => r.public_key === pub("b") && r.project_id !== P.V3)
 );
-check("personne d'autre ne lit la liste du poste", (await trust("anne")).length === 0 && (await trust("carl")).length === 0);
-check("une machine révoquée ne la lit plus", (await trust("mini", M2)).length === 0);
+check(
+  "les droits d'un membre sans clé sont lus aussi (pour le relais vocal)",
+  (await as("tony", "select * from machine_rights($1)", [M])).some((r) => r.user_id === ID.carl)
+);
+check(
+  "personne d'autre ne lit la liste du poste",
+  (await trust("anne")).length === 0 &&
+    (await as("carl", "select * from machine_rights($1)", [M])).length === 0 &&
+    (await as("anne", "select * from machine_keys($1)", [M])).length === 0
+);
+check("un compte ne lit pas les clés des relais", await refused("anne", "select * from relay_keys"));
+await as(null, "insert into relay_keys (name, public_key) values ('vocal', $1)", [pub("r")]);
+check(
+  "le poste reconnaît le relais, sans compte",
+  (await as("tony", "select * from machine_keys($1)", [M])).some((k) => k.public_key === pub("r") && k.user_id === null)
+);
+check("une machine révoquée ne la lit plus", (await as("mini", "select * from machine_keys($1)", [M2])).length === 0);
 check("on ne révoque pas la clé d'un autre", await refused("tony", "select revoke_device($1)", [anneKey.id]));
 await as("anne", "select revoke_device($1)", [anneKey.id]);
 check("une clé révoquée sort de la liste", !(await trust("tony")).some((r) => r.public_key === pub("a")));

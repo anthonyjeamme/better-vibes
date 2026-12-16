@@ -12,6 +12,7 @@ import {
   type Right,
 } from "./supabase";
 import { ALL, partsFor, patched, reloader, type Part } from "./live";
+import { deviceKey, direct, projectOf, setRoutes } from "./direct";
 
 export interface Data {
   /** Mon compte. */
@@ -76,7 +77,7 @@ export function useData(): {
       const want = (part: Part) => all || asked.has(part);
       const skip = Promise.resolve(null);
       const [m, p, c, a, r, rights, orgs, people] = await Promise.all([
-        want("machines") ? select("machines", "id,name,last_seen,user_id", ["org_id"], "name") : skip,
+        want("machines") ? select("machines", "id,name,last_seen,user_id", ["org_id", "tunnel_host"], "name") : skip,
         want("projects") ? select("projects", "id,machine_id,local_id,name", ["live"], "name") : skip,
         want("conversations")
           ? select("conversations", CONVERSATION, CONVERSATION_EXTRAS, "updated_at", false)
@@ -117,6 +118,10 @@ export function useData(): {
       setError(null);
       if (all) put(got as Data);
       else if (current) put({ ...current, ...got });
+      if (current) setRoutes(current.projects, current.machines, current.conversations);
+      // La clé de ce téléphone, déposée dès qu'on est connecté : le poste la
+      // relit chaque minute, elle sera connue avant le premier envoi.
+      if (all) void deviceKey();
       setNow(Date.now());
     };
     // Au plus une relecture toutes les deux secondes, et jamais deux à la
@@ -294,6 +299,8 @@ export async function chainAct(
     confirm?: boolean;
   }
 ) {
+  const sent = await direct({ kind: "chain", project_id: projectId, payload });
+  if (sent !== null) return sent || null;
   const { error } = await supabase
     .from("requests")
     .insert({ project_id: projectId, kind: "chain", payload });
@@ -302,6 +309,8 @@ export async function chainAct(
 
 /** Une note ajoutée à la fin de `notes.md`, sur le poste. */
 export async function addNote(projectId: string, text: string) {
+  const sent = await direct({ kind: "note", project_id: projectId, payload: { text } });
+  if (sent !== null) return sent || null;
   const { error } = await supabase
     .from("requests")
     .insert({ project_id: projectId, kind: "note", payload: { text } });
@@ -333,6 +342,16 @@ export function useThread(id: string, version: string): Item[] | null {
 
 /** Répond à une permission. Le poste l'applique, puis efface la ligne. */
 export async function answer(ask: Ask, optionId: string): Promise<string | null> {
+  const project = projectOf(ask.conversation_id);
+  if (project) {
+    const sent = await direct({
+      kind: "answer",
+      project_id: project,
+      conversation_id: ask.conversation_id,
+      payload: { ask: ask.id, answer: optionId },
+    });
+    if (sent !== null) return sent || null;
+  }
   const { error } = await supabase
     .from("asks")
     .update({ answer: optionId, answered_at: new Date().toISOString() })
@@ -408,16 +427,19 @@ export async function send(
 ): Promise<string | null> {
   try {
     const images = await upload(files, projectId);
+    const payload = {
+      text,
+      ...(images.length ? { images } : {}),
+      ...(fresh ? { fresh: true, id: fresh } : {}),
+      ...(config && Object.keys(config).length ? { config } : {}),
+    };
+    const sent = await direct({ kind: "message", project_id: projectId, conversation_id: conversationId, payload });
+    if (sent !== null) return sent || null;
     const { error } = await supabase.from("requests").insert({
       project_id: projectId,
       conversation_id: conversationId,
       kind: "message",
-      payload: {
-        text,
-        ...(images.length ? { images } : {}),
-        ...(fresh ? { fresh: true, id: fresh } : {}),
-        ...(config && Object.keys(config).length ? { config } : {}),
-      },
+      payload,
     });
     return error?.message ?? null;
   } catch (e) {

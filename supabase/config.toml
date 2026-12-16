@@ -422,3 +422,6 @@ verify_jwt = false
 
 [functions.pair]
 verify_jwt = false
+
+[functions.tunnel]
+verify_jwt = false

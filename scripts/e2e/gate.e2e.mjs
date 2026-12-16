@@ -44,14 +44,18 @@ if (flag("--prepare")) {
   const dir = flag("--prepare");
   const anne = await device();
   const tony = await device();
-  const entry = (d, user, project, level, commands) => ({
-    device: d.id, user, name: user, key: d.pub, project, level, commands,
-  });
   const trust = {
     machine: MACHINE,
     account: "tony",
     at: Date.now(),
-    entries: [entry(tony, "tony", "site", 4, true), entry(anne, "anne", "site", 2, false)],
+    rights: [
+      { user: "tony", name: "tony", project: "site", level: 4, commands: true },
+      { user: "anne", name: "anne", project: "site", level: 2, commands: false },
+    ],
+    keys: [
+      { device: tony.id, user: "tony", key: tony.pub },
+      { device: anne.id, user: "anne", key: anne.pub },
+    ],
   };
   writeFileSync(join(dir, "gate-trust.json"), JSON.stringify(trust));
   writeFileSync(join(dir, "gate-e2e-keys.json"), JSON.stringify({ anne, tony }));
@@ -62,14 +66,15 @@ if (flag("--prepare")) {
 const port = flag("--port");
 const dir = args[args.length - 1];
 const keys = JSON.parse(readFileSync(join(dir, "gate-e2e-keys.json"), "utf8"));
-const base = `http://127.0.0.1:${port}`;
+// `--base https://….trycloudflare.com` : la même porte, à travers le tunnel.
+const base = flag("--base") ?? `http://127.0.0.1:${port}`;
 
 async function signed(who, body, { time = Date.now(), nonce = b64(randomBytes(16)), path = "/v1/requests", machine = MACHINE } = {}) {
   const d = keys[who];
   const key = await subtle.importKey("jwk", d.priv, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
   const raw = Buffer.from(JSON.stringify(body));
   const hash = createHash("sha256").update(raw).digest("hex");
-  const msg = `bv1\n${machine}\nPOST\n${path}\n${time}\n${nonce}\n${hash}`;
+  const msg = `bv1\n${machine}\nPOST\n${path}\n${time}\n${nonce}\n\n${hash}`; // ligne vide : pas d'auteur nommé
   const sig = await subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, Buffer.from(msg));
   return {
     raw,

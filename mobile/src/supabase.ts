@@ -26,6 +26,8 @@ export interface Machine {
   user_id?: string;
   /** L'organisation à qui elle appartient ; rien pour un PC personnel. */
   org_id?: string | null;
+  /** L'adresse de sa porte, quand son tunnel est relié (`direct.ts`). */
+  tunnel_host?: string | null;
 }
 
 /**

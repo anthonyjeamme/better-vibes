@@ -18,7 +18,7 @@
 //! clé privée ne quitte pas l'appareil, la publique est déposée sous son compte
 //! (`supabase/devices.sql`). Le pont relit chaque minute, pour cette machine,
 //! la liste des clés valides avec les droits de leur propriétaire sur chaque
-//! projet (`machine_trust`), et nous la donne (`gate_trust_set`). Chaque
+//! projet (`machine_rights`, `machine_keys`), et nous la donne (`gate_trust_set`). Chaque
 //! requête est signée ; on vérifie ici, seuls :
 //!
 //! 1. la clé est connue et en cours (une clé révoquée sort de la liste) ;
@@ -70,20 +70,31 @@ const REPLY_WAIT: Duration = Duration::from_secs(20);
 /// que la base répond.
 const TRUST_STALE_MS: u64 = 24 * 3_600_000;
 
-/// Une clé, et ce que son propriétaire peut faire sur un projet.
+/// Ce qu'un compte peut faire sur un projet de ce poste.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Entry {
-    pub device: String,
+pub struct Right {
     pub user: String,
     #[serde(default)]
     pub name: String,
-    /// Le point P-256 non compressé, en base64url.
-    pub key: String,
     /// La ligne du projet dans la base : c'est le nom que l'appareil connaît.
     pub project: String,
     pub level: u8,
     pub commands: bool,
+}
+
+/// Une clé publique qu'on reconnaît.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Key {
+    pub device: String,
+    /// Le compte de l'appareil. **Absent : un relais** — le connecteur vocal,
+    /// qui parle au nom de la personne qu'il a lui-même authentifiée et la
+    /// nomme dans `x-bv-actor`. Ses droits restent ceux de cette personne.
+    #[serde(default)]
+    pub user: Option<String>,
+    /// Le point P-256 non compressé, en base64url.
+    pub key: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -96,7 +107,10 @@ pub struct Trust {
     /// celle d'un invité (`authorOf`, `bridge.ts`).
     #[serde(default)]
     pub account: String,
-    pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub rights: Vec<Right>,
+    #[serde(default)]
+    pub keys: Vec<Key>,
     /// Quand la base l'a donnée (ms depuis l'époque).
     #[serde(default)]
     pub at: u64,
@@ -108,6 +122,8 @@ pub struct Caller {
     pub device: String,
     pub user: String,
     pub name: String,
+    /// Venu par un relais (le connecteur vocal), pas d'un appareil à soi.
+    pub relayed: bool,
 }
 
 /// Pourquoi on refuse. `Auth` ne sort jamais en détail vers l'appelant.
@@ -125,6 +141,9 @@ pub struct Signed {
     pub time: String,
     pub nonce: String,
     pub signature: String,
+    /// `x-bv-actor` : pour un relais, la personne au nom de qui il parle.
+    /// Pour un appareil, vide ou son propre compte.
+    pub actor: String,
 }
 
 fn now_ms() -> u64 {
@@ -146,10 +165,18 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Ce que l'appareil signe. Une ligne par élément : aucun ne contient de
 /// retour à la ligne (on refuse ceux qui en auraient).
-pub fn message(machine: &str, method: &str, path: &str, time: &str, nonce: &str, body: &[u8]) -> String {
+pub fn message(
+    machine: &str,
+    method: &str,
+    path: &str,
+    time: &str,
+    nonce: &str,
+    actor: &str,
+    body: &[u8],
+) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, body);
     format!(
-        "bv1\n{machine}\n{method}\n{path}\n{time}\n{nonce}\n{}",
+        "bv1\n{machine}\n{method}\n{path}\n{time}\n{nonce}\n{actor}\n{}",
         hex(digest.as_ref())
     )
 }
@@ -191,6 +218,9 @@ pub fn verify(
     if !clean(&h.device) || !clean(&h.time) || !clean(&h.signature) {
         return Err(Refusal::Auth("en-têtes manquants"));
     }
+    if h.actor.len() > 64 || h.actor.contains('\n') {
+        return Err(Refusal::Auth("auteur illisible"));
+    }
     if h.nonce.len() < 16
         || h.nonce.len() > 64
         || !h.nonce.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -202,31 +232,39 @@ pub fn verify(
         return Err(Refusal::Auth("heure hors fenêtre"));
     }
     let entry = trust
-        .entries
+        .keys
         .iter()
         .find(|e| e.device == h.device)
         .ok_or(Refusal::Auth("appareil inconnu"))?;
     let key = b64(&entry.key).ok_or(Refusal::Auth("clé illisible"))?;
     let signature = b64(&h.signature).ok_or(Refusal::Auth("signature illisible"))?;
-    let signed = message(&trust.machine, method, path, &h.time, &h.nonce, body);
+    let signed = message(&trust.machine, method, path, &h.time, &h.nonce, &h.actor, body);
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &key)
         .verify(signed.as_bytes(), &signature)
         .map_err(|_| Refusal::Auth("signature fausse"))?;
+    // Qui parle : le compte de l'appareil, ou celui que nomme le relais.
+    let (user, relayed) = match &entry.user {
+        Some(u) if h.actor.is_empty() || &h.actor == u => (u.clone(), false),
+        Some(_) => return Err(Refusal::Auth("auteur usurpé")),
+        None if h.actor.is_empty() => return Err(Refusal::Auth("relais sans auteur")),
+        None => (h.actor.clone(), true),
+    };
     if !nonces.take(&h.nonce, now) {
         return Err(Refusal::Auth("aléa déjà vu"));
     }
-    Ok(Caller {
-        device: entry.device.clone(),
-        user: entry.user.clone(),
-        name: entry.name.clone(),
-    })
+    let name = trust
+        .rights
+        .iter()
+        .find(|r| r.user == user && !r.name.is_empty())
+        .map(|r| r.name.clone())
+        .unwrap_or_default();
+    Ok(Caller { device: entry.device.clone(), user, name, relayed })
 }
 
-/// Les droits d'un compte sur un projet : le plus haut de ses clés (elles
-/// disent toutes la même chose, la base les donne par compte).
+/// Les droits d'un compte sur un projet.
 pub fn rights(trust: &Trust, user: &str, project: &str) -> (u8, bool) {
     trust
-        .entries
+        .rights
         .iter()
         .filter(|e| e.user == user && e.project == project)
         .fold((0, false), |(l, c), e| (l.max(e.level), c || e.commands))
@@ -239,7 +277,8 @@ pub fn allowed(kind: &str, payload: &Value, level: u8, commands: bool) -> Result
         "command" => return if commands { Ok(()) } else { Err(Refusal::Forbidden("commandes non permises")) },
         "chain" if payload.get("action").and_then(Value::as_str) == Some("approve") => 3,
         "answer" => 3,
-        "message" | "note" | "chain" | "rename" => 2,
+        "message" | "note" | "chain" | "rename" | "archive" | "unarchive" => 2,
+        "search" => 1,
         _ => return Err(Refusal::Bad("geste inconnu")),
     };
     if level >= need {
@@ -282,8 +321,8 @@ fn new_id() -> String {
 #[tauri::command(async)]
 pub fn gate_trust_set(app: AppHandle, mut trust: Trust) -> Result<usize, String> {
     trust.at = now_ms();
-    trust.entries.retain(|e| b64(&e.key).is_some_and(|k| k.len() == 65));
-    let n = trust.entries.len();
+    trust.keys.retain(|e| b64(&e.key).is_some_and(|k| k.len() == 65));
+    let n = trust.keys.len();
     if let Some(path) = trust_path(&app) {
         let raw = serde_json::to_string(&trust).map_err(|e| e.to_string())?;
         if let Err(e) = crate::fsx::write_atomic(&path, raw) {
@@ -305,16 +344,44 @@ pub fn gate_reply(id: String, ok: bool, result: Value) {
 /// Le port de la porte, pour le tunnel. Zéro : elle n'écoute pas.
 #[tauri::command(async)]
 pub fn gate_port() -> u16 {
+    port()
+}
+
+pub fn port() -> u16 {
     held(gate()).port
 }
 
+/// **Les pages qui ont le droit de nous appeler depuis un navigateur** : l'app
+/// du téléphone, en ligne et en développement. La signature fait la sécurité ;
+/// ceci empêche seulement une autre page d'essayer.
+const ORIGINS: &[&str] = &[
+    "https://mobile.bettervibes.app",
+    "https://better-vibes-mobile.vercel.app",
+    "http://localhost:1432",
+    "http://127.0.0.1:1432",
+];
+
+fn h(name: &str, value: &str) -> tiny_http::Header {
+    tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("en-tête valide")
+}
+
 fn respond(request: tiny_http::Request, code: u16, body: Value) {
-    let response = tiny_http::Response::from_string(body.to_string())
+    let origin = header(&request, "origin");
+    let mut response = tiny_http::Response::from_string(body.to_string())
         .with_status_code(code)
-        .with_header(
-            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
-                .expect("en-tête fixe"),
-        );
+        .with_header(h("Content-Type", "application/json"))
+        .with_header(h("Cache-Control", "no-store"));
+    if ORIGINS.contains(&origin.as_str()) {
+        response = response
+            .with_header(h("Access-Control-Allow-Origin", &origin))
+            .with_header(h("Vary", "Origin"))
+            .with_header(h("Access-Control-Allow-Methods", "GET, POST, OPTIONS"))
+            .with_header(h(
+                "Access-Control-Allow-Headers",
+                "content-type, x-bv-device, x-bv-time, x-bv-nonce, x-bv-signature, x-bv-actor",
+            ))
+            .with_header(h("Access-Control-Max-Age", "600"));
+    }
     let _ = request.respond(response);
 }
 
@@ -343,6 +410,8 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
     match (method.as_str(), path.as_str()) {
         // Pour savoir si la porte répond — sans rien dire du poste.
         ("GET", "/v1/ping") => return respond(request, 200, json!({ "ok": true })),
+        // Le navigateur demande avant d'envoyer des en-têtes à lui.
+        ("OPTIONS", "/v1/requests") => return respond(request, 204, Value::Null),
         ("POST", "/v1/requests") => {}
         _ => return respond(request, 404, json!({ "error": "introuvable" })),
     }
@@ -358,6 +427,7 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
         time: header(&request, "x-bv-time"),
         nonce: header(&request, "x-bv-nonce"),
         signature: header(&request, "x-bv-signature"),
+        actor: header(&request, "x-bv-actor"),
     };
 
     let (caller, trust) = {
@@ -413,7 +483,12 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
         held(gate()).waiting.remove(&id);
         return respond(request, 503, json!({ "error": "le poste n'est pas prêt" }));
     }
-    log::info!("[porte] {} : {} admis", caller.name, asked.kind);
+    log::info!(
+        "[porte] {}{} : {} admis",
+        caller.name,
+        if caller.relayed { " (relais)" } else { "" },
+        asked.kind
+    );
     match rx.recv_timeout(REPLY_WAIT) {
         Ok((true, result)) => respond(request, 200, json!({ "status": "done", "result": result })),
         Ok((false, result)) => respond(request, 422, json!({ "status": "failed", "error": result })),
@@ -474,27 +549,32 @@ mod tests {
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
     }
 
-    fn entry(d: &Device, user: &str, project: &str, level: u8, commands: bool) -> Entry {
-        Entry {
+    fn key(d: &Device, user: Option<&str>) -> Key {
+        Key {
             device: d.id.clone(),
-            user: user.into(),
-            name: user.into(),
+            user: user.map(Into::into),
             key: enc(d.pair.public_key().as_ref()),
-            project: project.into(),
-            level,
-            commands,
         }
     }
 
-    fn sign(d: &Device, machine: &str, path: &str, time: u64, nonce: &str, body: &[u8]) -> Signed {
-        let m = message(machine, "POST", path, &time.to_string(), nonce, body);
+    fn right(user: &str, project: &str, level: u8, commands: bool) -> Right {
+        Right { user: user.into(), name: user.into(), project: project.into(), level, commands }
+    }
+
+    fn sign_as(d: &Device, machine: &str, path: &str, time: u64, nonce: &str, actor: &str, body: &[u8]) -> Signed {
+        let m = message(machine, "POST", path, &time.to_string(), nonce, actor, body);
         let sig = d.pair.sign(&SystemRandom::new(), m.as_bytes()).unwrap();
         Signed {
             device: d.id.clone(),
             time: time.to_string(),
             nonce: nonce.into(),
             signature: enc(sig.as_ref()),
+            actor: actor.into(),
         }
+    }
+
+    fn sign(d: &Device, machine: &str, path: &str, time: u64, nonce: &str, body: &[u8]) -> Signed {
+        sign_as(d, machine, path, time, nonce, "", body)
     }
 
     fn setup() -> (Trust, Device, Device) {
@@ -503,11 +583,13 @@ mod tests {
         let trust = Trust {
             machine: MACHINE.into(),
             account: "tony".into(),
-            entries: vec![
-                entry(&tony, "tony", "site", 4, true),
-                entry(&anne, "anne", "site", 2, false),
-                entry(&anne, "anne", "maison", 3, true),
+            rights: vec![
+                right("tony", "site", 4, true),
+                right("anne", "site", 2, false),
+                right("anne", "maison", 3, true),
+                right("boris", "site", 2, false),
             ],
+            keys: vec![key(&tony, Some("tony")), key(&anne, Some("anne"))],
             at: 0,
         };
         (trust, anne, tony)
@@ -592,7 +674,7 @@ mod tests {
     #[test]
     fn un_appareil_revoque_ou_inconnu_est_refuse() {
         let (mut trust, anne, _) = setup();
-        trust.entries.retain(|e| e.user != "anne");
+        trust.keys.retain(|e| e.user.as_deref() != Some("anne"));
         let h = sign(&anne, MACHINE, PATH, NOW, "nonce-0000000009", BODY);
         assert_eq!(
             verify(&trust, "POST", PATH, &h, BODY, NOW, &mut Nonces::default()),
@@ -615,6 +697,42 @@ mod tests {
         h.signature = enc(&[0u8; 64]);
         assert!(verify(&trust, "POST", PATH, &h, BODY, NOW, &mut n).is_err());
         assert!(n.0.is_empty());
+    }
+
+    #[test]
+    fn un_appareil_ne_parle_pas_au_nom_d_un_autre() {
+        let (trust, anne, _) = setup();
+        let h = sign_as(&anne, MACHINE, PATH, NOW, "nonce-0000000020", "tony", BODY);
+        assert_eq!(
+            verify(&trust, "POST", PATH, &h, BODY, NOW, &mut Nonces::default()),
+            Err(Refusal::Auth("auteur usurpé"))
+        );
+        let h = sign_as(&anne, MACHINE, PATH, NOW, "nonce-0000000021", "anne", BODY);
+        assert!(verify(&trust, "POST", PATH, &h, BODY, NOW, &mut Nonces::default()).is_ok());
+    }
+
+    #[test]
+    fn un_relais_parle_au_nom_de_quelqu_un_avec_ses_droits() {
+        let (mut trust, _, _) = setup();
+        let relay = device("relais-vocal");
+        trust.keys.push(key(&relay, None));
+        let h = sign_as(&relay, MACHINE, PATH, NOW, "nonce-0000000022", "boris", BODY);
+        let c = verify(&trust, "POST", PATH, &h, BODY, NOW, &mut Nonces::default()).unwrap();
+        assert_eq!((c.user.as_str(), c.relayed), ("boris", true));
+        assert_eq!(rights(&trust, &c.user, "site"), (2, false));
+        // Sans auteur, un relais ne parle pour personne.
+        let h = sign(&relay, MACHINE, PATH, NOW, "nonce-0000000023", BODY);
+        assert_eq!(
+            verify(&trust, "POST", PATH, &h, BODY, NOW, &mut Nonces::default()),
+            Err(Refusal::Auth("relais sans auteur"))
+        );
+        // Et l'auteur est signé : le changer en route casse la signature.
+        let mut h = sign_as(&relay, MACHINE, PATH, NOW, "nonce-0000000024", "boris", BODY);
+        h.actor = "tony".into();
+        assert_eq!(
+            verify(&trust, "POST", PATH, &h, BODY, NOW, &mut Nonces::default()),
+            Err(Refusal::Auth("signature fausse"))
+        );
     }
 
     #[test]

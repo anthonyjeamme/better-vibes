@@ -13,7 +13,8 @@
 -- **Comment.** Chaque appareil (un téléphone, un navigateur) tire une paire de
 -- clés ECDSA P-256 et ne garde la clé privée que chez lui — non exportable.
 -- Il dépose ici la clé publique, sous son compte. Le poste lit les clés de
--- ceux qui ont accès à ses projets (`machine_trust`), avec leurs droits, et
+-- ceux qui ont accès à ses projets (`machine_keys`), avec leurs droits
+-- (`machine_rights`), et
 -- vérifie la signature de chaque demande. La base reste le lieu des comptes et
 -- des droits ; elle n'est plus sur le chemin de chaque demande.
 --
@@ -59,25 +60,38 @@ end $$;
 
 grant execute on function public.revoke_device(uuid) to authenticated;
 
--- **Ce que le poste doit savoir pour décider seul.** Pour chacun de ses
--- projets : qui y a accès, à quel niveau, s'il lance les commandes, et ses
--- clés en cours. Seul le compte qui fait tourner la machine le demande, et
+-- **Les relais** : un service qui parle au nom de quelqu'un qu'il a lui-même
+-- authentifié — le connecteur vocal (`functions/voice`), qui vérifie le jeton
+-- OAuth de la personne. Sa clé privée est un secret de la fonction ; sa clé
+-- publique est ici. Il nomme l'auteur dans la requête signée, et le poste
+-- applique les droits **de cet auteur** : un relais n'a aucun droit à lui.
+-- Personne ne lit ni n'écrit cette table depuis un compte : on la remplit avec
+-- la clé de service.
+create table if not exists public.relay_keys (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null default '',
+  public_key  text not null unique check (public_key ~ '^[A-Za-z0-9_-]{87}$'),
+  created_at  timestamptz not null default now(),
+  revoked_at  timestamptz
+);
+alter table public.relay_keys enable row level security;
+
+-- L'ancienne forme (une ligne par clé et par projet) : remplacée par deux
+-- lectures, les droits d'un côté, les clés de l'autre — un relais a besoin
+-- des droits de gens qui n'ont pas de clé.
+drop function if exists public.machine_trust(uuid);
+
+-- **Ce que le poste doit savoir pour décider seul : qui peut quoi.** Pour
+-- chacun de ses projets, chaque compte qui y a accès, son niveau et son droit
+-- aux commandes. Seul le compte qui fait tourner la machine le demande, et
 -- seulement pour elle.
 --
 -- Les candidats : le compte de la machine lui-même, et les membres des
 -- organisations à qui un projet est ouvert ou à qui la machine appartient.
 -- `access_level` tranche ensuite, exactement comme pour les demandes passées
 -- par la base : une seule règle, deux chemins.
-create or replace function public.machine_trust(m uuid)
-returns table (
-  device_id  uuid,
-  user_id    uuid,
-  user_name  text,
-  public_key text,
-  project_id uuid,
-  level      int,
-  commands   boolean
-)
+create or replace function public.machine_rights(m uuid)
+returns table (user_id uuid, user_name text, project_id uuid, level int, commands boolean)
 language plpgsql stable security definer set search_path = public as $$
 begin
   if public.is_revoked() or not exists (
@@ -92,9 +106,7 @@ begin
     where pr.machine_id = m
   ),
   who as (
-    select ps.pid, auth.uid() as uid from ps
-    union
-    select ps.pid, om.user_id from ps
+    select ps.pid, om.user_id as uid from ps
       join project_shares s on s.project_id = ps.pid
       join org_members om on om.org_id = s.org_id
     where om.user_id is not null
@@ -107,19 +119,39 @@ begin
     select who.pid, who.uid,
            public.access_level(who.uid, who.pid) as lvl,
            public.access_commands(who.uid, who.pid) as cmd
-    from who
+    from who where who.uid <> auth.uid()
   )
-  select d.id, d.user_id,
-         coalesce((select nullif(pf.name, '') from profiles pf where pf.id = d.user_id),
-                  (select pf.email from profiles pf where pf.id = d.user_id), ''),
-         d.public_key, r.pid,
-         -- Le compte de la machine a tout : c'est lui qui la tient.
-         case when r.uid = auth.uid() then 4 else r.lvl end,
-         case when r.uid = auth.uid() then true else r.cmd end
+  -- Le compte de la machine a tout : c'est lui qui la tient.
+  select auth.uid(), '', ps.pid, 4, true from ps
+  union all
+  select r.uid,
+         coalesce((select coalesce(nullif(pf.name, ''), pf.email) from profiles pf where pf.id = r.uid), ''),
+         r.pid, r.lvl, r.cmd
   from rights r
-    join device_keys d on d.user_id = r.uid and d.revoked_at is null
-  where r.uid = auth.uid() or r.lvl >= 1;
+  where r.lvl >= 1;
 end $$;
 
-revoke execute on function public.machine_trust(uuid) from public, anon;
-grant  execute on function public.machine_trust(uuid) to authenticated;
+-- **Et les clés à reconnaître** : celles, en cours, des comptes qui ont un
+-- droit ici, et celles des relais (`user_id` vide).
+create or replace function public.machine_keys(m uuid)
+returns table (device_id uuid, user_id uuid, public_key text)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if public.is_revoked() or not exists (
+    select 1 from machines x where x.id = m and x.user_id = auth.uid()
+  ) then
+    return;
+  end if;
+  return query
+  select d.id, d.user_id, d.public_key from device_keys d
+  where d.revoked_at is null
+    and d.user_id in (select r.user_id from public.machine_rights(m) r)
+  union all
+  select k.id, null::uuid, k.public_key from relay_keys k
+  where k.revoked_at is null;
+end $$;
+
+revoke execute on function public.machine_rights(uuid) from public, anon;
+revoke execute on function public.machine_keys(uuid)   from public, anon;
+grant  execute on function public.machine_rights(uuid) to authenticated;
+grant  execute on function public.machine_keys(uuid)   to authenticated;

@@ -16,6 +16,7 @@ mod fsx;
 mod icon;
 mod git;
 mod gate;
+mod tunnel;
 mod held;
 mod jobs;
 mod jsonfile;
@@ -404,6 +405,9 @@ pub fn run() {
             gate::gate_trust_set,
             gate::gate_reply,
             gate::gate_port,
+            tunnel::tunnel_start,
+            tunnel::tunnel_stop,
+            tunnel::tunnel_status,
             projects::list_projects,
             projects::get_project,
             projects::add_project,
@@ -610,6 +614,8 @@ pub fn run() {
             // An agent must never outlive the application.
             if let tauri::RunEvent::Exit = event {
                 link::retire(handle);
+                // cloudflared ne survit pas au service.
+                tunnel::stop();
                 if let Some(state) = handle.try_state::<agent::AgentState>() {
                     agent::shutdown(&state);
                 }

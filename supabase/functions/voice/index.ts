@@ -23,6 +23,7 @@
 // Voir `docs/vocal.md`.
 
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import { relay } from "./relay.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 /** Sert seulement à vérifier le jeton : rien ne se lit ni ne s'écrit avec. */
@@ -865,6 +866,26 @@ async function send(
     }
   }
 
+  const on = model ? `, avec ${plain(model.name)}` : "";
+
+  // **Par la porte du poste d'abord** (`relay.ts`), quand son tunnel est
+  // relié ; sinon, ou s'il ne répond pas, par la base comme avant.
+  const via = await relay(user, actorOf(user), project.machine_id, {
+    kind: "message",
+    project_id: project.id,
+    conversation_id: (row.conversation_id as string | undefined) ?? null,
+    payload: row.payload as Record<string, unknown>,
+  });
+  if (via) {
+    if (!via.ok) throw new Error(`Le PC a refusé : ${via.error}`);
+    const said = !text
+      ? `${where[0].toUpperCase()}${where.slice(1)} passe sur ${plain(model!.name)}${current === model!.value ? " (c'était déjà lui)" : ""}.`
+      : via.accepted
+        ? `Transmis à ${where} du projet « ${project.name} »${on}. Le PC l'a reçu et s'en occupe.`
+        : `Transmis à ${where} du projet « ${project.name} »${on}. L'agent s'y met.`;
+    return stuck ? `${said} ${stuck}` : said;
+  }
+
   const ins = await user
     .from("requests")
     .insert({ project_id: project.id, kind: "message", ...row })
@@ -872,7 +893,6 @@ async function send(
     .single();
   if (ins.error) throw refusal(ins.error, "écrire");
 
-  const on = model ? `, avec ${plain(model.name)}` : "";
   if (!text) {
     const already = current === model!.value ? " (c'était déjà lui)" : "";
     return await settle(user, ins.data.id, project, {
@@ -1012,6 +1032,16 @@ async function rename(user: Db, args: { conversation_id?: string; titre?: string
   if (!c.data) throw new Error("Conversation introuvable : relis voir_conversations.");
   const project = await projectOf(user, c.data.project_id);
   if (!project) throw new Error("Projet introuvable : relis voir_conversations.");
+  const via = await relay(user, actorOf(user), project.machine_id, {
+    kind: "rename",
+    project_id: project.id,
+    conversation_id: c.data.id,
+    payload: { title },
+  });
+  if (via) {
+    if (!via.ok) throw new Error(`Le PC a refusé : ${via.error}`);
+    return `« ${c.data.title || "Sans titre"} » s'appelle maintenant « ${title} ».`;
+  }
   const ins = await user
     .from("requests")
     .insert({
@@ -1036,6 +1066,15 @@ async function note(user: Db, args: { projet_id?: string; texte?: string }) {
   if (!text) throw new Error("texte vide.");
   const project = await projectOf(user, args.projet_id ?? "");
   if (!project) throw new Error("Projet introuvable : relis voir_conversations.");
+  const via = await relay(user, actorOf(user), project.machine_id, {
+    kind: "note",
+    project_id: project.id,
+    payload: { text },
+  });
+  if (via) {
+    if (!via.ok) throw new Error(`Le PC a refusé : ${via.error}`);
+    return `Noté dans les notes de « ${project.name} ».`;
+  }
   const ins = await user
     .from("requests")
     .insert({ project_id: project.id, kind: "note", payload: { text } });
@@ -1296,12 +1335,19 @@ async function answer(user: Db, m: Rpc): Promise<unknown | null> {
   }
 }
 
+/** Qui parle, pour chaque client : le relais le nomme au poste (`relay.ts`). */
+const actors = new WeakMap<Db, string>();
+const actorOf = (user: Db) => actors.get(user) ?? "";
+
 async function userOf(req: Request): Promise<Db | null> {
   const auth = req.headers.get("authorization") ?? "";
   if (!/^bearer\s+/i.test(auth)) return null;
   const token = auth.replace(/^bearer\s+/i, "").trim();
   const r = await admin.auth.getUser(token);
-  return r.error || !r.data.user ? null : dbFor(token);
+  if (r.error || !r.data.user) return null;
+  const db = dbFor(token);
+  actors.set(db, r.data.user.id);
+  return db;
 }
 
 Deno.serve(async (req) => {
