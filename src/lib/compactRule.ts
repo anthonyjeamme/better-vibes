@@ -44,6 +44,14 @@ export interface Weight {
   used: number;
   /** L'horodatage de ce tour. `0` quand le fil n'a pas parlé depuis l'ouverture. */
   at: number;
+  /**
+   * Le dernier tour fini était un compactage, sans tour normal depuis.
+   *
+   * `used` date alors d'avant la coupe : un compactage ne renvoie pas de
+   * décompte. Sans ce garde, la règle de taille relisait ce vieux poids et
+   * relançait `/compact` chaque minute sur un fil déjà résumé.
+   */
+  compacted?: boolean;
 }
 
 /** Ce que les réglages du projet décident du compactage automatique. */
@@ -65,6 +73,9 @@ export type Why = "size" | "idle";
  * voulu couper, et c'est elle que la ligne « auto » doit nommer au survol.
  */
 export function whyCompact(w: Weight, rule: Rule, now: number): Why | null {
+  // Rien de neuf depuis le dernier résumé : ni la taille ni le silence n'ont
+  // de quoi couper. Avant les deux règles, parce que le poids lu est périmé.
+  if (w.compacted) return null;
   if (rule.ceiling > 0 && w.used >= rule.ceiling) return "size";
   if (rule.idle <= 0 || !w.at || w.used < rule.floor) return null;
 

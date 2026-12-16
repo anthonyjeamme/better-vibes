@@ -101,7 +101,7 @@ export async function sweep(projectId: string) {
     // qui on peut parler sans rien lui prendre.
     if (st.status !== "ready" || st.inFlight > 0 || st.queued.length > 0) continue;
 
-    const { used = 0, at = 0 } = st.usage;
+    const { used = 0, at = 0, compacted = false } = st.usage;
 
     /**
      * **Deux raisons de compacter, et la première pèse cinq fois la seconde.**
@@ -123,7 +123,7 @@ export async function sweep(projectId: string) {
      * Le partage des bornes est dans `lib/compactRule` : c'est la seule partie
      * décidable sans processus ni réglages, donc la seule qu'un banc tienne.
      */
-    const why = whyCompact({ used, at }, { idle, ceiling, floor }, now);
+    const why = whyCompact({ used, at, compacted }, { idle, ceiling, floor }, now);
     if (!why) continue;
 
     running.add(c.id);

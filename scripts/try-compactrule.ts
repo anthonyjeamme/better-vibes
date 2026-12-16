@@ -15,7 +15,7 @@
  * banc qui ne vérifie que les déclenchements laisse passer exactement le défaut
  * qu'on a payé.
  */
-import { whyCompact, COLD_TTL, type Rule } from "../src/lib/compactRule.ts";
+import { whyCompact, COLD_TTL, type Rule, type Weight } from "../src/lib/compactRule.ts";
 
 const MIN = 60_000;
 const NOW = 1_700_000_000_000;
@@ -34,7 +34,7 @@ function check(name: string, ok: boolean, detail = "") {
 /** Un fil de `used` jetons dont le dernier tour date de `min` minutes. */
 const silent = (used: number, min: number) => ({ used, at: NOW - min * MIN });
 
-function want(name: string, w: { used: number; at: number }, rule: Rule, expect: string | null) {
+function want(name: string, w: Weight, rule: Rule, expect: string | null) {
   const got = whyCompact(w, rule, NOW);
   check(name, got === expect, `attendu ${expect ?? "rien"}, obtenu ${got ?? "rien"}`);
 }
@@ -82,6 +82,25 @@ want("trop gros et froid : on coupe quand même", silent(400_000, 600), BOTH, "s
 want("trop gros et qui vient de parler", silent(400_000, 0), BOTH, "size");
 want("les deux vraies : la taille nomme la coupe", silent(400_000, 55), BOTH, "size");
 want("sous la taille, le silence reprend la main", silent(250_000, 55), BOTH, "idle");
+
+/* --- juste après un compactage : le poids lu date d'avant la coupe
+ *
+ * Vu sur un fil v3 : 641 000 jetons, seuil à 600 000. Le compactage ramène le
+ * fil à 33 000, mais rien ne renvoie de décompte, et le balayage relit 641 000
+ * chaque minute — un résumé du résumé, puis dix « Not enough messages ». */
+
+const SIZE_600: Rule = { idle: 50, ceiling: 600_000, floor: 200_000 };
+const justCompacted = (used: number, min: number) => ({ ...silent(used, min), compacted: true });
+
+want("compacté, poids périmé au-dessus du seuil : on ne relance pas", justCompacted(641_017, 1), SIZE_600, null);
+want("compacté, et dix minutes plus tard non plus", justCompacted(641_017, 10), SIZE_600, null);
+want("compacté puis silencieux : le silence ne relance pas non plus", justCompacted(641_017, 55), SIZE_600, null);
+want(
+  "un tour normal a suivi, toujours trop gros : on coupe",
+  { ...silent(641_017, 1), compacted: false },
+  SIZE_600,
+  "size"
+);
 
 /* --- l'horloge du panneau, qui n'avance qu'à la minute */
 

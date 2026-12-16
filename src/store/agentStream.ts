@@ -353,6 +353,18 @@ export interface Usage {
    * rather than insist.
    */
   at?: number;
+
+  /**
+   * Le dernier tour fini était un `/compact`, et aucun tour normal n'a suivi.
+   *
+   * `used` ne le sait pas : un compactage ne renvoie pas de décompte, si bien
+   * que le poids d'avant la coupe reste affiché jusqu'au tour suivant. Le
+   * balayage relisait ce poids, le trouvait encore au-dessus du seuil, et
+   * relançait `/compact` chaque minute — un résumé du résumé, puis dix « Not
+   * enough messages to compact » d'affilée. Tant que ce drapeau tient, il n'y a
+   * rien de neuf à compacter. Un tour normal qui finit l'éteint.
+   */
+  compacted?: boolean;
 }
 
 export interface StreamState {
@@ -1490,6 +1502,12 @@ function wire(): Promise<unknown> {
       /** Combien de relances ce fil avait déjà consommées avant celle-ci. */
       let tries = 0;
       const u = t.usage;
+      /**
+       * Un `/compact` qui finit lève le drapeau, un tour normal l'éteint — voir
+       * `Usage.compacted`. Même un `/compact` refusé le lève : il n'y avait déjà
+       * rien à couper, et rien n'a été ajouté depuis.
+       */
+      const compacted = before.commandTurn === COMPACT;
       // The stamp goes on even when the turn carried no tally: a turn that ends
       // is a call that was made, so the cache was refreshed whether or not
       // anyone told us what it cost. Dating only the turns that report would
@@ -1504,8 +1522,9 @@ function wire(): Promise<unknown> {
             cacheWrite: (before.usage.cacheWrite ?? 0) + u.cacheWrite,
             turns: (before.usage.turns ?? 0) + 1,
             at: Date.now(),
+            compacted,
           }
-        : { ...before.usage, at: Date.now() };
+        : { ...before.usage, at: Date.now(), compacted };
       localStorage.setItem(USAGE(key), JSON.stringify(usage));
 
       set(key, {
