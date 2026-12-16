@@ -1,5 +1,5 @@
-Codex arrive comme second moteur, à côté de Claude Code.
-À l'accueil, on choisit Claude Code, Codex, ou les deux.
-Un tour coupé se relance avec le bouton « Reprendre ».
-Slack : un message ouvre une conversation, et la réponse revient dans son fil.
-Le travail continue en arrière-plan quand on ferme les fenêtres.
+Archiver une conversation : elle quitte les onglets sans rien perdre.
+Les conversations archivées se retrouvent par l'icône d'archive, avec une recherche dans tout l'historique du projet.
+Le téléphone et l'assistant vocal savent aussi archiver, désarchiver et chercher.
+Écrire dans une conversation archivée la remet dans la liste.
+Le poste prépare une connexion directe avec le téléphone, signée par une clé propre à chaque appareil.
