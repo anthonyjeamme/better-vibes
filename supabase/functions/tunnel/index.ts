@@ -35,10 +35,18 @@ const CF_ACCOUNT = Deno.env.get("CF_ACCOUNT_ID") ?? "";
 const CF_ZONE = Deno.env.get("CF_ZONE_ID") ?? "";
 const DOMAIN = Deno.env.get("TUNNEL_DOMAIN") ?? "bettervibes.app";
 
+// Le poste appelle depuis sa fenêtre de service, une page web : le navigateur
+// demande d'abord la permission (OPTIONS). Sans réponse, rien ne part.
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "authorization, apikey, content-type, x-client-info",
+  "access-control-allow-methods": "POST, OPTIONS",
+};
+
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: { "content-type": "application/json; charset=utf-8", ...CORS },
   });
 
 async function cf<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -73,6 +81,7 @@ function secret() {
 const hostOf = (s: string) => `tunnel-${s}.${DOMAIN}`;
 
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (req.method !== "POST") return json(405, { error: "POST" });
   const jwt = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
   const who = await admin.auth.getUser(jwt);
