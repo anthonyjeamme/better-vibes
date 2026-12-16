@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Session } from "@supabase/supabase-js";
+import { Devices } from "./Devices";
 import { Archive, ArchiveRestore, Check, ChevronDown, ListChecks, Paperclip, Plus, Send, Smartphone, Users, X } from "lucide-react";
 import {
   supabase,
@@ -123,7 +124,8 @@ type Route =
   | { screen: "notes"; project: string }
   | { screen: "orgs" }
   | { screen: "org"; id: string }
-  | { screen: "shares" };
+  | { screen: "shares" }
+  | { screen: "devices" };
 
 function useRoute(): [Route, (r: Route, replace?: boolean) => void] {
   const [route, setRoute] = useState<Route>(
@@ -230,6 +232,13 @@ function Signed({ email }: { email: string }) {
         ),
       };
     }
+  }
+  if (route.screen === "devices") {
+    screen = {
+      title: "Mes appareils",
+      subtitle: "Ceux qui parlent en direct aux postes en ton nom",
+      body: <Devices />,
+    };
   }
   if (route.screen === "shares") {
     screen = {
@@ -609,6 +618,13 @@ function homeScreen(
 
         {/* Avec qui l'on travaille, et ce qu'on leur ouvre. */}
         <section className="card list">
+          <button className="row" onClick={() => go({ screen: "devices" })}>
+            <span className="lead">
+              <Smartphone size={14} strokeWidth={1.75} />
+            </span>
+            <span className="row-title">Mes appareils</span>
+            <span className="chevron">›</span>
+          </button>
           <button className="row" onClick={() => go({ screen: "orgs" })}>
             <span className="lead">
               <Users size={14} strokeWidth={1.75} />

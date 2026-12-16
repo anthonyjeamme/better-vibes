@@ -161,6 +161,7 @@ tout passe par la base comme avant.
   questions : elles passent par la base.
 - Un tunnel dont la machine est révoquée reste chez Cloudflare (sans adresse
   publiée, et la porte n'admet plus personne pour elle) : à balayer.
-- Pas d'écran pour voir et révoquer ses appareils : `revoke_device(id)` en
-  attendant.
+- Révoquer une clé (app mobile, « Mes appareils ») coupe le direct, pas la
+  session Supabase de l'appareil : s'il est encore connecté, il en tirera une
+  autre. Pour un appareil perdu, changer aussi le mot de passe.
 - Pas de limite de débit sur les refus : à poser côté Cloudflare.
