@@ -97,6 +97,7 @@ const INSTRUCTIONS = `Better Vibes fait travailler des agents de code sur les PC
 - Ne lis jamais d'identifiant à voix haute. Parle des conversations par leur titre, des projets par leur nom.
 - Pour dire où en est une conversation, résume en une ou deux phrases ; il peut demander le détail.
 - Quand une conversation attend sa réponse (un plan, une question, une permission, une publication), lire_conversation en rend le contenu : lis-le-lui, en entier pour un plan, puis demande ce qu'il décide. Ne réponds avec repondre qu'après sa décision dite à voix haute, jamais de toi-même — même pour un choix qui te paraît évident.
+- Tant qu'une conversation attend sa réponse, tout ce que tu y envoies (envoyer compris) est pris comme cette réponse : il n'y a pas de message « à côté ». Ne dépose donc rien dans une conversation en attente sans que l'humain ait tranché ; pour un autre sujet, prends une autre conversation.
 - Pour un plan : redis-lui chaque décision et l'option recommandée (la première) ; s'il ne dit rien sur une décision, c'est la recommandation qui part.
 - Le modèle : chaque conversation a le sien, listé par voir_conversations avec les modèles disponibles et leur identifiant exact. S'il demande un modèle précis (« avec Fable 5.2 »), passe modele à envoyer : pour une nouvelle conversation, ou pour en changer dans une existante (sans texte, ça change le modèle sans rien demander à l'agent). Sans demande de sa part, ne mets pas modele : c'est le modèle par défaut de l'app, ou celui déjà en place, qui travaille.
 - Un projet peut déclarer des commandes (« volet », « état des volets »…) : de petits gestes qui s'exécutent sur le PC et rendent un résultat, sans agent. voir_commandes les liste avec leurs paramètres ; lancer_commande en exécute une et rend sa sortie. Pour un geste concret qu'une commande couvre, lance-la plutôt que d'écrire à un agent.`;
@@ -136,7 +137,7 @@ const TOOLS = [
     name: "envoyer",
     title: "Envoyer une demande",
     description:
-      "Envoie une demande à un agent : dans une conversation existante (conversation_id), ou dans une nouvelle conversation d'un projet (projet_id, sans conversation_id). Si l'agent est en plein travail, la demande se glisse dans son tour. Avec modele, la conversation passe sur ce modèle avant la demande ; dans une conversation existante, modele sans texte change seulement le modèle. Rend vite : « transmis », ou que le PC ne l'a pas encore prise.",
+      "Envoie une demande à un agent : dans une conversation existante (conversation_id), ou dans une nouvelle conversation d'un projet (projet_id, sans conversation_id). Si l'agent est en plein travail, la demande se glisse dans son tour. Si la conversation attend une réponse à un plan, une question ou une publication, le texte EST cette réponse, tel quel, comme ce qu'on tape dans l'app : l'agent le lit comme une validation, une correction ou un refus selon ce qu'il dit (« vas-y, mais sans le cache », « non, refais l'étape 2 »). Pour valider avec des choix précis, refuser explicitement, ou répondre à une permission, prends plutôt repondre. Avec modele, la conversation passe sur ce modèle avant la demande ; dans une conversation existante, modele sans texte change seulement le modèle. Rend vite : « transmis », ou que le PC ne l'a pas encore prise.",
     inputSchema: {
       type: "object",
       properties: {
@@ -179,7 +180,7 @@ const TOOLS = [
     name: "repondre",
     title: "Répondre à l'agent",
     description:
-      "Répond à ce qu'un agent attend — plan, question, permission, publication — exactement comme l'app mobile. Uniquement après que l'humain a dit sa décision. Plan : valider (vrai/faux), choix (le numéro d'option pris pour chaque décision, dans l'ordre ; absent = la recommandation), texte = commentaire ou correction. Question : option (son numéro) et/ou texte pour une réponse libre. Permission ou publication : option (son numéro).",
+      "Répond à ce qu'un agent attend — plan, question, permission, publication — exactement comme l'app mobile. Uniquement après que l'humain a dit sa décision. Plan : valider (vrai/faux), choix (le numéro d'option pris pour chaque décision, dans l'ordre ; absent = la recommandation), texte = commentaire ou correction. Question : option (son numéro) et/ou texte pour une réponse libre. Permission ou publication : option (son numéro). À préférer à envoyer dès qu'une décision est structurée (valider/refuser, choix numérotés) ; envoyer, lui, passe une phrase libre comme réponse.",
     inputSchema: {
       type: "object",
       properties: {
@@ -824,6 +825,18 @@ async function send(
     (row.payload as Record<string, unknown>).config = { model: model.value };
   }
 
+  // **Un plan, une question ou une publication en attente : le texte y
+  // répond**, comme ce qu'on tape dans l'app à ce moment-là (`Conversations.tsx`,
+  // l'envoi quand `s.ask` est ouvert). Déposé en message, il se glissait à
+  // côté : l'agent le lisait, mais restait bloqué sur sa demande, figée à
+  // l'écran.
+  let stuck = "";
+  if (text && args.conversation_id) {
+    const r = await answerPending(user, args.conversation_id, project, text, where, model);
+    if (r.done) return r.done;
+    stuck = r.stuck ?? "";
+  }
+
   // **La même demande, déjà déposée et pas encore prise, ne repart pas.** Sur
   // un PC lent on répond « pas encore pris » ; l'assistant la renvoyait, et
   // c'étaient deux fils pour un seul travail, ou deux fois le même message.
@@ -868,11 +881,101 @@ async function send(
       late: `Changement de modèle déposé pour ${where}, pas encore fait. Si ça dure, better-vibes sur le PC n'est peut-être pas à jour.`,
     });
   }
-  return await settle(user, ins.data.id, project, {
+  const said = await settle(user, ins.data.id, project, {
     done: `Transmis à ${where} du projet « ${project.name} »${on}. L'agent s'y met.`,
     offline: `Déposé pour ${where} du projet « ${project.name} »${on}, mais le PC est éteint ou better-vibes est fermé : ça partira à sa réouverture.`,
     late: `Déposé pour ${where} du projet « ${project.name} »${on}. Le PC ne l'a pas encore pris : il la prendra dès qu'il pourra. Ne la renvoie pas, elle partirait en double.`,
   });
+  return stuck ? `${said} ${stuck}` : said;
+}
+
+const WHAT: Record<Exclude<Genre, "permission">, string> = {
+  plan: "au plan",
+  question: "à la question",
+  push: "à la demande de publication",
+};
+
+/**
+ * Le texte d'`envoyer`, pris comme réponse à ce que l'agent attend — plan,
+ * question, publication —, tel quel : c'est ce que fait l'app quand on tape
+ * pendant qu'une demande est ouverte, et l'agent lit « ok mais sans le
+ * cache » comme une validation avec remarque, « non » comme un refus. Une
+ * permission, elle, ne se répond que par une de ses options (`repondre`) : le
+ * texte part alors en message, comme avant.
+ *
+ * Rend `done` si c'est répondu (ou déjà répondu par le même texte), `stuck`
+ * si une demande attend mais que ce compte n'a pas le droit d'y répondre.
+ */
+async function answerPending(
+  user: Db,
+  conversation: string,
+  project: Project,
+  text: string,
+  where: string,
+  model: { value: string; name: string } | null
+): Promise<{ done?: string; stuck?: string }> {
+  const a = await user
+    .from("asks")
+    .select("id,question,options,answer")
+    .eq("conversation_id", conversation)
+    .order("created_at");
+  const rows = ((a.data ?? []) as (AskRow & { answer: string | null })[]).filter(
+    (q) => genreOf(q) !== "permission"
+  );
+  // Répondue avec ce même texte, pas encore appliquée par le PC : l'assistant
+  // renvoie quand on lui dit « pas encore pris » ; ça ne repart pas.
+  const twin = rows.find((q) => {
+    if (!q.answer) return false;
+    try {
+      return ((JSON.parse(q.answer) as { text?: string }).text ?? "").trim() === text;
+    } catch {
+      return q.answer.trim() === text;
+    }
+  });
+  if (twin) {
+    return { done: `Déjà transmis comme réponse dans ${where} : le PC ne l'a pas encore appliqué. Rien n'a été renvoyé.` };
+  }
+  const q = rows.find((x) => x.answer === null);
+  if (!q) return {};
+  const what = WHAT[genreOf(q) as Exclude<Genre, "permission">];
+  if ((await levelOf(user, project.id)) < 3) {
+    return {
+      stuck: `Attention : l'agent attend toujours une réponse ${what}, et ce compte n'a pas le droit d'y répondre — c'est un admin de l'organisation qui le donne.`,
+    };
+  }
+
+  // Le modèle d'abord, seul : le poste le pose comme un changement sans texte.
+  if (model) {
+    const m = await user.from("requests").insert({
+      project_id: project.id,
+      kind: "message",
+      conversation_id: conversation,
+      payload: { config: { model: model.value } },
+    });
+    if (m.error) throw refusal(m.error, "écrire");
+  }
+
+  const up = await user
+    .from("asks")
+    .update({
+      answer: JSON.stringify({ text, picked: null, source: SOURCE }),
+      answered_at: new Date().toISOString(),
+    })
+    .eq("id", q.id)
+    .is("answer", null)
+    .select("id");
+  if (up.error) throw new Error(up.error.message);
+  // Tranchée ailleurs entre-temps : le texte part en message, comme avant.
+  if (!up.data?.length) return {};
+
+  const said = `Pris comme réponse ${what}`;
+  return {
+    done: await settleAsk(q.id, project, user, {
+      done: `${said} dans ${where}. L'agent reprend.`,
+      offline: `${said}, posé pour ${where}, mais le PC est éteint ou better-vibes est fermé : l'agent ne l'attend sans doute plus.`,
+      late: `${said}, posé pour ${where}. Le PC ne l'a pas encore appliqué.`,
+    }),
+  };
 }
 
 /** Attend un peu que le poste prenne la demande : il l'efface une fois faite,

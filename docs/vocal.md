@@ -62,6 +62,14 @@ qu'il ne fait pas, chaque décision et ses options numérotées), ou la question
 et ses options. `repondre` y répond comme l'app mobile : il remplit `answer`
 dans `asks`, le poste l'applique et efface la ligne. Rien de neuf côté PC.
 
+`envoyer` dans une conversation qui attend un plan, une question ou une
+publication y répond avec son texte, tel quel — comme ce qu'on tape dans
+l'app à ce moment-là : l'agent le lit comme validation, correction ou refus.
+Avant, le texte partait en message à côté et la demande restait figée. Une
+permission ne se répond que par `repondre` : là, le texte part toujours en
+message. Un compte qui n'a pas le droit de répondre (niveau < 3) voit son
+texte partir en message, avec l'avertissement que l'agent attend toujours.
+
 ## Le modèle
 
 `voir_conversations` dit le modèle de chaque conversation et, par projet, les
