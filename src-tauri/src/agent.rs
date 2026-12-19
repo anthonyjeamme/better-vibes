@@ -53,10 +53,6 @@ pub struct Agent {
     session: Arc<dyn Session>,
     /// `claude` ou `codex` : retenu avec le pointeur, pour rouvrir chez le bon.
     pub provider: String,
-    /// The agent's text accumulated over the current turn.
-    /// Lets a turn be **self-sufficient**: its end carries what was said,
-    /// without the interface having to rebuild it.
-    turn_text: Arc<Mutex<String>>,
     /// The session's folder, to know whether a start request is about the same
     /// thing.
     pub cwd: String,
@@ -110,15 +106,18 @@ fn turn_began(conversation: &str) {
         .or_insert(0) += 1;
 }
 
-fn turn_ended(conversation: &str) {
+fn turn_ended(conversation: &str) -> u32 {
     if let Some(m) = held(&TURNING).as_mut() {
         if let Some(n) = m.get_mut(conversation) {
             *n = n.saturating_sub(1);
-            if *n == 0 {
+            if *n > 0 {
+                return *n;
+            } else {
                 m.remove(conversation);
             }
         }
     }
+    0
 }
 
 /// Les conversations qui ont un tour en cours, avec combien.
@@ -1109,7 +1108,6 @@ struct AppHost {
     project_id: String,
     /// L'identifiant nu, celui que l'interface écoute.
     conversation: String,
-    turn_text: Arc<Mutex<String>>,
     epoch: u64,
     /// Le fournisseur de la session : ses réglages annoncés en route gardent
     /// les modèles des autres dans le sélecteur.
@@ -1117,12 +1115,41 @@ struct AppHost {
 }
 
 impl Host for AppHost {
+    fn turn_started(&self, spontaneous: bool) {
+        turn_began(&self.conversation);
+        let _ = self.app.emit("agent://turn-start", json!({
+            "conversation": self.conversation, "spontaneous": spontaneous
+        }));
+    }
+
+    fn turn_finished(&self, outcome: &agents::TurnOutcome, text: &str, spontaneous: bool) {
+        let remaining = turn_ended(&self.conversation);
+        if remaining == 0 {
+            self.app.state::<crate::mcp::McpServer>().release_turn(&self.conversation);
+        }
+        let mut payload = match outcome {
+            Ok(done) => json!({
+                "ok": true, "stopReason": done.stop_reason, "usage": done.usage,
+            }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        };
+        payload["text"] = json!(text);
+        payload["remaining"] = json!(remaining);
+        payload["spontaneous"] = json!(spontaneous);
+        let _ = self.app.emit("agent://turn-end", json!({
+            "conversation": self.conversation, "turn": payload
+        }));
+    }
+
+    fn turn_text(&self, id: &str, text: String, spontaneous: bool) {
+        let _ = self.app.emit("agent://event", json!({
+            "conversation": self.conversation,
+            "event": { "kind": "text", "text": text, "turnId": id, "spontaneous": spontaneous }
+        }));
+    }
+
     fn event(&self, event: Event) {
         let event = match event {
-            Event::Text { text } => {
-                held(&self.turn_text).push_str(&text);
-                Event::Text { text }
-            }
             // La liste que pousse l'agent ne connaît que ses propres modèles :
             // sans les autres, choisir Codex disparaîtrait au premier
             // changement d'effort.
@@ -1629,14 +1656,12 @@ fn boot(
     );
 
     let epoch = NEXT_EPOCH.fetch_add(1, Ordering::SeqCst);
-    let turn_text = Arc::new(Mutex::new(String::new()));
     let host = Arc::new(AppHost {
         app: app.clone(),
         project_id: project_id.to_string(),
         // The bare id, not the composite key: that's the one the interface
         // listens on.
         conversation: conversation.to_string(),
-        turn_text: turn_text.clone(),
         epoch,
         provider: provider_id.clone(),
     });
@@ -1681,7 +1706,6 @@ fn boot(
     let agent = Agent {
         session: started.session,
         provider: provider_id,
-        turn_text,
         cwd: cwd.clone(),
         info: info.clone(),
     };
@@ -1926,25 +1950,12 @@ pub async fn agent_prompt(
     let session = live_session(&app, &state, &project_id, &conversation).await?;
     reassert_pointer(&app, &key, &session.session_id());
 
-    // New turn, new text.
-    let turn_text = held(&state.0)
-        .get(&key)
-        .map(|a| a.turn_text.clone())
-        .ok_or("aucune session ouverte pour cette conversation")?;
-    held(&turn_text).clear();
-
     // The situation goes out **at the head of every turn**, never in the system
     // prompt: it must be fresh. **Sauf quand il n'y a pas de situation** : avec
     // `bare`, ce qui part doit partir tel quel, au premier caractère près — une
     // commande qui n'est plus en tête n'est plus une commande.
     let context = (!bare).then_some(head);
     let rx = session.prompt(context.as_deref(), &text)?;
-
-    // Le départ du tour, diffusé à toutes les fenêtres comme sa fin l'est
-    // déjà. Compté avant d'être annoncé : une fenêtre qui demande
-    // `agent_turning` entre les deux doit déjà le trouver.
-    turn_began(&conversation);
-    let _ = app.emit("agent://turn-start", json!({ "conversation": conversation }));
 
     // A turn can last minutes: we don't block the command.
     let convo = conversation.clone();
@@ -1954,40 +1965,11 @@ pub async fn agent_prompt(
             let session = session.clone();
             move || session.last_heard()
         };
-        let outcome = wait_turn(&rx, heard, &pid, &convo, MUTE);
-        let said = held(&turn_text).clone();
-        let payload = match outcome {
-            Ok(Ok(done)) => json!({
-                "ok": true,
-                "stopReason": done.stop_reason,
-                "usage": done.usage,
-                "text": said
-            }),
-            Ok(Err(e)) => json!({ "ok": false, "error": e, "text": said }),
-            Err(RecvTimeoutError::Disconnected) => {
-                json!({ "ok": false, "error": "l'agent s'est arrêté", "text": said })
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                // L'attente est finie : la session ne doit plus se croire
-                // occupée par ce tour, sans quoi elle ne serait jamais recyclée.
-                session.forget_turn();
-                json!({
-                    "ok": false,
-                    "error": format!(
-                        "tour sans réponse — plus un mot de l'agent depuis {} minutes",
-                        MUTE.as_secs() / 60
-                    ),
-                    "text": said
-                })
-            }
-        };
-        turn_ended(&convo);
-        // Plus aucun tour : une question encore « en attente » côté outil n'a
-        // plus personne pour recevoir sa réponse — elle partira en message.
-        if !turning().contains_key(&convo) {
-            app.state::<crate::mcp::McpServer>().release_turn(&convo);
+        // Les événements sont émis dans l'ordre du flux, avant le réveil de
+        // ce thread. Il ne reste ici que la surveillance du silence.
+        if matches!(wait_turn(&rx, heard, &pid, &convo, MUTE), Err(RecvTimeoutError::Timeout)) {
+            session.forget_turn();
         }
-        let _ = app.emit("agent://turn-end", json!({ "conversation": convo, "turn": payload }));
     });
 
     Ok(())

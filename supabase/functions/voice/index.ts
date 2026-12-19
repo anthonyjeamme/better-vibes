@@ -557,7 +557,7 @@ async function searchConversations(user: Db, query: string, projet?: string) {
       }
       continue;
     }
-    partial.push(pr.name);
+    partial.push(`${pr.name} sur ${machines.get(pr.machine_id)?.name || pr.machine_id}`);
     const t = await user.from("conversations").select("id,transcript").eq("project_id", pr.id).eq("kind", "");
     const tx = new Map(
       ((t.data ?? []) as { id: string; transcript: unknown }[]).map((r) => [r.id, textOf(r.transcript)])

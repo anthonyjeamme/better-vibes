@@ -55,9 +55,9 @@ enum AskKind {
 
 struct Turn {
     id: Option<String>,
-    tx: Sender<TurnOutcome>,
-    /// Le cumul au départ du tour : son coût est la différence.
-    baseline: TurnUsage,
+    sink: crate::session::TurnSink,
+    translator: Translator,
+    usage: TurnUsage,
     /// Une erreur définitive annoncée pendant le tour (`error`).
     error: Option<Value>,
     /// Ce « tour » est un `/compact` : il finit avec le compactage.
@@ -72,9 +72,10 @@ struct State {
     model: Option<String>,
     effort: Option<String>,
     models: Vec<Model>,
-    turn: Option<Turn>,
+    turns: Vec<Turn>,
     total: TurnUsage,
-    translator: Translator,
+    // Une notification peut précéder la réponse de turn/start et son identifiant.
+    deferred: Option<Vec<(String, Value)>>,
 }
 
 struct Inner {
@@ -218,6 +219,87 @@ impl State {
     }
 }
 
+impl Turn {
+    fn new(host: &Arc<dyn Host>, tx: Option<Sender<TurnOutcome>>, id: Option<String>, compacting: bool) -> Self {
+        Self {
+            id, compacting, error: None, usage: TurnUsage::default(),
+            sink: crate::session::TurnSink::new(host, tx),
+            translator: Translator::default(),
+        }
+    }
+}
+
+impl State {
+    fn receive(&mut self, host: &Arc<dyn Host>, method: &str, p: &Value) {
+        if p.get("threadId").and_then(Value::as_str).is_some_and(|id| id != self.thread_id) {
+            return;
+        }
+        let id = p.pointer("/turn/id").or_else(|| p.get("turnId")).and_then(Value::as_str);
+        let mut index = match id {
+            Some(id) => self.turns.iter().position(|t| t.id.as_deref() == Some(id)),
+            None if method == "turn/completed" && self.turns.len() != 1 => None,
+            None => self.turns.len().checked_sub(1),
+        };
+        if index.is_none() && (method == "turn/started" || method == "item/agentMessage/delta") {
+            let Some(id) = id else { return };
+            if let Some(i) = self.turns.iter().position(|t| t.id.is_none()) {
+                self.turns[i].id = Some(id.into());
+                index = Some(i);
+            } else {
+                self.turns.push(Turn::new(host, None, Some(id.into()), false));
+                index = Some(self.turns.len() - 1);
+            }
+        }
+        if method == "thread/tokenUsage/updated" {
+            if let Some(total) = usage_total(p) {
+                let delta = usage_between(self.total, total);
+                self.total = total;
+                if let Some(i) = index {
+                    let u = &mut self.turns[i].usage;
+                    u.input += delta.input;
+                    u.output += delta.output;
+                    u.cache_read += delta.cache_read;
+                    u.cache_write += delta.cache_write;
+                }
+            }
+        }
+        let Some(i) = index else {
+            if id.is_none() || method == "thread/tokenUsage/updated" {
+                for event in Translator::default().notification(method, p) {
+                    host.event(event);
+                }
+            }
+            return;
+        };
+        let turn = &mut self.turns[i];
+        if method == "error" && !p.get("willRetry").and_then(Value::as_bool).unwrap_or(false) {
+            turn.error = Some(p.get("error").unwrap_or(p).clone());
+        }
+        for event in turn.translator.notification(method, p) {
+            turn.sink.record(&event);
+            match (turn.id.as_deref(), event) {
+                (Some(id), crate::Event::Text { text }) => host.turn_text(id, text, turn.sink.spontaneous()),
+                (_, event) => host.event(event),
+            }
+        }
+        let compacted = turn.compacting && method == "item/completed"
+            && p.pointer("/item/type").and_then(Value::as_str) == Some("contextCompaction");
+        if method == "turn/completed" || compacted {
+            let turn = self.turns.remove(i);
+            let status = if compacted { "completed" } else {
+                p.pointer("/turn/status").and_then(Value::as_str).unwrap_or("")
+            };
+            let usage = Some(turn.usage);
+            turn.sink.finish(match status {
+                "completed" => Ok(TurnDone { stop_reason: "end_turn".into(), usage }),
+                "interrupted" => Ok(TurnDone { stop_reason: "cancelled".into(), usage }),
+                _ => Err(p.pointer("/turn/error").filter(|e| !e.is_null()).cloned()
+                    .or(turn.error).unwrap_or_else(|| json!(format!("le tour a échoué ({status})")))),
+            });
+        }
+    }
+}
+
 impl Inner {
     fn handle(&self, msg: Incoming) {
         // Pour comprendre ce que Codex envoie vraiment : `BV_CODEX_TRACE=1`.
@@ -239,72 +321,12 @@ impl Inner {
             }
             return;
         }
-        let mut events = Vec::new();
-        let mut finished: Option<(Turn, TurnOutcome)> = None;
-        {
-            let mut st = lock(&self.state);
-            match method {
-                "turn/started" => {
-                    st.translator.turn_started();
-                    // Un `/compact` n'a pas reçu d'identifiant de tour en
-                    // réponse : on prend celui que Codex annonce, sans quoi
-                    // l'arrêt ne saurait pas quoi interrompre.
-                    let id = p.pointer("/turn/id").and_then(Value::as_str).map(str::to_string);
-                    if let Some(turn) = st.turn.as_mut().filter(|t| t.id.is_none()) {
-                        turn.id = id;
-                    }
-                }
-                "thread/tokenUsage/updated" => {
-                    if let Some(total) = usage_total(p) {
-                        st.total = total;
-                    }
-                }
-                "error" => {
-                    let retrying = p.get("willRetry").and_then(Value::as_bool).unwrap_or(false);
-                    if !retrying {
-                        if let Some(turn) = st.turn.as_mut() {
-                            turn.error = p.get("error").cloned().or_else(|| Some(p.clone()));
-                        }
-                    }
-                }
-                "turn/completed" => {
-                    if let Some(turn) = st.turn.take() {
-                        let status = p.pointer("/turn/status").and_then(Value::as_str).unwrap_or("");
-                        let usage = Some(usage_between(turn.baseline, st.total));
-                        let outcome = match status {
-                            "completed" => Ok(TurnDone { stop_reason: "end_turn".into(), usage }),
-                            "interrupted" => Ok(TurnDone { stop_reason: "cancelled".into(), usage }),
-                            _ => Err(p
-                                .pointer("/turn/error")
-                                .filter(|e| !e.is_null())
-                                .cloned()
-                                .or_else(|| turn.error.clone())
-                                .unwrap_or_else(|| json!(format!("le tour a échoué ({status})")))),
-                        };
-                        finished = Some((turn, outcome));
-                    }
-                }
-                // Un `/compact` demandé n'ouvre pas forcément de tour chez
-                // Codex : la fin du compactage est alors la fin de notre tour.
-                "item/completed"
-                    if p.pointer("/item/type").and_then(Value::as_str)
-                        == Some("contextCompaction")
-                        && st.turn.as_ref().is_some_and(|t| t.compacting) =>
-                {
-                    let turn = st.turn.take().expect("vérifié juste avant");
-                    let usage = Some(usage_between(turn.baseline, st.total));
-                    finished = Some((turn, Ok(TurnDone { stop_reason: "end_turn".into(), usage })));
-                }
-                _ => {}
-            }
-            events.extend(st.translator.notification(method, p));
+        let mut st = lock(&self.state);
+        if let Some(queue) = &mut st.deferred {
+            queue.push((method.to_owned(), p.clone()));
+            return;
         }
-        for e in events {
-            self.host.event(e);
-        }
-        if let Some((turn, outcome)) = finished {
-            let _ = turn.tx.send(outcome);
-        }
+        st.receive(&self.host, method, p);
     }
 
     fn ask(&self, id: Value, kind: AskKind) -> i64 {
@@ -478,9 +500,9 @@ impl Codex {
                 model: None,
                 effort: None,
                 models: vec![],
-                turn: None,
+                turns: vec![],
                 total: TurnUsage::default(),
-                translator: Translator::default(),
+                deferred: None,
             }),
             asks: Mutex::new(HashMap::new()),
             next_ask: AtomicI64::new(1),
@@ -492,8 +514,9 @@ impl Codex {
             peer.listen(BufReader::new(stdout), move |m| me.handle(m), move || {
                 // Codex est mort : un tour en cours ne finira jamais. On le
                 // dit tout de suite plutôt qu'après une demi-heure de silence.
-                if let Some(turn) = lock(&gone.state).turn.take() {
-                    let _ = turn.tx.send(Err(json!("Codex s'est arrêté en plein tour")));
+                let turns = std::mem::take(&mut lock(&gone.state).turns);
+                for turn in turns {
+                    turn.sink.finish(Err(json!("Codex s'est arrêté en plein tour")));
                 }
                 host.closed()
             });
@@ -717,19 +740,21 @@ impl CodexSession {
         let (tx, rx) = channel();
         let thread = {
             let mut st = lock(&inner.state);
-            if st.turn.is_some() {
+            if !st.turns.is_empty() {
                 return Err("un tour est déjà en cours".into());
             }
-            st.translator.turn_started();
-            st.turn = Some(Turn { id: None, tx, baseline: st.total, error: None, compacting: true });
+            st.turns.push(Turn::new(&inner.host, Some(tx), None, true));
             st.thread_id.clone()
         };
         inner.peer.touch();
         match inner.peer.request("thread/compact/start", json!({ "threadId": thread }), REQUEST_TIMEOUT) {
             Ok(_) => Ok(rx),
             Err(e) => {
-                lock(&inner.state).turn = None;
-                Err(error_text(&e))
+                let mut st = lock(&inner.state);
+                if let Some(i) = st.turns.iter().position(|t| t.compacting) {
+                    st.turns.remove(i).sink.finish(Err(e));
+                }
+                Ok(rx)
             }
         }
     }
@@ -756,11 +781,11 @@ impl Session for CodexSession {
         let (tx, rx) = channel();
         let params = {
             let mut st = lock(&inner.state);
-            if st.turn.is_some() {
+            if !st.turns.is_empty() {
                 return Err("un tour est déjà en cours".into());
             }
-            st.translator.turn_started();
-            st.turn = Some(Turn { id: None, tx, baseline: st.total, error: None, compacting: false });
+            st.turns.push(Turn::new(&inner.host, Some(tx), None, false));
+            st.deferred = Some(vec![]);
             json!({
                 "threadId": st.thread_id,
                 "input": input,
@@ -773,25 +798,24 @@ impl Session for CodexSession {
             })
         };
         inner.peer.touch();
-        match inner.peer.request("turn/start", params, REQUEST_TIMEOUT) {
-            Ok(v) => {
-                let id = v.pointer("/turn/id").and_then(Value::as_str).map(str::to_string);
-                if let Some(turn) = lock(&inner.state).turn.as_mut() {
-                    turn.id = id;
-                }
-                Ok(rx)
-            }
-            Err(e) => {
-                lock(&inner.state).turn = None;
-                Err(error_text(&e))
+        let result = inner.peer.request("turn/start", params, REQUEST_TIMEOUT);
+        let mut st = lock(&inner.state);
+        if let Some(i) = st.turns.iter().position(|t| !t.sink.spontaneous()) {
+            match result {
+                Ok(v) => st.turns[i].id = v.pointer("/turn/id").and_then(Value::as_str).map(str::to_string),
+                Err(e) => st.turns.remove(i).sink.finish(Err(e)),
             }
         }
+        for (method, p) in st.deferred.take().unwrap_or_default() {
+            st.receive(&inner.host, &method, &p);
+        }
+        Ok(rx)
     }
 
     fn steer(&self, text: &str) -> Result<Steered, String> {
         let (thread, turn) = {
             let st = lock(&self.0.state);
-            (st.thread_id.clone(), st.turn.as_ref().and_then(|t| t.id.clone()))
+            (st.thread_id.clone(), st.turns.last().and_then(|t| t.id.clone()))
         };
         let Some(turn) = turn else { return Ok(Steered::PromptRequired) };
         match self.0.peer.request(
@@ -811,7 +835,7 @@ impl Session for CodexSession {
     fn cancel(&self) -> Result<(), String> {
         let (thread, turn) = {
             let st = lock(&self.0.state);
-            (st.thread_id.clone(), st.turn.as_ref().and_then(|t| t.id.clone()))
+            (st.thread_id.clone(), st.turns.last().and_then(|t| t.id.clone()))
         };
         let Some(turn) = turn else { return Ok(()) };
         let (id, rx) = self
@@ -863,7 +887,7 @@ impl Session for CodexSession {
     }
 
     fn busy(&self) -> bool {
-        self.0.peer.busy() || lock(&self.0.state).turn.is_some()
+        self.0.peer.busy() || !lock(&self.0.state).turns.is_empty()
     }
 
     fn kill(&self) {
@@ -880,7 +904,10 @@ impl Session for CodexSession {
     }
 
     fn forget_turn(&self) {
-        lock(&self.0.state).turn = None;
+        let mut st = lock(&self.0.state);
+        if let Some(i) = st.turns.iter().position(|t| !t.sink.spontaneous()) {
+            st.turns.remove(i).sink.finish(Err(json!("tour sans réponse")));
+        }
     }
 
     fn last_heard(&self) -> i64 {
@@ -926,6 +953,40 @@ mod tests {
     }
 
     #[test]
+    fn relances_entrelacees_et_fin_dupliquee() {
+        let log = Arc::new(crate::session::TurnLog::default());
+        let host: Arc<dyn Host> = log.clone();
+        let (tx, rx) = channel();
+        let mut st = State {
+            thread_id: "parent".into(), model: None, effort: None, models: vec![],
+            turns: vec![Turn::new(&host, Some(tx), Some("humain".into()), false)],
+            total: TurnUsage::default(), deferred: None,
+        };
+        st.receive(&host, "turn/started", &json!({"threadId":"enfant","turn":{"id":"x"}}));
+        for id in ["humain", "a", "a", "b"] {
+            st.receive(&host, "turn/started", &json!({"threadId":"parent","turn":{"id":id}}));
+        }
+        for (id, text, n) in [("a","réponse ",2), ("b","autre",5), ("humain","oui",9), ("a","finale",10)] {
+            st.receive(&host, "item/agentMessage/delta", &json!({"turnId":id,"delta":text}));
+            st.receive(&host, "thread/tokenUsage/updated", &json!({
+                "turnId":id,"tokenUsage":{"total":{"outputTokens":n}}
+            }));
+        }
+        for id in ["b", "b", "humain", "a"] {
+            st.receive(&host, "turn/completed", &json!({"turn":{"id":id,"status":"completed"}}));
+        }
+        assert!(st.turns.is_empty());
+        assert_eq!(rx.recv().unwrap().unwrap().usage.unwrap().output, 4);
+        assert_eq!(*log.starts.lock().unwrap(), [false, true, true]);
+        let ends = log.ends.lock().unwrap();
+        assert_eq!(ends.len(), 3);
+        assert_eq!(ends[0].1, "autre");
+        assert_eq!(ends[1].1, "oui");
+        assert_eq!(ends[2].1, "réponse finale");
+        assert_eq!(ends[2].2.as_ref().unwrap().usage.unwrap().output, 3);
+    }
+
+    #[test]
     fn l_effort_suit_le_modele() {
         let m = |id: &str, efforts: &[&str], def: &str| Model {
             id: id.into(),
@@ -943,9 +1004,9 @@ mod tests {
             model: None,
             effort: None,
             models: vec![m("a", &["low", "ultra"], "low"), m("b", &["low", "high"], "high")],
-            turn: None,
+            turns: vec![],
             total: TurnUsage::default(),
-            translator: Translator::default(),
+            deferred: None,
         };
         st.pick_model("a").unwrap();
         st.pick_effort("ultra").unwrap();

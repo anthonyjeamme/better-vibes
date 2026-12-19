@@ -32,9 +32,6 @@ import * as work from "./work";
 /** Ce que le téléphone lit d'un coup d'œil. */
 type State = "running" | "ready" | "waiting";
 
-/** La dernière réponse, bornée : c'est un aperçu, pas un historique. */
-const REPLY_MAX = 4000;
-
 /** Les permissions en vol : la ligne de `asks`, et de quoi répondre à l'agent. */
 interface Pending {
   row: string;
@@ -97,16 +94,50 @@ async function follow(project: string, conversation: string) {
   }
 }
 
-async function setState(conversation: string, state: State, reply?: string) {
-  if (state === "ready") running.delete(conversation);
-  else running.add(conversation);
-  // Tenu même sans ligne : un fil relié en plein tour le republie (`onLinked`).
+// Une réponse locale peut arriver pendant que Supabase crée la demande.
+const opening = new Map<string, { conversation: string; ready: Promise<void> }>();
+
+function trackAsk(id: string, conversation: string, ready: Promise<void>) {
+  ready = ready.catch((e) => console.warn("[bridge] ask", e));
+  opening.set(id, { conversation, ready });
+  void ready.finally(() => {
+    if (opening.get(id)?.ready !== ready) return;
+    opening.delete(id);
+    if (!pending.has(id) && !questions.has(id)) void setState(conversation, currentState(conversation));
+  });
+}
+
+const stateWrites = new Map<string, Promise<void>>();
+
+function currentState(conversation: string): State {
+  if ([...questions.values(), ...pending.values(), ...opening.values()].some((q) => q.conversation === conversation)) {
+    return "waiting";
+  }
+  return running.has(conversation) ? "running" : "ready";
+}
+
+// L'état local change immédiatement. Sur le serveur, la réponse doit être
+// lisible avant « prête », et une ancienne écriture ne doit jamais gagner.
+function setState(conversation: string, state: State, published?: Promise<void>) {
   thread.late.state(conversation, state);
+  const next = (stateWrites.get(conversation) ?? Promise.resolve())
+    .then(async () => {
+      await published;
+      await writeState(conversation, state);
+    })
+    .catch((e) => console.warn("[bridge] state", e))
+    .finally(() => {
+      if (stateWrites.get(conversation) === next) stateWrites.delete(conversation);
+    });
+  stateWrites.set(conversation, next);
+  return next;
+}
+
+async function writeState(conversation: string, state: State) {
   const c = remote.client();
   const l = await link(conversation);
   if (!c || !l) return;
   const patch: Record<string, unknown> = { state, updated_at: new Date().toISOString() };
-  if (reply !== undefined) patch.last_reply = reply.slice(-REPLY_MAX);
   const r = await c.from("conversations").update(patch).eq("id", l.row);
   if (r.error) console.warn("[bridge] state", r.error.message);
 }
@@ -287,6 +318,7 @@ async function elicit(conversation: string, e: ElicitationRequest) {
 /** Répondue — ici ou là-bas : la ligne n'a plus rien à attendre. */
 async function done(conversation: string, requestId: number) {
   const k = key(conversation, requestId);
+  await opening.get(k)?.ready;
   const p = pending.get(k);
   if (!p) return;
   pending.delete(k);
@@ -295,7 +327,7 @@ async function done(conversation: string, requestId: number) {
   const r = await c.from("asks").delete().eq("id", p.row);
   if (r.error) console.warn("[bridge] ask", r.error.message);
   // L'agent reprend : le tour n'est pas fini, il continue.
-  await setState(conversation, "running");
+  await setState(conversation, currentState(conversation));
 }
 
 /** Le téléphone a choisi : on rend la réponse à l'agent. */
@@ -345,8 +377,6 @@ interface Question {
 }
 const questions = new Map<string, Question>();
 const qkey = (conversation: string, askId: number) => `${conversation}?${askId}`;
-/** Tranchées avant que leur ligne existe (`relayAsk`). */
-const early = new Set<string>();
 
 function optionsOf(a: Ask) {
   if (a.plan) return [{ id: "plan", label: "Valider", kind: "plan", plan: a.plan }];
@@ -373,12 +403,6 @@ async function relayAsk(conversation: string, a: Ask) {
     console.warn("[bridge] ask", r.error.message);
     return;
   }
-  // Tranchée sur le PC pendant que la ligne s'écrivait : elle repart aussitôt,
-  // sans quoi le téléphone garderait une question que plus personne n'attend.
-  if (early.delete(qkey(conversation, a.askId))) {
-    await c.from("asks").delete().eq("id", r.data.id);
-    return;
-  }
   questions.set(qkey(conversation, a.askId), {
     row: r.data.id,
     project: l.project,
@@ -393,17 +417,15 @@ async function relayAsk(conversation: string, a: Ask) {
 /** Tranchée — sur le PC ou d'ici : la ligne n'a plus rien à attendre. */
 async function askDone(conversation: string, askId: number) {
   const k = qkey(conversation, askId);
+  await opening.get(k)?.ready;
   const q = questions.get(k);
-  if (!q) {
-    early.add(k);
-    return;
-  }
+  if (!q) return;
   questions.delete(k);
   const c = remote.client();
   if (!c) return;
   const r = await c.from("asks").delete().eq("id", q.row);
   if (r.error) console.warn("[bridge] ask", r.error.message);
-  await setState(conversation, "running");
+  await setState(conversation, currentState(conversation));
 }
 
 /**
@@ -1093,6 +1115,20 @@ async function reset() {
   setInterval(() => void backlog(), SWEEP_MS);
 }
 
+function listenTurns() {
+  void agentIpc.onTurnStart((conversation) => {
+    running.add(conversation);
+    void setState(conversation, currentState(conversation));
+  });
+  void agentIpc.onTurnEnd((conversation, t) => {
+    if (t.remaining) running.add(conversation);
+    else running.delete(conversation);
+    const published = thread.replied(conversation, t.text ?? "");
+    void setState(conversation, currentState(conversation), published);
+    if (!t.remaining) void thread.idle(conversation);
+  });
+}
+
 /**
  * Porte le pont dans cette fenêtre, si aucune autre ne le porte déjà. Le
  * verrou est tenu tant qu'elle vit ; fermée, une autre le reprend.
@@ -1102,20 +1138,7 @@ export function startBridge() {
   if (started) return;
   started = true;
   void navigator.locks.request("better-vibes.remote.bridge", () => {
-    void agentIpc.onTurnStart((conversation) => void setState(conversation, "running"));
-    void agentIpc.onTurnEnd((conversation, t) => {
-      // Un tour qui finit sur une question encore ouverte (plan, question
-      // rendus « en attente » par `wait_human`) n'est pas « prête » : elle
-      // attend sa réponse, et le téléphone comme l'assistant vocal doivent le
-      // voir.
-      const open = [...questions.values()].some((q) => q.conversation === conversation);
-      void setState(conversation, open ? "waiting" : "ready", t.text ?? "");
-      // Mais plus aucun tour ne tourne : un message s'y lance en tour neuf, et
-      // une question qui attend des heures ne retient pas le service (`idle`).
-      running.delete(conversation);
-      void thread.replied(conversation, t.text ?? "");
-      void thread.idle(conversation);
-    });
+    listenTurns();
     // Brut, sans le filtre d'`agentIpc.onSaid` : celui-ci tait ce que sa propre
     // fenêtre a dit, et le pont doit tout entendre, y compris lui-même.
     void listen<{
@@ -1129,11 +1152,17 @@ export function startBridge() {
     setInterval(() => void thread.flush(), 3_000);
     void agentIpc.onConfig((conversation, raw) => void setKnobs(conversation, raw));
     void agentIpc.onSwitched((conversation, info) => void setKnobs(conversation, info.config));
-    void agentIpc.onPermission((conversation, p) => void ask(conversation, p));
+    void agentIpc.onPermission((conversation, p) =>
+      trackAsk(key(conversation, p.requestId), conversation, ask(conversation, p))
+    );
     void agentIpc.onPermissionDone((conversation, id) => void done(conversation, id));
-    void agentIpc.onElicitation((conversation, e) => void elicit(conversation, e));
+    void agentIpc.onElicitation((conversation, e) =>
+      trackAsk(key(conversation, e.requestId), conversation, elicit(conversation, e))
+    );
     void agentIpc.onElicitationDone((conversation, id) => void done(conversation, id));
-    void agentIpc.onAsk((conversation, a) => void relayAsk(conversation, a));
+    void agentIpc.onAsk((conversation, a) =>
+      trackAsk(qkey(conversation, a.askId), conversation, relayAsk(conversation, a))
+    );
     void agentIpc.onAskDone((conversation, id) => void askDone(conversation, id));
     listenAnswers();
     // Une conversation qui apparaît après le démarrage — projet coché, compte

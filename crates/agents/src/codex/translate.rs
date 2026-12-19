@@ -242,13 +242,6 @@ fn plan_status(s: &str) -> String {
 }
 
 impl Translator {
-    /// Un nouveau tour commence : on oublie le précédent.
-    pub fn turn_started(&mut self) {
-        self.spoke = false;
-        self.thought = false;
-        self.retries = 0;
-    }
-
     pub fn notification(&mut self, method: &str, p: &Value) -> Vec<Event> {
         match method {
             "item/agentMessage/delta" => {
@@ -422,7 +415,7 @@ mod tests {
             vec![Event::Text { text: "a".into() }]
         );
         assert_eq!(t.notification("item/started", &start), vec![Event::Text { text: "\n\n".into() }]);
-        t.turn_started();
+        let mut t = Translator::default();
         assert!(t.notification("item/started", &start).is_empty());
     }
 

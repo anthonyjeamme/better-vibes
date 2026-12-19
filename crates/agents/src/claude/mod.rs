@@ -18,7 +18,7 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -86,9 +86,8 @@ pub fn mcp_config(servers: &[McpServer]) -> Map<String, Value> {
         .collect()
 }
 
-#[derive(Default)]
 struct Turn {
-    tx: Option<Sender<TurnOutcome>>,
+    sink: crate::session::TurnSink,
     /// Un message a été glissé dans ce tour.
     steered: bool,
     /// On a demandé l'arrêt.
@@ -97,6 +96,13 @@ struct Turn {
     carried: TurnUsage,
 }
 
+impl Turn {
+    fn new(sink: crate::session::TurnSink) -> Self {
+        Self { sink, steered: false, cancelled: false, carried: TurnUsage::default() }
+    }
+}
+
+#[derive(Default)]
 struct State {
     session_id: String,
     model: String,
@@ -132,6 +138,64 @@ fn add(a: TurnUsage, b: TurnUsage) -> TurnUsage {
     }
 }
 
+impl State {
+    fn receive(&mut self, host: &Arc<dyn Host>, m: &Value) -> bool {
+        if m.get("type").and_then(Value::as_str) == Some("system")
+            && m.get("subtype").and_then(Value::as_str) == Some("init")
+        {
+            if let Some(id) = m.get("session_id").and_then(Value::as_str) {
+                self.session_id = id.to_string();
+            }
+        }
+        let kind = m.get("type").and_then(Value::as_str);
+        let root = m.get("parent_tool_use_id").is_none_or(Value::is_null);
+        if root && self.turn.is_none() && matches!(kind, Some("stream_event" | "assistant")) {
+            self.turn = Some(Turn::new(crate::session::TurnSink::new(host, None)));
+        }
+        // Sans deltas (réponse non diffusée), le résultat porte le texte.
+        if root && kind == Some("result") && m["subtype"] == "success"
+            && m["is_error"] != true && self.turn.as_ref().is_some_and(|t| t.sink.empty())
+        {
+            if let Some(text) = m["result"].as_str().filter(|s| !s.is_empty()) {
+                let event = crate::Event::Text { text: text.into() };
+                self.turn.as_mut().unwrap().sink.record(&event);
+                host.event(event);
+            }
+        }
+        for event in self.translator.message(m) {
+            if let Some(turn) = &mut self.turn {
+                turn.sink.record(&event);
+            }
+            host.event(event);
+        }
+        if root && matches!(kind, Some("result" | "bv_error")) {
+            if let Some(turn) = self.turn.as_mut() {
+                let outcome = if kind == Some("bv_error") {
+                    Some(Err(json!({ "message": m.get("error").cloned().unwrap_or(Value::Null) })))
+                } else {
+                    match ending(m, turn.steered, turn.cancelled) {
+                        Ending::Segment(u) => {
+                            turn.carried = add(turn.carried, u);
+                            None
+                        }
+                        Ending::Done(mut done) => {
+                            done.usage = Some(add(turn.carried, done.usage.unwrap_or_default()));
+                            Some(Ok(done))
+                        }
+                        Ending::Failed(e) => Some(Err(e)),
+                    }
+                };
+                if let Some(outcome) = outcome {
+                    let turn = self.turn.take().expect("vérifié");
+                    turn.sink.finish(outcome);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
 impl Inner {
     fn handle(&self, msg: Incoming) {
         match msg {
@@ -144,53 +208,9 @@ impl Inner {
     }
 
     fn sdk(&self, m: &Value) {
-        let mut finished: Option<(Sender<TurnOutcome>, TurnOutcome)> = None;
-        let events = {
-            let mut st = lock(&self.state);
-            if m.get("type").and_then(Value::as_str) == Some("system")
-                && m.get("subtype").and_then(Value::as_str) == Some("init")
-            {
-                if let Some(id) = m.get("session_id").and_then(Value::as_str) {
-                    st.session_id = id.to_string();
-                }
-            }
-            let events = st.translator.message(m);
-            let kind = m.get("type").and_then(Value::as_str);
-            if kind == Some("result") || kind == Some("bv_error") {
-                if let Some(turn) = st.turn.as_mut() {
-                    let outcome = if kind == Some("bv_error") {
-                        Some(Err(json!({ "message": m.get("error").cloned().unwrap_or(Value::Null) })))
-                    } else {
-                        match ending(m, turn.steered, turn.cancelled) {
-                            Ending::Segment(u) => {
-                                turn.carried = add(turn.carried, u);
-                                None
-                            }
-                            Ending::Done(mut done) => {
-                                done.usage = Some(add(turn.carried, done.usage.unwrap_or_default()));
-                                Some(Ok(done))
-                            }
-                            Ending::Failed(e) => Some(Err(e)),
-                        }
-                    };
-                    if let Some(outcome) = outcome {
-                        let turn = st.turn.take().expect("vérifié");
-                        if let Some(tx) = turn.tx {
-                            finished = Some((tx, outcome));
-                        }
-                    }
-                }
-            }
-            events
-        };
-        for e in events {
-            self.host.event(e);
-        }
-        if let Some((tx, outcome)) = finished {
-            let _ = tx.send(outcome);
-            if self.plan_usage {
-                self.refresh_limits();
-            }
+        let finished = lock(&self.state).receive(&self.host, m);
+        if finished && self.plan_usage {
+            self.refresh_limits();
         }
     }
 
@@ -370,8 +390,8 @@ impl ClaudeSdk {
                 // L'agent est mort : un tour en cours ne finira jamais. On le
                 // dit tout de suite plutôt qu'après une demi-heure de silence.
                 let turn = lock(&gone.state).turn.take();
-                if let Some(tx) = turn.and_then(|t| t.tx) {
-                    let _ = tx.send(Err(json!("l'agent s'est arrêté en plein tour")));
+                if let Some(turn) = turn {
+                    turn.sink.finish(Err(json!("l'agent s'est arrêté en plein tour")));
                 }
                 host.closed()
             });
@@ -474,14 +494,16 @@ impl Session for ClaudeSession {
             if st.turn.is_some() {
                 return Err("un tour est déjà en cours".into());
             }
-            st.turn = Some(Turn { tx: Some(tx), ..Default::default() });
+            st.turn = Some(Turn::new(crate::session::TurnSink::new(&self.0.host, Some(tx))));
         }
         self.0.peer.touch();
         match self.0.peer.request("prompt", json!({ "text": text, "context": context }), REQUEST_TIMEOUT) {
             Ok(_) => Ok(rx),
             Err(e) => {
-                lock(&self.0.state).turn = None;
-                Err(error_text(&e))
+                if let Some(turn) = lock(&self.0.state).turn.take_if(|t| !t.sink.spontaneous()) {
+                    turn.sink.finish(Err(e));
+                }
+                Ok(rx)
             }
         }
     }
@@ -598,7 +620,9 @@ impl Session for ClaudeSession {
     }
 
     fn forget_turn(&self) {
-        lock(&self.0.state).turn = None;
+        if let Some(turn) = lock(&self.0.state).turn.take_if(|t| !t.sink.spontaneous()) {
+            turn.sink.finish(Err(json!("tour sans réponse")));
+        }
     }
 
     fn last_heard(&self) -> i64 {
@@ -613,6 +637,43 @@ impl Session for ClaudeSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn les_sous_agents_reveillent_le_parent_apres_la_reponse() {
+        let log = Arc::new(crate::session::TurnLog::default());
+        let host: Arc<dyn Host> = log.clone();
+        let (tx, rx) = channel();
+        let mut st = State::default();
+        st.turn = Some(Turn::new(crate::session::TurnSink::new(&host, Some(tx))));
+        let delta = |text| json!({"type":"stream_event","event":{
+            "type":"content_block_delta","delta":{"type":"text_delta","text":text}
+        }});
+        let result = json!({"type":"result","subtype":"success","stop_reason":"end_turn",
+            "usage":{"input_tokens":7,"output_tokens":2}});
+        st.receive(&host, &delta("Trois relevés en cours"));
+        assert!(st.receive(&host, &result));
+        assert!(rx.recv().unwrap().is_ok());
+        let mut child = delta("privé");
+        child["parent_tool_use_id"] = json!("sous-agent");
+        st.receive(&host, &child);
+        st.receive(&host, &result);
+        assert!(st.turn.is_none());
+        for text in ["un", "deux", "réponse finale"] {
+            st.receive(&host, &json!({"type":"system","subtype":"task_notification"}));
+            st.receive(&host, &delta(text));
+            st.receive(&host, &delta("!"));
+            assert!(st.turn.is_some());
+            assert!(st.receive(&host, &result));
+        }
+        st.receive(&host, &delta("suite"));
+        assert!(st.receive(&host, &json!({"type":"bv_error","error":"coupure"})));
+        assert_eq!(*log.starts.lock().unwrap(), [false, true, true, true, true]);
+        let ends = log.ends.lock().unwrap();
+        assert_eq!(ends.len(), 5);
+        assert_eq!(ends[3].1, "réponse finale!");
+        assert_eq!(ends[3].2.as_ref().unwrap().usage.unwrap().input, 7);
+        assert!(ends[4].2.is_err());
+    }
 
     #[test]
     fn les_serveurs_mcp_par_nom() {

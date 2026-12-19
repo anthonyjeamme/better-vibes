@@ -78,6 +78,7 @@ export type Entry =
   | {
       kind: "agent";
       text: string;
+      turnId?: string;
       /**
        * The command that produced this text, when it is one.
        *
@@ -1241,9 +1242,26 @@ function push(key: string, e: Entry) {
   }
   const state = stateOf(key);
   const last = state.entries[state.entries.length - 1];
+  // Codex peut alterner les fragments de deux réponses. On rassemble ceux
+  // du même tour sans traverser un message humain ou un appel d'outil.
+  if (e.kind === "agent" && e.turnId) {
+    for (let i = state.entries.length - 1; i >= state.turnStart; i--) {
+      const row = state.entries[i];
+      if (row.kind !== "agent") break;
+      if (row.turnId !== e.turnId) continue;
+      const entries = state.entries.slice();
+      entries.splice(i, 1);
+      entries.push({ ...row, text: row.text + e.text });
+      set(key, { entries });
+      return;
+    }
+    set(key, { entries: [...state.entries, e] });
+    return;
+  }
   if (
     last &&
     (e.kind === "agent" || e.kind === "thought") &&
+    state.entries.length > state.turnStart &&
     last.kind === e.kind
   ) {
     const merged = { ...last, text: last.text + e.text } as Entry;
@@ -1367,7 +1385,7 @@ function wire(): Promise<unknown> {
         case "text": {
           // The marking happens here, at the source: the turn knows what it is,
           // and the rendering has nothing left to infer from the text.
-          const cmd = stateOf(key).commandTurn;
+          const cmd = ev.spontaneous ? null : stateOf(key).commandTurn;
 
           // A `/compact` we asked for: what arrives between the two banners is
           // the summary it just wrote. Its text joins the row we already drew
@@ -1380,6 +1398,7 @@ function wire(): Promise<unknown> {
           push(key, {
             kind: "agent",
             text: ev.text,
+            ...(ev.turnId ? { turnId: ev.turnId } : {}),
             ...(cmd ? { command: cmd } : {}),
           });
           break;
@@ -1507,7 +1526,7 @@ function wire(): Promise<unknown> {
        * `Usage.compacted`. Même un `/compact` refusé le lève : il n'y avait déjà
        * rien à couper, et rien n'a été ajouté depuis.
        */
-      const compacted = before.commandTurn === COMPACT;
+      const compacted = !t.spontaneous && before.commandTurn === COMPACT;
       // The stamp goes on even when the turn carried no tally: a turn that ends
       // is a call that was made, so the cache was refreshed whether or not
       // anyone told us what it cost. Dating only the turns that report would
@@ -1535,7 +1554,7 @@ function wire(): Promise<unknown> {
         lastTurnText: t.text ?? "",
         turnSeq: before.turnSeq + 1,
         // The turn is over: what comes next is no longer the command's result.
-        commandTurn: null,
+        commandTurn: t.spontaneous && inFlight ? before.commandTurn : null,
       });
       // Une compaction qu'on a demandée n'a pas non plus de bandeau « terminé » :
       // la fin du tour **est** sa fin. On lit `before`, le `set` ci-dessus ayant
@@ -1555,7 +1574,7 @@ function wire(): Promise<unknown> {
       // existe » pour la preuve du compactage, alors que réussir est justement
       // ce qui l'éteint. Un vrai compactage se voyait donc refuser après coup,
       // sous sa propre ligne « TERMINÉ ».
-      if (before.commandTurn === COMPACT) {
+      if (compacted) {
         const last = before.entries.filter((e) => e.kind === "compact").pop();
         if (!t.ok) {
           markCompaction(key, { state: "failed", reason: errorText(t.error) });
@@ -1594,7 +1613,7 @@ function wire(): Promise<unknown> {
           inFlight > 0 || stateOf(key).queued.length > 0 || restale.has(key);
         tries = relaunches.get(key) ?? 0;
         relaunching = delivered && !covered && tries < RELAUNCH_TRIES;
-        const asked = empty && !delivered ? lastAsk(before.entries) : "";
+        const asked = !t.spontaneous && empty && !delivered ? lastAsk(before.entries) : "";
         // **Une panne qu'on répare n'est pas une panne.** Le tour manquant se
         // rouvre dans la seconde, sans rien demander et sans rien perdre :
         // l'annoncer ne laisserait à l'humain qu'une alerte rouge sous une
@@ -1637,6 +1656,7 @@ function wire(): Promise<unknown> {
       if (
         inFlight === 0 &&
         !relaunching &&
+        !before.ask && !before.permission && !before.elicitation &&
         !parent &&
         stateOf(key).queued.length === 0 &&
         !restale.has(key)
@@ -1729,14 +1749,14 @@ function wire(): Promise<unknown> {
   );
 
   on(
-    agentIpc.onTurnStart((key) => {
+    agentIpc.onTurnStart((key, spontaneous) => {
       catchUp.heard(key);
       // Un tour neuf est vivant par définition : ce qu'on y glissera aura sa
       // chance, quel que soit le silence du tour d'avant.
       steeredMute.delete(key);
       // Our own send comes back to us too: `prompt()` already counted it.
       const mine = localStarts.get(key) ?? 0;
-      if (mine > 0) {
+      if (!spontaneous && mine > 0) {
         localStarts.set(key, mine - 1);
         return;
       }
@@ -1746,6 +1766,7 @@ function wire(): Promise<unknown> {
       // own queue waits for the end instead of cutting into the middle.
       const st = stateOf(key);
       set(key, {
+        ...(spontaneous && !st.inFlight ? { turnStart: st.entries.length } : {}),
         inFlight: st.inFlight + 1,
         busySince: st.busySince || Date.now(),
         status: "busy",
@@ -1867,7 +1888,7 @@ export function lateAnswer(question: string, plan: boolean, text: string) {
  *  permission, une question ou un plan ouvert : on ne le range pas. */
 export function isBusy(key: string): boolean {
   const s = stateOf(key);
-  return s.inFlight > 0 || !!s.permission || !!s.ask;
+  return s.inFlight > 0 || !!s.permission || !!s.elicitation || !!s.ask;
 }
 
 export function streamOf(key: string) {
@@ -2049,7 +2070,7 @@ export function streamOf(key: string) {
          */
         auto?: Auto;
       } = {}
-    ) {
+    ): Promise<void> {
       // Here too: a prompt sent on a conversation nobody has started yet would
       // race the same way, and its whole turn would arrive to a deaf webview.
       await wire();
@@ -2160,6 +2181,13 @@ export function streamOf(key: string) {
           busySince: n === 0 ? 0 : stateOf(key).busySince,
           status: n === 0 ? "ready" : "busy",
         });
+        // Un réveil a pris la place pendant la préparation de la situation.
+        // L'écho a déjà été écrit. Seul un refus avant envoi autorise à réessayer.
+        if (errorText(e) === "un tour est déjà en cours" && !opts.auto) {
+          if (n > 0) await this.waitTurn();
+          else await new Promise((resolve) => setTimeout(resolve, 50));
+          return this.prompt(text, { ...opts, echo: false });
+        }
         push(key, { kind: "error", text: errorText(e) });
         throw e;
       }
@@ -2173,6 +2201,7 @@ export function streamOf(key: string) {
      * ending. It's the same trap as for closing tasks.
      */
     waitTurn(): Promise<string> {
+      if (!stateOf(key).inFlight) return Promise.resolve(stateOf(key).lastTurnText);
       const from = stateOf(key).turnSeq;
       return new Promise((resolve) => {
         const check = () => {

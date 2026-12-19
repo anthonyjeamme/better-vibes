@@ -181,7 +181,10 @@ async function open(p) {
         if (m.type === "system" && m.subtype === "init" && m.session_id) {
           session.sessionId = m.session_id;
         }
-        if (m.type === "result") session.running = Math.max(0, session.running - 1);
+        if (m.parent_tool_use_id == null) {
+          if (m.type === "stream_event" || m.type === "assistant") session.running ||= 1;
+          if (m.type === "result") session.running = Math.max(0, session.running - 1);
+        }
         out({ method: "sdk", params: { message: m } });
       }
     } catch (e) {

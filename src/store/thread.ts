@@ -30,8 +30,14 @@ interface Item {
 
 /** Les derniers échanges seulement : un aperçu du fil, pas son archive. */
 const KEEP = 40;
-/** Un message très long est coupé : c'est le début qu'on relit sur un téléphone. */
+/** Garder la fin côté agent, où arrive la conclusion après les relances. */
 const ITEM_MAX = 8000;
+const REPLY_MAX = 4000;
+
+function tail(text: string, limit: number) {
+  // Ne pas envoyer à Postgres la moitié d'un emoji.
+  return text.slice(-limit).replace(/^[\uDC00-\uDFFF]/, "");
+}
 
 const threads = new Map<string, Item[]>();
 
@@ -57,6 +63,8 @@ async function load(conversation: string, project: string): Promise<Item[]> {
     projectId: project,
     conversation,
   }).catch(() => [] as DiskEntry[]);
+  const loaded = threads.get(conversation);
+  if (loaded) return loaded;
   const items: Item[] = [];
   for (const e of disk) {
     if (e.kind === "user" && e.text) {
@@ -195,20 +203,20 @@ async function images(
  *  le fil dans le désordre, et le plus ancien gagnerait. */
 const publishing = new Map<string, Promise<void>>();
 
-function publish(conversation: string): Promise<void> {
+function publish(conversation: string, reply?: string): Promise<void> {
+  const shown = threads.get(conversation)?.slice(-KEEP);
+  if (!shown) return Promise.resolve();
   const next = (publishing.get(conversation) ?? Promise.resolve())
-    .then(() => write(conversation))
+    .then(() => write(conversation, shown, reply))
     .catch((e) => console.warn("[thread] publish", e));
   publishing.set(conversation, next);
   return next;
 }
 
-async function write(conversation: string) {
+async function write(conversation: string, shown: Item[], reply?: string) {
   const c = remote.client();
   const l = links.get(conversation);
-  const items = threads.get(conversation);
-  if (!c || !l || !items) return;
-  const shown = items.slice(-KEEP);
+  if (!c || !l) return;
   const imgs = await images(l.project, l.row, shown).catch((e) => {
     console.warn("[thread] images", e);
     return new Map<Item, Img[]>();
@@ -216,9 +224,11 @@ async function write(conversation: string) {
   const r = await c
     .from("conversations")
     .update({
+      // Les deux lectures du connecteur voient la même réponse au même instant.
+      ...(reply ? { last_reply: tail(reply, REPLY_MAX) } : {}),
       transcript: shown.map((i) => {
         const img = imgs.get(i);
-        return { ...i, t: i.t.slice(0, ITEM_MAX), ...(img?.length ? { img } : {}) };
+        return { ...i, t: i.k === "agent" ? tail(i.t, ITEM_MAX) : i.t.slice(0, ITEM_MAX), ...(img?.length ? { img } : {}) };
       }),
       updated_at: new Date().toISOString(),
     })
@@ -257,9 +267,9 @@ export async function replied(conversation: string, text: string) {
   if (!text.trim()) return;
   const items = await load(conversation, l.project);
   const last = items[items.length - 1];
-  if (last?.k === "agent") last.t += `\n\n${text}`;
+  if (last?.k === "agent") items[items.length - 1] = { ...last, t: `${last.t}\n\n${text}` };
   else items.push({ k: "agent", t: text });
-  await publish(conversation);
+  await publish(conversation, text);
 }
 
 /** Les fils déjà publiés depuis le disque : une fois suffit, ensuite chaque
@@ -277,8 +287,10 @@ export async function seed(conversation: string) {
   const disk = await load(conversation, l.project);
   // Relié en cours de tour : le disque n'a pas encore ce tour (il est écrit à
   // sa fin), on y ajoute ce qui a été dit avant le lien.
-  threads.set(conversation, late.merge(conversation, disk));
-  await publish(conversation);
+  const items = late.merge(conversation, disk);
+  threads.set(conversation, items);
+  const last = items[items.length - 1];
+  await publish(conversation, last?.k === "agent" ? last.t : undefined);
 }
 
 /**

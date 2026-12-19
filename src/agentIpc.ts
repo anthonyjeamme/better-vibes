@@ -9,7 +9,7 @@ import type { Repo } from "./components/CommitConfirm";
  * traduits côté Rust : ici, personne ne sait lequel parle.
  */
 export type AgentEvent =
-  | { kind: "text"; text: string }
+  | { kind: "text"; text: string; turnId?: string; spontaneous?: boolean }
   | { kind: "thought"; text: string }
   | ({ kind: "tool" } & ToolEvent)
   | { kind: "compaction"; state: "running" | "done" | "failed"; reason?: string }
@@ -143,6 +143,8 @@ export interface TurnUsage {
 }
 
 export interface TurnEnd {
+  remaining?: number;
+  spontaneous?: boolean;
   ok: boolean;
   stopReason?: string;
   usage?: TurnUsage;
@@ -388,9 +390,9 @@ export const agentIpc = {
    * "ready" for the whole turn. The sender doesn't need this event; the
    * others have nothing else.
    */
-  onTurnStart: (cb: (conversation: string) => void): Promise<UnlistenFn> =>
-    listen<{ conversation: string }>("agent://turn-start", (e) =>
-      cb(e.payload.conversation)
+  onTurnStart: (cb: (conversation: string, spontaneous: boolean) => void): Promise<UnlistenFn> =>
+    listen<{ conversation: string; spontaneous?: boolean }>("agent://turn-start", (e) =>
+      cb(e.payload.conversation, !!e.payload.spontaneous)
     ),
 
   onTurnEnd: (

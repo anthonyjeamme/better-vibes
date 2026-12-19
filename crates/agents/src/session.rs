@@ -37,6 +37,13 @@ pub enum Verdict {
 /// L'application, telle que la session la voit. Une par conversation.
 pub trait Host: Send + Sync + 'static {
     fn event(&self, event: Event);
+    /// Identifiant du tour pour séparer les textes qui arrivent entrelacés.
+    fn turn_text(&self, _id: &str, text: String, _spontaneous: bool) {
+        self.event(Event::Text { text });
+    }
+    /// Le flux du fournisseur fait foi, même sans appel à prompt.
+    fn turn_started(&self, _spontaneous: bool) {}
+    fn turn_finished(&self, _outcome: &TurnOutcome, _text: &str, _spontaneous: bool) {}
     /// Tranche une demande. [`Verdict::Grant`] seulement si une des options
     /// dit oui ; [`Verdict::Ask`] après avoir montré la demande à l'humain.
     fn permission(&self, request: &Permission) -> Verdict;
@@ -201,4 +208,72 @@ impl Launcher {
         }
         cmd
     }
+}
+
+/// Un seul propriétaire du texte et de la fin, y compris si le processus meurt.
+/// Le canal ne sert qu'à l'appelant de prompt, jamais à ordonner les événements.
+pub(crate) struct TurnSink {
+    host: Arc<dyn Host>,
+    tx: Option<std::sync::mpsc::Sender<TurnOutcome>>,
+    text: String,
+    finished: bool,
+}
+
+impl TurnSink {
+    pub fn new(host: &Arc<dyn Host>, tx: Option<std::sync::mpsc::Sender<TurnOutcome>>) -> Self {
+        host.turn_started(tx.is_none());
+        Self { host: host.clone(), tx, text: String::new(), finished: false }
+    }
+
+    pub fn spontaneous(&self) -> bool {
+        self.tx.is_none()
+    }
+
+    pub fn empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    pub fn record(&mut self, event: &Event) {
+        if let Event::Text { text } = event {
+            self.text.push_str(text);
+        }
+    }
+
+    pub fn finish(mut self, outcome: TurnOutcome) {
+        self.finished = true;
+        self.host.turn_finished(&outcome, &self.text, self.spontaneous());
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(outcome);
+        }
+    }
+}
+
+impl Drop for TurnSink {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.host.turn_finished(&Err(Value::from("agent déconnecté")), &self.text, self.spontaneous());
+        }
+    }
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TurnLog {
+    pub starts: std::sync::Mutex<Vec<bool>>,
+    pub ends: std::sync::Mutex<Vec<(bool, String, TurnOutcome)>>,
+}
+
+#[cfg(test)]
+impl Host for TurnLog {
+    fn turn_started(&self, spontaneous: bool) {
+        self.starts.lock().unwrap().push(spontaneous);
+    }
+    fn turn_finished(&self, outcome: &TurnOutcome, text: &str, spontaneous: bool) {
+        self.ends.lock().unwrap().push((spontaneous, text.into(), outcome.clone()));
+    }
+    fn event(&self, _: Event) {}
+    fn permission(&self, _: &Permission) -> Verdict { Verdict::Ask }
+    fn elicitation(&self, _: i64, _: &Value) -> Option<Value> { None }
+    fn closed(&self) {}
+    fn trusted(&self) -> bool { false }
 }
