@@ -812,6 +812,7 @@ const FORK_RULES: &str = "Tu es une conversation parallèle. On vient de t'ouvri
 
 Ce que ça change :
 
+- **Fais tout ce que l'humain demande, dans l'ordre demandé, sans sauter d'étape.** Ce qui lui est destiné — texte à rédiger, réponse, liste, question — va en entier dans ton dernier message : c'est le seul qu'il lit, et rien de ce qu'il a demandé n'est du bruit.
 - **Personne ne te lit en direct.** Tu es un onglet à côté. C'est ton DERNIER message qui sera lu, et souvent lui seul.
 - **Finis par un compte rendu court** : ce que tu as fait, ce qui a changé dans le dépôt, ce qui reste ou ce qui bloque. Quelques lignes. Pas de titres, pas de plan, pas de récapitulatif de ton raisonnement.
 - **Pas de préambule.** N'annonce pas ce que tu vas faire : fais-le.

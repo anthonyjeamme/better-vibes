@@ -762,18 +762,32 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
     // Le dernier paragraphe est le contrepoids, et il n'est pas décoratif : une
     // consigne de brièveté seule s'obtient en cachant les ennuis. On demande
     // court, pas lisse.
+    //
+    // **Ce qui est demandé passe avant « court ».** Boris a écrit « rédige moi
+    // la réponse puis fait les dév 2 et 3 » : l'agent a fait les dév, et la
+    // réponse au client n'est venue qu'à la troisième demande. « Enlève des
+    // idées » et « sur une ligne » ne disaient pas ce qui ne s'enlève jamais ;
+    // un texte à rédiger est long, il partait le premier. D'où la phrase de
+    // tête : tout ce qui est demandé, dans l'ordre, et ce qui est destiné à
+    // l'humain en entier dans le dernier message. « Court » ne vaut plus que
+    // pour ce qu'il y a autour. Une règle corrigée plutôt qu'une ajoutée à côté,
+    // qui l'aurait contredite.
     out.push_str(
         "\n---\n\n\
+         Fais tout ce que l'humain demande, dans l'ordre demandé, sans sauter\n\
+         d'étape. Ce qui lui est destiné — texte à rédiger, réponse, liste,\n\
+         question — va en entier dans ton dernier message : c'est le seul qu'il\n\
+         lit, et rien de ce qu'il a demandé n'est du bruit.\n\n\
          Ce que tu écris pendant que tu travailles est replié dans le fil : personne\n\
          ne le lit. Seul ton dernier message reste ouvert, et c'est le seul qu'on\n\
          lise. Alors n'annonce pas ce que tu vas faire, ne commente pas ce que tu\n\
          viens de faire, ne récapitule pas ce qui est déjà à l'écran — les commandes\n\
          lancées, les fichiers touchés et les tests passés sont déjà dans le fil, les\n\
          redire ne les rend pas plus vrais.\n\n\
-         Ce dernier message est court, et court s'obtient en ENLEVANT des idées,\n\
-         jamais en les tassant. Trois idées serrées dans un paragraphe se relisent\n\
+         Autour de ça, ce dernier message est court, et court s'obtient en ENLEVANT\n\
+         des idées, jamais en les tassant. Trois idées serrées dans un paragraphe se relisent\n\
          trois fois ; deux idées dans deux paragraphes se lisent une fois.\n\n\
-         Réponds d'abord à la question posée, sur une ligne. Une idée par paragraphe.\n\
+         Commence par ce qu'il a demandé. Une idée par paragraphe.\n\
          Le fait avant l'interprétation. Aucun mot ni aucune image que l'humain ne\n\
          t'ait vu employer — s'il te faut une comparaison, nomme aussi la chose. Ce\n\
          que tu as trouvé à côté va à la fin, sous un titre qui le dit.\n\n\
