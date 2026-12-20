@@ -63,12 +63,13 @@ et ses options. `repondre` y répond comme l'app mobile : il remplit `answer`
 dans `asks`, le poste l'applique et efface la ligne. Rien de neuf côté PC.
 
 `envoyer` dans une conversation qui attend un plan, une question ou une
-publication y répond avec son texte, tel quel — comme ce qu'on tape dans
-l'app à ce moment-là : l'agent le lit comme validation, correction ou refus.
-Avant, le texte partait en message à côté et la demande restait figée. Une
-permission ne se répond que par `repondre` : là, le texte part toujours en
-message. Un compte qui n'a pas le droit de répondre (niveau < 3) voit son
-texte partir en message, avec l'avertissement que l'agent attend toujours.
+publication **n'envoie rien** : il rend ce qui attend, pour que l'assistant
+le lise à l'humain et tranche avec `repondre`. Un plan n'est validé que par
+`repondre`. (Un temps, le texte valait réponse, comme dans l'app ; mais un
+plan apparu entre la lecture et l'envoi se trouvait validé sans que l'humain
+l'ait entendu.) Quand l'agent travaille, même s'il prépare un plan, le texte
+se glisse dans son tour, et la réponse de l'outil dit qu'aucun plan n'a été
+validé. Une permission en attente ne bloque pas un message.
 
 ## Le modèle
 

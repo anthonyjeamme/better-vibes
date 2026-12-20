@@ -99,7 +99,8 @@ const INSTRUCTIONS = `Better Vibes fait travailler des agents de code sur les PC
 - Ne lis jamais d'identifiant à voix haute. Parle des conversations par leur titre, des projets par leur nom.
 - Pour dire où en est une conversation, résume en une ou deux phrases ; il peut demander le détail.
 - Quand une conversation attend sa réponse (un plan, une question, une permission, une publication), lire_conversation en rend le contenu : lis-le-lui, en entier pour un plan, puis demande ce qu'il décide. Ne réponds avec repondre qu'après sa décision dite à voix haute, jamais de toi-même — même pour un choix qui te paraît évident.
-- Tant qu'une conversation attend sa réponse, tout ce que tu y envoies (envoyer compris) est pris comme cette réponse : il n'y a pas de message « à côté ». Ne dépose donc rien dans une conversation en attente sans que l'humain ait tranché ; pour un autre sujet, prends une autre conversation.
+- Un plan n'est validé que par repondre avec valider à vrai, après que l'humain l'a entendu et l'a dit. envoyer ne valide jamais rien : si un plan attend, il ne part pas et te rend le plan à lui lire. Ne dis jamais qu'un plan est validé sur la foi d'envoyer.
+- Un agent « en cours », même s'il prépare un plan, n'attend rien : ce que tu envoies s'ajoute à ses consignes.
 - Pour un plan : redis-lui chaque décision et l'option recommandée (la première) ; s'il ne dit rien sur une décision, c'est la recommandation qui part.
 - Le modèle : chaque conversation a le sien, listé par voir_conversations avec les modèles disponibles et leur identifiant exact. S'il demande un modèle précis (« avec Fable 5.2 »), passe modele à envoyer : pour une nouvelle conversation, ou pour en changer dans une existante (sans texte, ça change le modèle sans rien demander à l'agent). Sans demande de sa part, ne mets pas modele : c'est le modèle par défaut de l'app, ou celui déjà en place, qui travaille.
 - Un projet peut déclarer des commandes (« volet », « état des volets »…) : de petits gestes qui s'exécutent sur le PC et rendent un résultat, sans agent. voir_commandes les liste avec leurs paramètres ; lancer_commande en exécute une et rend sa sortie. Pour un geste concret qu'une commande couvre, lance-la plutôt que d'écrire à un agent.`;
@@ -148,7 +149,7 @@ const TOOLS = [
     name: "envoyer",
     title: "Envoyer une demande",
     description:
-      "Envoie une demande à un agent : dans une conversation existante (conversation_id), ou dans une nouvelle conversation d'un projet (projet_id, sans conversation_id). Si l'agent est en plein travail, la demande se glisse dans son tour. Si la conversation attend une réponse à un plan, une question ou une publication, le texte EST cette réponse, tel quel, comme ce qu'on tape dans l'app : l'agent le lit comme une validation, une correction ou un refus selon ce qu'il dit (« vas-y, mais sans le cache », « non, refais l'étape 2 »). Pour valider avec des choix précis, refuser explicitement, ou répondre à une permission, prends plutôt repondre. Avec modele, la conversation passe sur ce modèle avant la demande ; dans une conversation existante, modele sans texte change seulement le modèle. Rend vite : « transmis », ou que le PC ne l'a pas encore prise.",
+      "Envoie une demande à un agent : dans une conversation existante (conversation_id), ou dans une nouvelle conversation d'un projet (projet_id, sans conversation_id). Si l'agent est en plein travail — y compris quand il prépare un plan pas encore affiché —, la demande se glisse dans son tour et s'ajoute à ses consignes : elle ne valide rien. Si la conversation attend la validation d'un plan, ou la réponse à une question ou une publication, RIEN NE PART : l'outil rend ce qui attend, à lire à l'humain, puis à trancher avec repondre. La réponse dit toujours lequel de ces cas s'est produit, et qu'aucun plan n'a été validé. Avec modele, la conversation passe sur ce modèle avant la demande ; dans une conversation existante, modele sans texte change seulement le modèle. Rend vite : « transmis », ou que le PC ne l'a pas encore prise.",
     inputSchema: {
       type: "object",
       properties: {
@@ -212,7 +213,7 @@ const TOOLS = [
     name: "repondre",
     title: "Répondre à l'agent",
     description:
-      "Répond à ce qu'un agent attend — plan, question, permission, publication — exactement comme l'app mobile. Uniquement après que l'humain a dit sa décision. Plan : valider (vrai/faux), choix (le numéro d'option pris pour chaque décision, dans l'ordre ; absent = la recommandation), texte = commentaire ou correction. Question : option (son numéro) et/ou texte pour une réponse libre. Permission ou publication : option (son numéro). À préférer à envoyer dès qu'une décision est structurée (valider/refuser, choix numérotés) ; envoyer, lui, passe une phrase libre comme réponse.",
+      "Répond à ce qu'un agent attend — plan, question, permission, publication — exactement comme l'app mobile. Uniquement après que l'humain a dit sa décision. Plan : valider (vrai/faux), choix (le numéro d'option pris pour chaque décision, dans l'ordre ; absent = la recommandation), texte = commentaire ou correction. Question : option (son numéro) et/ou texte pour une réponse libre. Permission ou publication : option (son numéro). Seul moyen de valider ou refuser un plan : envoyer ne le fait jamais.",
     inputSchema: {
       type: "object",
       properties: {
@@ -998,17 +999,27 @@ async function send(
     (row.payload as Record<string, unknown>).config = { model: model.wire };
   }
 
-  // **Un plan, une question ou une publication en attente : le texte y
-  // répond**, comme ce qu'on tape dans l'app à ce moment-là (`Conversations.tsx`,
-  // l'envoi quand `s.ask` est ouvert). Déposé en message, il se glissait à
-  // côté : l'agent le lisait, mais restait bloqué sur sa demande, figée à
-  // l'écran.
-  let stuck = "";
-  if (text && args.conversation_id) {
-    const r = await answerPending(user, args.conversation_id, project, text, where, model);
-    if (r.done) return r.done;
-    stuck = r.stuck ?? "";
+  // **Un plan, une question ou une publication en attente : rien ne part.**
+  // Déposé en message, le texte se glissait à côté et la demande restait
+  // figée ; pris d'office comme réponse, il validait un plan apparu entre la
+  // lecture et l'envoi, que l'humain n'avait jamais entendu. On rend donc la
+  // demande, et c'est `repondre`, après sa décision, qui tranche.
+  let state: Conv["state"] | null = null;
+  // Un changement de modèle seul ne répond à rien : il passe.
+  if (args.conversation_id && text) {
+    const blocked = await pendingAsk(user, args.conversation_id, where);
+    if (blocked) return blocked;
+    const s = await user.from("conversations").select("state").eq("id", args.conversation_id).maybeSingle();
+    state = (s.data?.state as Conv["state"] | undefined) ?? null;
   }
+  // Ce que devient le texte, dit sans ambiguïté : aucun plan n'attendait.
+  const fate =
+    state === "running"
+      ? " Il se glisse dans son tour en cours : il le lit en travaillant, et s'il prépare un plan, il en tiendra compte. Aucun plan n'attendait de validation : rien n'a été validé."
+      : state === "waiting"
+        ? " Aucun plan ni question n'attendait : rien n'a été validé. Il attend en revanche une permission, à trancher avec repondre."
+        : "";
+  const stuck = text ? fate.trim() : "";
 
   // **La même demande, déjà déposée et pas encore prise, ne repart pas.** Sur
   // un PC lent on répond « pas encore pris » ; l'assistant la renvoyait, et
@@ -1081,93 +1092,30 @@ async function send(
   return stuck ? `${said} ${stuck}` : said;
 }
 
-const WHAT: Record<Exclude<Genre, "permission">, string> = {
-  plan: "au plan",
-  question: "à la question",
-  push: "à la demande de publication",
-};
-
 /**
- * Le texte d'`envoyer`, pris comme réponse à ce que l'agent attend — plan,
- * question, publication —, tel quel : c'est ce que fait l'app quand on tape
- * pendant qu'une demande est ouverte, et l'agent lit « ok mais sans le
- * cache » comme une validation avec remarque, « non » comme un refus. Une
- * permission, elle, ne se répond que par une de ses options (`repondre`) : le
- * texte part alors en message, comme avant.
- *
- * Rend `done` si c'est répondu (ou déjà répondu par le même texte), `stuck`
- * si une demande attend mais que ce compte n'a pas le droit d'y répondre.
+ * Ce que l'agent attend de l'humain — plan, question, publication —, s'il
+ * attend : `envoyer` n'y touche pas et le rend, pour que l'assistant le lise
+ * et réponde avec `repondre` une fois la décision dite. Une permission ne
+ * bloque pas un message : elle ne se répond que par une de ses options.
  */
-async function answerPending(
-  user: Db,
-  conversation: string,
-  project: Project,
-  text: string,
-  where: string,
-  model: { value: string; name: string; wire: string } | null
-): Promise<{ done?: string; stuck?: string }> {
+async function pendingAsk(user: Db, conversation: string, where: string): Promise<string | null> {
   const a = await user
     .from("asks")
-    .select("id,question,options,answer")
+    .select("id,question,options")
     .eq("conversation_id", conversation)
-    .order("created_at");
-  const rows = ((a.data ?? []) as (AskRow & { answer: string | null })[]).filter(
-    (q) => genreOf(q) !== "permission"
-  );
-  // Répondue avec ce même texte, pas encore appliquée par le PC : l'assistant
-  // renvoie quand on lui dit « pas encore pris » ; ça ne repart pas.
-  const twin = rows.find((q) => {
-    if (!q.answer) return false;
-    try {
-      return ((JSON.parse(q.answer) as { text?: string }).text ?? "").trim() === text;
-    } catch {
-      return q.answer.trim() === text;
-    }
-  });
-  if (twin) {
-    return { done: `Déjà transmis comme réponse dans ${where} : le PC ne l'a pas encore appliqué. Rien n'a été renvoyé.` };
-  }
-  const q = rows.find((x) => x.answer === null);
-  if (!q) return {};
-  const what = WHAT[genreOf(q) as Exclude<Genre, "permission">];
-  if ((await levelOf(user, project.id)) < 3) {
-    return {
-      stuck: `Attention : l'agent attend toujours une réponse ${what}, et ce compte n'a pas le droit d'y répondre — c'est un admin de l'organisation qui le donne.`,
-    };
-  }
-
-  // Le modèle d'abord, seul : le poste le pose comme un changement sans texte.
-  if (model) {
-    const m = await user.from("requests").insert({
-      project_id: project.id,
-      kind: "message",
-      conversation_id: conversation,
-      payload: { config: { model: model.wire } },
-    });
-    if (m.error) throw refusal(m.error, "écrire");
-  }
-
-  const up = await user
-    .from("asks")
-    .update({
-      answer: JSON.stringify({ text, picked: null, source: SOURCE }),
-      answered_at: new Date().toISOString(),
-    })
-    .eq("id", q.id)
     .is("answer", null)
-    .select("id");
-  if (up.error) throw new Error(up.error.message);
-  // Tranchée ailleurs entre-temps : le texte part en message, comme avant.
-  if (!up.data?.length) return {};
-
-  const said = `Pris comme réponse ${what}`;
-  return {
-    done: await settleAsk(q.id, project, user, {
-      done: `${said} dans ${where}. L'agent reprend.`,
-      offline: `${said}, posé pour ${where}, mais le PC est éteint ou better-vibes est fermé : l'agent ne l'attend sans doute plus.`,
-      late: `${said}, posé pour ${where}. Le PC ne l'a pas encore appliqué.`,
-    }),
-  };
+    .order("created_at");
+  const rows = ((a.data ?? []) as AskRow[]).filter((q) => genreOf(q) !== "permission");
+  if (!rows.length) return null;
+  const plan = rows.some((q) => genreOf(q) === "plan");
+  const head = plan
+    ? `Rien n'est parti, et aucun plan n'a été validé : dans ${where}, un plan est affiché et attend la validation de l'humain.`
+    : `Rien n'est parti : dans ${where}, l'agent attend une réponse de l'humain.`;
+  return [
+    head,
+    ...rows.map((q) => describe(q, true)),
+    "Lis-le-lui, puis, une fois sa décision dite, réponds avec repondre (pour un plan : valider vrai ou faux, et ce qu'il a dit en texte). Ce qu'il voulait envoyer peut partir dans ce texte.",
+  ].join("\n");
 }
 
 /** Attend un peu que le poste prenne la demande : il l'efface une fois faite,
