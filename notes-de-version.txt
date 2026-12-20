@@ -1,5 +1,3 @@
-Archiver une conversation : elle quitte les onglets sans rien perdre.
-Les conversations archivées se retrouvent par l'icône d'archive, avec une recherche dans tout l'historique du projet.
-Le téléphone et l'assistant vocal savent aussi archiver, désarchiver et chercher.
-Écrire dans une conversation archivée la remet dans la liste.
-Le poste prépare une connexion directe avec le téléphone, signée par une clé propre à chaque appareil.
+Choisir le modèle d'une nouvelle conversation depuis l'assistant vocal marche de nouveau, quel que soit le fournisseur.
+Une conversation créée à distance dont le premier message est refusé ne reste plus ouverte et vide.
+Les tours que Claude et Codex lancent d'eux-mêmes sont suivis et enregistrés comme les autres.
