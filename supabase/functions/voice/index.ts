@@ -24,7 +24,7 @@
 
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { relay } from "./relay.ts";
-import { absolute, matchModel, type Knob } from "./models.ts";
+import { absolute, forTarget, matchModel, providerOf, type Knob } from "./models.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 /** Sert seulement à vérifier le jeton : rien ne se lit ni ne s'écrit avec. */
@@ -978,19 +978,24 @@ async function send(
   // Le modèle, vérifié ici contre ce que l'agent propose : un nom inconnu ne
   // part pas. Le poste le pose avant le message (`bridge.ts`, `applyKnobs`),
   // comme un choix fait sur l'app mobile.
-  let model: { value: string; name: string } | null = null;
+  let model: { value: string; name: string; wire: string } | null = null;
   if (asked) {
     const [p, c] = await Promise.all([
       user.from("projects").select("id,machine_id,name"),
       convsOf(user),
     ]);
     const convs = (c.data ?? []) as unknown as Conv[];
-    model = resolveModel(asked, modelsFor(project, (p.data ?? []) as Project[], convs));
+    const found = resolveModel(asked, modelsFor(project, (p.data ?? []) as Project[], convs));
+    // Le fournisseur du fil visé : celui de son modèle actuel ; un fil neuf
+    // démarre chez Claude (`provider_in`, `agent.rs`).
+    let target: string | null = "claude";
     if (args.conversation_id) {
       const here = convs.find((x) => x.id === args.conversation_id);
       current = here ? modelKnob(here)?.currentValue : undefined;
+      target = current ? providerOf(current) : null;
     }
-    (row.payload as Record<string, unknown>).config = { model: model.value };
+    model = { ...found, wire: forTarget(found.value, target) };
+    (row.payload as Record<string, unknown>).config = { model: model.wire };
   }
 
   // **Un plan, une question ou une publication en attente : le texte y
@@ -1099,7 +1104,7 @@ async function answerPending(
   project: Project,
   text: string,
   where: string,
-  model: { value: string; name: string } | null
+  model: { value: string; name: string; wire: string } | null
 ): Promise<{ done?: string; stuck?: string }> {
   const a = await user
     .from("asks")
@@ -1137,7 +1142,7 @@ async function answerPending(
       project_id: project.id,
       kind: "message",
       conversation_id: conversation,
-      payload: { config: { model: model.value } },
+      payload: { config: { model: model.wire } },
     });
     if (m.error) throw refusal(m.error, "écrire");
   }

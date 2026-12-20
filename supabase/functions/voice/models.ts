@@ -47,6 +47,20 @@ export function absolute(k: Knob): Knob {
   };
 }
 
+/**
+ * La valeur telle qu'on l'envoie au fil visé : sans le préfixe s'il nomme le
+ * fournisseur du fil. Le poste 0.7.1 accepte les deux formes
+ * (`catalog::own`) ; les postes plus anciens ne comprennent que celle-ci.
+ * `provider` : celui du fil, `null` si on ne le sait pas (la valeur part
+ * préfixée).
+ */
+export function forTarget(value: string, provider: string | null): string {
+  return provider && prefixOf(value) === provider ? bare(value) : value;
+}
+
+/** Le fournisseur d'un identifiant préfixé (`codex:…` → `codex`). */
+export const providerOf = prefixOf;
+
 /** « Claude Fable 5.2 », « fable 5-2 », « claude-fable-5-2 » : la même chose. */
 const norm = (s: string) =>
   s

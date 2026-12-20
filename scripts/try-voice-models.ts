@@ -1,6 +1,6 @@
 // node --experimental-strip-types scripts/try-voice-models.ts
 import assert from "node:assert/strict";
-import { absolute, matchModel, type Knob } from "../supabase/functions/voice/models.ts";
+import { absolute, forTarget, matchModel, providerOf, type Knob } from "../supabase/functions/voice/models.ts";
 
 // Ce que publie un fil Claude, puis un fil Codex, du même PC.
 const claude: Knob = {
@@ -51,5 +51,14 @@ for (const k of [claude, codex]) {
   assert.deepEqual(one("GPT 6.3 Astra"), ["codex:gpt-6.3-astra"]);
   assert.deepEqual(one("fable"), []);
 }
+
+// Vers le fil visé : sans préfixe quand il nomme son fournisseur, pour les
+// postes d'avant 0.7.1 ; préfixé pour changer de fournisseur.
+assert.equal(forTarget("claude:default", "claude"), "default");
+assert.equal(forTarget("codex:gpt-6.3-astra", "claude"), "codex:gpt-6.3-astra");
+assert.equal(forTarget("codex:gpt-6.3-astra", "codex"), "gpt-6.3-astra");
+assert.equal(forTarget("claude:default", "codex"), "claude:default");
+assert.equal(forTarget("claude:default", null), "claude:default");
+assert.equal(providerOf("codex:gpt-6.3-astra"), "codex");
 
 console.log("models: ok");
