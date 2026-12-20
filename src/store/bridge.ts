@@ -686,7 +686,9 @@ async function answer(r: Request) {
  *  compte s'en charge, et on n'y touche pas — pas même pour la réserver. */
 const ours = (r: Request) => !!r.project_id && projectRows.has(r.project_id);
 
-async function handle(r: Request, claimed = false) {
+/** Rend `false` quand un message, pris en charge, a échoué (`open` défait
+ *  alors le fil qu'il vient de créer), `true` quand il est parti. */
+async function handle(r: Request, claimed = false): Promise<boolean | void> {
   const c = remote.client();
   if (!c || r.status !== "pending") return;
   // Par la porte, une demande n'a pas d'autre poste où aller.
@@ -744,7 +746,10 @@ async function handle(r: Request, claimed = false) {
   }
   if (!claimed && !(await claim(r))) return;
   const [conversation, l] = found;
-  if (!sameProject(r, l.project)) return fail(r, "cette conversation n'est pas de ce projet");
+  if (!sameProject(r, l.project)) {
+    await fail(r, "cette conversation n'est pas de ce projet");
+    return false;
+  }
   const typed = r.payload.text?.trim() ?? "";
   const images = r.payload.images ?? [];
   try {
@@ -753,7 +758,7 @@ async function handle(r: Request, claimed = false) {
     // à l'agent.
     if (!typed && !images.length) {
       await succeed(r);
-      return;
+      return true;
     }
     // Les chemins à la suite du texte, une ligne chacun : c'est ainsi qu'une
     // image collée sur le PC est donnée à l'agent.
@@ -802,8 +807,10 @@ async function handle(r: Request, claimed = false) {
       });
     }
     await succeed(r);
+    return true;
   } catch (e) {
     await fail(r, String(e));
+    return false;
   }
 }
 
@@ -990,10 +997,37 @@ async function open(r: Request) {
           payload: { ...r.payload, fresh: false },
         })
         .eq("id", r.id);
-    await handle({ ...r, conversation_id: l.row, payload: { ...r.payload, fresh: false } }, true);
+    const sent = await handle(
+      { ...r, conversation_id: l.row, payload: { ...r.payload, fresh: false } },
+      true
+    );
+    // **Le premier envoi refusé (un modèle inconnu, l'agent qui ne démarre
+    // pas) : le fil ne reste pas.** Il restait ouvert et vide, et l'assistant
+    // vocal, qui renvoyait, en laissait un de plus à chaque essai.
+    if (sent === false) await undo(r, project, id);
   } catch (e) {
     await fail(r, String(e));
   }
+}
+
+/**
+ * Défait le fil qu'`open` vient de créer. La demande, déjà marquée échouée,
+ * est d'abord détachée du fil : la base l'effacerait avec lui
+ * (`on delete cascade`), et le téléphone lirait « parti » au lieu de la raison.
+ * Venue par la porte, elle n'a pas de ligne : la mise à jour ne touche rien.
+ */
+async function undo(r: Request, project: string, id: string) {
+  const c = remote.client();
+  if (c) {
+    const d = await c.from("requests").update({ conversation_id: null }).eq("id", r.id);
+    if (d.error) console.warn("[bridge] détacher", d.error.message);
+  }
+  await invoke("agent_stop", { projectId: project, conversation: id }).catch(() => {});
+  await invoke("conversation_delete", { projectId: project, id }).catch((e) =>
+    console.warn("[bridge] fil vide", String(e))
+  );
+  await emit("conversations://changed", { projectId: project });
+  await remote.sync();
 }
 
 /**
