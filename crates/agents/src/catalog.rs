@@ -28,6 +28,16 @@ pub fn parse<'a>(value: &'a str, known: &[&str]) -> Option<(&'a str, &'a str)> {
     known.contains(&p).then_some((p, m))
 }
 
+/// La valeur telle que la session en cours la connaît : `claude:default` sur
+/// une session Claude devient `default`. Un préfixe d'un autre fournisseur,
+/// ou aucun préfixe, la laisse telle quelle.
+pub fn own<'a>(value: &'a str, current: &str, known: &[&str]) -> &'a str {
+    match parse(value, known) {
+        Some((p, m)) if p == current => m,
+        _ => value,
+    }
+}
+
 /// Les réglages de la session, avec les modèles des autres fournisseurs
 /// ajoutés au sélecteur `model`.
 pub fn merge(current: &Offer, options: Vec<ConfigOption>, others: &[Offer]) -> Vec<ConfigOption> {
@@ -97,5 +107,14 @@ mod tests {
         assert_eq!(parse("codex:gpt-6", &known), Some(("codex", "gpt-6")));
         assert_eq!(parse("opus", &known), None);
         assert_eq!(parse("us.anthropic:x", &known), None);
+    }
+
+    #[test]
+    fn le_prefixe_du_fournisseur_en_place_est_retire() {
+        let known = ["claude", "codex"];
+        assert_eq!(own("claude:default", "claude", &known), "default");
+        assert_eq!(own("codex:gpt-6.3-astra", "codex", &known), "gpt-6.3-astra");
+        assert_eq!(own("codex:gpt-6.3-astra", "claude", &known), "codex:gpt-6.3-astra");
+        assert_eq!(own("default", "claude", &known), "default");
     }
 }

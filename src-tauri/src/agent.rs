@@ -2102,6 +2102,15 @@ pub async fn agent_set_config(
         .map(|a| a.provider.clone())
         .unwrap_or_else(|| provider_in(pointer(&app, &key).as_ref()));
 
+    // **Un préfixe qui nomme le fournisseur en place est retiré.** Le
+    // connecteur vocal écrit toujours le fournisseur (`claude:default`) : il ne
+    // sait pas sur lequel tourne le fil. Passé tel quel, l'agent ne
+    // reconnaissait pas le modèle (« Model 'claude:default' not found »).
+    let value = if config_id == "model" {
+        agents::catalog::own(&value, &current, &[CLAUDE, CODEX]).to_string()
+    } else {
+        value
+    };
     if config_id == "model" {
         if let Some((provider, model)) = agents::catalog::parse(&value, &[CLAUDE, CODEX]) {
             if provider != current {
