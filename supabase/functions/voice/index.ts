@@ -24,6 +24,7 @@
 
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { relay } from "./relay.ts";
+import { absolute, matchModel, type Knob } from "./models.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 /** Sert seulement à vérifier le jeton : rien ne se lit ni ne s'écrit avec. */
@@ -168,7 +169,7 @@ const TOOLS = [
         modele: {
           type: "string",
           description:
-            "facultatif, seulement si l'humain demande un modèle : l'identifiant exact listé par voir_conversations (ex. claude-fable-5-2). Absent : le modèle par défaut de l'app, ou celui déjà en place.",
+            "facultatif, seulement si l'humain demande un modèle : l'identifiant exact listé par voir_conversations (ex. claude:default, codex:gpt-6.3-astra). Absent : le modèle par défaut de l'app, ou celui déjà en place.",
         },
       },
     },
@@ -312,12 +313,6 @@ interface Conv {
 
 /** Un réglage tel que le poste le publie (`bridge.ts`, `setKnobs`) : annoncé
  *  par l'agent, jamais deviné ici. */
-interface Knob {
-  id: string;
-  name: string;
-  currentValue?: string;
-  options: { value: string; name: string }[];
-}
 
 const STATE: Record<Conv["state"], string> = {
   running: "en cours",
@@ -407,8 +402,12 @@ async function convsOf(user: Db) {
 // on prend la plus récente qui en publie ; à défaut, celle d'un autre projet
 // du même PC, puis de n'importe lequel — c'est le même agent.
 
-const modelKnob = (c: { config?: Knob[] | null }) =>
-  (Array.isArray(c.config) ? c.config : []).find((k) => k?.id === "model" && Array.isArray(k.options));
+const modelKnob = (c: { config?: Knob[] | null }) => {
+  const k = (Array.isArray(c.config) ? c.config : []).find(
+    (k) => k?.id === "model" && Array.isArray(k.options)
+  );
+  return k ? absolute(k) : undefined;
+};
 
 function modelsFor(project: Project, projects: Project[], convs: Conv[]) {
   const machineOf = new Map(projects.map((p) => [p.id, p.machine_id]));
@@ -421,15 +420,6 @@ function modelsFor(project: Project, projects: Project[], convs: Conv[]) {
   return c ? modelKnob(c)!.options : null;
 }
 
-/** « Claude Fable 5.2 », « fable 5-2 », « claude-fable-5-2 » : la même chose. */
-const norm = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\bclaude\b/g, "")
-    .replace(/[^a-z0-9]/g, "");
-
 /** L'identifiant exact du modèle demandé, ou une erreur qui dit lesquels existent. */
 function resolveModel(asked: string, options: { value: string; name: string }[] | null) {
   const want = asked.trim();
@@ -438,10 +428,7 @@ function resolveModel(asked: string, options: { value: string; name: string }[] 
       "Je ne connais pas encore les modèles de ce PC : aucune conversation ne les a publiés. Ouvre ou relance une conversation sans modele, puis relis voir_conversations."
     );
   }
-  const exact = options.find((o) => o.value === want);
-  if (exact) return exact;
-  const n = norm(want);
-  const hits = options.filter((o) => norm(o.value) === n || norm(o.name) === n);
+  const hits = matchModel(want, options);
   if (hits.length === 1) return hits[0];
   const list = options.map((o) => `${plain(o.name)} [modele: ${o.value}]`).join(", ");
   throw new Error(
