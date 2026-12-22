@@ -1123,16 +1123,18 @@ async function reset() {
   if (!c || !rows.length) return;
   const a = await c.from("asks").delete().in("conversation_id", rows);
   if (a.error) console.warn("[bridge] reset", a.error.message);
-  const s = await c.from("conversations").update({ state: "ready" }).in("id", rows);
+  // Seulement les lignes qui en ont besoin : réécrire toutes les conversations
+  // à chaque démarrage, c'était autant de messages vers chaque téléphone.
+  const s = await c.from("conversations").update({ state: "ready" }).in("id", rows).neq("state", "ready");
   // À part : sans `supabase/transcript.sql`, la colonne n'existe pas, et
   // l'état ci-dessus ne doit pas tomber avec elle.
-  await c.from("conversations").update({ activity: null }).in("id", rows);
+  await c.from("conversations").update({ activity: null }).in("id", rows).not("activity", "is", null);
   if (s.error) console.warn("[bridge] reset", s.error.message);
   // La fenêtre d'un projet n'est ouverte que si elle se signale : une vie
   // précédente a pu laisser `live` à vrai en s'arrêtant. Les fenêtres
   // ouvertes le remettront d'elles-mêmes dans les trente secondes.
   const projects = [...projectRows.keys()];
-  if (projects.length) await c.from("projects").update({ live: false }).in("id", projects);
+  if (projects.length) await c.from("projects").update({ live: false }).in("id", projects).eq("live", true);
 
   // Les échecs déjà lus n'ont plus rien à dire. Ceux de ce poste seulement :
   // le même compte peut avoir demandé quelque chose à la machine d'un autre,

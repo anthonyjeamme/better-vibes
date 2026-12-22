@@ -573,6 +573,9 @@ const en = {
   remote: {
     signIn: "Sign in",
     signOut: "Sign out",
+    expired: "Session expired",
+    expiredHint:
+      "Your session ended: signed out from another device, or too old. Sign in again so your phone and the voice assistant can reach this computer.",
     title: "Your account",
     server: "Server",
     serverKey: "publishable key",

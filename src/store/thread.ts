@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { links, remote } from "./remote";
+import { links, projectRows, remote } from "./remote";
+import { castActivity } from "./activityCast";
 import { imagePaths } from "../lib/agentImages";
 import { LateLink } from "../lib/lateLink";
 import type { ToolEvent } from "../agentIpc";
@@ -322,6 +323,23 @@ export function step(conversation: string, t: ToolEvent) {
   dirty.add(conversation);
 }
 
+/**
+ * Le direct passe par un Broadcast (`activityCast.ts`), sans rien écrire. La
+ * base n'en garde qu'une copie lente, au plus une par minute et par fil : le
+ * connecteur vocal, qui ne tient pas de canal ouvert, la lit pour dire ce que
+ * fait l'agent. Avant, c'était une écriture toutes les trois secondes, et
+ * chacune envoyait la ligne entière — fil compris — à chaque téléphone.
+ */
+const STORE_EVERY_MS = 60_000;
+/** Quand la copie de la base a été écrite pour la dernière fois, par fil. */
+const stored = new Map<string, number>();
+
+/** Le projet d'une conversation, tel que la base le nomme. */
+function projectRowOf(localProject: string): string | null {
+  for (const [row, local] of projectRows) if (local === localProject) return row;
+  return null;
+}
+
 export async function flush() {
   const c = remote.client();
   if (!c) return;
@@ -330,6 +348,11 @@ export async function flush() {
     const l = links.get(conversation);
     if (!l) continue;
     const steps = (activity.get(conversation) ?? []).map(({ title, done }) => ({ title, done }));
+    const project = projectRowOf(l.project);
+    if (project) void castActivity(c, project, l.row, steps);
+    const last = stored.get(conversation) ?? 0;
+    if (Date.now() - last < STORE_EVERY_MS) continue;
+    stored.set(conversation, Date.now());
     const r = await c.from("conversations").update({ activity: steps }).eq("id", l.row);
     if (r.error) console.warn("[thread] activity", r.error.message);
   }
@@ -342,5 +365,10 @@ export async function idle(conversation: string) {
   const c = remote.client();
   const l = links.get(conversation);
   if (!c || !l) return;
+  const project = projectRowOf(l.project);
+  if (project) void castActivity(c, project, l.row, null);
+  // La copie lente n'est effacée que si elle a été écrite.
+  if (!stored.has(conversation)) return;
+  stored.delete(conversation);
   await c.from("conversations").update({ activity: null }).eq("id", l.row);
 }

@@ -70,6 +70,8 @@ const env = {
   localStorage: { getItem: () => null, setItem() {} },
   listen: async () => {}, subscribe() {}, planSpent() {},
   links: new Map([[key, { project: "p", row: id }]]), remote: { client: () => db },
+  // L'activité en direct (`activityCast.ts`) : sans projet connu, rien ne part.
+  projectRows: new Map(), castActivity: async () => {},
   async invoke(cmd: string, args: any) {
     if (cmd === "agent_turning") return {};
     if (cmd === "transcript_read") return JSON.parse(readFileSync(file, "utf8"));

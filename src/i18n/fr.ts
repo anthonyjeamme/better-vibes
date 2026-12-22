@@ -575,6 +575,9 @@ const fr: Partial_<Catalogue> = {
   remote: {
     signIn: "Se connecter",
     signOut: "Se déconnecter",
+    expired: "Session expirée",
+    expiredHint:
+      "Ta session a pris fin : déconnectée depuis un autre appareil, ou trop ancienne. Reconnecte-toi pour que le téléphone et le vocal retrouvent ce poste.",
     title: "Ton compte",
     server: "Serveur",
     serverKey: "clé publique",

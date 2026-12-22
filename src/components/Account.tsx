@@ -69,9 +69,13 @@ export default function Account() {
           </span>
         </button>
       ) : (
-        <button {...cn("Account")} onClick={() => setOpen(true)}>
+        <button
+          {...cn("Account")}
+          onClick={() => setOpen(true)}
+          title={r.expired ? t("remote.expiredHint") : undefined}
+        >
           <LogIn size={13} strokeWidth={1.75} />
-          {t("remote.signIn")}
+          {r.expired ? `${t("remote.expired")} · ${t("remote.signIn")}` : t("remote.signIn")}
         </button>
       )}
       {open && <AccountModal onClose={() => setOpen(false)} />}
@@ -193,6 +197,7 @@ function AccountModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title={t("remote.title")} onClose={onClose}>
       <div {...cn("body")}>
+        {r.expired && <p {...cn("error")}>{t("remote.expiredHint")}</p>}
         <div {...cn("field")}>
           <input
             type="email"

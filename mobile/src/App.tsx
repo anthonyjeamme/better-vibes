@@ -18,6 +18,7 @@ import {
   type Knob,
   type Plan,
   type Step,
+  sessionExpired,
 } from "./supabase";
 import {
   ago,
@@ -72,6 +73,7 @@ function SignIn() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const expired = sessionExpired();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -90,6 +92,11 @@ function SignIn() {
     <form className="signin" onSubmit={submit}>
       <img className="logo" src="/icon-256.png" alt="" />
       <h1>Better Vibes</h1>
+      {expired && (
+        <p className="error">
+          Ta session a pris fin (déconnectée depuis un autre appareil, ou trop ancienne). Reconnecte-toi.
+        </p>
+      )}
       <input
         type="email"
         autoComplete="email"
@@ -548,7 +555,9 @@ function Drawer(props: {
 
         <div className="drawer-foot">
           <span>{props.email}</span>
-          <button className="link" onClick={() => void supabase.auth.signOut()}>
+          {/* Local : se déconnecter du téléphone ne déconnecte pas les postes
+              du même compte (une déconnexion globale les révoquait tous). */}
+          <button className="link" onClick={() => void supabase.auth.signOut({ scope: "local" })}>
             Se déconnecter
           </button>
         </div>

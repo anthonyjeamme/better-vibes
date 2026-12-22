@@ -6,6 +6,14 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { prefs, usePrefs } from "./prefs";
 import { ipc } from "../ipc";
 import { SameSay } from "../lib/sameSay";
+import { guardFetch, localDeadStore } from "../lib/deadSession";
+import {
+  planConversations,
+  planProjects,
+  type Columns,
+  type HadConversation,
+  type HadProject,
+} from "../lib/syncDiff";
 
 /**
  * Le compte qui relie ce poste au téléphone.
@@ -143,6 +151,9 @@ let heard = false;
 let offered = false;
 
 async function adopt(c: SupabaseClient, t: Tokens | null) {
+  // Un jeton déjà refusé par le serveur ne se réadopte pas : c'est ce qui
+  // faisait boucler un poste dont la session était morte.
+  if (t && dead.has(t.refresh_token)) t = null;
   const { data } = await c.auth.getSession();
   if (!t) {
     if (data.session) await c.auth.signOut({ scope: "local" });
@@ -171,7 +182,10 @@ function relay() {
       const c = get();
       if (c && e.payload) void adopt(c, e.payload);
     });
-    void listen("session://out", () => void get()?.auth.signOut());
+    // Local : se déconnecter de ce poste ne déconnecte pas le téléphone ni les
+    // autres postes du même compte (une déconnexion « globale » révoque toutes
+    // les sessions du compte, et laissait les autres appareils en boucle).
+    void listen("session://out", () => void get()?.auth.signOut({ scope: "local" }));
     // Une fenêtre a changé ce que le poste publie (projet coché, nom) : c'est
     // le service qui l'annonce, lui seul tient l'identité du poste.
     void listen("remote://sync", () => void sync());
@@ -179,6 +193,10 @@ function relay() {
   }
   void listen<Tokens | null>("session://is", (e) => {
     heard = true;
+    if (!e.payload && wasExpired() !== expired) {
+      expired = wasExpired();
+      emit();
+    }
     // Le service tient une session, ou a vu celle qu'on gardait d'avant : elle
     // n'a plus de raison d'être ici. Tant qu'on ne la lui a pas tendue, on la
     // garde — c'est peut-être la seule copie.
@@ -213,7 +231,15 @@ function relay() {
     const c = get();
     if (c) {
       const mine = tokensOf((await c.auth.getSession()).data.session);
-      const old = mine ? null : legacy();
+      let old = mine ? null : legacy();
+      if (old && dead.has(old.refresh_token)) {
+        old = null;
+        try {
+          localStorage.removeItem(legacyKey());
+        } catch {
+          /* rien à effacer */
+        }
+      }
       if (old) offered = true;
       await say("session://hello", mine ?? old);
     }
@@ -224,6 +250,53 @@ function relay() {
 
 /** `null` : pas connecté. */
 let email: string | null = null;
+
+/**
+ * La session est morte côté serveur (`lib/deadSession.ts`) : déconnectée
+ * ailleurs, révoquée, jeton déjà utilisé. On ne la redemande plus ; on se
+ * déconnecte ici, proprement, et l'écran du compte dit pourquoi.
+ */
+let expired = false;
+const EXPIRED_KEY = "better-vibes.session-expired";
+/** Partagé entre le service et ses fenêtres (même stockage) : la fenêtre qui
+ *  montre le compte dit pourquoi on est déconnecté. */
+function setExpired(on: boolean) {
+  expired = on;
+  try {
+    if (on) localStorage.setItem(EXPIRED_KEY, "1");
+    else localStorage.removeItem(EXPIRED_KEY);
+  } catch {
+    /* stockage indisponible : cette fenêtre seule le saura */
+  }
+  emit();
+}
+function wasExpired(): boolean {
+  try {
+    return localStorage.getItem(EXPIRED_KEY) === "1";
+  } catch {
+    return expired;
+  }
+}
+const dead = localDeadStore(typeof localStorage === "undefined" ? null : localStorage);
+let dropping = false;
+function onDead(c: SupabaseClient) {
+  if (!expired) {
+    console.warn("[remote] session refusée par le serveur : déconnexion, à refaire");
+    setExpired(true);
+  }
+  if (dropping) return;
+  dropping = true;
+  setTimeout(() => {
+    void c.auth
+      .signOut({ scope: "local" })
+      .catch(() => {})
+      .finally(() => {
+        dropping = false;
+        // Les autres fenêtres oublient aussi leur copie.
+        if (isService) void say("session://is", null);
+      });
+  }, 0);
+}
 /** La session a-t-elle été relue ? Sans ça, « pas connecté » clignote au
  *  démarrage alors que la session attend dans le stockage. */
 let ready = false;
@@ -245,6 +318,7 @@ function get(): SupabaseClient | null {
   let mine: SupabaseClient;
   try {
     mine = createClient(url, key, {
+      global: { fetch: guardFetch(fetch.bind(globalThis), dead, () => onDead(mine)) },
       auth: {
         // Seul le service garde la session et la renouvelle (voir `relay`,
         // plus haut) ; une fenêtre n'en tient qu'une copie, en mémoire.
@@ -268,6 +342,7 @@ function get(): SupabaseClient | null {
     // Un client remplacé entre-temps n'a plus voix au chapitre.
     if (client !== mine) return;
     email = session?.user.email ?? null;
+    if (event === "SIGNED_IN" && session && expired) setExpired(false);
     // Une fenêtre qui s'ouvre n'a encore rien : « pas connecté » ne devient
     // vrai qu'une fois le service entendu (`relay`), sans quoi le bouton
     // « Se connecter » clignoterait à chaque ouverture.
@@ -411,27 +486,48 @@ async function sync(): Promise<void> {
   const light = listed && sameSay.same(said, Date.now());
 
   let clean = listed;
+  // Les lignes des projets de ce poste, telles que la base les a après cette
+  // synchronisation. `null` en allégé : celles de la dernière complète.
+  let projectList: { id: string; local_id: string }[] | null = null;
   if (!light) {
-    if (rows.length) {
-      const up = await c.from("projects").upsert(rows, { onConflict: "machine_id,local_id" });
+    // On lit d'abord, on n'écrit que la différence (`lib/syncDiff.ts`) : un
+    // upsert réécrit même une ligne identique, et réveille chaque téléphone.
+    const had = await c.from("projects").select("id,local_id,name").eq("machine_id", id);
+    if (had.error) {
+      console.warn("[remote] projects", had.error.message);
+      sameSay.forget();
+      return;
+    }
+    const plan = planProjects(
+      id,
+      rows.map((r) => ({ local_id: r.local_id, name: r.name })),
+      (had.data ?? []) as HadProject[],
+      new Date().toISOString()
+    );
+    projectList = [...plan.kept].map(([local_id, row]) => ({ id: row, local_id }));
+    if (plan.write.length) {
+      const up = await c
+        .from("projects")
+        .upsert(plan.write, { onConflict: "machine_id,local_id" })
+        .select("id,local_id");
       if (up.error) {
         clean = false;
         console.warn("[remote] projects", up.error.message);
       }
+      for (const r of (up.data ?? []) as { id: string; local_id: string }[]) projectList.push(r);
     }
 
     // Ce qui n'est plus activé part de la base, et la cascade emporte le reste.
-    let gone = c.from("projects").delete().eq("machine_id", id);
-    const kept = rows.map((r) => r.local_id);
-    if (kept.length) gone = gone.not("local_id", "in", inList(kept));
-    const del = await gone;
-    if (del.error) {
-      clean = false;
-      console.warn("[remote] projects", del.error.message);
+    if (plan.gone.length) {
+      const del = await c.from("projects").delete().in("id", plan.gone);
+      if (del.error) {
+        clean = false;
+        console.warn("[remote] projects", del.error.message);
+      }
     }
   }
 
-  const ok = await syncConversations(c, id, lists, light);
+  const ok = await syncConversations(c, projectList, lists);
   // Seule une publication complète et sans erreur vaut « déjà dit » : après
   // un échec, la minute suivante réessaie tout.
   if (!light) {
@@ -448,9 +544,6 @@ async function sync(): Promise<void> {
  * que la base aurait perdu sans que le poste le sache.
  */
 const sameSay = new SameSay(10 * 60_000);
-
-/** Ce qui s'écrit du même geste que `inList` de PostgREST : `("a","b")`. */
-const inList = (ids: string[]) => `(${ids.map((k) => JSON.stringify(k)).join(",")})`;
 
 /**
  * Une conversation du poste, telle que la base la connaît.
@@ -517,65 +610,91 @@ async function publishOnce(key: string, value: string, write: () => PromiseLike<
  * Seulement le titre : l'état et la dernière réponse ne sont connus que de la
  * fenêtre qui écoute l'agent (`bridge.ts`), et un upsert d'ici les écraserait.
  */
+/** Les colonnes que la base connaît, apprises à la première lecture : sans
+ *  `extras.sql` ou `archive.sql`, `kind` ou `archived_at` manquent. */
+let conversationCols: Columns | null = null;
+
+/** Ce que la base a des conversations d'un projet. `null` : illisible. */
+async function readConversations(
+  c: SupabaseClient,
+  project: string
+): Promise<{ rows: HadConversation[]; cols: Columns } | null> {
+  const tries: Columns[] = conversationCols
+    ? [conversationCols]
+    : [
+        { kind: true, archived: true },
+        { kind: true, archived: false },
+        { kind: false, archived: false },
+      ];
+  for (const cols of tries) {
+    const fields = ["id", "local_id", "title", ...(cols.kind ? ["kind"] : []), ...(cols.archived ? ["archived_at"] : [])];
+    const r = await c.from("conversations").select(fields.join(",")).eq("project_id", project);
+    if (!r.error) {
+      conversationCols = cols;
+      return { rows: (r.data ?? []) as unknown as HadConversation[], cols };
+    }
+    // 42703 : colonne inconnue — on essaie sans. Toute autre erreur s'arrête là.
+    if (r.error.code !== "42703") {
+      console.warn("[remote] conversations", r.error.message);
+      return null;
+    }
+  }
+  return null;
+}
+
 async function syncConversations(
   c: SupabaseClient,
-  machine: string,
-  lists: Map<string, LocalConversation[]>,
-  light: boolean
+  projectList: { id: string; local_id: string }[] | null,
+  lists: Map<string, LocalConversation[]>
 ): Promise<boolean> {
   // Allégé : les lignes sont celles de la dernière publication complète.
-  const projects = light
-    ? { data: [...projectRows].map(([id, local_id]) => ({ id, local_id })), error: null }
-    : await c.from("projects").select("id,local_id").eq("machine_id", machine);
-  if (projects.error) {
-    console.warn("[remote] conversations", projects.error.message);
-    return false;
-  }
+  const light = projectList === null;
+  const projects = projectList ?? [...projectRows].map(([id, local_id]) => ({ id, local_id }));
 
   let ok = true;
   const next = new Map<string, Link>();
   if (light) links.forEach((v, k) => next.set(k, v));
   projectRows.clear();
-  for (const p of projects.data) projectRows.set(p.id, p.local_id);
-  for (const p of projects.data) {
+  for (const p of projects) projectRows.set(p.id, p.local_id);
+  for (const p of projects) {
     const shown = lists.get(p.local_id) ?? [];
-    const rows = shown.map((x) => ({ project_id: p.id, local_id: x.id, title: x.title }));
 
-    if (rows.length && !light) {
-      const up = await c
-        .from("conversations")
-        .upsert(rows, { onConflict: "project_id,local_id" })
-        .select("id,local_id");
-      if (up.error) {
+    if (!light) {
+      // Ce que la base a pour ce projet, puis seulement la différence : une
+      // conversation neuve, renommée, archivée ou désarchivée, ou perdue par
+      // la base. Plus rien n'est réécrit à l'identique (`lib/syncDiff.ts`).
+      const had = await readConversations(c, p.id);
+      if (!had) {
         ok = false;
-        console.warn("[remote] conversations", up.error.message);
+        continue;
       }
       const kindOf = new Map(shown.map((x) => [x.id, x.kind]));
-      for (const r of up.data ?? [])
-        next.set(r.local_id, { project: p.local_id, row: r.id, kind: kindOf.get(r.local_id) ?? "" });
-
-      // La nature de l'onglet, à part : sans `extras.sql`, la colonne manque,
-      // et ce qui précède ne doit pas tomber avec elle.
-      const kinds = shown.map((x) => ({
-        project_id: p.id,
-        local_id: x.id,
-        title: x.title,
-        kind: x.kind,
-      }));
-      await publishOnce(`kinds:${p.id}`, JSON.stringify(kinds), () =>
-        c.from("conversations").upsert(kinds, { onConflict: "project_id,local_id" })
+      const plan = planConversations(
+        p.id,
+        shown.map((x) => ({ local_id: x.id, title: x.title, kind: x.kind, archived_at: x.archivedAt ?? "" })),
+        had.rows,
+        had.cols
       );
-
-      // La marque d'archive, à part aussi : sans `archive.sql`, pas de colonne.
-      const marks = shown.map((x) => ({
-        project_id: p.id,
-        local_id: x.id,
-        title: x.title,
-        archived_at: x.archivedAt || null,
-      }));
-      await publishOnce(`archived:${p.id}`, JSON.stringify(marks), () =>
-        c.from("conversations").upsert(marks, { onConflict: "project_id,local_id" })
-      );
+      for (const [local, row] of plan.kept) next.set(local, { project: p.local_id, row, kind: kindOf.get(local) ?? "" });
+      if (plan.write.length) {
+        const up = await c
+          .from("conversations")
+          .upsert(plan.write, { onConflict: "project_id,local_id" })
+          .select("id,local_id");
+        if (up.error) {
+          ok = false;
+          console.warn("[remote] conversations", up.error.message);
+        }
+        for (const r of (up.data ?? []) as { id: string; local_id: string }[])
+          next.set(r.local_id, { project: p.local_id, row: r.id, kind: kindOf.get(r.local_id) ?? "" });
+      }
+      if (plan.gone.length) {
+        const del = await c.from("conversations").delete().in("id", plan.gone);
+        if (del.error) {
+          ok = false;
+          console.warn("[remote] conversations", del.error.message);
+        }
+      }
     }
 
     // Les documents ouverts en onglet : leur texte, pour les lire d'ici.
@@ -622,15 +741,6 @@ async function syncConversations(
       await publishOnce(`commands:${p.id}`, JSON.stringify(commands), () =>
         c.from("projects").update({ commands }).eq("id", p.id)
       );
-    }
-
-    if (light) continue;
-    let gone = c.from("conversations").delete().eq("project_id", p.id);
-    if (rows.length) gone = gone.not("local_id", "in", inList(rows.map((r) => r.local_id)));
-    const del = await gone;
-    if (del.error) {
-      ok = false;
-      console.warn("[remote] conversations", del.error.message);
     }
   }
 
@@ -734,7 +844,7 @@ export const remote = {
 
   signOut: async () => {
     // Le service ferme la session pour de bon ; cette fenêtre oublie sa copie.
-    if (isService) await get()?.auth.signOut();
+    if (isService) await get()?.auth.signOut({ scope: "local" });
     else {
       await say("session://out");
       await get()?.auth.signOut({ scope: "local" });
@@ -754,6 +864,8 @@ export interface RemoteState {
   /** La session a été relue : `email` dit vrai. */
   ready: boolean;
   email: string | null;
+  /** Déconnecté parce que le serveur a refusé la session : à redire. */
+  expired: boolean;
 }
 
 export function useRemote(): RemoteState {
@@ -766,5 +878,7 @@ export function useRemote(): RemoteState {
   }, [p[URL_KEY], p[ANON_KEY]]);
   const r = useSyncExternalStore(watch, () => ready);
   const e = useSyncExternalStore(watch, () => email);
-  return { ready: r, email: e };
+  const x = useSyncExternalStore(watch, () => expired);
+  // Relu sur le stockage aussi : au redémarrage, c'est lui qui s'en souvient.
+  return { ready: r, email: e, expired: !e && (x || wasExpired()) };
 }

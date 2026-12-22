@@ -1,3 +1,4 @@
-Choisir le modèle d'une nouvelle conversation depuis l'assistant vocal marche de nouveau, quel que soit le fournisseur.
-Une conversation créée à distance dont le premier message est refusé ne reste plus ouverte et vide.
-Les tours que Claude et Codex lancent d'eux-mêmes sont suivis et enregistrés comme les autres.
+Le poste écrit beaucoup moins dans la base : il ne republie plus ses conversations à l'identique toutes les dix minutes, seulement celles qui sont neuves, renommées ou archivées.
+Ce que fait l'agent pendant un tour arrive au téléphone en direct sans être écrit dans la base.
+Une session refusée par le serveur ne tourne plus en boucle : le poste se déconnecte proprement et demande de se reconnecter, avec un message qui dit pourquoi.
+Se déconnecter du poste ne déconnecte plus le téléphone ni les autres postes du même compte.

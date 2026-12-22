@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { guardFetch, localDeadStore } from "./deadSession";
 
 /**
  * Le serveur Better Vibes — le même que celui du poste (`src/store/remote.ts`).
@@ -13,8 +14,55 @@ const KEY = "sb_publishable_qA_W5J8dPn5p4NNJsCrvrw_Iat2dVub";
  *  `VITE_SUPABASE_KEY` prennent le pas. Sans eux, le vrai serveur. */
 const env = import.meta.env as Record<string, string | undefined>;
 
+/**
+ * Une session que le serveur refuse pour de bon (déconnectée ailleurs,
+ * révoquée, jeton déjà utilisé) ne se redemande plus en boucle
+ * (`deadSession.ts`) : on se déconnecte ici, et l'écran de connexion dit
+ * pourquoi.
+ */
+const EXPIRED_KEY = "better-vibes.session-expired";
+const dead = localDeadStore(typeof localStorage === "undefined" ? null : localStorage);
+let dropping = false;
+
+export function sessionExpired(): boolean {
+  try {
+    return localStorage.getItem(EXPIRED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function onDead() {
+  try {
+    localStorage.setItem(EXPIRED_KEY, "1");
+  } catch {
+    /* rien à retenir */
+  }
+  if (dropping) return;
+  dropping = true;
+  setTimeout(() => {
+    void supabase.auth
+      .signOut({ scope: "local" })
+      .catch(() => {})
+      .finally(() => {
+        dropping = false;
+      });
+  }, 0);
+}
+
 export const supabase = createClient(env.VITE_SUPABASE_URL || URL, env.VITE_SUPABASE_KEY || KEY, {
+  global: { fetch: guardFetch(fetch.bind(globalThis), dead, onDead) },
   auth: { persistSession: true, autoRefreshToken: true },
+});
+
+supabase.auth.onAuthStateChange((event, session) => {
+  if (event === "SIGNED_IN" && session) {
+    try {
+      localStorage.removeItem(EXPIRED_KEY);
+    } catch {
+      /* rien à effacer */
+    }
+  }
 });
 
 export interface Machine {

@@ -10,7 +10,9 @@ import {
   type RemoteProject,
   type Request,
   type Right,
+  type Step,
 } from "./supabase";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import { ALL, partsFor, patched, reloader, type Part } from "./live";
 import { deviceKey, direct, projectOf, setRoutes } from "./direct";
 
@@ -35,6 +37,11 @@ export interface Data {
 const CONVERSATION = "id,project_id,local_id,title,state,last_reply,activity,updated_at";
 const CONVERSATION_EXTRAS = ["kind", "config", "archived_at"];
 const CONVERSATION_KEYS = [...CONVERSATION.split(","), ...CONVERSATION_EXTRAS];
+
+/** Ce qu'on tient d'un poste et d'un projet : une mise à jour ne pose que ça
+ *  (les notes et les commandes d'un projet pèsent, et ne se lisent qu'à part). */
+const MACHINE_KEYS = ["id", "name", "last_seen", "user_id", "org_id", "tunnel_host"];
+const PROJECT_KEYS = ["id", "machine_id", "local_id", "name", "live"];
 
 const TABLES = ["machines", "projects", "conversations", "asks", "requests", "project_access", "project_shares", "org_members"] as const;
 
@@ -134,26 +141,77 @@ export function useData(): {
     let channel = supabase.channel("data");
     for (const table of TABLES) {
       channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, (e) => {
-        // Une conversation mise à jour — l'activité d'un tour, un état, une
-        // réponse : la ligne est déjà dans le message, inutile de relire les
-        // autres. Sauf si une relecture est en route : elle écraserait ce
-        // qu'on pose, alors on la laisse faire.
-        if (table === "conversations" && e.eventType === "UPDATE" && !reloads.busy()) {
-          const next = current && patched(current.conversations, e.new, CONVERSATION_KEYS, e.errors);
-          if (current && next) {
-            put({
-              ...current,
-              conversations: next
-                .map((x) => (x.kind == null ? { ...x, kind: "" } : x))
-                .sort((x, y) => (y.updated_at ?? "").localeCompare(x.updated_at ?? "")),
-            });
-          } else void reloads.request(["conversations"]);
-          return;
+        // Une ligne mise à jour — l'état d'un fil, la présence d'un poste, un
+        // projet ouvert ou fermé : elle est déjà dans le message, inutile de
+        // relire la table. Sauf si une relecture est en route : elle
+        // écraserait ce qu'on pose, alors on la laisse faire.
+        if (e.eventType === "UPDATE" && current && !reloads.busy()) {
+          if (table === "conversations") {
+            const next = patched(current.conversations, e.new, CONVERSATION_KEYS, e.errors);
+            if (next) {
+              put({
+                ...current,
+                conversations: next
+                  .map((x) => (x.kind == null ? { ...x, kind: "" } : x))
+                  .sort((x, y) => (y.updated_at ?? "").localeCompare(x.updated_at ?? "")),
+              });
+              return;
+            }
+          }
+          // Le battement de chaque poste, chaque minute : une ligne à poser,
+          // pas une relecture.
+          if (table === "machines") {
+            const next = patched(current.machines, e.new, MACHINE_KEYS, e.errors);
+            if (next) {
+              put({ ...current, machines: next });
+              setRoutes(current.projects, current.machines, current.conversations);
+              return;
+            }
+          }
+          if (table === "projects") {
+            const next = patched(current.projects, e.new, PROJECT_KEYS, e.errors);
+            if (next) {
+              put({ ...current, projects: next.map((x) => ({ ...x, live: !!x.live })) });
+              return;
+            }
+          }
         }
         void reloads.request(partsFor(table, e.eventType));
       });
     }
     channel.subscribe();
+
+    // L'activité d'un tour : un Broadcast privé par projet, que le poste
+    // envoie sans rien écrire (`supabase/activity.sql`). Un canal par projet
+    // visible, ouvert ou fermé quand la liste des projets change.
+    const casts = new Map<string, RealtimeChannel>();
+    const castFor = (projects: readonly RemoteProject[]) => {
+      const want = new Set(projects.map((p) => p.id));
+      for (const [id, ch] of casts) {
+        if (want.has(id)) continue;
+        void supabase.removeChannel(ch);
+        casts.delete(id);
+      }
+      for (const id of want) {
+        if (casts.has(id)) continue;
+        const ch = supabase
+          .channel(`activity:${id}`, { config: { private: true } })
+          .on("broadcast", { event: "steps" }, ({ payload }) => {
+            const { conversation, steps } = (payload ?? {}) as { conversation?: string; steps?: Step[] | null };
+            if (!current || typeof conversation !== "string") return;
+            const at = current.conversations.findIndex((x) => x.id === conversation);
+            if (at < 0) return;
+            const conversations = current.conversations.slice();
+            conversations[at] = { ...conversations[at], activity: Array.isArray(steps) ? steps : null };
+            put({ ...current, conversations });
+          });
+        ch.subscribe();
+        casts.set(id, ch);
+      }
+    };
+    const watched = setInterval(() => {
+      if (current) castFor(current.projects);
+    }, 5_000);
 
     // « En ligne » dépend de l'heure qu'il est, pas seulement des données.
     const tick = setInterval(() => setNow(Date.now()), 30_000);
@@ -167,6 +225,8 @@ export function useData(): {
       alive = false;
       reloads.stop();
       void supabase.removeChannel(channel);
+      clearInterval(watched);
+      for (const ch of casts.values()) void supabase.removeChannel(ch);
       clearInterval(tick);
       document.removeEventListener("visibilitychange", back);
     };
