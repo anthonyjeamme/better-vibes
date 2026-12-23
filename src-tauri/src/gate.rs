@@ -511,7 +511,7 @@ pub fn open(app: &AppHandle) -> Result<u16, String> {
             held(gate()).trust = trust;
         }
     }
-    let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| format!("porte : {e}"))?;
+    let server = crate::link::bind_http("porte")?;
     let port = server.server_addr().to_ip().ok_or("porte : adresse illisible")?.port();
     held(gate()).port = port;
     let app = app.clone();

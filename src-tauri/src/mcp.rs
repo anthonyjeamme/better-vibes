@@ -175,8 +175,7 @@ const SLOTS: usize = 2;
 /// Starts the server and returns its state. Ephemeral port chosen by the
 /// system.
 pub fn start(app: AppHandle) -> Result<McpServer, String> {
-    let server = tiny_http::Server::http("127.0.0.1:0")
-        .map_err(|e| format!("serveur MCP impossible : {e}"))?;
+    let server = crate::link::bind_http("serveur MCP impossible")?;
     let port = server
         .server_addr()
         .to_ip()

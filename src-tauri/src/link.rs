@@ -237,6 +237,101 @@ fn http() -> ureq::Agent {
         .into()
 }
 
+// ─── Les ratés passagers : on réessaie avant de renoncer ─────────────────────
+
+/// Essaie, et réessaie après chaque attente de `waits` (en millisecondes) tant
+/// que l'erreur est passagère. Rend la dernière erreur si tout a échoué.
+pub fn retrying<T, E>(
+    waits: &[u64],
+    mut attempt: impl FnMut() -> Result<T, E>,
+    transient: impl Fn(&E) -> bool,
+) -> Result<T, E> {
+    let mut waits = waits.iter();
+    loop {
+        match attempt() {
+            Ok(v) => return Ok(v),
+            Err(e) if transient(&e) => match waits.next() {
+                Some(ms) => std::thread::sleep(Duration::from_millis(*ms)),
+                None => return Err(e),
+            },
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Un peu moins de trois secondes en tout, en commençant court.
+const BIND_WAITS: &[u64] = &[100, 250, 500, 800, 1200];
+
+/// Ouvre un serveur HTTP sur la boucle locale, port tiré par le système.
+///
+/// Sous Windows, ce tirage peut échouer un instant (erreur 10048, « une seule
+/// utilisation de chaque adresse de socket ») quand les ports de passage sont
+/// encore tenus par des connexions qui se ferment — juste après un
+/// redémarrage ou une mise à jour, typiquement. Ça se libère tout seul : on
+/// réessaie avant d'échouer, et l'échec final dit quoi faire.
+pub fn bind_http(what: &str) -> Result<tiny_http::Server, String> {
+    retrying(BIND_WAITS, || tiny_http::Server::http("127.0.0.1:0"), |_| true).map_err(|e| {
+        format!(
+            "{what} : aucun port libre sur cette machine après plusieurs essais ({e}). \
+             Ferme puis rouvre Better Vibes ; si ça recommence, redémarre le PC."
+        )
+    })
+}
+
+fn bind_tcp(what: &str) -> Result<TcpListener, String> {
+    retrying(BIND_WAITS, || TcpListener::bind("127.0.0.1:0"), |_| true).map_err(|e| {
+        format!(
+            "{what} : aucun port libre sur cette machine après plusieurs essais ({e}). \
+             Ferme puis rouvre Better Vibes ; si ça recommence, redémarre le PC."
+        )
+    })
+}
+
+/// Le service n'a pas pu être joint **avant** que la requête parte : port de
+/// passage pas encore libéré (10048), service qui redémarre (refus). Rien n'a
+/// été exécuté, réessayer ne peut rien faire deux fois — un message envoyé
+/// ne part pas en double. Une coupure en cours d'échange, elle, n'est pas
+/// réessayée : on ne sait pas si la commande a tourné.
+fn unreached(e: &ureq::Error) -> bool {
+    use std::io::ErrorKind::*;
+    match e {
+        ureq::Error::ConnectionFailed => true,
+        ureq::Error::Io(io) => matches!(io.kind(), AddrInUse | AddrNotAvailable | ConnectionRefused),
+        _ => false,
+    }
+}
+
+/// Environ une seconde et demie avant de dire que le service ne répond pas.
+const CALL_WAITS: &[u64] = &[150, 400, 900];
+
+fn unreachable_message(e: &ureq::Error) -> String {
+    // « service injoignable » en tête : c'est ce que les tests et l'interface
+    // reconnaissent.
+    format!(
+        "service injoignable : le service local de Better Vibes ne répond pas ({e}). \
+         Réessaie dans quelques secondes ; si ça dure, ferme puis rouvre Better Vibes."
+    )
+}
+
+/// Un appel du client au service, réessayé tant qu'il n'a pas pu partir.
+fn invoke(r: &Remote, cmd: &str, body: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
+    retrying(
+        CALL_WAITS,
+        || {
+            r.agent
+                .post(format!("http://127.0.0.1:{}/invoke/{cmd}", r.card.port))
+                .header("x-bv-token", &r.card.token)
+                .header("x-bv-client", &r.id)
+                .send(body)
+        },
+        unreached,
+    )
+    .map_err(|e| {
+        log::warn!("[lien] {cmd} : service injoignable après {} essais : {e}", CALL_WAITS.len() + 1);
+        unreachable_message(&e)
+    })
+}
+
 // ─── Les événements : ce qui est injecté ne repart pas ───────────────────────
 
 /// Un événement reçu de l'autre côté est réémis ici pour les fenêtres de ce
@@ -538,14 +633,23 @@ fn serve_events(app: &AppHandle, token: &str, stream: TcpStream, mcp: (u16, Stri
 /// Démarre le service : les deux ports, la carte, l'écoute des événements.
 /// `Err` si un autre service tourne déjà — il n'y en a qu'un par personne.
 pub fn serve(app: &AppHandle, mcp: (u16, String)) -> Result<(), String> {
-    if let Some(card) = read_card(app) {
-        if ping(&card) {
+    if let Some(card) = read_card(app).filter(ping) {
+        if card.version == env!("CARGO_PKG_VERSION") {
             return Err(format!("un service tourne déjà (pid {})", card.pid));
         }
+        // Une ancienne version, restée là après une mise à jour : on lui
+        // demande de s'arrêter et on prend sa place.
+        log::warn!("[lien] ancien service {} (pid {}) : on prend la main", card.version, card.pid);
+        if !take_over(&card) {
+            return Err(format!(
+                "l'ancien service {} (pid {}) ne s'arrête pas",
+                card.version, card.pid
+            ));
+        }
     }
-    let calls = tiny_http::Server::http("127.0.0.1:0").map_err(|e| format!("lien : {e}"))?;
+    let calls = bind_http("lien")?;
     let port = calls.server_addr().to_ip().ok_or("lien : adresse illisible")?.port();
-    let events = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("lien : {e}"))?;
+    let events = bind_tcp("lien")?;
     let events_port = events.local_addr().map_err(|e| e.to_string())?.port();
     let token = new_token();
 
@@ -658,6 +762,22 @@ fn ping(card: &Card) -> bool {
         .call()
         .map(|r| r.status().as_u16() == 200)
         .unwrap_or(false)
+}
+
+/// Demande à un service de s'arrêter, et attend (cinq secondes au plus) qu'il
+/// ne réponde plus. `true` : la place est libre.
+fn take_over(card: &Card) -> bool {
+    let _ = http()
+        .post(format!("http://127.0.0.1:{}/quit", card.port))
+        .header("x-bv-token", &card.token)
+        .send_empty();
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(250));
+        if !ping(card) {
+            return true;
+        }
+    }
+    false
 }
 
 fn spawn_service() -> Result<(), String> {
@@ -892,13 +1012,7 @@ pub fn hold(label: &str, project: Option<&str>) {
 /// Appelle une commande du moteur depuis le client, hors de toute fenêtre.
 pub fn call(cmd: &str, args: Value) -> Result<Value, String> {
     let r = REMOTE.get().ok_or("pas de service")?;
-    let mut resp = r
-        .agent
-        .post(format!("http://127.0.0.1:{}/invoke/{cmd}", r.card.port))
-        .header("x-bv-token", &r.card.token)
-        .header("x-bv-client", &r.id)
-        .send(args.to_string())
-        .map_err(|e| format!("service injoignable : {e}"))?;
+    let mut resp = invoke(r, cmd, &args.to_string())?;
     let status = resp.status().as_u16();
     let text = resp
         .body_mut()
@@ -965,13 +1079,7 @@ where
 /// arrive tel quel à la fenêtre qui attendait.
 fn call_raw(cmd: &str, args: Value) -> Result<Value, Value> {
     let r = REMOTE.get().ok_or(Value::String("pas de service".into()))?;
-    let mut resp = r
-        .agent
-        .post(format!("http://127.0.0.1:{}/invoke/{cmd}", r.card.port))
-        .header("x-bv-token", &r.card.token)
-        .header("x-bv-client", &r.id)
-        .send(args.to_string())
-        .map_err(|e| Value::String(format!("service injoignable : {e}")))?;
+    let mut resp = invoke(r, cmd, &args.to_string()).map_err(Value::String)?;
     let status = resp.status().as_u16();
     let text = resp
         .body_mut()
@@ -990,6 +1098,64 @@ fn call_raw(cmd: &str, args: Value) -> Result<Value, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reessaie_le_passager_puis_renonce() {
+        let mut n = 0;
+        let r: Result<u32, &str> = retrying(&[1, 1], || {
+            n += 1;
+            if n < 3 { Err("pris") } else { Ok(n) }
+        }, |_| true);
+        assert_eq!(r, Ok(3), "réussit au troisième essai");
+
+        let mut n = 0;
+        let r: Result<(), &str> = retrying(&[1, 1], || {
+            n += 1;
+            Err("pris")
+        }, |_| true);
+        assert_eq!((r, n), (Err("pris"), 3), "un essai, puis un par attente");
+
+        let mut n = 0;
+        let r: Result<(), &str> = retrying(&[1, 1], || {
+            n += 1;
+            Err("refus")
+        }, |_| false);
+        assert_eq!((r, n), (Err("refus"), 1), "une erreur durable n'est pas réessayée");
+    }
+
+    #[test]
+    fn seul_ce_qui_n_est_pas_parti_se_reessaie() {
+        use std::io::{Error, ErrorKind};
+        // 10048 sous Windows : le cas signalé.
+        assert!(unreached(&ureq::Error::Io(Error::from(ErrorKind::AddrInUse))));
+        assert!(unreached(&ureq::Error::Io(Error::from(ErrorKind::ConnectionRefused))));
+        assert!(unreached(&ureq::Error::ConnectionFailed));
+        // Coupé en cours d'échange : la commande a peut-être tourné.
+        assert!(!unreached(&ureq::Error::Io(Error::from(ErrorKind::ConnectionReset))));
+        assert!(!unreached(&ureq::Error::Timeout(ureq::Timeout::Global)));
+    }
+
+    #[test]
+    fn un_service_qui_redemarre_est_attendu() {
+        // Un port réservé puis rendu : personne n'y écoute, la connexion est
+        // refusée. Le service arrive pendant les essais : l'appel passe.
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let server = tiny_http::Server::http(("127.0.0.1", port)).unwrap();
+            let req = server.recv().unwrap();
+            let _ = req.respond(tiny_http::Response::from_string("true"));
+        });
+        let remote = Remote {
+            card: Card { port, events: 0, token: "t".into(), pid: 0, version: "x".into() },
+            agent: http(),
+            up: Mutex::new(None),
+            id: "c".into(),
+        };
+        let resp = invoke(&remote, "ping", "{}").expect("joint au deuxième ou troisième essai");
+        assert_eq!(resp.status().as_u16(), 200);
+        late.join().unwrap();
+    }
 
     #[test]
     fn injecte_puis_tait() {

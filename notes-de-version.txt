@@ -1,5 +1,3 @@
-Dans la vue grille, les conversations sans activité depuis plus d'un jour descendent dans une section « Plus d'un jour », repliée et grisée.
-Un bouton « Tout archiver » range d'un coup toutes les conversations de cette section ; elles restent cherchables et désarchivables.
-Une conversation qui t'attend encore (plan, question, permission, publication, commit pas poussé, échec) reste en haut, même ancienne, et n'est jamais archivée par ce bouton.
-Les conversations au travail passent en violet, nettement distinct du bleu des conversations refroidies.
-Les conversations refroidies sont un peu effacées ; elles redeviennent pleines au survol ou quand on les ouvre.
+Envoyer un message ne bute plus sur « service injoignable » quand le service local redémarre ou qu'un port n'est pas encore libéré : l'envoi est réessayé tout seul, sans risque de doublon.
+Au démarrage, le service attend quelques secondes qu'un port se libère au lieu d'échouer, et remplace proprement une ancienne version restée en marche.
+Si le service reste vraiment injoignable, le message dit quoi faire : réessayer, ou fermer puis rouvrir Better Vibes.
