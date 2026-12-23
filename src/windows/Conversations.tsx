@@ -70,6 +70,7 @@ import {
   useAgentStream,
   useAgentTurn,
   useCold,
+  useStale,
   written,
   type Entry,
 } from "../store/agentStream";
@@ -3142,6 +3143,7 @@ export default function Conversations({
   );
 
   const cold = useCold(list.map((c) => c.id));
+  const stale = useStale(list.map((c) => c.id));
   const attention = useAttention();
 
   // Fermer un enchaînement qui tourne : demandé avant, en colonnes comme en
@@ -3199,6 +3201,18 @@ export default function Conversations({
       void streamOf(id).stop();
       void invoke("conversation_delete", { projectId, id }).catch(() => {});
     };
+    // « Tout archiver » de la section « Plus d'un jour » : la grille ne passe
+    // que des fils calmes ; on revérifie quand même qu'aucun ne travaille.
+    const archiveMany = (ids: string[]) => {
+      const gone = new Set(ids.filter((id) => !isBusy(id)));
+      if (gone.size === 0) return;
+      setList((l) => l.filter((c) => !gone.has(c.id)));
+      setOpened((o) => (o && gone.has(o) ? null : o));
+      for (const id of gone) {
+        void streamOf(id).stop();
+        void invoke("conversation_archive", { projectId, id }).catch(() => {});
+      }
+    };
     const shown = opened && list.some((c) => c.id === opened) ? opened : null;
     return (
       <>
@@ -3208,8 +3222,10 @@ export default function Conversations({
           opened={shown}
           attention={attention}
           cold={cold}
+          stale={stale}
           hexOf={hexOf}
           onOpen={setOpened}
+          onArchive={archiveMany}
           onClose={closeGrid}
           onCreate={() => setOpened(create({ ask: true }))}
           onRemove={(id) =>

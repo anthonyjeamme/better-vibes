@@ -8,7 +8,10 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Archive,
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   Check,
   CircleCheck,
   GitCommitHorizontal,
@@ -31,7 +34,8 @@ import { ipc } from "../ipc";
 import ModelBadge from "../components/ModelBadge";
 import { useAgentStream, type StreamState } from "../store/agentStream";
 import type { Reason } from "../store/attention";
-import { summarize, useThreadRows } from "../lib/threadGit";
+import { settled, summarize, useThreadRows, type Row } from "../lib/threadGit";
+import { isOld, type Family } from "../lib/gridAge";
 import { GAP, gridLayout } from "../lib/gridLayout";
 import { prefs, usePrefs, usePrefsReady } from "../store/prefs";
 import styles from "./ConvGrid.module.scss";
@@ -108,7 +112,7 @@ function phaseOf(s: StreamState, attention: Reason | undefined): Phase {
  * ont refroidi — le reste est « prêt », qu'il soit fini, arrêté ou pas
  * commencé.
  */
-type Bucket = "busy" | "needs" | "failed" | "cold" | "ready";
+type Bucket = Family;
 
 const BUCKETS: Bucket[] = ["busy", "needs", "failed", "cold", "ready"];
 
@@ -126,6 +130,8 @@ function bucketOf(phase: Phase, cold: boolean): Bucket {
 interface Report {
   bucket: Bucket;
   live: Phase | null;
+  /** Quelque chose à commiter ou à pousser : le fil attend encore l'humain. */
+  owes: boolean;
 }
 
 /**
@@ -214,9 +220,8 @@ function StateIcon({ phase }: { phase: Phase }) {
  * travail des autres fils brouillerait le signal. Trois états, du plus pressé
  * au plus calme ; rien du tout pour un fil qui n'a rien modifié.
  */
-function GitBadge({ projectId, thread }: { projectId: string; thread: string }) {
+function GitBadge({ rows }: { rows: Row[] }) {
   const t = useT();
-  const { rows } = useThreadRows(projectId, thread);
   if (rows.length === 0) return null;
   const g = summarize(rows);
   if (g.dirty.length > 0) {
@@ -256,6 +261,9 @@ function Card({
   attention,
   cached,
   cold,
+  aged = false,
+  hidden = false,
+  open = false,
   onOpen,
   onRemove,
   onReport,
@@ -269,6 +277,12 @@ function Card({
   attention: Reason | undefined;
   cached?: Phase;
   cold: boolean;
+  /** Rangée dans « Plus d'un jour » : grisée. */
+  aged?: boolean;
+  /** Dans la partie repliée : montée mais pas montrée. */
+  hidden?: boolean;
+  /** Celle qu'on regarde dans la modale : toujours pleine. */
+  open?: boolean;
   onOpen: () => void;
   onRemove?: () => void;
   onReport: (id: string, report: Report | null) => void;
@@ -288,12 +302,16 @@ function Card({
   // pas la grille. La clé tient en une chaîne pour que l'effet compare juste.
   const bucket = agent ? bucketOf(phase, cold) : null;
   const liveKey = live ? JSON.stringify(live) : "";
+  const { rows } = useThreadRows(projectId, tile.id, agent);
+  const owes = rows.length > 0 && !settled(summarize(rows));
   useEffect(() => {
     onReport(
       tile.id,
-      bucket ? { bucket, live: liveKey ? (JSON.parse(liveKey) as Phase) : null } : null
+      bucket
+        ? { bucket, live: liveKey ? (JSON.parse(liveKey) as Phase) : null, owes }
+        : null
     );
-  }, [tile.id, bucket, liveKey, onReport]);
+  }, [tile.id, bucket, liveKey, owes, onReport]);
   useEffect(() => () => onReport(tile.id, null), [tile.id, onReport]);
   const model = agent
     ? modelOf(s) ??
@@ -331,7 +349,8 @@ function Card({
 
   return (
     <div
-      {...cn("Card", { state, plain: !agent, cold: frozen })}
+      {...cn("Card", { state, plain: !agent, cold: frozen, aged, open })}
+      hidden={hidden}
       role="button"
       tabIndex={0}
       title={tile.title || "Untitled"}
@@ -370,7 +389,7 @@ function Card({
             {model && <ModelBadge {...cn("model")} value={model.value} label={model.label} />}
           </span>
         </div>
-        {agent && <GitBadge projectId={projectId} thread={tile.id} />}
+        {agent && <GitBadge rows={rows} />}
       </div>
 
       {onRemove && (
@@ -405,11 +424,13 @@ export default function ConvGrid({
   opened,
   attention,
   cold,
+  stale,
   hexOf,
   onOpen,
   onClose,
   onCreate,
   onRemove,
+  onArchive,
   threads,
 }: {
   projectId: string;
@@ -417,11 +438,14 @@ export default function ConvGrid({
   opened: string | null;
   attention: Record<string, Reason>;
   cold: ReadonlySet<string>;
+  /** Plus d'un jour sans servir. */
+  stale: ReadonlySet<string>;
   hexOf: (color: string) => string;
   onOpen: (id: string) => void;
   onClose: () => void;
   onCreate: () => void;
   onRemove?: (id: string) => void;
+  onArchive: (ids: string[]) => void;
   threads: ReactNode;
 }) {
   const t = useT();
@@ -458,7 +482,6 @@ export default function ConvGrid({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const { cols, card } = gridLayout(tiles.length, width || 1200);
 
   const [reports, setReports] = useState<Record<string, Report>>({});
   const onReport = useCallback((id: string, report: Report | null) => {
@@ -467,6 +490,7 @@ export default function ConvGrid({
       if (
         before === report ||
         (before && report && before.bucket === report.bucket &&
+          before.owes === report.owes &&
           JSON.stringify(before.live) === JSON.stringify(report.live))
       ) {
         return prev;
@@ -515,6 +539,42 @@ export default function ConvGrid({
   };
   const shown = BUCKETS.filter((b) => tally[b] > 0);
 
+  // En haut ce qui a servi dans la journée, ou attend encore l'humain ; en
+  // bas, replié, ce qui dort depuis plus d'un jour (`isOld`).
+  const old = tiles.filter((x) =>
+    isOld({
+      stale: stale.has(x.id),
+      family: reports[x.id]?.bucket,
+      owes: !!reports[x.id]?.owes,
+    })
+  );
+  const oldIds = new Set(old.map((x) => x.id));
+  const recent = tiles.filter((x) => !oldIds.has(x.id));
+  const [unfolded, setUnfolded] = useState(false);
+
+  const { cols, card } = gridLayout(recent.length || old.length, width || 1200);
+  const cardOf = (tile: Tile, aged: boolean) => (
+    <Card
+      key={tile.id}
+      aged={aged}
+      hidden={aged && !unfolded}
+      open={tile.id === opened}
+      tile={tile}
+      projectId={projectId}
+      project={project}
+      hex={hexOf(tile.color)}
+      attention={attention[tile.id]}
+      remembered={remembered[tile.id]}
+      cached={cache[tile.id]}
+      cold={cold.has(tile.id)}
+      onOpen={() => onOpen(tile.id)}
+      onReport={onReport}
+      onRemove={
+        onRemove && tiles.length > 1 ? () => onRemove(tile.id) : undefined
+      }
+    />
+  );
+
   return (
     <div {...cn("ConvGrid")}>
       <section {...cn("group")} ref={box}>
@@ -535,6 +595,11 @@ export default function ConvGrid({
             ))}
           </div>
         )}
+        {/* Un seul conteneur pour les deux parties : une tuile qui change de
+            côté glisse à sa place sans être remontée — remontée, elle oublierait
+            son état git et repartirait aussitôt de l'autre côté. Repliée, la
+            partie du bas reste montée, cachée : ses tuiles continuent de dire
+            leur état, et une qui se met à attendre remonte d'elle-même. */}
         <div
           {...cn("tiles", { single: tiles.length === 1 })}
           style={{
@@ -543,26 +608,33 @@ export default function ConvGrid({
             ["--card" as string]: `${card}px`,
           }}
         >
-          {tiles.map((tile) => (
-            <Card
-              key={tile.id}
-              tile={tile}
-              projectId={projectId}
-              project={project}
-              hex={hexOf(tile.color)}
-              attention={attention[tile.id]}
-              remembered={remembered[tile.id]}
-              cached={cache[tile.id]}
-              cold={cold.has(tile.id)}
-              onOpen={() => onOpen(tile.id)}
-              onReport={onReport}
-              onRemove={
-                onRemove && tiles.length > 1
-                  ? () => onRemove(tile.id)
-                  : undefined
-              }
-            />
-          ))}
+          {recent.map((tile) => cardOf(tile, false))}
+          {old.length > 0 && (
+            <div {...cn("oldHead")} key=":old">
+              <button
+                {...cn("fold")}
+                aria-expanded={unfolded}
+                onClick={() => setUnfolded((v) => !v)}
+              >
+                {unfolded ? (
+                  <ChevronDown size={14} strokeWidth={1.75} />
+                ) : (
+                  <ChevronRight size={14} strokeWidth={1.75} />
+                )}
+                {t("grid.oldTitle")}
+                <span>{old.length}</span>
+              </button>
+              <button
+                {...cn("archiveAll")}
+                title={t("grid.archiveAllHint")}
+                onClick={() => onArchive(old.map((x) => x.id))}
+              >
+                <Archive size={13} strokeWidth={1.75} />
+                {t("grid.archiveAll")}
+              </button>
+            </div>
+          )}
+          {old.map((tile) => cardOf(tile, true))}
         </div>
         <button {...cn("add")} onClick={onCreate}>
           <Plus size={14} strokeWidth={1.75} />

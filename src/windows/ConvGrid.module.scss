@@ -53,6 +53,60 @@
     flex: 0 0 var(--card);
     width: var(--card);
   }
+
+  > [hidden] {
+    display: none;
+  }
+}
+
+// « Plus d'un jour » : une rangée à elle seule dans la grille, qui sépare le
+// présent de ce qui dort. Discrète — on y vient pour ranger, pas pour lire.
+.oldHead {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.fold,
+.archiveAll {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    color var(--t),
+    background var(--t);
+
+  &:hover,
+  &:focus-visible {
+    color: var(--text);
+    background: var(--surface-1);
+  }
+}
+
+.fold {
+  font-weight: 600;
+
+  span {
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.archiveAll {
+  border: 1px solid var(--border);
 }
 
 .Card {
@@ -156,14 +210,44 @@
 
   // Refroidie : le bleu du flocon des onglets, en cadre et en fond. Seulement
   // sur une carte calme — ce qui travaille, attend ou a cassé garde sa couleur.
+  // Elle s'efface aussi un peu : ce qui vit se lit avant ce qui dort. Pleine
+  // au survol, et quand c'est elle qui est ouverte.
   &.cold {
+    opacity: 0.6;
     border-color: color-mix(in srgb, var(--cold) 55%, transparent);
     background: color-mix(in srgb, var(--cold) 9%, var(--surface-1));
+    transition:
+      opacity var(--t),
+      background var(--t),
+      border-color var(--t);
 
     &:hover,
     &:focus-visible {
+      opacity: 1;
       border-color: var(--cold);
       background: color-mix(in srgb, var(--cold) 13%, var(--surface-1));
+    }
+  }
+
+  &.open:is(.cold, .aged) {
+    opacity: 1;
+    filter: none;
+  }
+
+  // Plus d'un jour : grisée, et elle revient au survol pour qu'on la lise.
+  &.aged {
+    opacity: 0.55;
+    filter: grayscale(0.7);
+    transition:
+      opacity var(--t),
+      filter var(--t),
+      background var(--t),
+      border-color var(--t);
+
+    &:hover,
+    &:focus-visible {
+      opacity: 1;
+      filter: none;
     }
   }
 }

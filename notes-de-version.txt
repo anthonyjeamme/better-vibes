@@ -1,4 +1,5 @@
-Dans la vue grille, les conversations refroidies (pas servies depuis plus d'une heure) sont en bleu, avec le flocon des onglets.
-Les conversations au travail ont leur propre bleu et une lueur qui court en haut de la carte.
-En tête de grille, un décompte dit combien de conversations sont au travail, à ton tour, en échec, refroidies ou prêtes.
-Au lancement, la grille affiche tout de suite le dernier état connu de chaque conversation au lieu de tout montrer en chargement.
+Dans la vue grille, les conversations sans activité depuis plus d'un jour descendent dans une section « Plus d'un jour », repliée et grisée.
+Un bouton « Tout archiver » range d'un coup toutes les conversations de cette section ; elles restent cherchables et désarchivables.
+Une conversation qui t'attend encore (plan, question, permission, publication, commit pas poussé, échec) reste en haut, même ancienne, et n'est jamais archivée par ce bouton.
+Les conversations au travail passent en violet, nettement distinct du bleu des conversations refroidies.
+Les conversations refroidies sont un peu effacées ; elles redeviennent pleines au survol ou quand on les ouvre.

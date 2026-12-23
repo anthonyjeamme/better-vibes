@@ -2514,14 +2514,14 @@ export function useAgentTurn(key: string = MAIN): TurnState {
  */
 export { COLD_TTL };
 
-/** A-t-il dépassé l'heure, à cet instant ? */
-function isCold(key: string, now: number): boolean {
+/** A-t-il passé `ttl` sans servir, à cet instant ? */
+function isIdleFor(key: string, now: number, ttl: number): boolean {
   const s = stateOf(key);
   // Au travail, chaque appel relance l'heure : un fil qui écrit n'est jamais
   // froid, même si son dernier décompte date.
   if (s.status === "busy") return false;
   const at = s.usage.at;
-  return !!at && now - at >= COLD_TTL;
+  return !!at && now - at >= ttl;
 }
 
 /**
@@ -2543,6 +2543,20 @@ function isCold(key: string, now: number): boolean {
 const NONE_COLD: ReadonlySet<string> = new Set();
 
 export function useCold(keys: string[]): ReadonlySet<string> {
+  return useIdleFor(keys, COLD_TTL);
+}
+
+/**
+ * Plus d'un jour sans servir : la grille les range en bas, à archiver. Même
+ * horloge que le froid, autre échéance.
+ */
+export const STALE_TTL = 24 * 60 * 60 * 1000;
+
+export function useStale(keys: string[]): ReadonlySet<string> {
+  return useIdleFor(keys, STALE_TTL);
+}
+
+function useIdleFor(keys: string[], ttl: number): ReadonlySet<string> {
   // Les identifiants ne changent qu'à l'ouverture ou à la fermeture d'un
   // onglet ; le tableau, lui, est reconstruit à chaque rendu du parent. C'est
   // la chaîne qui sert de dépendance, pas le tableau.
@@ -2554,7 +2568,7 @@ export function useCold(keys: string[]): ReadonlySet<string> {
 
     const scan = () => {
       const now = Date.now();
-      const next = new Set(ids.filter((id) => isCold(id, now)));
+      const next = new Set(ids.filter((id) => isIdleFor(id, now, ttl)));
       setCold((prev) =>
         prev.size === next.size && [...next].every((id) => prev.has(id))
           ? prev
@@ -2573,7 +2587,7 @@ export function useCold(keys: string[]): ReadonlySet<string> {
       clearInterval(tick);
       offs.forEach((off) => off());
     };
-  }, [sig]);
+  }, [sig, ttl]);
 
   return cold;
 }

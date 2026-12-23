@@ -54,9 +54,10 @@
   // Un commit, un push : ce qui est entré dans l'historique. Plus franc que
   // `--code-file`, qui reste une teinte de prose.
   --commit: #6f9be0;
-  // Un agent au travail : un bleu tiré vers l'indigo, pour ne pas se lire
-  // comme `--commit` (le petit « à pousser ») posé sur la même carte.
-  --busy: #8f9ee8;
+  // Un agent au travail : un violet franc. Le bleu-indigo d'avant se
+  // confondait avec `--cold` (refroidie) et `--commit` (à pousser) posés dans
+  // la même grille.
+  --busy: #b483f2;
 
   /* Le code dans la prose, teinté par ce qu'il nomme.
      Deux hues et pas une de plus : un fichier, un appel. Le reste du code
@@ -188,7 +189,7 @@
   --ok: #5a8760;
   --plan: #957a12;
   --commit: #2c5fb3;
-  --busy: #4a56c4;
+  --busy: #8a3fd1;
   --cold: #5b73a8;
 
   // Assombries, pas mises en miroir : elles se posent sur `--surface-3`, qui
