@@ -9,6 +9,7 @@ import { startSlack } from "./slack";
 import { startGate } from "./gate";
 import * as thread from "./thread";
 import * as work from "./work";
+import { withPlanNote } from "../lib/planNote";
 
 /**
  * Ce que l'agent vit, porté au téléphone — et ce que le téléphone répond,
@@ -766,7 +767,14 @@ async function handle(r: Request, claimed = false): Promise<boolean | void> {
     const text = [typed, ...paths].filter(Boolean).join("\n\n");
     const voice = r.payload.source === "voice";
     const by = authorOf(r);
-    const told = forAgent(text, voice, by);
+    // Un plan affiché après la vérification du connecteur, avant l'arrivée du
+    // message : l'agent apprend que ce message n'y répond pas (`planNote.ts`).
+    // Un plan encore en route vers la base compte aussi.
+    await Promise.all(
+      [...opening.values()].filter((o) => o.conversation === conversation).map((o) => o.ready)
+    );
+    const planOpen = [...questions.values()].some((q) => q.conversation === conversation && q.plan);
+    const told = withPlanNote(forAgent(text, voice, by), planOpen);
     // Une conversation rangée : écrire dedans la ressort, comme on rouvre un
     // dossier pour y ajouter une feuille.
     if (archivedLocal.has(conversation)) {
@@ -802,7 +810,7 @@ async function handle(r: Request, claimed = false): Promise<boolean | void> {
       await invoke("agent_prompt", {
         projectId: l.project,
         conversation,
-        text: by ? forAgent(text, false, by) : text,
+        text: withPlanNote(by ? forAgent(text, false, by) : text, planOpen),
         origin: voice ? "voice" : "phone",
       });
     }

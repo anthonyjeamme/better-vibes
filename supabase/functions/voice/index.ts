@@ -24,6 +24,7 @@
 
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { relay } from "./relay.ts";
+import { verdict } from "./pending.ts";
 import { absolute, forTarget, matchModel, providerOf, type Knob } from "./models.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -1004,22 +1005,28 @@ async function send(
   // figée ; pris d'office comme réponse, il validait un plan apparu entre la
   // lecture et l'envoi, que l'humain n'avait jamais entendu. On rend donc la
   // demande, et c'est `repondre`, après sa décision, qui tranche.
-  let state: Conv["state"] | null = null;
+  // La décision, et ce que devient le texte : `pending.ts`.
+  let stuck = "";
   // Un changement de modèle seul ne répond à rien : il passe.
   if (args.conversation_id && text) {
-    const blocked = await pendingAsk(user, args.conversation_id, where);
-    if (blocked) return blocked;
-    const s = await user.from("conversations").select("state").eq("id", args.conversation_id).maybeSingle();
-    state = (s.data?.state as Conv["state"] | undefined) ?? null;
+    const [a, s] = await Promise.all([
+      user
+        .from("asks")
+        .select("id,question,options")
+        .eq("conversation_id", args.conversation_id)
+        .is("answer", null)
+        .order("created_at"),
+      user.from("conversations").select("state").eq("id", args.conversation_id).maybeSingle(),
+    ]);
+    const rows = ((a.data ?? []) as AskRow[]).filter((q) => genreOf(q) !== "permission");
+    const v = verdict(
+      rows.map((q) => ({ genre: genreOf(q), text: describe(q, true) })),
+      (s.data?.state as Conv["state"] | undefined) ?? null,
+      where
+    );
+    if (v.kind === "blocked") return v.say;
+    stuck = v.note;
   }
-  // Ce que devient le texte, dit sans ambiguïté : aucun plan n'attendait.
-  const fate =
-    state === "running"
-      ? " Il se glisse dans son tour en cours : il le lit en travaillant, et s'il prépare un plan, il en tiendra compte. Aucun plan n'attendait de validation : rien n'a été validé."
-      : state === "waiting"
-        ? " Aucun plan ni question n'attendait : rien n'a été validé. Il attend en revanche une permission, à trancher avec repondre."
-        : "";
-  const stuck = text ? fate.trim() : "";
 
   // **La même demande, déjà déposée et pas encore prise, ne repart pas.** Sur
   // un PC lent on répond « pas encore pris » ; l'assistant la renvoyait, et
@@ -1092,31 +1099,6 @@ async function send(
   return stuck ? `${said} ${stuck}` : said;
 }
 
-/**
- * Ce que l'agent attend de l'humain — plan, question, publication —, s'il
- * attend : `envoyer` n'y touche pas et le rend, pour que l'assistant le lise
- * et réponde avec `repondre` une fois la décision dite. Une permission ne
- * bloque pas un message : elle ne se répond que par une de ses options.
- */
-async function pendingAsk(user: Db, conversation: string, where: string): Promise<string | null> {
-  const a = await user
-    .from("asks")
-    .select("id,question,options")
-    .eq("conversation_id", conversation)
-    .is("answer", null)
-    .order("created_at");
-  const rows = ((a.data ?? []) as AskRow[]).filter((q) => genreOf(q) !== "permission");
-  if (!rows.length) return null;
-  const plan = rows.some((q) => genreOf(q) === "plan");
-  const head = plan
-    ? `Rien n'est parti, et aucun plan n'a été validé : dans ${where}, un plan est affiché et attend la validation de l'humain.`
-    : `Rien n'est parti : dans ${where}, l'agent attend une réponse de l'humain.`;
-  return [
-    head,
-    ...rows.map((q) => describe(q, true)),
-    "Lis-le-lui, puis, une fois sa décision dite, réponds avec repondre (pour un plan : valider vrai ou faux, et ce qu'il a dit en texte). Ce qu'il voulait envoyer peut partir dans ce texte.",
-  ].join("\n");
-}
 
 /** Attend un peu que le poste prenne la demande : il l'efface une fois faite,
  *  la marque `failed` s'il n'a pas pu. */
