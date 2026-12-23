@@ -81,22 +81,50 @@
     border-color: var(--border-strong);
   }
 
-  // Ce qui t'attend : la seule tuile cerclée de couleur. Le jaune de « ton
-  // tour », celui de la pastille de la barre de titre.
-  &.state-needs {
-    --tone: var(--warn);
-    border-color: color-mix(in srgb, var(--warn) 55%, transparent);
-    background: color-mix(in srgb, var(--warn) 7%, var(--surface-1));
+  // Trois états se voient de loin, par le cadre et le fond de la carte : ce
+  // qui travaille, ce qui t'attend, ce qui a cassé. Le reste — fini, arrêté,
+  // pas commencé — reste neutre : c'est le calme qui fait ressortir les trois.
+  &.state-busy,
+  &.state-needs,
+  &.state-failed {
+    border-color: color-mix(in srgb, var(--tone) 55%, transparent);
+    background: color-mix(in srgb, var(--tone) 7%, var(--surface-1));
 
     &:hover,
     &:focus-visible {
-      border-color: var(--warn);
-      background: color-mix(in srgb, var(--warn) 11%, var(--surface-1));
+      border-color: var(--tone);
+      background: color-mix(in srgb, var(--tone) 11%, var(--surface-1));
     }
   }
 
+  // Ce qui t'attend : le jaune de « ton tour », celui de la pastille de la
+  // barre de titre.
+  &.state-needs {
+    --tone: var(--warn);
+  }
+
+  // Au travail : le bleu, et une lueur qui court le long du bord haut — la
+  // seule chose qui bouge dans la grille, donc la seule qu'on remarque.
   &.state-busy {
-    --tone: var(--text-muted);
+    --tone: var(--busy);
+    overflow: hidden;
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: 2px;
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        var(--busy) 50%,
+        transparent 100%
+      );
+      background-size: 50% 100%;
+      background-repeat: no-repeat;
+      animation: sweep 1.8s ease-in-out infinite;
+      pointer-events: none;
+    }
   }
 
   &.state-done {
@@ -124,6 +152,109 @@
 
   &.state-idle .state {
     opacity: 0.6;
+  }
+
+  // Refroidie : le bleu du flocon des onglets, en cadre et en fond. Seulement
+  // sur une carte calme — ce qui travaille, attend ou a cassé garde sa couleur.
+  &.cold {
+    border-color: color-mix(in srgb, var(--cold) 55%, transparent);
+    background: color-mix(in srgb, var(--cold) 9%, var(--surface-1));
+
+    &:hover,
+    &:focus-visible {
+      border-color: var(--cold);
+      background: color-mix(in srgb, var(--cold) 13%, var(--surface-1));
+    }
+  }
+}
+
+.flake {
+  display: inline-flex;
+  flex: none;
+  margin-top: 2px;
+  color: var(--cold);
+}
+
+@keyframes sweep {
+  from {
+    background-position: -100% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+
+// Sans mouvement demandé : la lueur reste, immobile, sur toute la largeur.
+@media (prefers-reduced-motion: reduce) {
+  .Card.state-busy::before {
+    animation: none;
+    background: color-mix(in srgb, var(--busy) 70%, transparent);
+  }
+  .spin {
+    animation: none;
+  }
+}
+
+// Le décompte : une pastille par état présent, de la couleur des cartes
+// qu'elle compte. Sous le nom du projet, centré comme lui.
+.tally {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: -6px;
+}
+
+.chip {
+  --tone: var(--text-faint);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 17px;
+  color: var(--text-muted);
+  white-space: nowrap;
+
+  b {
+    font-weight: 600;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  &.busy {
+    --tone: var(--busy);
+  }
+  &.needs {
+    --tone: var(--warn);
+  }
+  &.failed {
+    --tone: var(--danger);
+  }
+  &.cold {
+    --tone: var(--cold);
+  }
+
+  &.busy,
+  &.needs,
+  &.failed,
+  &.cold {
+    border-color: color-mix(in srgb, var(--tone) 45%, transparent);
+    background: color-mix(in srgb, var(--tone) 9%, transparent);
+  }
+}
+
+.pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone);
+
+  .ready & {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--text-faint);
   }
 }
 

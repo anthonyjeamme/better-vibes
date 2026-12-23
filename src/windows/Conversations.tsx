@@ -3207,6 +3207,7 @@ export default function Conversations({
           tiles={list}
           opened={shown}
           attention={attention}
+          cold={cold}
           hexOf={hexOf}
           onOpen={setOpened}
           onClose={closeGrid}

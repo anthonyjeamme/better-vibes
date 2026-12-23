@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ArrowUp,
   Check,
@@ -12,6 +20,7 @@ import {
   LoaderCircle,
   NotebookPen,
   Plus,
+  Snowflake,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -24,6 +33,7 @@ import { useAgentStream, type StreamState } from "../store/agentStream";
 import type { Reason } from "../store/attention";
 import { summarize, useThreadRows } from "../lib/threadGit";
 import { GAP, gridLayout } from "../lib/gridLayout";
+import { prefs, usePrefs, usePrefsReady } from "../store/prefs";
 import styles from "./ConvGrid.module.scss";
 
 const cn = getClassName(styles);
@@ -55,6 +65,24 @@ type Phase =
   | { is: "stopped" }
   | { is: "failed" };
 
+/**
+ * **Le flux sait-il déjà où en est ce fil ?** Au lancement, chaque fil passe
+ * par « pas démarré » puis « démarrage » avant de dire son vrai état : tant
+ * que rien de tout ça n'est tranché, c'est le dernier état connu (`cache`)
+ * qui s'affiche, pas un sablier.
+ */
+function known(s: StreamState): boolean {
+  return (
+    !!s.permission ||
+    !!s.elicitation ||
+    !!s.ask ||
+    s.inFlight > 0 ||
+    s.status === "ready" ||
+    s.status === "busy" ||
+    s.status === "dead"
+  );
+}
+
 function phaseOf(s: StreamState, attention: Reason | undefined): Phase {
   if (s.permission) return { is: "needs", why: "permission" };
   if (s.elicitation) return { is: "needs", why: "form" };
@@ -72,6 +100,49 @@ function phaseOf(s: StreamState, attention: Reason | undefined): Phase {
     return { is: "done", unseen: attention === "done" };
   }
   return { is: "idle" };
+}
+
+/**
+ * Les familles du décompte en tête de grille. Plus grossières que `Phase` :
+ * on y lit combien travaillent, combien attendent, combien ont cassé, combien
+ * ont refroidi — le reste est « prêt », qu'il soit fini, arrêté ou pas
+ * commencé.
+ */
+type Bucket = "busy" | "needs" | "failed" | "cold" | "ready";
+
+const BUCKETS: Bucket[] = ["busy", "needs", "failed", "cold", "ready"];
+
+/** Froid ne prime que sur le calme : ce qui travaille, attend ou a cassé
+ *  garde sa couleur. */
+const calm = (phase: Phase) =>
+  phase.is !== "busy" && phase.is !== "needs" && phase.is !== "failed";
+
+function bucketOf(phase: Phase, cold: boolean): Bucket {
+  if (!calm(phase)) return phase.is as Bucket;
+  return cold ? "cold" : "ready";
+}
+
+/** Ce qu'une tuile dit à la grille : sa famille, et son état s'il est sûr. */
+interface Report {
+  bucket: Bucket;
+  live: Phase | null;
+}
+
+/**
+ * **Les derniers états connus, gardés sur le PC** (dans les préférences, une
+ * clé par projet) pour que la grille s'ouvre sur eux plutôt que sur dix
+ * sabliers. Un fil « au travail » n'y entre jamais : au relancement rien ne
+ * tourne, et l'afficher serait mentir le temps du démarrage.
+ */
+const CACHE = (projectId: string) => `gridStatus:${projectId}`;
+
+function readCache(raw: string): Record<string, Phase> {
+  try {
+    const v = raw ? JSON.parse(raw) : {};
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -183,8 +254,11 @@ function Card({
   project,
   hex,
   attention,
+  cached,
+  cold,
   onOpen,
   onRemove,
+  onReport,
   remembered,
 }: {
   tile: Tile;
@@ -193,13 +267,34 @@ function Card({
   hex: string;
   remembered?: { provider: string; model: string };
   attention: Reason | undefined;
+  cached?: Phase;
+  cold: boolean;
   onOpen: () => void;
   onRemove?: () => void;
+  onReport: (id: string, report: Report | null) => void;
 }) {
   const t = useT();
   const s = useAgentStream(tile.id);
   const agent = isAgent(tile);
-  const phase: Phase = agent ? phaseOf(s, attention) : { is: "idle" };
+  const sure = agent && known(s);
+  const live: Phase | null = sure ? phaseOf(s, attention) : null;
+  const phase: Phase = !agent
+    ? { is: "idle" }
+    : live ?? (cached && cached.is !== "busy" ? cached : phaseOf(s, attention));
+  const frozen = agent && cold && calm(phase);
+
+  // La tuile dit sa famille à la grille, qui en tient le décompte et le
+  // cache — et seulement quand elle change : un fil qui écrit ne redessine
+  // pas la grille. La clé tient en une chaîne pour que l'effet compare juste.
+  const bucket = agent ? bucketOf(phase, cold) : null;
+  const liveKey = live ? JSON.stringify(live) : "";
+  useEffect(() => {
+    onReport(
+      tile.id,
+      bucket ? { bucket, live: liveKey ? (JSON.parse(liveKey) as Phase) : null } : null
+    );
+  }, [tile.id, bucket, liveKey, onReport]);
+  useEffect(() => () => onReport(tile.id, null), [tile.id, onReport]);
   const model = agent
     ? modelOf(s) ??
       (remembered
@@ -236,7 +331,7 @@ function Card({
 
   return (
     <div
-      {...cn("Card", { state, plain: !agent })}
+      {...cn("Card", { state, plain: !agent, cold: frozen })}
       role="button"
       tabIndex={0}
       title={tile.title || "Untitled"}
@@ -255,6 +350,11 @@ function Card({
         <span {...cn("title")}>
           {tile.pending ? t("conversation.fresh") : tile.title || "Untitled"}
         </span>
+        {agent && cold && (
+          <span {...cn("flake")} title={t("grid.coldHint")}>
+            <Snowflake size={13} strokeWidth={1.9} />
+          </span>
+        )}
         {agent && (
           <span {...cn("state")} aria-label={label}>
             <StateIcon phase={phase} />
@@ -304,6 +404,7 @@ export default function ConvGrid({
   tiles,
   opened,
   attention,
+  cold,
   hexOf,
   onOpen,
   onClose,
@@ -315,6 +416,7 @@ export default function ConvGrid({
   tiles: Tile[];
   opened: string | null;
   attention: Record<string, Reason>;
+  cold: ReadonlySet<string>;
   hexOf: (color: string) => string;
   onOpen: (id: string) => void;
   onClose: () => void;
@@ -358,6 +460,61 @@ export default function ConvGrid({
   }, []);
   const { cols, card } = gridLayout(tiles.length, width || 1200);
 
+  const [reports, setReports] = useState<Record<string, Report>>({});
+  const onReport = useCallback((id: string, report: Report | null) => {
+    setReports((prev) => {
+      const before = prev[id];
+      if (
+        before === report ||
+        (before && report && before.bucket === report.bucket &&
+          JSON.stringify(before.live) === JSON.stringify(report.live))
+      ) {
+        return prev;
+      }
+      const next = { ...prev };
+      if (report) next[id] = report;
+      else delete next[id];
+      return next;
+    });
+  }, []);
+
+  const prefsReady = usePrefsReady();
+  const cacheRaw = usePrefs()[CACHE(projectId)] ?? "";
+  const cache = useMemo(() => readCache(cacheRaw), [cacheRaw]);
+
+  // Le cache suit les états sûrs, une seconde après le dernier changement :
+  // un fil qui finit son tour n'écrit qu'une fois. Les fils fermés en sortent.
+  const ids = tiles.map((x) => x.id).join("\n");
+  useEffect(() => {
+    // Pas avant d'avoir lu le fichier : on écraserait ce qu'il gardait des
+    // fils qui n'ont pas encore parlé.
+    if (!prefsReady) return;
+    const next: Record<string, Phase> = {};
+    for (const id of ids ? ids.split("\n") : []) {
+      const live = reports[id]?.live;
+      const keep = live && live.is !== "busy" ? live : cache[id];
+      if (keep) next[id] = keep;
+    }
+    const body = JSON.stringify(next);
+    if (body === JSON.stringify(cache)) return;
+    const timer = setTimeout(() => prefs.write(CACHE(projectId), body), 1000);
+    return () => clearTimeout(timer);
+  }, [prefsReady, reports, ids, cache, projectId]);
+
+  const tally: Record<Bucket, number> = { busy: 0, needs: 0, failed: 0, cold: 0, ready: 0 };
+  for (const tile of tiles) {
+    const b = reports[tile.id]?.bucket;
+    if (b) tally[b] += 1;
+  }
+  const tallyLabel: Record<Bucket, string> = {
+    busy: t("grid.tallyBusy"),
+    needs: t("grid.tallyNeeds"),
+    failed: t("grid.tallyFailed"),
+    cold: t("grid.tallyCold"),
+    ready: t("grid.tallyReady"),
+  };
+  const shown = BUCKETS.filter((b) => tally[b] > 0);
+
   return (
     <div {...cn("ConvGrid")}>
       <section {...cn("group")} ref={box}>
@@ -365,6 +522,19 @@ export default function ConvGrid({
           <h3>{project}</h3>
           <span>{t("grid.count", { n: String(tiles.length) })}</span>
         </header>
+        {/* Rien à compter tant qu'il n'y a qu'un seul état : le décompte ne
+            sert qu'à départager. */}
+        {shown.length > 1 && (
+          <div {...cn("tally")} role="status" aria-label={t("grid.tally")}>
+            {shown.map((b) => (
+              <span key={b} {...cn("chip", b)}>
+                <span {...cn("pip")} />
+                {tallyLabel[b]}
+                <b>{tally[b]}</b>
+              </span>
+            ))}
+          </div>
+        )}
         <div
           {...cn("tiles", { single: tiles.length === 1 })}
           style={{
@@ -382,7 +552,10 @@ export default function ConvGrid({
               hex={hexOf(tile.color)}
               attention={attention[tile.id]}
               remembered={remembered[tile.id]}
+              cached={cache[tile.id]}
+              cold={cold.has(tile.id)}
               onOpen={() => onOpen(tile.id)}
+              onReport={onReport}
               onRemove={
                 onRemove && tiles.length > 1
                   ? () => onRemove(tile.id)

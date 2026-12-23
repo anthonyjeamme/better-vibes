@@ -1,4 +1,4 @@
-Le poste écrit beaucoup moins dans la base : il ne republie plus ses conversations à l'identique toutes les dix minutes, seulement celles qui sont neuves, renommées ou archivées.
-Ce que fait l'agent pendant un tour arrive au téléphone en direct sans être écrit dans la base.
-Une session refusée par le serveur ne tourne plus en boucle : le poste se déconnecte proprement et demande de se reconnecter, avec un message qui dit pourquoi.
-Se déconnecter du poste ne déconnecte plus le téléphone ni les autres postes du même compte.
+Dans la vue grille, les conversations refroidies (pas servies depuis plus d'une heure) sont en bleu, avec le flocon des onglets.
+Les conversations au travail ont leur propre bleu et une lueur qui court en haut de la carte.
+En tête de grille, un décompte dit combien de conversations sont au travail, à ton tour, en échec, refroidies ou prêtes.
+Au lancement, la grille affiche tout de suite le dernier état connu de chaque conversation au lieu de tout montrer en chargement.

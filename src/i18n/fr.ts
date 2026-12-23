@@ -1175,6 +1175,15 @@ const fr: Partial_<Catalogue> = {
     grid: "Grille",
     switch: "Disposition des conversations",
     count: "{n} conversations",
+    // Le décompte en tête de grille : un nom puis un nombre, pour n'avoir
+    // jamais à accorder.
+    tally: "État des conversations",
+    tallyBusy: "Au travail",
+    tallyNeeds: "À ton tour",
+    tallyFailed: "En échec",
+    tallyCold: "Refroidies",
+    tallyReady: "Prêtes",
+    coldHint: "Refroidie : pas servie depuis plus d'une heure, le prochain message relit tout le fil au prix fort",
     working: "Au travail",
     done: "Terminé",
     unseen: "Terminé — pas encore lu",
