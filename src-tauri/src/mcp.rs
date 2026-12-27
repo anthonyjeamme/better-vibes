@@ -1663,7 +1663,7 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
 
         // --- les process
         //
-        // Le moteur vit dans l'atelier (`src/store/process.ts`) : on lui passe
+        // Le moteur vit dans une page (`src/store/process.ts`) : on lui passe
         // le geste. Répondre à une porte n'a pas d'outil ici, exprès : une
         // porte existe pour qu'un humain regarde.
         "process_list" | "process_start" | "process_read" => {
