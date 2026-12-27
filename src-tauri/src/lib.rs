@@ -1,9 +1,14 @@
+// La liste des outils (`mcp.rs`) est un seul `json!`, et il a grandi.
+#![recursion_limit = "256"]
+
 mod about;
 mod agent;
 mod attachments;
 mod avatar;
 mod bookmarks;
+mod browser;
 mod captures;
+mod cdp;
 mod claude;
 mod commands;
 mod conversations;
@@ -37,6 +42,7 @@ mod purge;
 mod review;
 mod runs;
 mod scan;
+mod quiet;
 mod secrets;
 mod service;
 mod services;
@@ -48,6 +54,7 @@ mod shots;
 mod situation;
 mod tasks;
 mod usage;
+mod vault;
 mod vigil;
 mod voice;
 mod watch;
@@ -190,12 +197,12 @@ pub fn run() {
     };
 
     builder
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(quiet::Quiet(tauri_plugin_dialog::init()))
         // Updates: one address to know, one signed manifest. Without it, every
         // fix means sending an installer out by hand.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(quiet::Quiet(tauri_plugin_opener::init()))
         .setup(move |app| {
             /* **Le service n'a pas sa place dans le Dock.**
              *
@@ -564,6 +571,11 @@ pub fn run() {
             windows::open_project_in_new_window,
             windows::new_window,
             preview::open_preview,
+            preview::browser_test,
+            browser::browser_clear,
+            vault::vault_list,
+            vault::vault_save,
+            vault::vault_delete,
             preview::preview_tabs,
             preview::preview_tab_open,
             preview::preview_tab_select,

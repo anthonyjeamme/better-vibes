@@ -23,8 +23,9 @@ export default function Markdown({ children, project }: { children: string; proj
             const p = isValidElement(code)
               ? (code.props as { className?: string; children?: unknown })
               : null;
-            return project && /(^|\s)language-embed(\s|$)/.test(p?.className ?? "") ? (
-              <EmbedView source={String(p!.children)} project={project} />
+            const lang = /(^|\s)language-(embed|tester)(\s|$)/.exec(p?.className ?? "")?.[2];
+            return project && lang ? (
+              <EmbedView source={String(p!.children)} project={project} button={lang === "tester"} />
             ) : (
               <pre>{code}</pre>
             );

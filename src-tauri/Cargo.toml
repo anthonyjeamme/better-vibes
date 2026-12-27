@@ -1,6 +1,6 @@
 [package]
 name = "better-vibes"
-version = "0.7.10"
+version = "0.7.11"
 description = "Un atelier pour piloter des agents, pas un IDE."
 authors = ["better-vibes"]
 license = ""
@@ -69,6 +69,10 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "=2.5.0"
 
 [target.'cfg(windows)'.dependencies]
+# Piloter le navigateur intégré (`cdp.rs`) : le protocole de Chromium, que Tauri
+# n'expose pas. Les mêmes versions que `wry`, sinon les types ne se parlent pas.
+webview2-com = "0.38"
+windows-core = "0.61"
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Globalization",
@@ -87,6 +91,8 @@ windows = { version = "0.62", features = [
   # gel par épuisement mémoire. Voir `mem.rs`.
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
+  # Sortir de Alt+Tab la page des agents (`browser.rs`).
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 # Un `tao` à nous, le temps que la correction d'amont devienne atteignable.

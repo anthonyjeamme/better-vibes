@@ -187,6 +187,10 @@ pub fn start(app: &AppHandle) {
 /// lui a pas demandé de rester, l'application s'arrête — comme elle l'a
 /// toujours fait à la dernière fenêtre.
 pub fn window_closed(app: &AppHandle, closed: &str) {
+    // La page d'un agent : personne ne l'a vue, sa fermeture ne dit rien.
+    if closed.starts_with(crate::browser::LABEL) {
+        return;
+    }
     if let Some(map) = app.try_state::<crate::windows::WindowMap>() {
         map.clear(closed);
     }

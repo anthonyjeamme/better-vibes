@@ -448,6 +448,41 @@ const en = {
     next: "Next image — →",
   },
 
+  tester: {
+    open: "Open in the browser to test",
+    as: "signed in as “{name}”",
+    starting: "Starting {names}…",
+    opening: "Opening…",
+    signing: "Signing in as “{name}”…",
+    late: "{names} still isn't answering. Check its output in the bottom bar, then try again.",
+  },
+
+  vault: {
+    title: "Sign-in accounts",
+    hint: "So the agent can work signed in without ever seeing a password: Better Vibes fills the form itself, and only on the account's own site. Login and password go to Windows' encrypted store, never to the repository, and are never shown again here.",
+    add: "Add an account",
+    edit: "Edit",
+    confirm: "Delete for good",
+    save: "Save",
+    name: "Name",
+    nameExample: "Staging admin",
+    url: "Sign-in page",
+    login: "Login",
+    password: "Password",
+    unchanged: "unchanged",
+    note: "Instruction for the agent, repeated on every use",
+    noteExample: "Production account: read-only, do not modify anything.",
+  },
+
+  browserData: {
+    title: "Browsing data",
+    hint: "The integrated browser keeps this project's sessions, cookies and cache, apart from other projects. The agent uses the same ones.",
+    clear: "Clear browsing data",
+    confirm: "Clear everything and sign out everywhere",
+    busy: "Clearing…",
+    done: "Cleared. Reload any page still open for it to take effect.",
+  },
+
   embed: {
     checking: "Checking what this page needs…",
     ready: "is running",

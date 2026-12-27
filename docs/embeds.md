@@ -5,6 +5,11 @@ on s'en sert sur place, ou en plein écran. Avant de la montrer, l'app vérifie
 que les serveurs dont elle dépend tournent. S'il en manque un, elle le nomme et
 propose de le lancer.
 
+**Ce n'est plus la façon habituelle de faire essayer une page** : dans le fil, elle
+est petite. Les agents posent un bouton qui ouvre le navigateur intégré (bloc
+`tester`, `docs/navigateur.md`), et n'écrivent un bloc `embed` que si l'humain
+le demande.
+
 Code : `src/lib/embed.ts` (lire le bloc), `src/store/embed.ts` (état, lancement),
 `src/components/Embed.tsx` (l'écran), `src-tauri/src/embed.rs` (sonder),
 `mobile/src/EmbedView.tsx` (le téléphone). Essais : `scripts/try-embed.ts`,
@@ -39,7 +44,7 @@ Une dépendance prend une de ces formes :
 Pas de port à recopier pour les deux premières : l'adresse est celle où le
 serveur écoute vraiment, même s'il a changé de port depuis le message.
 
-La consigne donnée aux agents à chaque tour est dans `situation.rs` (`EMBED`).
+La consigne donnée aux agents à chaque tour est dans `situation.rs` (`TEST`).
 
 ## Ce que l'humain voit au PC
 

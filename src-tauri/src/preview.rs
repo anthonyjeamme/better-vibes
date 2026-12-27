@@ -322,10 +322,10 @@ fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -
     // process tree per open project, which goes with the one-window-per-project
     // principle.
     //
-    // These folders are never cleaned — they also hold the cache, which isn't
-    // small. Worth watching the day we have twenty projects.
-    if let Ok(dir) = app.path().app_local_data_dir() {
-        builder = builder.data_directory(dir.join("browser").join(slug(project_id)));
+    // These folders are only cleaned on request (`browser::browser_clear`) — they
+    // also hold the cache, which isn't small.
+    if let Some(dir) = profile(app, project_id) {
+        builder = builder.data_directory(dir);
     }
 
     window
@@ -345,6 +345,13 @@ fn slug(project_id: &str) -> String {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .collect()
+}
+
+/// Le dossier de navigateur d'un projet : ses cookies, ses sessions, son cache.
+/// Les pages des agents (`browser.rs`) s'ouvrent dans le même.
+pub fn profile(app: &AppHandle, project_id: &str) -> Option<std::path::PathBuf> {
+    let dir = app.path().app_local_data_dir().ok()?;
+    Some(dir.join("browser").join(slug(project_id)))
 }
 
 /// Opens a tab in an existing window and makes it active.
@@ -456,35 +463,86 @@ pub async fn open_preview(
     title: String,
     project_id: String,
 ) -> Result<(), String> {
+    show(&app, &url, &title, &project_id, false).map(|_| ())
+}
+
+/// **Le bouton « Ouvrir dans le navigateur pour tester ».**
+///
+/// L'aperçu du projet sur la bonne page, et connecté avec ce compte du coffre
+/// si la session n'est pas ouverte. Les serveurs, eux, sont lancés avant par le
+/// bouton (`src/components/TestButton.tsx`).
+///
+/// Une connexion ratée n'est pas un échec du bouton : la fenêtre est ouverte,
+/// l'humain peut finir à la main. On rend quand même pourquoi.
+#[tauri::command]
+pub async fn browser_test(
+    app: AppHandle,
+    url: String,
+    title: String,
+    project_id: String,
+    account: Option<String>,
+) -> Result<Option<crate::browser::SignedIn>, String> {
+    let target = url.parse().map_err(|e| format!("adresse illisible : {e}"))?;
+    // Avant d'ouvrir : un compte inconnu se dit tout de suite.
+    let entry = match account.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        Some(name) => Some(crate::vault::find(&app, &project_id, name)?),
+        None => None,
+    };
+    let id = show(&app, &url, &title, &project_id, true)?;
+    let Some(entry) = entry else { return Ok(None) };
+    if !crate::cdp::available() {
+        return Err("page ouverte, mais la connexion automatique ne marche que sous Windows pour l'instant".into());
+    }
+    let wv = app.get_webview(&id).ok_or("onglet disparu")?;
+    tauri::async_runtime::spawn_blocking(move || crate::browser::bring(wv, &project_id, &entry, &target))
+        .await
+        .map_err(|e| format!("connexion interrompue : {e}"))?
+        .map(Some)
+}
+
+/// Montre une adresse dans l'aperçu du projet et rend l'onglet. `reuse` : un
+/// onglet déjà sur cette page est repris et rechargé, au lieu d'un de plus à
+/// chaque clic.
+fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, reuse: bool) -> Result<String, String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(format!("address refused: {url}"));
     }
 
     // One preview window **per project**, not per address: that's what gives a
     // project browser rather than one more window for every page.
-    let label = format!("preview-{}", slug(&project_id));
+    let label = format!("preview-{}", slug(project_id));
 
     if let Some(w) = app.get_window(&label) {
         let _ = w.unminimize();
         let _ = w.set_focus();
+        if reuse {
+            let cut = |s: &str| s.split('#').next().unwrap_or("").trim_end_matches('/').to_string();
+            let known = snapshot(&label).0.into_iter().find(|t| !t.home && cut(&t.url) == cut(url));
+            if let Some(tab) = known {
+                preview_tab_select(app.clone(), label, tab.id.clone())?;
+                if let (Some(wv), Ok(target)) = (app.get_webview(&tab.id), url.parse()) {
+                    wv.navigate(target).map_err(|e| e.to_string())?;
+                }
+                return Ok(tab.id);
+            }
+        }
         // Window already there: the requested address becomes one more tab.
-        spawn_tab(&app, &label, &url, &project_id)?;
-        return Ok(());
+        return spawn_tab(app, &label, url, project_id);
     }
 
     let chrome_page = format!(
         "index.html?preview={}&title={}&project={}",
-        q(&url),
-        q(&title),
-        q(&project_id)
+        q(url),
+        q(title),
+        q(project_id)
     );
 
-    let window = WindowBuilder::new(&app, &label)
+    let window = WindowBuilder::new(app, &label)
         .title(format!("{title} — preview"))
         .inner_size(1180.0, 860.0)
         .min_inner_size(520.0, 360.0)
         .decorations(false)
-        .background_color(bg(&app))
+        .background_color(bg(app))
         .center()
         .build()
         .map_err(|e| e.to_string())?;
@@ -524,8 +582,7 @@ pub async fn open_preview(
         }
     });
 
-    spawn_tab(&app, &label, &url, &project_id)?;
-    Ok(())
+    spawn_tab(app, &label, url, project_id)
 }
 
 // ------------------------------------------------------------------- tabs

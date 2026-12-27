@@ -54,7 +54,11 @@ async function look(e: Embed, project: string): Promise<Seen> {
   return { url: e.url, frame: true };
 }
 
-export default function EmbedView({ source, project }: { source: string; project: string }) {
+/**
+ * `button` : un bloc `tester`. Au PC c'est un bouton qui ouvre le navigateur
+ * intégré ; ici, un lien vers la page, jamais la page dans le fil.
+ */
+export default function EmbedView({ source, project, button = false }: { source: string; project: string; button?: boolean }) {
   const page = useMemo(() => readEmbed(source), [source]);
   const [seen, setSeen] = useState<Seen | null>(null);
   const [round, setRound] = useState(0);
@@ -98,7 +102,9 @@ export default function EmbedView({ source, project }: { source: string; project
   }, [full]);
 
   const url = seen && "url" in seen ? seen.url : null;
-  const frame = !!seen && "url" in seen && seen.frame;
+  const online = !!seen && "url" in seen && seen.frame;
+  const frame = online && !button;
+  const account = typeof page !== "string" && button ? page.account : "";
   const title = (typeof page !== "string" && page.title) || url || "Page";
 
   return (
@@ -139,12 +145,17 @@ export default function EmbedView({ source, project }: { source: string; project
             seen.why
           ) : (
             <>
-              <p>
-                Cette page est servie par le PC, sur son réseau local. Ton navigateur interdit de
-                l'afficher ici, mais elle s'ouvre à part si ton téléphone est sur le même Wi-Fi.
-              </p>
+              {!online && (
+                <p>
+                  Cette page est servie par le PC, sur son réseau local. Elle s'ouvre si ton
+                  téléphone est sur le même Wi-Fi.
+                </p>
+              )}
+              {account && (
+                <p>Connecte-toi toi-même : le compte « {account} » n'est rempli tout seul que sur le PC.</p>
+              )}
               <a className="embed-open" href={seen.url} target="_blank" rel="noreferrer">
-                <ExternalLink size={14} strokeWidth={1.75} /> Ouvrir la page
+                <ExternalLink size={14} strokeWidth={1.75} /> {button ? "Ouvrir pour tester" : "Ouvrir la page"}
               </a>
             </>
           )}

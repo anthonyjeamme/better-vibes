@@ -49,7 +49,7 @@ function sweep() {
   const all = () => {
     try {
       execSync(
-        `powershell -NoProfile -Command "Get-Process better-vibes -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*better-vibes-droits*' } | Stop-Process -Force"`,
+        `powershell -NoProfile -Command "Get-Process better-vibes -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${EXE}' } | Stop-Process -Force"`,
         { stdio: "ignore" }
       );
     } catch {}

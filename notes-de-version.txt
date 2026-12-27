@@ -1,3 +1,5 @@
-Nouvelle vue « Chantiers », à côté des colonnes et de la grille. Un chantier, c'est un titre, un but, une fiche courte et ses sous-tâches ; son statut se déduit de leur avancement.
-Chaque chantier a son chef : tu lui parles, il lance des conversations ou des process, lit ce qu'ils rendent et tient la fiche à jour.
-Le chef ne traîne pas de longue conversation : à chaque message, il repart de la fiche et de l'état des sous-tâches.
+Les agents se servent du navigateur intégré : ils ouvrent tes pages, cliquent, remplissent, regardent, et profitent de tes connexions. Sous Windows.
+Un coffre par projet (Réglages du projet > Aperçu) : tu y mets un compte et ta consigne, Better Vibes remplit le formulaire, l'agent ne voit jamais le mot de passe.
+Un bouton « Ouvrir dans le navigateur pour tester » dans la conversation : il lance le serveur, ouvre la page et te connecte.
+« Effacer les données de navigation », par projet.
+Corrigé : dans le navigateur intégré, un site qui demandait « Tout supprimer ? » recevait oui sans rien afficher.

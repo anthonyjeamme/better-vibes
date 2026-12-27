@@ -449,6 +449,41 @@ const fr: Partial_<Catalogue> = {
     next: "Image suivante — →",
   },
 
+  tester: {
+    open: "Ouvrir dans le navigateur pour tester",
+    as: "connecté avec « {name} »",
+    starting: "Lancement de {names}…",
+    opening: "Ouverture…",
+    signing: "Connexion avec « {name} »…",
+    late: "{names} ne répond toujours pas. Regarde sa sortie dans la barre du bas, puis réessaie.",
+  },
+
+  vault: {
+    title: "Comptes de connexion",
+    hint: "Pour que l'agent travaille connecté sans jamais voir un mot de passe : Better Vibes remplit le formulaire lui-même, et seulement sur le site du compte. L'identifiant et le mot de passe vont dans le magasin chiffré de Windows, jamais dans le dépôt, et ne se réaffichent pas ici.",
+    add: "Ajouter un compte",
+    edit: "Modifier",
+    confirm: "Supprimer pour de bon",
+    save: "Enregistrer",
+    name: "Nom",
+    nameExample: "Admin préprod",
+    url: "Page de connexion",
+    login: "Identifiant",
+    password: "Mot de passe",
+    unchanged: "inchangé",
+    note: "Consigne pour l'agent, rappelée à chaque usage",
+    noteExample: "Compte de production : lecture seule, ne rien modifier.",
+  },
+
+  browserData: {
+    title: "Données de navigation",
+    hint: "Le navigateur intégré garde les connexions, les cookies et le cache de ce projet, à part des autres projets. L'agent se sert des mêmes.",
+    clear: "Effacer les données de navigation",
+    confirm: "Tout effacer et déconnecter partout",
+    busy: "Effacement…",
+    done: "Effacé. Une page encore ouverte se recharge pour en tenir compte.",
+  },
+
   embed: {
     checking: "Je vérifie ce dont cette page a besoin…",
     ready: "tourne",

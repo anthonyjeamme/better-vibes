@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Check,
+  Cookie,
   Globe,
   KeyRound,
   Languages,
@@ -9,6 +10,7 @@ import {
   Rocket,
   ArrowUp,
   ListChecks,
+  LockKeyhole,
   ShieldCheck,
   TriangleAlert,
 } from "lucide-react";
@@ -18,6 +20,7 @@ import { IDLE_DEFAULT, SIZES } from "../store/compact";
 import Help, { code } from "./Help";
 import Modal from "./Modal";
 import DeployKeys from "./DeployKeys";
+import Vault, { ClearBrowser } from "./Vault";
 import { ASK, GRANT, PROVIDERS } from "./Trust";
 import styles from "./ProjectSettings.module.scss";
 
@@ -591,6 +594,24 @@ export default function ProjectSettings({
               </button>
             ))}
           </div>
+        </section>
+
+        <section>
+          <h3 {...cn(":settings-section")}>
+            <LockKeyhole size={12} strokeWidth={1.75} />
+            {t("vault.title")}
+            <Help>{t("vault.hint")}</Help>
+          </h3>
+          <Vault projectId={projectId} />
+        </section>
+
+        <section>
+          <h3 {...cn(":settings-section")}>
+            <Cookie size={12} strokeWidth={1.75} />
+            {t("browserData.title")}
+            <Help>{t("browserData.hint")}</Help>
+          </h3>
+          <ClearBrowser projectId={projectId} />
         </section>
 
         <section>

@@ -94,7 +94,14 @@ impl McpServer {
                 conversation: conversation.to_string(),
             },
         );
-        format!("http://127.0.0.1:{}/mcp/{token}", self.port)
+        let url = format!("http://127.0.0.1:{}/mcp/{token}", self.port);
+        // Pour les bancs d'essai (`browser.e2e.cjs`), qui appellent les outils
+        // comme un agent. Absent de la version publiée : cette adresse est une clé.
+        #[cfg(debug_assertions)]
+        if let Ok(file) = std::env::var("BV_MCP_URL_FILE") {
+            let _ = std::fs::write(file, &url);
+        }
+        url
     }
 
     fn caller_of(&self, token: &str) -> Option<Caller> {
@@ -479,6 +486,7 @@ fn tools(
                 n if n.starts_with("deploy") => with_deploys,
                 "slack_reply" => with_slack,
                 n if n.starts_with("process") => with_processes,
+                n if n.starts_with("browser") => crate::cdp::available(),
                 _ => true,
             }
         })
@@ -625,6 +633,73 @@ fn all_tools() -> Value {
                     "text": { "type": "string", "description": "le message, en mrkdwn Slack, tel que la personne le lira" }
                 },
                 "required": ["text"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "browser_open",
+            "description": "Ouvre une adresse dans le navigateur intégré du projet et rend ce que la page montre : textes, liens, boutons et champs, ceux qu'on manipule portant une référence (e12). C'est une page à toi, dans le même profil que le navigateur de l'humain : là où il est connecté, tu l'es aussi — donc ce que tu y fais est réel, et fait en son nom. Pour l'adresse d'un service, prends celle de services_list.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "url": { "type": "string", "description": "l'adresse entière, http ou https" },
+                    "width": { "type": "number", "description": "largeur de l'écran en pixels, 1280 par défaut ; 390 pour un téléphone. Reste valable ensuite" }
+                },
+                "required": ["url"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "browser_read",
+            "description": "Relit la page ouverte, sans la recharger. Préfère-le à une capture pour savoir ce qu'il y a et agir dessus.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "find": { "type": "string", "description": "ne garder que ce qui contient ce texte, et ce qui le situe" },
+                    "actions_only": { "type": "boolean", "description": "seulement ce qui se manipule" },
+                    "wait_for": { "type": "string", "description": "attendre d'abord que ce texte apparaisse, 15 secondes au plus" }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "browser_act",
+            "description": "Un geste dans la page ouverte : click, type (remplace le contenu d'un champ), select (un choix d'une liste), scroll, press (une touche).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["click", "type", "select", "scroll", "press"] },
+                    "target": { "type": "string", "description": "la référence (e12), ou le texte exact et visible du bouton, du lien, du champ. Facultatif pour scroll et press" },
+                    "text": { "type": "string", "description": "type : le texte. select : le choix. press : Enter, Escape, Tab, ArrowDown… scroll : up pour remonter" },
+                    "submit": { "type": "boolean", "description": "type : appuyer sur Entrée ensuite" },
+                    "accept_dialog": { "type": "boolean", "description": "répondre oui si la page demande une confirmation. Sinon c'est non, et on te le dit" }
+                },
+                "required": ["action"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "browser_screenshot",
+            "description": "Photographie la page ouverte : pour juger un rendu, ou montrer le résultat à l'humain. Rend l'image et son chemin.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "full_page": { "type": "boolean", "description": "toute la page, pas seulement l'écran" } },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "browser_console",
+            "description": "Les erreurs de la page ouverte : console, exceptions, requêtes échouées, boîtes de dialogue.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "all": { "type": "boolean", "description": "tous les messages, pas seulement les erreurs" } },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "browser_login",
+            "description": "Connecte ta page avec un compte du coffre du projet : Better Vibes remplit le formulaire lui-même, tu ne vois jamais le mot de passe. Si la session est déjà ouverte, rien n'est tapé. À n'appeler que si la page te demande de te connecter. Respecte la consigne de l'humain rendue avec le compte. Ne demande jamais un mot de passe dans la conversation : s'il manque un compte, l'humain l'ajoute dans Réglages du projet > Aperçu.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "account": { "type": "string", "description": "le nom du compte ; la situation les liste" } },
+                "required": ["account"], "additionalProperties": false
             }
         },
         {
@@ -1698,6 +1773,16 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                     Err("personne n'a pris l'envoi : Better Vibes n'est pas connecté à un compte sur ce poste.".into())
                 }
             }
+        }
+
+        // --- le navigateur intégré (`browser.rs`)
+        n if n.starts_with("browser_") => {
+            let a = crate::browser::tool(app, project_id, &caller.conversation, n, &args)?;
+            let mut content = vec![json!({ "type": "text", "text": a.text })];
+            if let Some(data) = a.image {
+                content.push(json!({ "type": "image", "data": data, "mimeType": "image/png" }));
+            }
+            Ok(json!({ "content": content }))
         }
 
         // --- les process

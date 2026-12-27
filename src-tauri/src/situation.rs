@@ -24,21 +24,27 @@ pub const OPENING: &str = "Tu réponds depuis better-vibes,";
 /// returns, and a list nobody reads any more serves no one.
 const MAX_TASKS: usize = 12;
 
-/// Comment poser une page vivante dans un message.
-const EMBED: &str = r#"
-Pour montrer une page VIVANTE plutôt qu'une capture, mets dans ton dernier
-message un bloc de code de langue `embed`, en JSON :
-```embed
-{"title": "Tarifs, en mobile", "path": "/tarifs", "width": 390, "needs": ["web"]}
+/// Comment donner à l'humain de quoi essayer ce qui vient d'être fait.
+const TEST: &str = r#"
+Quand l'humain doit ESSAYER une page (tu viens de la changer, il doit juger),
+mets dans ton dernier message un bloc de code de langue `tester`, en JSON :
+```tester
+{"title": "La page Tarifs", "path": "/tarifs", "needs": ["web"], "account": "Admin"}
 ```
+Il devient un bouton « Ouvrir dans le navigateur pour tester » : un clic lance
+les serveurs arrêtés, ouvre le navigateur intégré sur la page, et le connecte
+avec ce compte du coffre si besoin. `account` est facultatif : seulement si la
+page demande d'être connecté.
 `needs` : ce qui doit tourner. Le premier sert la page, `path` s'ajoute à son
 adresse. Chacun est l'identifiant d'un service déclaré, ou
 {"process": "<tâche>"} pour le serveur d'une tâche de process, ou
 {"command": "pnpm dev --port 3105", "dir": "worktrees/x", "port": 3105} pour un
 autre serveur, celui d'un worktree par exemple. Une page en ligne se donne par
 "url" (https), sans `needs`. `title`, `width` et `height` sont facultatifs. Si un
-serveur est arrêté, l'humain le voit et le lance d'un clic. Au téléphone, une
-page servie par ce PC ne s'affiche pas dans le fil : joins aussi une capture.
+serveur est arrêté, le clic le lance. Au téléphone, une page servie par ce PC
+ne s'ouvre que sur le même Wi-Fi : joins aussi une capture.
+Le même bloc en langue `embed` affiche la page dans le fil, en petit : seulement
+si l'humain le demande.
 "#;
 
 /// A blank line **before** a block, and only if something precedes it.
@@ -768,7 +774,28 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
     // Même raison que l'image au-dessus : ce qui n'est pas dit ici, personne ne
     // l'écrit. Le format entier est dans `docs/embeds.md` ; ceci suffit à s'en
     // servir (`src/lib/embed.ts`).
-    out.push_str(EMBED);
+    out.push_str(TEST);
+
+    // --- le navigateur intégré
+    //
+    // Les comptes par leur nom, avec leur consigne : c'est avant d'agir qu'elle
+    // sert, et la description d'un outil peut n'arriver qu'après.
+    if crate::cdp::available() {
+        out.push_str(
+            "\nTu peux ouvrir et manipuler une page toi-même avec les outils `browser_*` :\n\
+             browser_open, puis browser_read, browser_act, browser_screenshot,\n\
+             browser_console. Vérifie ainsi ce que tu changes à l'écran avant de le dire\n\
+             fait. Ta page partage les connexions de l'humain dans ce projet.\n",
+        );
+        let accounts = crate::vault::list(app, project_id);
+        if !accounts.is_empty() {
+            out.push_str("Comptes du coffre, pour browser_login quand la page demande de se connecter :\n");
+            for a in &accounts {
+                let note = if a.note.is_empty() { String::new() } else { format!(" — consigne : {}", a.note) };
+                out.push_str(&format!("- « {} » ({}){note}\n", a.name, a.url));
+            }
+        }
+    }
 
     // --- comment on parle ici
     //

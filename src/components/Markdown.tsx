@@ -11,6 +11,7 @@ import CopyButton from "./CopyButton";
 import TaskChip, { TASK_ID } from "./TaskChip";
 import Shot from "./Shot";
 import Embed from "./Embed";
+import TestButton from "./TestButton";
 import { imagePaths } from "../lib/agentImages";
 import { translate } from "../i18n";
 import styles from "./Markdown.module.scss";
@@ -45,11 +46,12 @@ function keepDrive(url: string): string {
   return /^[A-Za-z]:[\\/]/.test(url) ? url : defaultUrlTransform(url);
 }
 
-/** Le contenu d'un bloc de code `embed`, ou `null` si c'en est un autre. */
-function embedOf(children: ReactNode): string | null {
+/** Un bloc `tester` (un bouton) ou `embed` (la page sur place), et son contenu. */
+function pageBlock(children: ReactNode): { lang: string; source: string } | null {
   if (!isValidElement(children)) return null;
   const { className } = children.props as { className?: string };
-  return /(^|\s)language-embed(\s|$)/.test(className ?? "") ? textOf(children) : null;
+  const lang = /(^|\s)language-(embed|tester)(\s|$)/.exec(className ?? "")?.[2];
+  return lang ? { lang, source: textOf(children) } : null;
 }
 
 /**
@@ -101,8 +103,11 @@ function MarkdownBase({
            * horizontalement, et un bouton posé dedans partirait avec le texte
            * dès qu'on fait glisser une ligne longue. */
           pre: ({ children }) => {
-            const page = images && projectId ? embedOf(children) : null;
-            if (page !== null) return <Embed source={page} projectId={projectId!} />;
+            const page = images && projectId ? pageBlock(children) : null;
+            if (page) {
+              const Page = page.lang === "tester" ? TestButton : Embed;
+              return <Page source={page.source} projectId={projectId!} />;
+            }
             return (
               <div {...cn("codeWrap")}>
                 <pre>{children}</pre>

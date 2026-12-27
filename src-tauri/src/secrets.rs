@@ -25,6 +25,20 @@ pub fn read(project_id: &str, name: &str) -> Result<String, String> {
     Ok(value.trim().to_string())
 }
 
+/// Écriture et suppression internes, pour `vault.rs`.
+pub fn write(project_id: &str, name: &str, value: &str) -> Result<(), String> {
+    entry(project_id, name)?
+        .set_password(value)
+        .map_err(|e| format!("cannot write to the vault: {e}"))
+}
+
+pub fn remove(project_id: &str, name: &str) -> Result<(), String> {
+    match entry(project_id, name)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("suppression impossible : {e}")),
+    }
+}
+
 /* **Les trois sont `async`, et ce n'est pas de la décoration.**
  *
  * Le coffre n'est pas un fichier : chaque appel est un aller-retour vers un
@@ -43,25 +57,16 @@ pub async fn secret_set(project_id: String, name: String, value: String) -> Resu
     if value.is_empty() {
         return Err("empty key".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        entry(&project_id, &name)?
-            .set_password(&value)
-            .map_err(|e| format!("cannot write to the vault: {e}"))
-    })
-    .await
-    .map_err(|e| format!("écriture au coffre interrompue : {e}"))?
+    tauri::async_runtime::spawn_blocking(move || write(&project_id, &name, &value))
+        .await
+        .map_err(|e| format!("écriture au coffre interrompue : {e}"))?
 }
 
 #[tauri::command]
 pub async fn secret_clear(project_id: String, name: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        match entry(&project_id, &name)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(format!("suppression impossible : {e}")),
-        }
-    })
-    .await
-    .map_err(|e| format!("suppression au coffre interrompue : {e}"))?
+    tauri::async_runtime::spawn_blocking(move || remove(&project_id, &name))
+        .await
+        .map_err(|e| format!("suppression au coffre interrompue : {e}"))?
 }
 
 /// Presence only.

@@ -155,6 +155,7 @@ pub const LOCAL: &[&str] = &[
     "link_before_install",
     // L'aperçu : une fenêtre à plusieurs webviews.
     "open_preview",
+    "browser_test",
     "preview_tabs",
     "preview_tab_open",
     "preview_tab_select",
@@ -190,6 +191,7 @@ const READS_REGISTRY: &[&str] = &[
     "open_project",
     "open_project_in_new_window",
     "open_preview",
+    "browser_test",
     "preview_tab_open",
     "preview_shot",
     "pick_files",
