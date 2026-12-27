@@ -122,6 +122,8 @@ pub const EVENTS: &[&str] = &[
     "org://send",
     "preview://annotate",
     "preview://open",
+    "process://act",
+    "process://changed",
     "remote://sync",
     "runs://ended",
     "runs://started",

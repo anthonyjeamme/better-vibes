@@ -62,6 +62,20 @@ struct Pending {
     tx: std::sync::mpsc::SyncSender<String>,
 }
 
+/// Ouvre une attente que l'interface comblera par `mcp_reply`.
+pub fn expect_reply(app: &AppHandle) -> (u64, std::sync::mpsc::Receiver<String>) {
+    let server = app.state::<McpServer>();
+    let id = server.next_ask.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    held(&server.asks).insert(id, Pending { conversation: None, tx });
+    (id, rx)
+}
+
+/// On n'attend plus : une réponse tardive ne trouvera personne.
+pub fn forget_reply(app: &AppHandle, id: u64) {
+    held(&app.state::<McpServer>().asks).remove(&id);
+}
+
 impl McpServer {
     /// Returns the conversation's URL, creating its token if needed.
     pub fn url_for(&self, project_id: &str, conversation: &str) -> String {
@@ -432,7 +446,19 @@ fn slack_enabled(app: &AppHandle, project_id: &str) -> bool {
         .is_some_and(|v| v.trim() == "on")
 }
 
-fn tools(with_tasks: bool, with_forks: bool, with_deploys: bool, with_slack: bool) -> Value {
+/// Le projet peut-il déclarer des process ? (`process::enabled`)
+pub fn processes_enabled(app: &AppHandle, project_id: &str) -> bool {
+    let store = app.state::<SharedStore>();
+    crate::projects::root_of(&store, project_id).is_ok_and(|root| crate::process::enabled(&root))
+}
+
+fn tools(
+    with_tasks: bool,
+    with_forks: bool,
+    with_deploys: bool,
+    with_slack: bool,
+    with_processes: bool,
+) -> Value {
     let all = all_tools();
     let Some(list) = all.as_array() else {
         return all;
@@ -448,6 +474,7 @@ fn tools(with_tasks: bool, with_forks: bool, with_deploys: bool, with_slack: boo
                 "fork" => with_forks,
                 n if n.starts_with("deploy") => with_deploys,
                 "slack_reply" => with_slack,
+                n if n.starts_with("process") => with_processes,
                 _ => true,
             }
         })
@@ -594,6 +621,32 @@ fn all_tools() -> Value {
                     "text": { "type": "string", "description": "le message, en mrkdwn Slack, tel que la personne le lira" }
                 },
                 "required": ["text"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "process_list",
+            "description": "Liste les process du projet — des enchaînements d'étapes déjà réglés (concevoir un asset, le modéliser, le vérifier…), menés par leurs propres agents, avec des portes où l'humain tranche — et leurs tâches récentes. Pour chaque process : son identifiant, ses étapes, ses entrées (nom, obligatoire ou non, valeurs permises). À appeler avant de faire toi-même un travail qu'un process couvre : si l'un convient, lance-le.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "process_start",
+            "description": "Lance un process avec ses entrées et rend l'identifiant de la tâche. Elle avance seule, dans ses propres conversations : ne fais pas le travail en parallèle et ne reste pas à l'attendre en boucle. Dis à l'humain ce que tu as lancé, puis termine ton tour : cette conversation reçoit un message quand la tâche est finie. C'est l'humain qui répond à ses portes, pas toi.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "process": { "type": "string", "description": "l'identifiant rendu par process_list" },
+                    "inputs": { "type": "object", "description": "les valeurs, par nom d'entrée : { \"name\": \"bandit\", \"kind\": \"character\" }. Une demande en texte libre se donne complète : les agents du process n'ont pas lu cette conversation.", "additionalProperties": true }
+                },
+                "required": ["process"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "process_read",
+            "description": "Où en est une tâche de process : son étape, ce qui tourne, le nombre d'essais, les derniers comptes rendus et fichiers rendus, et la question posée à l'humain s'il y en a une. Pour répondre à « où en est… » ou relire le résultat une fois la tâche finie.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "task": { "type": "string", "description": "l'identifiant rendu par process_start ou process_list" } },
+                "required": ["task"], "additionalProperties": false
             }
         },
         {
@@ -779,7 +832,8 @@ fn dispatch(app: &AppHandle, caller: &Caller, method: &str, params: Value) -> Re
             // à tous ses fils, Slack ou non — le préfixe de cache reste le même
             // pour un fil et ses forks. L'appel, lui, refuse hors d'un fil Slack.
             let with_slack = slack_enabled(app, &caller.project_id);
-            Ok(json!({ "tools": tools(with_tasks, with_forks, with_deploys, with_slack) }))
+            let with_processes = processes_enabled(app, &caller.project_id);
+            Ok(json!({ "tools": tools(with_tasks, with_forks, with_deploys, with_slack, with_processes) }))
         }
         "tools/call" => {
             let name = params
@@ -1605,6 +1659,34 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                     Err("personne n'a pris l'envoi : Better Vibes n'est pas connecté à un compte sur ce poste.".into())
                 }
             }
+        }
+
+        // --- les process
+        //
+        // Le moteur vit dans l'atelier (`src/store/process.ts`) : on lui passe
+        // le geste. Répondre à une porte n'a pas d'outil ici, exprès : une
+        // porte existe pour qu'un humain regarde.
+        "process_list" | "process_start" | "process_read" => {
+            let field = |k: &str| {
+                args.get(k)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .ok_or(format!("paramètre `{k}` manquant"))
+            };
+            let mut body = match name {
+                "process_list" => json!({ "action": "list" }),
+                "process_read" => json!({ "action": "read", "task": field("task")? }),
+                _ => json!({
+                    "action": "start",
+                    "process": field("process")?,
+                    "inputs": args.get("inputs").cloned().unwrap_or(json!({})),
+                }),
+            };
+            body["to"] = json!("agent");
+            body["conversation"] = json!(caller.conversation);
+            let done = crate::process::act(app, &caller.project_id, body)?;
+            Ok(text_result(done.get("text").and_then(Value::as_str).unwrap_or("").to_string()))
         }
 
         // --- Slack

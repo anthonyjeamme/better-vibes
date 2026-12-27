@@ -353,6 +353,12 @@ export interface Run {
   /** Pourquoi rien n'avance, quand quelque chose cloche. */
   blocked?: string;
   worktree?: { folder: string; branch: string; ready: boolean; port?: number; server?: string };
+  /** Qui l'a lancée. Absent : une tâche d'avant, donc un humain. */
+  from?: "human" | "agent";
+  /** La conversation dont l'agent l'a lancée : elle est prévenue de la fin. */
+  asker?: { conversation: string; title: string };
+  /** Elle l'a été. */
+  told?: boolean;
 }
 
 export const stepOf = (p: Process, r: Run): Step => {
@@ -362,6 +368,8 @@ export const stepOf = (p: Process, r: Run): Step => {
 };
 
 export const over = (r: Run) => r.phase === "done" || r.phase === "stopped";
+/** Elle avance toute seule : rien n'attend l'humain. */
+export const moving = (r: Run) => !over(r) && !r.blocked && r.phase !== "gate";
 export const attempt = (r: Run, step = r.step) => (r.fails[step] ?? 0) + 1;
 
 /**

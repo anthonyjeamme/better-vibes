@@ -10,6 +10,8 @@ import { startGate } from "./gate";
 import * as thread from "./thread";
 import * as work from "./work";
 import { withPlanNote } from "../lib/planNote";
+import { isTalk } from "../lib/process";
+import { engage } from "./process";
 
 /**
  * Ce que l'agent vit, porté au téléphone — et ce que le téléphone répond,
@@ -527,7 +529,12 @@ function refusedHere(r: Request): string | null {
   if (r.kind === "command") {
     return r.rights.commands ? null : "ce compte n'a pas le droit de lancer des commandes ici";
   }
-  return (r.rights.level ?? 0) >= 2 ? null : "ce compte n'a pas le droit d'écrire ici";
+  const level = r.rights.level ?? 0;
+  if (r.kind === "process") {
+    const need = { list: 1, read: 1, start: 2, answer: 3 }[String(r.payload.action)] ?? 9;
+    return level >= need ? null : "ce compte n'a pas le droit de faire ça ici";
+  }
+  return level >= 2 ? null : "ce compte n'a pas le droit d'écrire ici";
 }
 
 interface Request extends Stamped {
@@ -683,6 +690,35 @@ async function answer(r: Request) {
   return succeed(r);
 }
 
+/** Au-delà, une réponse à voix haute ne les montre plus. */
+const PROCESS_IMAGES = 6;
+
+/**
+ * Un geste de l'assistant vocal sur un process. C'est `process_act` qui le passe
+ * au moteur, comme pour l'agent d'une conversation (`processTools.ts`). Les images
+ * partent dans le seau, comme celles d'un fil ; le connecteur en fait des liens.
+ */
+async function onProcess(r: Request) {
+  const project = projectRows.get(r.project_id!)!;
+  const { action, process, inputs, task, gate, answer, remarks } = r.payload;
+  try {
+    const done = await invoke<{ text: string; images?: string[] }>("process_act", {
+      projectId: project,
+      body: { action, process, inputs, task, gate, answer, remarks, to: "voice" },
+    });
+    const paths = (done.images ?? []).slice(0, PROCESS_IMAGES);
+    const sent = paths.length
+      ? await thread.sendImages(project, `process-${r.project_id}`, [paths]).catch((e) => {
+          console.warn("[bridge] process images", e);
+          return null;
+        })
+      : null;
+    await succeed(r, { text: done.text, images: (sent?.[0] ?? []).filter((i) => i.s) });
+  } catch (e) {
+    await fail(r, e instanceof Error ? e.message : String(e));
+  }
+}
+
 /** Le projet de la demande est-il sur ce poste ? Sinon, un autre PC du même
  *  compte s'en charge, et on n'y touche pas — pas même pour la réserver. */
 const ours = (r: Request) => !!r.project_id && projectRows.has(r.project_id);
@@ -726,6 +762,10 @@ async function handle(r: Request, claimed = false): Promise<boolean | void> {
     return search(r);
   }
   if (r.kind === "command") return command(r);
+  if (r.kind === "process") {
+    if (!direct.has(r.id) || !(await claim(r))) return;
+    return onProcess(r);
+  }
   if (r.kind !== "message") return;
   if (r.payload.inbox) {
     if (!ours(r) || !(await claim(r))) return;
@@ -786,6 +826,9 @@ async function handle(r: Request, claimed = false): Promise<boolean | void> {
     // Un tour en cours : le message s'y glisse, entre deux outils, comme depuis
     // le PC. S'il vient de finir, l'agent le refuse (`promptRequired`) et on
     // l'envoie normalement.
+    // L'étape d'un process : il faut son moteur pour lire la fin de ce tour,
+    // même si la tâche était bloquée et ne l'occupait plus.
+    if (isTalk(conversation)) engage(l.project);
     await follow(l.project, conversation);
     const steered =
       running.has(conversation) &&

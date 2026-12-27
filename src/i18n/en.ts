@@ -158,6 +158,7 @@ const en = {
     humanOnly: "This process is not started by hand.",
     unknown: "This task is no longer on this computer.",
     interrupted: "Interrupted while the next step was being prepared.",
+    byAgent: "Started by an agent, from the conversation “{title}”.",
     setupSlow: "“{command}” is still running after ten minutes.",
     setupFailed: "“{command}” failed (code {code}). Its output is in the commands of the project.",
     noReport: "The agent stopped without saying it was finished. It may be waiting for an answer, below.",

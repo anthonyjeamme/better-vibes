@@ -277,6 +277,13 @@ pub fn allowed(kind: &str, payload: &Value, level: u8, commands: bool) -> Result
         "command" => return if commands { Ok(()) } else { Err(Refusal::Forbidden("commandes non permises")) },
         "chain" if payload.get("action").and_then(Value::as_str) == Some("approve") => 3,
         "answer" => 3,
+        // Un process : regarder, lancer, trancher une porte.
+        "process" => match payload.get("action").and_then(Value::as_str) {
+            Some("list" | "read") => 1,
+            Some("start") => 2,
+            Some("answer") => 3,
+            _ => return Err(Refusal::Bad("geste inconnu")),
+        },
         "message" | "note" | "chain" | "rename" | "archive" | "unarchive" => 2,
         "search" => 1,
         _ => return Err(Refusal::Bad("geste inconnu")),
@@ -750,6 +757,10 @@ mod tests {
         assert!(allowed("command", &v, 1, true).is_ok());
         assert!(allowed("chain", &json!({ "action": "approve" }), 2, false).is_err());
         assert!(allowed("chain", &json!({ "action": "skip" }), 2, false).is_ok());
+        let act = |a: &str, level| allowed("process", &json!({ "action": a }), level, false).is_ok();
+        assert!(act("read", 1) && !act("start", 1));
+        assert!(act("start", 2) && !act("answer", 2));
+        assert!(act("answer", 3) && !act("stop", 4));
         assert_eq!(allowed("invoke", &v, 4, true), Err(Refusal::Bad("geste inconnu")));
     }
 }

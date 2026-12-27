@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ErrorBoundary from "../components/ErrorBoundary";
 import { agentIpc } from "../agentIpc";
 import { hidden } from "../store/hidden";
+import ProcessEngine from "../components/ProcessEngine";
+import { engage, engaged, hearProcesses, scanProcesses } from "../store/process";
+import { hearActs } from "../store/processTools";
 import Workspace from "./Workspace";
 
 /**
@@ -21,6 +24,8 @@ import Workspace from "./Workspace";
 const IDLE_MS = 30 * 60_000;
 /** À quelle cadence on regarde si une vraie fenêtre a ouvert le projet. */
 const WATCH_MS = 1_500;
+/** Laisser aux fenêtres du démarrage le temps de prendre leurs projets. */
+const SCAN_AFTER_MS = 20_000;
 
 export default function ServiceRoot() {
   const list = useSyncExternalStore(hidden.watch, hidden.list);
@@ -32,6 +37,31 @@ export default function ServiceRoot() {
       void hidden.mount(e.payload.projectId);
     });
     return () => void un.then((f) => f());
+  }, []);
+
+  // Les process n'ont pas besoin d'un atelier entier : leur moteur seul tourne
+  // ici, qu'une fenêtre montre le projet ou non (`store/process.ts`).
+  const [engines, setEngines] = useState<string[]>([]);
+  useEffect(() => {
+    hearProcesses();
+    const look = () =>
+      setEngines((was) => {
+        const now = engaged();
+        return now.join() === was.join() ? was : now;
+      });
+    const off = hearActs((p) => {
+      engage(p);
+      look();
+      return true;
+    });
+    const beat = setInterval(look, WATCH_MS);
+    // Les tâches qu'un arrêt a laissées en route.
+    const scan = setTimeout(() => void scanProcesses().catch(console.error), SCAN_AFTER_MS);
+    return () => {
+      off();
+      clearInterval(beat);
+      clearTimeout(scan);
+    };
   }, []);
 
   // Rendre la main : une fenêtre vient d'ouvrir le projet, ou plus rien ne s'y
@@ -63,6 +93,11 @@ export default function ServiceRoot() {
 
   return (
     <>
+      {engines.map((p) => (
+        <ErrorBoundary key={`process ${p}`} onReset={() => {}}>
+          <ProcessEngine projectId={p} />
+        </ErrorBoundary>
+      ))}
       {list.map((p) => (
         <ErrorBoundary key={p} onReset={() => hidden.unmount(p)}>
           <Hidden projectId={p} />

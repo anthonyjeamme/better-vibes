@@ -132,6 +132,36 @@ déclarée, un paramètre inconnu, manquant ou hors bornes : rien ne part.
 PC éteint, rien n'est lancé ni mis en attente : le connecteur le dit. Une
 demande que le PC n'a pas prise dans la minute n'est plus exécutée.
 
+## Les process d'un projet
+
+`voir_process` liste les process d'un projet, leurs entrées et leurs tâches ;
+`lancer_process` en démarre un ; `lire_tache` dit où en est une tâche, avec des
+liens vers les images des derniers rendus ; `repondre_tache` tranche une porte.
+
+L'agent d'une conversation a les trois premiers gestes (`process_list`,
+`process_start`, `process_read`), pas le dernier : une porte est à l'humain. La
+tâche garde la conversation qui l'a lancée, et lui écrit une fois finie.
+
+Les deux passent par le même code (`src/store/processTools.ts`), appelé par
+`process::act`.
+
+- **Par la porte du poste ou pas du tout** (`docs/porte.md`) : l'état d'une
+  tâche est un fichier du PC. Rien n'est mis en attente dans la base — une porte
+  tranchée des heures après serait une autre question. PC éteint ou tunnel
+  coupé : l'outil le dit, et rien n'est fait.
+- **`porte`** : le repère de la question lue. Si la tâche a avancé depuis, la
+  réponse est refusée.
+- **Une tâche avance sans la fenêtre de son projet** : le service en
+  mène le moteur tant qu'elle travaille. Il faut que better-vibes tourne : une
+  autre fenêtre ouverte, ou le réglage « rester en arrière-plan ». Coupée en
+  plein travail, elle se dit bloquée à la réouverture, et `refaire` recommence
+  l'étape. Coupée entre deux étapes depuis moins d'un quart d'heure, elle repart
+  seule.
+- Les images sont des copies réduites, dans le seau `attachments` ; les liens
+  durent une heure et ne s'ouvrent que pour le compte du PC.
+
+Demande better-vibes 0.7.8.
+
 Ce que le connecteur ne fait pas : prévenir quand c'est terminé.
 
 ## Limites connues de l'app Claude

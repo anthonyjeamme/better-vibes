@@ -2,9 +2,11 @@ import { useEffect } from "react";
 import { over } from "../lib/process";
 import { useAgentTurn } from "../store/agentStream";
 import { openProcesses, settled, useProcesses } from "../store/process";
+import { hearActs } from "../store/processTools";
 
 /**
- * Ce qui fait avancer les process, monté une fois par l'atelier. N'affiche rien.
+ * Ce qui fait avancer les process, monté par l'atelier du projet, et par le service
+ * tant qu'une tâche avance. N'affiche rien.
  *
  * Un composant par conversation attendue, parce qu'un crochet ne se met pas
  * dans une boucle — comme `Watch` dans `Workspace`.
@@ -12,6 +14,8 @@ import { openProcesses, settled, useProcesses } from "../store/process";
 export default function ProcessEngine({ projectId }: { projectId: string }) {
   const { runs } = useProcesses(projectId);
   useEffect(() => void openProcesses(projectId), [projectId]);
+  // Ce que demandent les outils : l'agent d'une conversation, l'assistant vocal.
+  useEffect(() => hearActs((p) => p === projectId), [projectId]);
   return (
     <>
       {runs

@@ -1,14 +1,18 @@
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { errorText } from "../agentIpc";
-import { ipc } from "../ipc";
+import { ipc, windowLabel } from "../ipc";
 import { locale, translate } from "../i18n";
 import {
   answered,
   attempt,
   checkInputs,
+  bornAt,
+  byAge,
   isTalk,
+  lastWork,
+  moving,
   enter,
   fillFor,
   followed,
@@ -33,6 +37,7 @@ import {
   type Role,
   type Run,
 } from "../lib/process";
+import { sayEnd } from "../lib/processSay";
 import { peek, streamOf } from "./agentStream";
 
 /**
@@ -40,9 +45,11 @@ import { peek, streamOf } from "./agentStream";
  * demande : préparer un worktree, ouvrir une conversation, attendre sa fin.
  * Ce qui vient ensuite se décide dans `lib/process.ts`, pas ici.
  *
- * Il tourne dans l'atelier (`components/ProcessEngine`), comme les tâches et
- * pour la même raison : c'est là que vivent les agents. Fenêtre fermée, la
- * conversation en cours finit son tour ; la suite part à la réouverture.
+ * Il tourne dans la fenêtre du projet (`components/ProcessEngine`) **et** dans
+ * celle du service, pour chaque projet où une tâche avance
+ * (`windows/ServiceRoot`) : une fenêtre s'ouvre et se ferme, et le tour qui
+ * finissait à cet instant-là n'était entendu de personne. Les deux se croisent
+ * donc tout le temps : `exclusive` fait qu'un seul fait avancer une tâche.
  *
  * L'état est sur le disque du poste, `<runs>/<tâche>/state.json`, écrit avant
  * chaque geste : il fait foi au redémarrage.
@@ -89,6 +96,16 @@ export function useProcesses(projectId: string): View {
   );
 }
 
+/** L'état d'un projet, une fois ses tâches relues du disque. */
+export async function loadedView(projectId: string): Promise<View> {
+  for (let i = 0; i < 75; i++) {
+    const v = views.get(projectId);
+    if (v?.loaded) return v;
+    await sleep(200);
+  }
+  throw new Error("Les tâches de ce projet ne sont pas encore lues : réessaie dans un instant.");
+}
+
 // ----------------------------------------------------------------- le disque
 
 export const readText = (projectId: string, path: string) =>
@@ -104,6 +121,99 @@ export const filesOf = (projectId: string, paths: string[]) =>
 export const placeOf = async (projectId: string): Promise<Place> =>
   readPlace(await readText(projectId, ".better-vibes/workspace.yaml"));
 
+// ------------------------------------------------ plusieurs fenêtres, une tâche
+
+const HOLDER = `${windowLabel()}-${Math.random().toString(36).slice(2)}`;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Pose un état venu d'ailleurs, s'il est plus frais que le nôtre. */
+function take(projectId: string, run: Run) {
+  const v = views.get(projectId);
+  if (!v) return;
+  const mine = v.runs.find((r) => r.id === run.id);
+  if (mine && mine.updated >= run.updated) return;
+  set(projectId, {
+    runs: mine ? v.runs.map((r) => (r === mine ? run : r)) : [run, ...v.runs],
+  });
+}
+
+/** Dans cette fenêtre, chacun son tour : le bail ne sépare que les fenêtres. */
+const turns = new Map<string, Promise<unknown>>();
+
+/**
+ * Fait avancer une tâche **sans personne d'autre dessus**, à partir de ce que
+ * dit le disque. Le bail se périme : une fenêtre morte ne retient rien.
+ *
+ * Ne s'imbrique pas : appelé de l'intérieur, il s'attendrait lui-même.
+ */
+function exclusive<T>(projectId: string, id: string, what: () => Promise<T>): Promise<T> {
+  const key = `${projectId}/${id}`;
+  const mine = (turns.get(key) ?? Promise.resolve()).then(() => leased(projectId, id, what));
+  turns.set(key, mine.catch(() => {}));
+  return mine;
+}
+
+async function leased<T>(projectId: string, id: string, what: () => Promise<T>): Promise<T> {
+  const lease = () => invoke<boolean>("process_lease", { key: `${projectId}/${id}`, holder: HOLDER });
+  while (!(await lease())) await sleep(500);
+  const beat = setInterval(() => void lease().catch(() => {}), 20_000);
+  try {
+    await writing;
+    const raw = await readText(projectId, `${(await placeOf(projectId)).runs}/${id}/state.json`);
+    if (raw) take(projectId, JSON.parse(raw) as Run);
+    return await what();
+  } finally {
+    clearInterval(beat);
+    await invoke("process_release", { key: `${projectId}/${id}`, holder: HOLDER }).catch(() => {});
+  }
+}
+
+/** Les tâches qui avancent, par projet, d'où qu'elles soient menées. */
+const busy = new Map<string, Set<string>>();
+function note(projectId: string, run: Run) {
+  const set = busy.get(projectId) ?? new Set<string>();
+  if (moving(run)) set.add(run.id);
+  else set.delete(run.id);
+  busy.set(projectId, set);
+}
+const busyProjects = () => [...busy].filter(([, s]) => s.size > 0).map(([p]) => p);
+
+/**
+ * Les projets dont le service mène les tâches : ceux où une tâche avance, et
+ * ceux dont on vient de se servir (un outil, une réponse à une étape bloquée).
+ */
+const used = new Map<string, number>();
+const USED_MS = 30 * 60_000;
+export const engage = (projectId: string) => void used.set(projectId, Date.now());
+export function engaged(): string[] {
+  const recent = [...used].filter(([, at]) => Date.now() - at < USED_MS).map(([p]) => p);
+  return [...new Set([...busyProjects(), ...recent])].sort();
+}
+
+/** Suit ce que les autres fenêtres font des tâches. Une fois par fenêtre. */
+let hearing = false;
+export function hearProcesses() {
+  if (hearing) return;
+  hearing = true;
+  void listen<{ projectId: string; run: Run; from: string }>("process://changed", (e) => {
+    if (e.payload.from === HOLDER) return;
+    note(e.payload.projectId, e.payload.run);
+    take(e.payload.projectId, e.payload.run);
+  });
+}
+
+/** Au démarrage du service : les tâches qu'un arrêt a laissées en route. */
+export async function scanProcesses(): Promise<void> {
+  hearProcesses();
+  for (const project of await ipc.listProjects()) {
+    try {
+      for (const run of await readRuns(project.id, await placeOf(project.id))) note(project.id, run);
+    } catch (e) {
+      console.warn("[process] scan", project.id, e);
+    }
+  }
+}
+
 const find = (projectId: string, id: string) =>
   (views.get(projectId) ?? NOTHING).runs.find((r) => r.id === id);
 
@@ -115,7 +225,10 @@ export const runOfTalk = (projectId: string, talk: string) =>
 let writing: Promise<unknown> = Promise.resolve();
 
 async function save(projectId: string, place: Place, run: Run): Promise<Run> {
-  const next = { ...run, updated: new Date().toISOString() };
+  // Toujours plus tard que l'état d'avant, même écrit dans la même milliseconde :
+  // c'est à cette date que les autres fenêtres savent lequel est le bon.
+  const at = Math.max(Date.now(), (Date.parse(run.updated) || 0) + 1);
+  const next = { ...run, updated: new Date(at).toISOString() };
   const runs = (views.get(projectId) ?? NOTHING).runs;
   set(projectId, {
     runs: runs.some((r) => r.id === run.id)
@@ -127,6 +240,8 @@ async function save(projectId: string, place: Place, run: Run): Promise<Run> {
   );
   writing = turn.catch(() => {});
   await turn;
+  note(projectId, next);
+  await emit("process://changed", { projectId, run: next, from: HOLDER });
   return next;
 }
 
@@ -162,23 +277,29 @@ export async function reloadProcesses(projectId: string): Promise<void> {
   }
 }
 
+async function readRuns(projectId: string, place: Place): Promise<Run[]> {
+  const runs: Run[] = [];
+  for (const name of await dirs(projectId, place.runs)) {
+    const raw = await readText(projectId, `${place.runs}/${name}/state.json`);
+    if (!raw) continue;
+    try {
+      const run = JSON.parse(raw) as Run;
+      // Le dossier fait l'identité : un état recopié ailleurs n'écrase rien.
+      if (run.format === 1 && run.id === name) runs.push(run);
+    } catch (e) {
+      console.error(`[process] ${name}/state.json`, e);
+    }
+  }
+  return runs;
+}
+
 /** Relit les tâches et reprend celles qui avançaient. À l'ouverture de l'atelier. */
 export async function openProcesses(projectId: string): Promise<void> {
+  hearProcesses();
   await reloadProcesses(projectId);
   try {
     const place = await placeOf(projectId);
-    const runs: Run[] = [];
-    for (const name of await dirs(projectId, place.runs)) {
-      const raw = await readText(projectId, `${place.runs}/${name}/state.json`);
-      if (!raw) continue;
-      try {
-        const run = JSON.parse(raw) as Run;
-        // Le dossier fait l'identité : un état recopié ailleurs n'écrase rien.
-        if (run.format === 1 && run.id === name) runs.push(run);
-      } catch (e) {
-        console.error(`[process] ${name}/state.json`, e);
-      }
-    }
+    const runs = await readRuns(projectId, place);
     // Ce que cette fenêtre est en train de mener est plus frais que le disque.
     const mine = (views.get(projectId) ?? NOTHING).runs.filter((r) => driving.has(`${projectId}/${r.id}`));
     const all = runs.map((r) => mine.find((m) => m.id === r.id) ?? r);
@@ -188,13 +309,24 @@ export async function openProcesses(projectId: string): Promise<void> {
     // onglets, et une coupure peut en laisser une.
     const live = new Set(all.map((r) => r.current));
     const listed = await invoke<{ id: string }[]>("conversations_list", { projectId });
-    const left = listed.map((c) => c.id).filter((c) => isTalk(c) && !live.has(c));
+    const left = listed.map((c) => c.id).filter(
+      // Une toute neuve est peut-être en train de naître dans l'autre fenêtre.
+      (c) => isTalk(c) && !live.has(c) && Date.now() - bornAt(c) > 120_000
+    );
     if (mine.length === 0) await shelve(projectId, left);
-    for (const r of all) if (!mine.includes(r)) void resume(projectId, place, r).catch(console.error);
+    for (const r of all) {
+      if (mine.includes(r)) continue;
+      void resume(projectId, place, r).catch(console.error);
+      // Finie sans que sa conversation l'apprenne : coupé juste entre les deux.
+      void tell(projectId, r.id).catch(console.error);
+    }
   } catch (e) {
     set(projectId, { loaded: true, error: errorText(e) });
   }
 }
+
+/** Coupée depuis moins longtemps que ça, une tâche repart d'elle-même. */
+const FRESH = 15 * 60_000;
 
 /**
  * La conversation a pu finir pendant que personne ne regardait : son dernier
@@ -203,31 +335,48 @@ export async function openProcesses(projectId: string): Promise<void> {
 async function resume(projectId: string, place: Place, run: Run): Promise<void> {
   if (over(run) || run.blocked) return;
   if (!run.current) {
-    // Coupée entre deux conversations. On ne relance rien tout seul.
-    if (run.phase !== "gate") {
-      await save(projectId, place, { ...run, blocked: translate("process.interrupted") });
-    }
-    return;
+    if (run.phase === "gate") return;
+    // Entre deux conversations. L'autre fenêtre est peut-être en train d'ouvrir
+    // la suivante : `exclusive` l'attend. Sinon elle a été coupée ; aucune
+    // consigne n'était partie, donc on peut la reprendre. Mais pas des heures
+    // après : là, on ne relance rien tout seul.
+    await exclusive(projectId, run.id, async () => {
+      const now = find(projectId, run.id);
+      if (now && moving(now) && !now.current && Date.now() - Date.parse(now.updated) > FRESH) {
+        await save(projectId, place, { ...now, blocked: translate("process.interrupted") });
+      }
+    });
+    const now = find(projectId, run.id);
+    if (now?.current) return resume(projectId, place, now);
+    return drive(projectId, run.id);
   }
   const talk = run.current;
+  const working = async () =>
+    peek(talk).inFlight > 0 || ((await invoke<Record<string, number>>("agent_turning"))[talk] ?? 0) > 0;
   if (peek(talk).inFlight > 0) return;
   await streamOf(talk).start(projectId);
-  const turning = await invoke<Record<string, number>>("agent_turning");
-  if ((turning[talk] ?? 0) > 0 || peek(talk).inFlight > 0) return;
+  if (await working()) return;
   const { entries } = peek(talk);
   const from = entries.map((e) => e.kind).lastIndexOf("user");
   const text = entries
     .slice(from + 1)
     .map((e) => (e.kind === "agent" ? e.text : ""))
     .join("\n");
+  // Rien de concluant : la consigne est peut-être en train de partir de l'autre
+  // fenêtre, ou c'est elle qui a entendu la fin. On lui laisse le temps de le
+  // dire avant de déclarer la tâche bloquée.
+  if (!reportOf(text, run.talks.find((t) => t.id === talk)?.role ?? "work")) {
+    await sleep(5_000);
+    if (find(projectId, run.id)?.current !== talk || (await working())) return;
+  }
   await settled(projectId, run.id, talk, text);
 }
 
 // ------------------------------------------------------------------ lancer
 
 /**
- * **Démarrer un process.** Le seul chemin : le formulaire passe par ici, et
- * l'outil MCP à venir devra faire de même, avec `from: "agent"`.
+ * **Démarrer un process.** Le seul chemin : le formulaire, l'assistant vocal
+ * et l'agent d'une conversation passent par ici (`store/processTools.ts`).
  *
  * Rend la tâche dès qu'elle existe ; sa première étape part derrière.
  */
@@ -235,7 +384,7 @@ export async function startProcess(
   projectId: string,
   processId: string,
   given: Record<string, string>,
-  opts: { from?: "human" | "agent" } = {}
+  opts: { from?: "human" | "agent"; asker?: Run["asker"] } = {}
 ): Promise<Run> {
   await reloadProcesses(projectId);
   const listed = (views.get(projectId) ?? NOTHING).processes.find((l) => l.process?.id === processId);
@@ -274,6 +423,8 @@ export async function startProcess(
     phase: "work",
     fails: {},
     talks: [],
+    from,
+    asker: opts.asker,
   };
   const run = await save(projectId, place, enter(p, fresh, p.steps[0].id));
   void drive(projectId, id);
@@ -293,7 +444,13 @@ async function drive(projectId: string, id: string): Promise<void> {
   if (run.phase !== "work" && run.phase !== "check" && run.phase !== "after") return;
   driving.add(key);
   try {
-    await launch(projectId, id, run.phase);
+    // Rendu avant l'envoi : la main ne se garde pas le temps d'un tour.
+    const send = await exclusive(projectId, id, async () => {
+      const now = find(projectId, id);
+      if (now && moving(now) && !now.current) return launch(projectId, id, now.phase as Role);
+    });
+    driving.delete(key);
+    await send?.();
   } catch (e) {
     const now = find(projectId, id);
     if (now && !over(now)) {
@@ -310,7 +467,8 @@ async function drive(projectId: string, id: string): Promise<void> {
 
 const freshId = () => talkId(Date.now(), Math.random().toString(36).slice(2, 6).padEnd(4, "0"));
 
-async function launch(projectId: string, id: string, role: Role): Promise<void> {
+/** Ouvre la conversation d'une étape, et rend de quoi lui envoyer sa consigne. */
+async function launch(projectId: string, id: string, role: Role): Promise<(() => Promise<void>) | undefined> {
   const place = await placeOf(projectId);
   let run = find(projectId, id)!;
   const p = processOf(run, place);
@@ -384,7 +542,7 @@ async function launch(projectId: string, id: string, role: Role): Promise<void> 
     pending: false,
   });
   await emit("conversations://changed", { projectId });
-  await stream.prompt(text, { echoText: title });
+  return () => stream.prompt(text, { echoText: title });
 }
 
 /** Le worktree, son installation, son port et son serveur. Reprend ce qui existe. */
@@ -490,6 +648,13 @@ async function clear(projectId: string, run: Run): Promise<void> {
  * conversation, et le tour suivant repasse par ici.
  */
 export async function settled(projectId: string, id: string, talk: string, text: string): Promise<void> {
+  if (find(projectId, id)?.current !== talk) return;
+  await exclusive(projectId, id, () => settle(projectId, id, talk, text));
+  await tell(projectId, id);
+  void drive(projectId, id);
+}
+
+async function settle(projectId: string, id: string, talk: string, text: string): Promise<void> {
   const key = `${projectId}/${id}#${talk}`;
   if (find(projectId, id)?.current !== talk || driving.has(key)) return;
   driving.add(key);
@@ -544,28 +709,91 @@ export async function settled(projectId: string, id: string, talk: string, text:
     if (now && !over(now)) {
       await save(projectId, await placeOf(projectId), { ...now, blocked: errorText(e) }).catch(console.error);
     }
-    return;
   } finally {
     driving.delete(key);
   }
-  void drive(projectId, id);
+}
+
+const once = (files: Found[]) => files.filter((f, i) => files.findIndex((x) => x.path === f.path) === i);
+
+/** Les rendus les plus récents, et l'étape dont ils viennent : celle en cours,
+ *  sinon la dernière qui en a. Tâche finie : ceux de toutes ses étapes. */
+export async function latestFiles(projectId: string, run: Run): Promise<{ step: string; files: Found[] }> {
+  const place = await placeOf(projectId);
+  const p = processOf(run, place);
+  const seen = [run.step, ...run.talks.map((t) => t.step).reverse()];
+  const every: Found[] = [];
+  for (const id of new Set(seen)) {
+    const step = p.steps.find((s) => s.id === id);
+    if (!step) continue;
+    const specs = Object.values(step.produces).flatMap((s) => pathsOf(s, place, run));
+    const all = (await filesOf(projectId, specs)).flat();
+    every.push(...byAge(all, lastWork(run, id)).now);
+    if (every.length && !over(run)) return { step: step.name, files: once(every) };
+  }
+  return { step: "", files: once(every) };
+}
+
+/**
+ * La tâche lancée par un agent est finie : sa conversation l'apprend, une fois.
+ * Fermée ou archivée entre-temps, on ne la rouvre pas pour ça.
+ */
+async function tell(projectId: string, id: string): Promise<void> {
+  const now = find(projectId, id);
+  if (!now?.asker || !over(now) || now.told) return;
+  const run = await exclusive(projectId, id, async () => {
+    const r = find(projectId, id);
+    if (!r || r.told) return null;
+    return save(projectId, await placeOf(projectId), { ...r, told: true });
+  });
+  if (!run?.asker) return;
+  const conversation = run.asker.conversation;
+  const open = await invoke<{ id: string }[]>("conversations_list", { projectId });
+  if (!open.some((c) => c.id === conversation)) return;
+  const root = (await ipc.getProject(projectId))?.path.replace(/\\/g, "/").replace(/\/$/, "") ?? "";
+  const { files } = await latestFiles(projectId, run).catch(() => ({ files: [] as Found[] }));
+  const text = sayEnd(run, files.map((f) => `${root}/${f.path}`));
+  // Comme pour un message du téléphone (`bridge.ts`, `follow`) : si aucune
+  // fenêtre ne montre le projet, son déroulé est suivi d'ici.
+  if (!(await invoke<boolean>("project_held", { projectId }))) await streamOf(conversation).start(projectId);
+  const turning = await invoke<Record<string, number>>("agent_turning");
+  const steered =
+    (turning[conversation] ?? 0) > 0 &&
+    (await invoke<{ outcome?: string }>("agent_steer", { projectId, conversation, text })
+      .then((r) => r?.outcome === "injected")
+      .catch(() => false));
+  await emit("agent://said", {
+    conversation,
+    from: "process",
+    said: { text, by: "Process", ...(steered ? { steering: true } : {}) },
+  });
+  if (!steered) await invoke("agent_prompt", { projectId, conversation, text });
 }
 
 // ------------------------------------------------------- les gestes de l'humain
 
-/** Répondre à une porte. */
-export async function answerGate(projectId: string, id: string, name: string, text: string): Promise<void> {
-  const place = await placeOf(projectId);
-  const run = find(projectId, id);
-  if (!run) return;
-  const p = processOf(run, place);
-  const next = answered(p, run, name, text);
-  if (text.trim()) await writeText(projectId, remarksPath(p, run, place), `${name}\n\n${text.trim()}\n`);
-  // Deux clics de suite : le premier a déjà répondu.
-  if (find(projectId, id) !== run) return;
-  if (next.phase === "done") await clear(projectId, next);
-  await save(projectId, place, next);
+/** Répondre à une porte. `false` : elle avait déjà sa réponse. */
+export async function answerGate(projectId: string, id: string, name: string, text: string): Promise<boolean> {
+  const seen = find(projectId, id);
+  if (!seen) return false;
+  const done = await exclusive(projectId, id, async () => {
+    const place = await placeOf(projectId);
+    const run = find(projectId, id);
+    // Deux clics de suite, ou une réponse venue d'ailleurs : la première compte.
+    if (!run || run.updated !== seen.updated) return false;
+    const p = processOf(run, place);
+    const next = answered(p, run, name, text);
+    if (text.trim()) await writeText(projectId, remarksPath(p, run, place), `${name}\n\n${text.trim()}\n`);
+    if (find(projectId, id) !== run) return false;
+    if (next.phase === "done") await clear(projectId, next);
+    await save(projectId, place, next);
+    return true;
+  });
+  if (!done) return false;
+  // La réponse est écrite : prévenir la conversation peut prendre son temps.
+  void tell(projectId, id).catch(console.error);
   void drive(projectId, id);
+  return true;
 }
 
 /** Refaire ce que l'étape en était à faire, dans une conversation neuve. */
@@ -598,4 +826,5 @@ export async function stopRun(projectId: string, id: string): Promise<void> {
   const next = await save(projectId, place, { ...run, phase: "stopped", current: undefined, blocked: undefined });
   await clear(projectId, next);
   if (run.current) await shelve(projectId, [run.current]);
+  await tell(projectId, id);
 }

@@ -9,12 +9,17 @@
 //! Tous les chemins sont relatifs à la racine du projet, et n'en sortent pas :
 //! ils viennent d'un fichier YAML, donc de n'importe qui.
 
+use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter};
 
+use crate::held::held;
 use crate::projects::{root_of, SharedStore};
 
 /// `root/rel`, si `rel` reste dedans. Sur le texte et pas sur le disque : la
@@ -313,10 +318,144 @@ fn port_free(port: u16) -> bool {
         && TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok()
 }
 
+// ─── Une tâche, plusieurs fenêtres ──────────────────────────────────────────
+
+/// Au-delà, la fenêtre qui tenait la tâche est morte. Large : les minuteries
+/// d'une fenêtre cachée peuvent ne battre qu'une fois par minute.
+const LEASE: Duration = Duration::from_secs(150);
+
+type Leases = HashMap<String, (String, Instant)>;
+
+fn leases() -> &'static Mutex<Leases> {
+    static L: OnceLock<Mutex<Leases>> = OnceLock::new();
+    L.get_or_init(Default::default)
+}
+
+fn lease(all: &mut Leases, key: String, holder: String, now: Instant) -> bool {
+    match all.get(&key) {
+        Some((h, until)) if *h != holder && *until > now => false,
+        _ => {
+            all.insert(key, (holder, now + LEASE));
+            true
+        }
+    }
+}
+
+/// Prend, ou renouvelle, le droit de faire avancer une tâche. `false` : une
+/// autre fenêtre est dessus.
+#[tauri::command]
+pub fn process_lease(key: String, holder: String) -> bool {
+    lease(&mut held(leases()), key, holder, Instant::now())
+}
+
+#[tauri::command]
+pub fn process_release(key: String, holder: String) {
+    let mut all = held(leases());
+    if all.get(&key).is_some_and(|(h, _)| *h == holder) {
+        all.remove(&key);
+    }
+}
+
+// ─── Les outils ─────────────────────────────────────────────────────────────
+
+/// Les demandes que personne n'a encore prises.
+fn offered() -> &'static Mutex<HashSet<u64>> {
+    static O: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+    O.get_or_init(Default::default)
+}
+
+/// Le temps qu'une fenêtre qui démarre réponde à l'appel.
+const TAKE_WAIT: Duration = Duration::from_secs(12);
+/// Prise, une demande lit des fichiers et en envoie parfois : c'est court.
+const DONE_WAIT: Duration = Duration::from_secs(60);
+
+/// **Passer un geste au moteur de process** : lister, lancer, lire, répondre.
+///
+/// Le moteur vit dans une page (`src/store/process.ts`), celle du service ou
+/// celle du projet : on tend la demande jusqu'à ce que l'une la prenne. Le même
+/// chemin pour l'agent d'une conversation (`mcp.rs`) et pour l'assistant vocal
+/// (`bridge.ts`). Ce que le geste fait est dans `src/store/processTools.ts`.
+pub fn act(app: &AppHandle, project_id: &str, body: Value) -> Result<Value, String> {
+    let (id, rx) = crate::mcp::expect_reply(app);
+    held(offered()).insert(id);
+    let started = Instant::now();
+    let answer = loop {
+        // Redit tant que personne ne l'a prise : une page qui se charge n'écoute
+        // pas encore.
+        if held(offered()).contains(&id) {
+            let _ = app.emit(
+                "process://act",
+                json!({ "actId": id, "projectId": project_id, "body": body }),
+            );
+        }
+        if let Ok(reply) = rx.recv_timeout(Duration::from_secs(2)) {
+            break Some(reply);
+        }
+        // La retirer de l'offre, c'est aussi empêcher qu'elle soit prise après
+        // qu'on a dit que non.
+        if started.elapsed() > TAKE_WAIT && held(offered()).remove(&id) {
+            crate::mcp::forget_reply(app, id);
+            return Err("Better Vibes n'a pas pris la demande : rien n'est fait. Il est peut-être en train de démarrer, réessaie dans un instant.".into());
+        }
+        if started.elapsed() > TAKE_WAIT + DONE_WAIT {
+            break None;
+        }
+    };
+    let Some(reply) = answer else {
+        crate::mcp::forget_reply(app, id);
+        return Err("Better Vibes a pris la demande et n'a pas répondu à temps : relis l'état avant de recommencer.".into());
+    };
+    let v: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+    if v.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        Ok(v)
+    } else {
+        Err(v.get("text").and_then(Value::as_str).unwrap_or("échec").to_string())
+    }
+}
+
+/// `act`, pour le pont.
+#[tauri::command]
+pub async fn process_act(app: AppHandle, project_id: String, body: Value) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || act(&app, &project_id, body))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Une seule fenêtre exécute : la première qui la prend.
+#[tauri::command]
+pub fn process_take(id: u64) -> bool {
+    held(offered()).remove(&id)
+}
+
+/// Le projet peut-il avoir des process ? Sinon ses agents n'en entendent pas
+/// parler. On ne lit pas le YAML ici : c'est `lib/process.ts` qui le comprend.
+pub fn enabled(root: &Path) -> bool {
+    root.join(".better-vibes/workspace.yaml").is_file() || root.join("main/.better-vibes").is_dir()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::git::git;
+
+    #[test]
+    fn une_tache_n_a_qu_un_meneur_et_un_mort_la_rend() {
+        let mut all = Leases::new();
+        let now = Instant::now();
+        let mut take = |who: &str, at: Instant| lease(&mut all, "p/t".into(), who.into(), at);
+        assert!(take("a", now));
+        assert!(take("a", now), "il renouvelle");
+        assert!(!take("b", now));
+        assert!(take("b", now + LEASE + Duration::from_secs(1)));
+        assert!(!take("a", now + LEASE + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn une_demande_ne_se_prend_qu_une_fois() {
+        held(offered()).insert(u64::MAX);
+        assert!(process_take(u64::MAX));
+        assert!(!process_take(u64::MAX));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("bv-process-{}-{name}", std::process::id()));

@@ -373,6 +373,7 @@ function RunView({
           </button>
         )}
       </header>
+      {run.asker && <p {...cn("hint")}>{t("process.byAgent", { title: run.asker.title || run.asker.conversation })}</p>}
       {p && <Bar p={p} run={run} seen={past?.id ?? run.step} onSee={setSeen} />}
       {(error || read.error) && <p {...cn("error")}>{error || read.error}</p>}
 

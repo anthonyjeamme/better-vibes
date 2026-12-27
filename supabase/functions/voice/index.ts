@@ -16,7 +16,7 @@
 //
 //   supabase functions deploy voice --no-verify-jwt
 //
-// Peu d'outils (dix), exprès : en vocal, l'app Claude n'en montre qu'une partie
+// Peu d'outils (quatorze), exprès : en vocal, l'app Claude n'en montre qu'une partie
 // quand un connecteur en a beaucoup. Et chaque appel rend la main vite : elle
 // abandonne un outil au bout d'une trentaine de secondes.
 //
@@ -104,7 +104,9 @@ const INSTRUCTIONS = `Better Vibes fait travailler des agents de code sur les PC
 - Un agent « en cours », même s'il prépare un plan, n'attend rien : ce que tu envoies s'ajoute à ses consignes.
 - Pour un plan : redis-lui chaque décision et l'option recommandée (la première) ; s'il ne dit rien sur une décision, c'est la recommandation qui part.
 - Le modèle : chaque conversation a le sien, listé par voir_conversations avec les modèles disponibles et leur identifiant exact. S'il demande un modèle précis (« avec Fable 5.2 »), passe modele à envoyer : pour une nouvelle conversation, ou pour en changer dans une existante (sans texte, ça change le modèle sans rien demander à l'agent). Sans demande de sa part, ne mets pas modele : c'est le modèle par défaut de l'app, ou celui déjà en place, qui travaille.
-- Un projet peut déclarer des commandes (« volet », « état des volets »…) : de petits gestes qui s'exécutent sur le PC et rendent un résultat, sans agent. voir_commandes les liste avec leurs paramètres ; lancer_commande en exécute une et rend sa sortie. Pour un geste concret qu'une commande couvre, lance-la plutôt que d'écrire à un agent.`;
+- Un projet peut déclarer des commandes (« volet », « état des volets »…) : de petits gestes qui s'exécutent sur le PC et rendent un résultat, sans agent. voir_commandes les liste avec leurs paramètres ; lancer_commande en exécute une et rend sa sortie. Pour un geste concret qu'une commande couvre, lance-la plutôt que d'écrire à un agent.
+- Un projet peut aussi avoir des process : des enchaînements d'étapes déjà réglés (concevoir un asset, par exemple), menés par des agents, où l'humain tranche à certaines portes. voir_process les liste avec leurs entrées et leurs tâches ; pour un travail qu'un process couvre, propose-le plutôt qu'envoyer. Avant lancer_process, assure-toi d'avoir chaque entrée obligatoire : demande celles qui manquent, n'en invente pas.
+- lire_tache dit où en est une tâche et ce qu'elle attend. À une porte, dis-lui la question, ce qui est montré (donne les liens des images) et les réponses possibles, puis attends sa décision dite à voix haute avant repondre_tache. Si la réponse demande des remarques, demande-les-lui et transmets-les en entier.`;
 
 const TOOLS = [
   {
@@ -271,6 +273,72 @@ const TOOLS = [
         },
       },
       required: ["projet_id", "commande"],
+    },
+  },
+  {
+    name: "voir_process",
+    title: "Voir les process",
+    description:
+      "Les process d'un projet — des enchaînements d'étapes menés par des agents, avec des portes où l'humain tranche — : leurs étapes, leurs entrées (nom, obligatoire ou non, valeurs permises), et les tâches en cours ou récentes, celles qui attendent l'humain d'abord. À appeler avant lancer_process, ou pour retrouver une tâche. Il faut que le PC soit allumé.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projet_id: { type: "string", description: "l'identifiant rendu par voir_conversations" },
+      },
+      required: ["projet_id"],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "lancer_process",
+    title: "Lancer un process",
+    description:
+      "Lance un process avec ses entrées et rend l'identifiant de la tâche (tache_id). Elle avance ensuite seule sur le PC. Si une entrée obligatoire manque ou si une valeur n'existe pas, rien n'est lancé et la réponse dit laquelle.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projet_id: { type: "string" },
+        process_id: { type: "string", description: "l'identifiant du process, rendu par voir_process" },
+        entrees: {
+          type: "object",
+          description:
+            "les valeurs, par nom d'entrée : { \"name\": \"bandit\", \"kind\": \"character\" }. Un texte libre se donne complet et clair : il est lu par un agent qui n'a pas entendu la conversation.",
+          additionalProperties: true,
+        },
+      },
+      required: ["projet_id", "process_id"],
+    },
+  },
+  {
+    name: "lire_tache",
+    title: "Lire une tâche",
+    description:
+      "Où en est une tâche de process : l'étape, ce qui tourne, le nombre d'essais, les derniers comptes rendus et rendus (avec des liens vers les images), et ce qu'elle attend de l'humain — la question, les réponses possibles, celles qui demandent des remarques, et le repère « porte » à redonner à repondre_tache.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projet_id: { type: "string" },
+        tache_id: { type: "string", description: "l'identifiant rendu par voir_process ou lancer_process" },
+      },
+      required: ["projet_id", "tache_id"],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "repondre_tache",
+    title: "Répondre à une tâche",
+    description:
+      "Répond à la porte où une tâche attend l'humain, et la fait avancer. Uniquement après que l'humain a dit sa décision. Sur une étape bloquée, la réponse « refaire » la recommence. Refusé si la question a changé depuis lire_tache, ou si la réponse demande des remarques et qu'il n'y en a pas.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projet_id: { type: "string" },
+        tache_id: { type: "string" },
+        porte: { type: "string", description: "le repère rendu par lire_tache avec la question" },
+        reponse: { type: "string", description: "la réponse choisie, telle que lire_tache la nomme" },
+        remarques: { type: "string", description: "ce qu'il veut dire avec sa réponse, en entier" },
+      },
+      required: ["projet_id", "tache_id", "porte", "reponse"],
     },
   },
   {
@@ -1184,6 +1252,75 @@ async function note(user: Db, args: { projet_id?: string; texte?: string }) {
   return `Noté dans les notes de « ${project.name} ».`;
 }
 
+// ─── Les process ─────────────────────────────────────────────────────────────
+//
+// Tout se passe sur le poste : l'état d'une tâche est un fichier, et la base
+// n'en sait rien. On passe donc **par la porte, ou pas du tout** — une demande
+// qui attendrait dans `requests` lancerait une tâche, ou trancherait une porte,
+// des heures après que l'humain l'a dit.
+
+/** Le temps de regarder les images à l'écran, sans laisser de lien durable. */
+const LINK_SECS = 3600;
+
+async function onProcess(user: Db, projet: string | undefined, payload: Record<string, unknown>, late: string) {
+  const project = await projectOf(user, projet ?? "");
+  if (!project) throw new Error("Projet introuvable : relis voir_conversations.");
+  const machines = await machinesOf(user);
+  if (!alive(machines.get(project.machine_id))) {
+    throw new Error("Le PC est éteint ou better-vibes est fermé : les process ne se voient et ne se pilotent que PC allumé. Rien n'est fait.");
+  }
+  const via = await relay(user, actorOf(user), project.machine_id, {
+    kind: "process",
+    project_id: project.id,
+    payload,
+  });
+  if (!via) throw new Error("Le PC est allumé mais ne répond pas en direct : rien n'est fait. Réessaie dans un instant.");
+  if (!via.ok) {
+    if (/geste inconnu/.test(via.error)) {
+      throw new Error("Better Vibes sur ce PC est trop ancien pour les process : il faut la version 0.7.8 ou plus.");
+    }
+    throw new Error(via.error);
+  }
+  if (via.accepted) return late;
+  const got = (via.result ?? {}) as { text?: string; images?: { p: string; s: string }[] };
+  const out = [got.text ?? ""];
+  const images = got.images ?? [];
+  if (images.length) {
+    const signed = await user.storage.from("attachments").createSignedUrls(images.map((i) => i.s), LINK_SECS);
+    const links = images.flatMap((i, n) => {
+      const url = signed.data?.[n]?.signedUrl;
+      return url ? [`- ${i.p.split("/").pop()} : ${url}`] : [];
+    });
+    if (links.length) out.push("Images (liens valables une heure) :", ...links);
+  }
+  return out.join("\n");
+}
+
+const seeProcesses = (user: Db, a: { projet_id?: string }) =>
+  onProcess(user, a.projet_id, { action: "list" }, "Le PC met du temps à répondre : rappelle voir_process dans un instant.");
+
+const startTask = (user: Db, a: { projet_id?: string; process_id?: string; entrees?: Record<string, unknown> }) =>
+  onProcess(
+    user,
+    a.projet_id,
+    { action: "start", process: a.process_id ?? "", inputs: a.entrees ?? {} },
+    "Le PC a reçu la demande sans encore confirmer. Ne la relance pas, elle partirait en double : voir_process dira si la tâche existe."
+  );
+
+const readTask = (user: Db, a: { projet_id?: string; tache_id?: string }) =>
+  onProcess(user, a.projet_id, { action: "read", task: a.tache_id ?? "" }, "Le PC met du temps à répondre : rappelle lire_tache dans un instant.");
+
+const answerTask = (
+  user: Db,
+  a: { projet_id?: string; tache_id?: string; porte?: string; reponse?: string; remarques?: string }
+) =>
+  onProcess(
+    user,
+    a.projet_id,
+    { action: "answer", task: a.tache_id ?? "", gate: a.porte ?? "", answer: a.reponse ?? "", remarks: a.remarques ?? "" },
+    "Le PC a reçu la réponse sans encore confirmer : lire_tache dira si la tâche a avancé."
+  );
+
 // ─── Les commandes déclarées ─────────────────────────────────────────────────
 //
 // Le poste publie `.better-vibes/commands.json` dans `projects.commands`. On
@@ -1400,6 +1537,14 @@ async function call(user: Db, name: string, args: Record<string, unknown>) {
       return note(user, args);
     case "voir_commandes":
       return seeCommands(user, args);
+    case "voir_process":
+      return seeProcesses(user, args);
+    case "lancer_process":
+      return startTask(user, args);
+    case "lire_tache":
+      return readTask(user, args);
+    case "repondre_tache":
+      return answerTask(user, args);
     case "lancer_commande":
       return runCommand(user, args);
     default:

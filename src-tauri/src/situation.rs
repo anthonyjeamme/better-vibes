@@ -488,6 +488,18 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
          résultat.\n",
     );
 
+    // Dit ici et pas seulement dans la description de l'outil, pour la raison
+    // ci-dessus : elle peut n'arriver qu'une fois le travail fait à la main.
+    if crate::mcp::processes_enabled(app, project_id) {
+        gap(&mut state);
+        state.push_str(
+            "Ce projet a des process : des enchaînements d'étapes déjà réglés, menés par\n\
+             leurs propres agents. Quand on te demande un travail qu'un process pourrait\n\
+             couvrir (un nouvel asset, par exemple), regarde process_list avant de le faire\n\
+             toi-même, et s'il y en a un, lance-le avec process_start.\n",
+        );
+    }
+
     // --- le push
     //
     // **Said in the preamble for the same reason as above**: the refusal of

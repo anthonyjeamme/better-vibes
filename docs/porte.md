@@ -29,6 +29,7 @@ connaît que les gestes déjà permis depuis la base :
 | `search` | lire (1) |
 | `chain` avec `action: approve`, `answer` | décider (3) |
 | `command` | le droit « commandes », à part |
+| `process` : `list`, `read` / `start` / `answer` | lire (1) / écrire (2) / décider (3) |
 
 Tout autre geste répond 400. Toute autre route répond 404.
 

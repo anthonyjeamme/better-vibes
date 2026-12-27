@@ -156,6 +156,7 @@ const fr: Partial_<Catalogue> = {
     humanOnly: "Ce process ne se lance pas à la main.",
     unknown: "Cette tâche n'est plus sur ce poste.",
     interrupted: "Interrompu pendant la préparation de l'étape suivante.",
+    byAgent: "Lancée par un agent, depuis la conversation « {title} ».",
     setupSlow: "« {command} » tourne encore après dix minutes.",
     setupFailed: "« {command} » a échoué (code {code}). Sa sortie est dans les commandes du projet.",
     noReport: "L'agent s'est arrêté sans dire qu'il avait fini. Il attend peut-être une réponse, ci-dessous.",

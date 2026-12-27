@@ -1,5 +1,4 @@
-Process : une seule vue par tâche. En haut, la barre des étapes ; dessous, seulement où on en est : ce qui tourne, le dernier rendu, ou la question qui t'attend.
-Un clic sur une étape passée la fait relire. Quand le process le permet, on peut y revenir depuis là.
-Les essais d'avant, les rapports du vérificateur et les conversations finies sont dans « Historique », replié.
-Les conversations des étapes n'ouvrent plus d'onglets : elles se lisent, et se répondent, dans la tâche.
-Le modèle affiché est celui qui a vraiment travaillé, plus « Claude · Default » pour une étape menée par Codex.
+Process : l'assistant vocal sait maintenant les voir, en lancer un, dire où en est une tâche (avec les images) et transmettre ta réponse quand elle t'attend.
+L'agent d'une conversation peut aussi lancer un process de lui-même quand ta demande s'y prête. La tâche dit d'où elle vient, et la conversation est prévenue à la fin.
+Une tâche continue d'avancer quand la fenêtre de son projet est fermée, tant que better-vibes tourne.
+Une tâche coupée entre deux étapes repart seule à la réouverture.

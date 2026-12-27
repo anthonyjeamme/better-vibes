@@ -128,9 +128,25 @@ async function images(
   items: Item[]
 ): Promise<Map<Item, Img[]>> {
   const out = new Map<Item, Img[]>();
+  if (!(await folderOf())) return out;
+  const lists = items
+    .filter((i) => i.k === "agent")
+    .map((item) => ({ item, paths: imagePaths(item.t) }))
+    .filter((l) => l.paths.length > 0);
+  const sent = await sendImages(project, row, lists.map((l) => l.paths));
+  sent?.forEach((list, i) => out.set(lists[i].item, list));
+  return out;
+}
+
+/**
+ * Envoie des images du projet dans le dossier `row` du seau, une liste par
+ * liste demandée, et efface celles d'avant que plus rien ne nomme.
+ * `null` : pas de compte relié.
+ */
+export async function sendImages(project: string, row: string, lists: string[][]): Promise<Img[][] | null> {
   const c = remote.client();
   const root = await folderOf();
-  if (!c || !root) return out;
+  if (!c || !root) return null;
   const dir = `${root}/${row}`;
   const bucket = c.storage.from("attachments");
 
@@ -141,11 +157,9 @@ async function images(
     uploaded.set(row, have);
   }
 
+  const out: Img[][] = [];
   const used = new Set<string>();
-  for (const item of items) {
-    if (item.k !== "agent") continue;
-    const paths = imagePaths(item.t);
-    if (!paths.length) continue;
+  for (const paths of lists) {
     const list: Img[] = [];
     for (const p of paths) {
       try {
@@ -189,7 +203,7 @@ async function images(
         list.push({ p });
       }
     }
-    out.set(item, list);
+    out.push(list);
   }
 
   const stale = [...have].filter((n) => !used.has(n));
