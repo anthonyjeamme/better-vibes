@@ -30,6 +30,7 @@ mod notes;
 mod plan;
 mod prefs;
 mod preview;
+mod process;
 mod projects;
 mod purge;
 mod review;
@@ -498,6 +499,13 @@ pub fn run() {
             services::service_logs,
             runs::run_start,
             runs::runs_list,
+            process::process_read,
+            process::process_write,
+            process::process_dirs,
+            process::process_files,
+            process::process_claim,
+            process::process_worktree,
+            process::process_port,
             documents::document_read,
             documents::document_image,
             documents::document_write,

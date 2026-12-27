@@ -85,7 +85,7 @@ export async function refables(projectId: string): Promise<Refable[]> {
     // note at a note would be pointing at itself.
     ...conversations
       // Un enchaînement non plus : il n'a pas de transcrit à lui.
-      .filter((c) => c.kind !== "notes" && c.kind !== "chain")
+      .filter((c) => c.kind !== "notes" && c.kind !== "chain" && c.kind !== "process")
       .map((c) => ({
         path: `.better-vibes/logs/transcript-${c.id}.json`,
         label: c.title || c.id,

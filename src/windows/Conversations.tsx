@@ -24,7 +24,7 @@ import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Archive, ChevronDown, ChevronUp, Columns2, Copy, CornerUpLeft, FileText, Hash, List, ListChecks, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Repeat, Send, Square, X } from "lucide-react";
+import { Archive, ChevronDown, ChevronUp, Columns2, Copy, CornerUpLeft, FileText, Hash, List, ListChecks, ListOrdered, ListX, Mic, NotebookPen, Paperclip, Plus, Repeat, Send, Square, Workflow, X } from "lucide-react";
 import ColdNotice from "../components/ColdNotice";
 import ContextRing from "../components/ContextRing";
 import Elicitation from "../components/Elicitation";
@@ -40,6 +40,7 @@ import PushConfirm, { findingText, findingWhere, type Finding, type Pushed } fro
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
 import Chain from "../components/Chain";
+import Process from "../components/Process";
 import Modal from "../components/Modal";
 import ArchivedConversations from "../components/ArchivedConversations";
 import { act as chainAct, peekChain, stakeOf } from "../store/chain";
@@ -354,6 +355,7 @@ function leadOf(c: Conversation, onColor: (color: string) => void) {
   if (c.kind === "doc") return <FileText size={11} strokeWidth={1.75} />;
   // Un enchaînement non plus : il ne parle à personne, il envoie des tâches.
   if (c.kind === "chain") return <ListOrdered size={11} strokeWidth={1.75} />;
+  if (c.kind === "process") return <Workflow size={11} strokeWidth={1.75} />;
   // Une tâche : sa couleur, s'il en faut une, est son état — dans la fiche.
   if (c.kind === "task") return <ListChecks size={11} strokeWidth={1.75} />;
   return <ColorDot conv={c} onColor={onColor} />;
@@ -650,6 +652,7 @@ function Thread({
       conv.kind === "notes" ||
       conv.kind === "doc" ||
       conv.kind === "chain" ||
+      conv.kind === "process" ||
       conv.kind === "task"
     )
       return;
@@ -1310,6 +1313,7 @@ function Thread({
           onFresh={(dir) => onChoose(undefined, undefined, undefined, dir)}
           onNotes={() => onChoose(undefined, "notes")}
           onChain={() => onChoose(undefined, "chain")}
+          onProcess={() => onChoose(undefined, "process")}
           onResume={(session) => onChoose(session)}
           onDoc={(path, name) => onChoose(undefined, "doc", { path, name })}
         />
@@ -1334,6 +1338,22 @@ function Thread({
     return (
       <div {...cn("thread", "notesTab", { hidden: !visible })} ref={root}>
         <Chain id={conv.id} projectId={projectId} />
+      </div>
+    );
+  }
+
+  // Un process non plus : ses étapes ouvrent chacune leur conversation, à côté.
+  // Sans tâche (`doc` vide), l'onglet propose d'en lancer une.
+  if (conv.kind === "process") {
+    return (
+      <div {...cn("thread", "notesTab", { hidden: !visible })} ref={root}>
+        <Process
+          tab={conv.id}
+          projectId={projectId}
+          runId={conv.doc}
+          visible={visible}
+          onRun={(run) => onChoose(undefined, "process", { path: run.id, name: run.title })}
+        />
       </div>
     );
   }
@@ -2252,7 +2272,7 @@ export default function Conversations({
 
   const checkGit = async (tabs: Conversation[], go: () => void) => {
     const agents = tabs.filter(
-      (c) => !c.pending && !["notes", "doc", "chain", "task"].includes(c.kind)
+      (c) => !c.pending && !["notes", "doc", "chain", "process", "task"].includes(c.kind)
     );
     const items: { conv: Conversation; g: GitSummary }[] = [];
     for (let i = 0; i < agents.length; i++) {
@@ -2481,6 +2501,19 @@ export default function Conversations({
           kind,
           doc: doc.path,
         }).catch(() => {});
+        return;
+      }
+
+      // Un process passe deux fois : d'abord vide, pour choisir quoi lancer,
+      // puis avec la tâche qu'il montrera désormais.
+      if (kind === "process") {
+        const title = doc?.name ?? translate("process.title");
+        const run = doc?.path ?? "";
+        setList((l) =>
+          l.map((c) => (c.id === id ? { ...c, pending: false, kind, doc: run, title } : c))
+        );
+        void invoke("conversation_rename", { projectId, id, title });
+        void invoke("conversation_ready", { projectId, id, kind, doc: run }).catch(() => {});
         return;
       }
 

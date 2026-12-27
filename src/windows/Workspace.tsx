@@ -17,6 +17,7 @@ import { subscribe } from "../lib/subscribe";
 import { blockedBy, schedulable } from "../lib/footprint";
 import { MAIN } from "../agentIpc";
 import { peek, streamOf, useAgentTurn, written } from "../store/agentStream";
+import ProcessEngine from "../components/ProcessEngine";
 import { act as chainActOf, chain, peekChain, stakeOf } from "../store/chain";
 import CommitConfirm, { type Repo } from "../components/CommitConfirm";
 import Deploys from "../components/Deploys";
@@ -1533,6 +1534,7 @@ Réponse de l'humain : ${fix}`), {
 
   return (
     <div {...cn("Workspace")}>
+      <ProcessEngine projectId={projectId} />
       {/* Un guetteur par tâche qui tourne. Ils n'affichent rien : ils sont ici
           parce qu'un crochet ne se met pas dans une boucle, et qu'un composant
           par élément est la façon dont React laisse varier un nombre d'abonnés.

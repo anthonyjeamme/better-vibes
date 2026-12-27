@@ -17,6 +17,7 @@ import {
   Star,
   StarOff,
   Trash2,
+  Workflow,
   X,
 } from "lucide-react";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
@@ -125,6 +126,7 @@ export default function SessionPicker({
   onFresh,
   onNotes,
   onChain,
+  onProcess,
   onResume,
   onDoc,
 }: {
@@ -135,6 +137,8 @@ export default function SessionPicker({
   onNotes: () => void;
   /** Cet onglet enverra des tâches, à la suite. */
   onChain: () => void;
+  /** Cet onglet lancera un process du projet, puis le montrera. */
+  onProcess: () => void;
   onResume: (session: PastSession) => void;
   /** Cet onglet portera un fichier du dépôt, à ce chemin. */
   onDoc: (path: string, name: string) => void;
@@ -471,6 +475,11 @@ export default function SessionPicker({
         <button {...cn("fresh", "notes")} onClick={onChain}>
           <ListOrdered size={15} strokeWidth={1.75} />
           {t("conversation.chain")}
+        </button>
+
+        <button {...cn("fresh", "notes")} onClick={onProcess}>
+          <Workflow size={15} strokeWidth={1.75} />
+          {t("conversation.process")}
         </button>
       </div>
 

@@ -37,6 +37,25 @@ function load(path: string, max: number, projectId?: string): Promise<string> {
   return p;
 }
 
+/** La date de chaque fichier qu'on nous a donnée, par chemin. */
+const stamps = new Map<string, number>();
+
+/**
+ * Ces images ont peut-être été réécrites **sous le même nom** : on oublie les
+ * vignettes de celles dont la date a bougé.
+ *
+ * À appeler avant de les dessiner, et avec la date dans la `key` du `Shot` —
+ * c'est elle qui le fait relire.
+ */
+export function refreshShots(files: { path: string; stamp: number }[]) {
+  for (const { path, stamp } of files) {
+    const known = stamps.get(path);
+    stamps.set(path, stamp);
+    if (known === undefined || known === stamp) continue;
+    for (const key of cache.keys()) if (key.endsWith(`|${path}`)) cache.delete(key);
+  }
+}
+
 /**
  * Long enough not to fire on a mouse crossing the screen, short enough that it
  * feels like looking rather than like asking. Below two hundred it flickers

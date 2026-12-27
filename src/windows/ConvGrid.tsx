@@ -25,6 +25,7 @@ import {
   Plus,
   Snowflake,
   TriangleAlert,
+  Workflow,
   X,
 } from "lucide-react";
 import getClassName from "../lib/classname";
@@ -186,6 +187,7 @@ function KindIcon({ tile, hex }: { tile: Tile; hex: string }) {
   if (tile.kind === "notes") return <NotebookPen {...p} />;
   if (tile.kind === "doc") return <FileText {...p} />;
   if (tile.kind === "chain") return <ListOrdered {...p} />;
+  if (tile.kind === "process") return <Workflow {...p} />;
   if (tile.kind === "task") return <ListChecks {...p} />;
   return <span {...cn("dot")} style={{ background: hex }} />;
 }
@@ -196,6 +198,7 @@ const isAgent = (tile: Tile) =>
   tile.kind !== "notes" &&
   tile.kind !== "doc" &&
   tile.kind !== "chain" &&
+  tile.kind !== "process" &&
   tile.kind !== "task";
 
 function StateIcon({ phase }: { phase: Phase }) {
@@ -326,7 +329,7 @@ function Card({
   const label = (() => {
     if (!agent) {
       if (tile.pending) return t("grid.newTab");
-      return t(`grid.${tile.kind as "notes" | "doc" | "task" | "chain"}`);
+      return t(`grid.${tile.kind as "notes" | "doc" | "task" | "chain" | "process"}`);
     }
     switch (phase.is) {
       case "needs":

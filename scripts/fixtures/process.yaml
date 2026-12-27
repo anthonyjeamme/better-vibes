@@ -1,0 +1,136 @@
+# Un process d'exemple, pour `scripts/try-process.ts` : il se sert de tout le format.
+format: 1
+id: item-design
+name: Create an item
+status: in-testing
+rules: ./rules.md
+
+trigger:
+  command: "new item: {request}"
+  from: [human, agent]
+  inputs:
+    request: { required: true }
+    body: { required: false, choices: [female, male] }
+  task: "{short-name}"
+models:
+  artist: { model: "codex:default", needs: "image generation" }
+  modeler: { model: "claude:default", needs: "code and game captures" }
+  checker: { model: "claude:default", needs: "image reading and measurements" }
+
+folders:
+  run: ".better-vibes/runs/{task}"
+  captures: ".better-vibes/captures/{task}"
+  worktree: "worktrees/{task}"
+
+steps:
+  - id: exploration
+    name: Explore ideas
+    model: artist
+    worktree: false
+    instructions: ./exploration.md
+    receives:
+      - trigger.request
+      - trigger.body?
+      - main/docs/art/references/README.md
+    produces:
+      concepts: "{run}/exploration/concept-{n}.png"
+      captions: "{run}/exploration/concepts.md"
+      idea: "main/docs/art/ideas/{task}.png and {task}.md"
+    gate:
+      type: human
+      by: human
+      shows: [exploration.concepts, exploration.captions]
+      question: "Which concept do we keep?"
+      answers:
+        choose: { asks_for: "a number, with remarks if needed", do: [commit-idea], goto: sheet }
+        retry: { asks_for: "what is wrong", goto: exploration }
+        abandon: { goto: end }
+  - id: sheet
+    name: Draw the sheet
+    model: artist
+    worktree: false
+    instructions: ./sheet.md
+    receives:
+      - exploration.idea
+      - validation.remarks?
+      - ./examples/README.md
+    views: [front, back, top]
+    produces:
+      image: "main/docs/art/sheets/{task}.png"
+      notes: "main/docs/art/sheets/README.md"
+      pieces: "{run}/sheet/pieces.yaml"
+      check: "{run}/sheet/check/"
+    gate:
+      type: automatic
+      by: checker
+      checks:
+        - views
+        - body-shape
+        - scale: { max_deviation: "1% of the item's height" }
+        - top: { max_deviation: "2% of the item's height" }
+        - sides
+        - consistency
+        - pieces
+        - weapon
+        - restraint
+      on_success: { do: [commit-sheet], goto: modeling }
+      on_failure: { goto: sheet, with: sheet.check, max_attempts: 3 }
+      on_attempts_exhausted: { ask: human, shows: [sheet.image, sheet.check], choices: [accept-as-is, retry, abandon] }
+  - id: modeling
+    name: Model the pieces
+    model: modeler
+    worktree:
+      folder: "worktrees/{task}"
+      branch: "{task}"
+      from: main
+      setup: ["npm ci"]
+      server: "npm run dev -- --port {free-port}"
+    instructions: ./modeling.md
+    receives:
+      - sheet.image
+      - sheet.notes
+      - sheet.pieces
+      - validation.remarks?
+      - main/README.md
+      - main/docs/code-rules.md
+      - ./examples/README.md
+    produces:
+      pieces: "{code}/src/items/parts/ and {code}/src/items/catalog.ts"
+      tool: "{code}/tools/{task}.mjs"
+      docs: "{code}/README.md"
+      captures: "{captures}/"
+      report: "{run}/modeling/report.md"
+    gate:
+      type: automatic
+      by: checker
+      checks:
+        - code: { commands: ["npm test", "npm run typecheck", "npm run build"] }
+        - silhouettes: { minimum: "80%" }
+        - clipping
+        - combinations
+        - game
+      on_success: { do: [update-from-main, recheck-code, merge-into-main, remove-worktree], goto: validation }
+      on_failure: { goto: modeling, with: failed-checks, max_attempts: 3 }
+      on_conflict: { ask: human, shows: [conflicting-files] }
+      on_attempts_exhausted: { ask: human, shows: [modeling.captures, modeling.report], choices: [accept-as-is, retry, revise-sheet, abandon] }
+  - id: validation
+    name: Validate in game
+    model: none
+    worktree: false
+    instructions: ./validation.md
+    receives: [game-from-main, sheet.image, modeling.captures, modeling.report]
+    produces:
+      remarks: "{run}/validation/remarks.md"
+    gate:
+      type: human
+      by: human
+      shows: [modeling.captures, modeling.report]
+      question: "Approved, or needs more work?"
+      answers:
+        approve: { do: [mark-decided], goto: end }
+        rework-model: { asks_for: "your remarks", goto: modeling }
+        rework-sheet: { asks_for: "your remarks", goto: sheet }
+        abandon: { do: [propose-removal], goto: end }
+
+end:
+  report: [sheet.image, modeling.captures, validation.remarks]
