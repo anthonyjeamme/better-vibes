@@ -17,14 +17,14 @@ let bad = 0; const check = (n, ok, d = "") => { if (!ok) bad++; console.log(`${o
   const ORG = (await tony.c.rpc("create_org", { org_name: "Le Coq" })).data;
   await tony.c.from("org_members").insert({ org_id: ORG, email: anne.email }); await anne.c.rpc("claim_invites");
   const PROJECT = path.join(os.tmpdir(), `bv-ui-${run}`); fs.mkdirSync(PROJECT, { recursive: true });
-  try { execSync(`powershell -NoProfile -Command "Get-Process better-vibes -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*better-vibes-droits*' } | Stop-Process -Force"`, { stdio: "ignore" }); } catch {}
+  try { execSync(`powershell -NoProfile -Command "Get-Process better-vibes -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${EXE}' } | Stop-Process -Force"`, { stdio: "ignore" }); } catch {}
   await sleep(2500);
   for (const d of [CONFIG, path.join(process.env.LOCALAPPDATA, "dev.bettervibes.e2e")]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   fs.mkdirSync(CONFIG, { recursive: true });
   fs.writeFileSync(path.join(CONFIG, "projects.json"), JSON.stringify({ projects: [{ id: "p-site", path: PROJECT, name: "Site", status: "active", createdAt: Date.now(), lastOpenedAt: Date.now(), accent: 3, group: "" }] }));
   fs.writeFileSync(path.join(CONFIG, "prefs.json"), JSON.stringify({ personName: "Tony", personProfile: "dev", remoteUrl: URL, remoteKey: ANON, remoteProjects: JSON.stringify(["p-site"]) }));
   const app = spawn(EXE, [], { stdio: "ignore", env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9351", BV_SERVICE_DEBUG_PORT: "9360" } });
-  const kill = () => { const all = () => { try { execSync(`powershell -NoProfile -Command "Get-Process better-vibes -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*better-vibes-droits*' } | Stop-Process -Force"`, { stdio: "ignore" }); } catch {} }; all(); execSync("powershell -NoProfile -Command Start-Sleep -Milliseconds 1500", { stdio: "ignore" }); all(); };
+  const kill = () => { const all = () => { try { execSync(`powershell -NoProfile -Command "Get-Process better-vibes -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${EXE}' } | Stop-Process -Force"`, { stdio: "ignore" }); } catch {} }; all(); execSync("powershell -NoProfile -Command Start-Sleep -Milliseconds 1500", { stdio: "ignore" }); all(); };
   try {
     await sleep(6000);
     let b = null, home;

@@ -18,7 +18,7 @@ const CONFIG = path.join(process.env.APPDATA, "dev.bettervibes.e2e");
 const LOCAL = path.join(process.env.LOCALAPPDATA, "dev.bettervibes.e2e");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let bad = 0; const check = (n, ok, d = "") => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${ok || !d ? "" : " — " + String(d).slice(0, 300)}`); };
-const sweep = () => { const all = () => { try { execSync(`powershell -NoProfile -Command "Get-Process better-vibes -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*better-vibes-droits*' } | Stop-Process -Force"`, { stdio: "ignore" }); } catch {} }; all(); execSync("powershell -NoProfile -Command Start-Sleep -Milliseconds 1500", { stdio: "ignore" }); all(); };
+const sweep = () => { const all = () => { try { execSync(`powershell -NoProfile -Command "Get-Process better-vibes -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${EXE}' } | Stop-Process -Force"`, { stdio: "ignore" }); } catch {} }; all(); execSync("powershell -NoProfile -Command Start-Sleep -Milliseconds 1500", { stdio: "ignore" }); all(); };
 const labelOf = (p) => p.evaluate(() => window.__TAURI_INTERNALS__.metadata.currentWindow.label).catch(() => "?");
 async function home(port) { for (let i = 0; i < 25; i++) { const b = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null); if (b) for (const p of b.contexts().flatMap((c) => c.pages())) if ((await labelOf(p)) === "launcher") return p; await sleep(1000); } return null; }
 const launch = (port) => spawn(EXE, [], { stdio: "ignore", env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, BV_SERVICE_DEBUG_PORT: "9360" } });
