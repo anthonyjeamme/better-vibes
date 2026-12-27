@@ -353,8 +353,6 @@ export interface Run {
   /** Pourquoi rien n'avance, quand quelque chose cloche. */
   blocked?: string;
   worktree?: { folder: string; branch: string; ready: boolean; port?: number; server?: string };
-  /** L'onglet d'où elle a été lancée : les conversations s'ouvrent à côté. */
-  tab?: string;
 }
 
 export const stepOf = (p: Process, r: Run): Step => {
@@ -365,6 +363,50 @@ export const stepOf = (p: Process, r: Run): Step => {
 
 export const over = (r: Run) => r.phase === "done" || r.phase === "stopped";
 export const attempt = (r: Run, step = r.step) => (r.fails[step] ?? 0) + 1;
+
+/**
+ * L'identifiant d'une conversation d'étape, et ce qu'il dit : son `p`, que
+ * aucune autre conversation ne porte, et l'heure où elle est née.
+ *
+ * Ces conversations-là ne sont pas des onglets : elles vivent dans la vue de
+ * leur tâche.
+ */
+export const talkId = (now: number, salt: string) => `p${now.toString(36)}${salt}`;
+export const isTalk = (id: string) => /^p[0-9a-z]{9,12}$/.test(id);
+export const bornAt = (id: string) => parseInt(id.slice(1, 9), 36);
+
+/** Quand a commencé le dernier travail d'une étape. 0 : jamais. */
+export function lastWork(r: Run, step: string): number {
+  const mine = r.talks.filter((t) => t.step === step && t.role === "work");
+  return mine.length ? bornAt(mine[mine.length - 1].id) : 0;
+}
+
+/**
+ * Ce que la dernière tentative a écrit, et ce qui restait des précédentes.
+ *
+ * On ne jette pas les anciens en silence : l'agent a pu n'en refaire qu'une
+ * partie. Ils sont à part, repliés.
+ */
+export function byAge<F extends { stamp: number }>(files: F[], since: number): { now: F[]; old: F[] } {
+  return { now: files.filter((f) => f.stamp >= since), old: files.filter((f) => f.stamp < since) };
+}
+
+/**
+ * Les étapes d'avant où l'on peut revenir maintenant, et par quelle réponse.
+ *
+ * C'est le process qui le permet, pas la vue : seulement à une porte, et
+ * seulement si l'une de ses réponses y mène.
+ */
+export function waysBack(p: Process, r: Run): Record<string, string> {
+  if (r.phase !== "gate" || r.blocked) return {};
+  const rank = (id: string) => p.steps.findIndex((s) => s.id === id);
+  const out: Record<string, string> = {};
+  for (const a of answersOf(p, r).answers) {
+    const to = rank(a.goto);
+    if (to >= 0 && to < rank(r.step) && !(a.goto in out)) out[a.goto] = a.name;
+  }
+  return out;
+}
 
 /** L'humain a quelque chose à faire. */
 export const needsHuman = (r: Run) => !over(r) && (r.phase === "gate" || !!r.blocked);

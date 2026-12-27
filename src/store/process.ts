@@ -8,6 +8,7 @@ import {
   answered,
   attempt,
   checkInputs,
+  isTalk,
   enter,
   fillFor,
   followed,
@@ -23,6 +24,7 @@ import {
   remarksPath,
   reportOf,
   stepOf,
+  talkId,
   taskName,
   textsOf,
   worked,
@@ -105,6 +107,10 @@ export const placeOf = async (projectId: string): Promise<Place> =>
 const find = (projectId: string, id: string) =>
   (views.get(projectId) ?? NOTHING).runs.find((r) => r.id === id);
 
+/** La tâche à qui appartient une conversation d'étape. */
+export const runOfTalk = (projectId: string, talk: string) =>
+  (views.get(projectId) ?? NOTHING).runs.find((r) => r.talks.some((t) => t.id === talk))?.id;
+
 /** Une écriture à la fois : deux états partis ensemble arriveraient dans le désordre. */
 let writing: Promise<unknown> = Promise.resolve();
 
@@ -178,6 +184,12 @@ export async function openProcesses(projectId: string): Promise<void> {
     const all = runs.map((r) => mine.find((m) => m.id === r.id) ?? r);
     all.sort((a, b) => b.created.localeCompare(a.created));
     set(projectId, { loaded: true, runs: all });
+    // Celles que personne n'attend plus : la version d'avant en faisait des
+    // onglets, et une coupure peut en laisser une.
+    const live = new Set(all.map((r) => r.current));
+    const listed = await invoke<{ id: string }[]>("conversations_list", { projectId });
+    const left = listed.map((c) => c.id).filter((c) => isTalk(c) && !live.has(c));
+    if (mine.length === 0) await shelve(projectId, left);
     for (const r of all) if (!mine.includes(r)) void resume(projectId, place, r).catch(console.error);
   } catch (e) {
     set(projectId, { loaded: true, error: errorText(e) });
@@ -223,7 +235,7 @@ export async function startProcess(
   projectId: string,
   processId: string,
   given: Record<string, string>,
-  opts: { from?: "human" | "agent"; tab?: string } = {}
+  opts: { from?: "human" | "agent" } = {}
 ): Promise<Run> {
   await reloadProcesses(projectId);
   const listed = (views.get(projectId) ?? NOTHING).processes.find((l) => l.process?.id === processId);
@@ -262,7 +274,6 @@ export async function startProcess(
     phase: "work",
     fails: {},
     talks: [],
-    tab: opts.tab,
   };
   const run = await save(projectId, place, enter(p, fresh, p.steps[0].id));
   void drive(projectId, id);
@@ -297,7 +308,7 @@ async function drive(projectId: string, id: string): Promise<void> {
   }
 }
 
-const freshId = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const freshId = () => talkId(Date.now(), Math.random().toString(36).slice(2, 6).padEnd(4, "0"));
 
 async function launch(projectId: string, id: string, role: Role): Promise<void> {
   const place = await placeOf(projectId);
@@ -355,28 +366,24 @@ async function launch(projectId: string, id: string, role: Role): Promise<void> 
     return;
   }
 
-  const tabs = await invoke<{ id: string; pane: string; kind: string; doc: string }[]>(
-    "conversations_list",
-    { projectId }
-  );
-  const beside =
-    tabs.find((c) => c.kind === "process" && c.doc === id) ?? tabs.find((c) => c.id === run.tab);
-  await invoke("conversation_create", {
-    projectId,
-    id: talk,
-    title,
-    after: beside?.id ?? null,
-    pane: beside ? beside.pane || beside.id : null,
-    pending: false,
-  });
-  await emit("conversations://changed", { projectId });
-
   // Écrit **avant** l'envoi : coupé juste après, on sait quel fil relire.
   await save(projectId, place, {
     ...find(projectId, id)!,
     current: talk,
     talks: [...run.talks, { id: talk, step: step.id, role, attempt: attempt(run) }],
   });
+  // Dans la liste le temps qu'elle travaille : c'est par là que le téléphone la
+  // voit et peut lui répondre. Au PC elle n'est pas un onglet (`isTalk`), la
+  // vue de la tâche la montre. Finie, elle est rangée — voir `shelve`.
+  await invoke("conversation_create", {
+    projectId,
+    id: talk,
+    title,
+    after: null,
+    pane: null,
+    pending: false,
+  });
+  await emit("conversations://changed", { projectId });
   await stream.prompt(text, { echoText: title });
 }
 
@@ -451,6 +458,18 @@ async function prepare(
   return run;
 }
 
+/**
+ * Une conversation d'étape a fini : son agent s'arrête et elle quitte la liste.
+ * Son déroulé reste sur le disque, la vue de la tâche le relit de là.
+ */
+async function shelve(projectId: string, ids: string[]): Promise<void> {
+  for (const id of ids) {
+    await invoke("agent_stop", { projectId, conversation: id }).catch(() => {});
+    await invoke("conversation_archive", { projectId, id }).catch(() => {});
+  }
+  if (ids.length > 0) await emit("conversations://changed", { projectId });
+}
+
 /** Plus aucun processus à nous dans le worktree : ni serveur, ni agent. */
 async function clear(projectId: string, run: Run): Promise<void> {
   if (run.worktree?.server) {
@@ -519,6 +538,7 @@ export async function settled(projectId: string, id: string, talk: string, text:
     if (!now || over(now)) return;
     if (next.phase === "done") await clear(projectId, next);
     await save(projectId, place, next);
+    await shelve(projectId, [talk]);
   } catch (e) {
     const now = find(projectId, id);
     if (now && !over(now)) {
@@ -553,8 +573,8 @@ export async function retryRun(projectId: string, id: string): Promise<void> {
   const place = await placeOf(projectId);
   const run = find(projectId, id);
   if (!run || over(run) || run.phase === "gate" || driving.has(`${projectId}/${id}`)) return;
-  if (run.current) await invoke("agent_stop", { projectId, conversation: run.current }).catch(() => {});
   await save(projectId, place, { ...run, blocked: undefined, current: undefined });
+  if (run.current) await shelve(projectId, [run.current]);
   void drive(projectId, id);
 }
 
@@ -577,5 +597,5 @@ export async function stopRun(projectId: string, id: string): Promise<void> {
   if (!run || over(run)) return;
   const next = await save(projectId, place, { ...run, phase: "stopped", current: undefined, blocked: undefined });
   await clear(projectId, next);
-  if (run.current) await invoke("agent_stop", { projectId, conversation: run.current }).catch(() => {});
+  if (run.current) await shelve(projectId, [run.current]);
 }

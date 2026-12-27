@@ -1,5 +1,5 @@
-Nouveau : les process. Un projet décrit un travail en plusieurs étapes dans un fichier, et Better Vibes le déroule : une conversation par étape, avec le modèle prévu, dans un worktree à part quand c'est demandé.
-Pour en lancer un : nouvel onglet, « Process », puis un formulaire tiré du fichier. L'onglet montre ensuite les étapes, qui travaille, les essais et les fichiers produits.
-Un vérificateur peut refuser une étape et la faire recommencer. Quand la décision te revient, l'onglet se signale et une carte montre les images et les textes, avec un bouton par réponse.
-Pour l'instant, les process se lancent et se suivent au PC, fenêtre du projet ouverte.
-Envoyer un message ne bute plus sur « service injoignable » quand le service local redémarre ou qu'un port n'est pas encore libéré : l'envoi est réessayé tout seul, sans risque de doublon.
+Process : une seule vue par tâche. En haut, la barre des étapes ; dessous, seulement où on en est : ce qui tourne, le dernier rendu, ou la question qui t'attend.
+Un clic sur une étape passée la fait relire. Quand le process le permet, on peut y revenir depuis là.
+Les essais d'avant, les rapports du vérificateur et les conversations finies sont dans « Historique », replié.
+Les conversations des étapes n'ouvrent plus d'onglets : elles se lisent, et se répondent, dans la tâche.
+Le modèle affiché est celui qui a vraiment travaillé, plus « Claude · Default » pour une étape menée par Codex.

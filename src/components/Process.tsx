@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, Circle, CircleDot, CircleStop, FileText, MessageSquare, Workflow } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { ChevronDown, ChevronRight, FileText, Workflow } from "lucide-react";
 import getClassName from "../lib/classname";
 import { errorText } from "../agentIpc";
 import { useT } from "../i18n";
@@ -7,11 +8,14 @@ import { openUrl } from "../lib/browser";
 import {
   answersOf,
   attempt,
+  byAge,
+  lastWork,
   needsHuman,
   over,
   pathsOf,
   refOf,
   stepOf,
+  waysBack,
   type Input,
   type Place,
   type Process as Definition,
@@ -19,9 +23,9 @@ import {
   type Run,
   type Step,
 } from "../lib/process";
-import { useAgentTurn } from "../store/agentStream";
+import { providerName } from "../lib/providers";
+import { useAgentStream, type Entry } from "../store/agentStream";
 import { looking, raise, settleNeeds } from "../store/attention";
-import { openConversation } from "../store/openConversation";
 import {
   answerGate,
   filesOf,
@@ -39,10 +43,14 @@ import {
 } from "../store/process";
 import { Markdown } from "./Markdown";
 import Select from "./Select";
+import Stream from "./Stream";
 import Shot, { refreshShots } from "./Shot";
 import styles from "./Process.module.scss";
 
 const cn = getClassName(styles);
+
+/** La conversation en cours, avec son champ : c'est `Conversations` qui la dessine. */
+type RenderTalk = (id: string, title: string) => ReactNode;
 
 /** `accept-as-is` → « Accept as is » : les mots du YAML, sans leurs tirets. */
 const human = (name: string) => {
@@ -66,17 +74,21 @@ export default function Process({
   runId,
   visible,
   onRun,
+  renderTalk,
 }: {
   tab: string;
   projectId: string;
   runId: string;
   visible: boolean;
   onRun: (run: Run) => void;
+  renderTalk: RenderTalk;
 }) {
   const t = useT();
   const view = useProcesses(projectId);
   const run = view.runs.find((r) => r.id === runId);
-  const waiting = !!run && needsHuman(run);
+  /** L'agent au travail attend une réponse : permission, question, formulaire. */
+  const [asks, setAsks] = useState(false);
+  const waiting = !!run && (needsHuman(run) || asks);
 
   // Comme une conversation qui attend une permission : l'onglet se signale,
   // sauf si on est déjà en train de le regarder.
@@ -85,11 +97,11 @@ export default function Process({
     else if (!(visible && looking())) raise(tab, "needs");
   }, [waiting, run?.step, tab, visible]);
 
-  if (!runId) return <Launcher tab={tab} projectId={projectId} onRun={onRun} />;
+  if (!runId) return <Launcher projectId={projectId} onRun={onRun} />;
   return (
     <div {...cn("Process")}>
       {run ? (
-        <RunView projectId={projectId} run={run} visible={visible} />
+        <RunView projectId={projectId} run={run} visible={visible} renderTalk={renderTalk} onAsks={setAsks} />
       ) : (
         view.loaded && <p {...cn("hint")}>{t("process.unknown")}</p>
       )}
@@ -100,11 +112,9 @@ export default function Process({
 // ------------------------------------------------------------------- lancer
 
 function Launcher({
-  tab,
   projectId,
   onRun,
 }: {
-  tab: string;
   projectId: string;
   onRun: (run: Run) => void;
 }) {
@@ -138,7 +148,7 @@ function Launcher({
           ))}
         </div>
         {chosen?.process && (
-          <Form key={chosen.dir} tab={tab} projectId={projectId} listed={chosen} onRun={onRun} />
+          <Form key={chosen.dir} projectId={projectId} listed={chosen} onRun={onRun} />
         )}
         {view.runs.length > 0 && (
           <section {...cn("section")}>
@@ -169,12 +179,10 @@ function stateWord(t: T, r: Run): string {
 }
 
 function Form({
-  tab,
   projectId,
   listed,
   onRun,
 }: {
-  tab: string;
   projectId: string;
   listed: Listed;
   onRun: (run: Run) => void;
@@ -191,7 +199,7 @@ function Form({
     setBusy(true);
     setError("");
     try {
-      onRun(await startProcess(projectId, p.id, values, { from: "human", tab }));
+      onRun(await startProcess(projectId, p.id, values, { from: "human" }));
     } catch (e) {
       setError(errorText(e));
       setBusy(false);
@@ -271,16 +279,59 @@ function useFiles(projectId: string, paths: string[], live: boolean, seq: string
   return found;
 }
 
-function RunView({ projectId, run, visible }: { projectId: string; run: Run; visible: boolean }) {
+/** Le modèle avec lequel chaque conversation tourne vraiment, d'après sa session. */
+function useModels(projectId: string, seq: string): Record<string, { provider: string; model: string }> {
+  const [models, setModels] = useState<Record<string, { provider: string; model: string }>>({});
+  useEffect(() => {
+    let dead = false;
+    void invoke<Record<string, { provider: string; model: string }>>("agent_models", { projectId })
+      .then((m) => !dead && setModels(m))
+      .catch(() => {});
+    return () => {
+      dead = true;
+    };
+  }, [projectId, seq]);
+  return models;
+}
+
+/**
+ * Une tâche : ses étapes en haut, et dessous **seulement où elle en est**.
+ *
+ * Les essais d'avant, les rapports du vérificateur et les conversations sont
+ * dans l'historique, replié : on vient ici pour décider ou pour voir ce qui se
+ * passe, pas pour relire tout ce qui a mené là.
+ */
+function RunView({
+  projectId,
+  run,
+  visible,
+  renderTalk,
+  onAsks,
+}: {
+  projectId: string;
+  run: Run;
+  visible: boolean;
+  renderTalk: RenderTalk;
+  onAsks: (on: boolean) => void;
+}) {
   const t = useT();
   const [place, setPlace] = useState<Place | null>(null);
   const [error, setError] = useState("");
   const [sure, setSure] = useState(false);
+  /** L'étape passée qu'on relit ; vide : l'étape en cours. */
+  const [seen, setSeen] = useState("");
+  /** La réponse qui ramène à une étape, choisie depuis celle-ci. */
+  const [chosen, setChosen] = useState("");
   useEffect(() => {
     void placeOf(projectId)
       .then(setPlace)
       .catch((e) => setError(errorText(e)));
   }, [projectId, run.updated]);
+  // La tâche a avancé : on revient à ce qui se passe.
+  useEffect(() => {
+    setSeen("");
+    setChosen("");
+  }, [run.step, run.phase]);
 
   const read = useMemo((): { p?: Definition; error: string } => {
     if (!place) return { error: "" };
@@ -298,6 +349,7 @@ function RunView({ projectId, run, visible }: { projectId: string; run: Run; vis
 
   const { p } = read;
   const working = !over(run) && run.phase !== "gate";
+  const past = p && seen && seen !== run.step ? p.steps.find((s) => s.id === seen) : undefined;
   return (
     <div {...cn("page")}>
       <header {...cn("top")}>
@@ -321,58 +373,129 @@ function RunView({ projectId, run, visible }: { projectId: string; run: Run; vis
           </button>
         )}
       </header>
-      <dl {...cn("inputs")}>
-        {Object.entries(run.inputs).map(([k, v]) => (
-          <div key={k}>
-            <dt>{human(k)}</dt>
-            <dd>{v}</dd>
-          </div>
-        ))}
-      </dl>
+      {p && <Bar p={p} run={run} seen={past?.id ?? run.step} onSee={setSeen} />}
       {(error || read.error) && <p {...cn("error")}>{error || read.error}</p>}
 
-      {run.blocked && (
-        <section {...cn("card", "blocked")}>
-          <h3>{t("process.blocked")}</h3>
-          <p {...cn("said")}>{run.blocked}</p>
-          <div {...cn("actions")}>
-            {run.current && (
-              <>
-                <button {...cn(":btn")} onClick={() => openConversation(run.current!)}>
-                  {t("process.open")}
-                </button>
-                <button {...cn(":btn")} onClick={() => act(nudgeRun(projectId, run.id))}>
-                  {t("process.nudge")}
-                </button>
-              </>
-            )}
-            {working && (
-              <button {...cn(":btn")} onClick={() => act(retryRun(projectId, run.id))}>
-                {t("process.retry")}
-              </button>
-            )}
-          </div>
-        </section>
-      )}
-
-      {p && place && run.phase === "gate" && (
-        <GateCard
-          // Une porte rouverte est une autre question : le texte repart à vide.
-          key={`${run.step}-${run.talks.length}`}
+      {past && p && place && (
+        <PastStep
           projectId={projectId}
           run={run}
           p={p}
           place={place}
+          step={past}
           visible={visible}
+          onClose={() => setSeen("")}
+          onBack={(answer) => {
+            setChosen(answer);
+            setSeen("");
+          }}
         />
       )}
 
-      {p && place && <Steps projectId={projectId} run={run} p={p} place={place} live={visible && working} />}
+      {/* Gardé monté pendant qu'on relit une étape : ce qu'on écrivait dans la
+          carte y est encore au retour. */}
+      <div {...cn("current", { away: !!past })}>
+        {run.blocked && (
+          <section {...cn("card", "blocked")}>
+            <h3>{t("process.blocked")}</h3>
+            <p {...cn("said")}>{run.blocked}</p>
+            <div {...cn("actions")}>
+              {run.current && (
+                <button {...cn(":btn")} onClick={() => act(nudgeRun(projectId, run.id))}>
+                  {t("process.nudge")}
+                </button>
+              )}
+              {working && (
+                <button {...cn(":btn")} onClick={() => act(retryRun(projectId, run.id))}>
+                  {t("process.retry")}
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+        {p && place && run.phase === "gate" && (
+          <GateCard
+            // Une porte rouverte est une autre question : le texte repart à vide.
+            key={`${run.step}-${run.talks.length}`}
+            projectId={projectId}
+            run={run}
+            p={p}
+            place={place}
+            visible={visible}
+            chosen={chosen}
+          />
+        )}
+        {p && working && (
+          <NowCard
+            key={run.current ?? "none"}
+            projectId={projectId}
+            run={run}
+            step={stepOf(p, run)}
+            renderTalk={renderTalk}
+            onAsks={onAsks}
+          />
+        )}
+        {p && place && run.phase !== "gate" && (
+          <Latest projectId={projectId} run={run} p={p} place={place} live={visible && working} />
+        )}
+      </div>
+
+      {p && place && <History projectId={projectId} run={run} p={p} place={place} />}
     </div>
   );
 }
 
-function Steps({
+/** Où en est une étape, du point de vue de la barre. */
+type Mark = "past" | "now" | "next";
+
+function Bar({
+  p,
+  run,
+  seen,
+  onSee,
+}: {
+  p: Definition;
+  run: Run;
+  seen: string;
+  onSee: (step: string) => void;
+}) {
+  const at = p.steps.findIndex((s) => s.id === run.step);
+  return (
+    <ol {...cn("bar")}>
+      {p.steps.map((s, i) => {
+        const reached = run.talks.some((k) => k.step === s.id);
+        const mark: Mark = i === at ? (run.phase === "done" ? "past" : "now") : i < at ? "past" : "next";
+        // Une étape d'après où l'on est déjà allé se relit aussi : on a pu
+        // revenir en arrière.
+        const open = i === at || reached;
+        return (
+          <li key={s.id}>
+            <button
+              {...cn("stage", mark, { seen: s.id === seen, yours: mark === "now" && needsHuman(run) })}
+              disabled={!open}
+              aria-current={mark === "now" ? "step" : undefined}
+              onClick={() => onSee(i === at ? "" : s.id)}
+            >
+              <i />
+              <span>{s.name}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** Ce qu'une étape a produit de plus récent, et ce qui restait d'avant. */
+function useStepFiles(projectId: string, run: Run, place: Place, step: Step, live: boolean) {
+  const wanted = Object.values(step.produces).flatMap((spec) => pathsOf(spec, place, run));
+  const all = useFiles(projectId, wanted, live, run.updated).flat();
+  const files = all.filter((f, k) => all.findIndex((x) => x.path === f.path) === k);
+  return byAge(files, lastWork(run, step.id));
+}
+
+/** Le dernier rendu de l'étape en cours — jamais celui d'un essai d'avant. */
+function Latest({
   projectId,
   run,
   p,
@@ -385,106 +508,278 @@ function Steps({
   place: Place;
   live: boolean;
 }) {
-  const at = p.steps.findIndex((s) => s.id === run.step);
-  // À plat, parce que le disque se lit en un appel ; chaque étape reprend sa part.
-  const wanted = p.steps.map((s) => Object.values(s.produces).flatMap((spec) => pathsOf(spec, place, run)));
-  const found = useFiles(projectId, wanted.flat(), live, run.updated);
-  let from = 0;
+  const t = useT();
+  const { now } = useStepFiles(projectId, run, place, stepOf(p, run), live);
+  if (now.length === 0) return null;
   return (
-    <ol {...cn("steps")}>
-      {p.steps.map((s, i) => {
-        const mine = found.slice(from, (from += wanted[i].length)).flat();
-        const files = mine.filter((f, k) => mine.findIndex((x) => x.path === f.path) === k);
-        const state = run.phase === "done" || i < at ? "past" : i > at ? "next" : over(run) ? "stopped" : "now";
-        return (
-          <StepRow key={s.id} projectId={projectId} run={run} step={s} state={state} files={files} />
-        );
-      })}
-    </ol>
+    <section {...cn("section")}>
+      <h3>{t("process.latest")}</h3>
+      <Files projectId={projectId} files={now} brief />
+    </section>
   );
 }
 
-function StepRow({
+function PastStep({
+  projectId,
+  run,
+  p,
+  place,
+  step,
+  visible,
+  onClose,
+  onBack,
+}: {
+  projectId: string;
+  run: Run;
+  p: Definition;
+  place: Place;
+  step: Step;
+  visible: boolean;
+  onClose: () => void;
+  onBack: (answer: string) => void;
+}) {
+  const t = useT();
+  const { now } = useStepFiles(projectId, run, place, step, visible);
+  const back = waysBack(p, run)[step.id];
+  const last = [...run.talks].reverse().find((k) => k.step === step.id && k.role === "work");
+  return (
+    <section {...cn("card")}>
+      <h3>{step.name}</h3>
+      {last?.summary && <Markdown projectId={projectId}>{last.summary}</Markdown>}
+      {now.length > 0 ? (
+        <Files projectId={projectId} files={now} brief />
+      ) : (
+        <p {...cn("hint")}>{t("process.nothing")}</p>
+      )}
+      <div {...cn("actions")}>
+        {back && (
+          <button {...cn(":btn")} onClick={() => onBack(back)}>
+            {t("process.goBack")}
+          </button>
+        )}
+        <button {...cn(":btn", ":primary")} onClick={onClose}>
+          {t("process.toNow")}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Ce que l'agent est en train de faire, en une ligne. */
+function doing(entries: Entry[]): string {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.kind === "user") return "";
+    if (e.kind === "agent" && e.text.trim()) return e.text.trim().split("\n").pop()!.slice(0, 200);
+    if (e.kind === "tool") {
+      const said = e.said || e.brief || e.title;
+      if (said) return said.slice(0, 200);
+    }
+  }
+  return "";
+}
+
+/** Ce qui tourne maintenant : qui, avec quel modèle, à quel essai. */
+function NowCard({
   projectId,
   run,
   step,
-  state,
-  files,
+  renderTalk,
+  onAsks,
 }: {
   projectId: string;
   run: Run;
   step: Step;
-  state: "past" | "now" | "next" | "stopped";
-  files: Found[];
+  renderTalk: RenderTalk;
+  onAsks: (on: boolean) => void;
 }) {
   const t = useT();
-  const talks = run.talks.filter((k) => k.step === step.id);
-  // Une étape d'après la porte peut finir le process sans qu'on y soit passé.
-  const reached = talks.length > 0 || state === "now";
-  const icon: ReactNode =
-    state === "now" ? (
-      <CircleDot size={14} strokeWidth={2} />
-    ) : state === "stopped" ? (
-      <CircleStop size={14} strokeWidth={2} />
-    ) : state === "past" && reached ? (
-      <Check size={14} strokeWidth={2} />
-    ) : (
-      <Circle size={14} strokeWidth={1.5} />
-    );
+  const talk = run.talks.find((k) => k.id === run.current);
+  const s = useAgentStream(run.current ?? "");
+  const models = useModels(projectId, `${run.current ?? ""} ${run.updated}`);
+  const asks = !!run.current && !!(s.permission || s.elicitation || s.ask);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    onAsks(asks);
+    return () => onAsks(false);
+  }, [asks, onAsks]);
+
+  const model = run.current ? models[run.current] : undefined;
+  const line = doing(s.entries);
+  // Une demande de l'agent, ou un arrêt inexpliqué : la réponse se donne dans
+  // sa conversation, donc on la montre sans attendre un clic.
+  const shown = !!run.current && (open || asks || !!run.blocked);
   return (
-    <li {...cn("step", { now: state === "now", next: state === "next" || !reached })}>
+    <section {...cn("card", { yellow: asks })}>
       <div {...cn("line")}>
-        {icon}
-        <strong>{step.name}</strong>
-        {step.role && <span {...cn("role")}>{step.role}</span>}
-        {(run.fails[step.id] ?? 0) > 0 && state === "now" && !run.exhausted && (
-          <span {...cn("role")}>{t("process.attempt", { n: attempt(run, step.id) })}</span>
-        )}
+        <h3>{talk && talk.role !== "work" ? t(`process.role.${talk.role}`, { step: step.name }) : step.name}</h3>
+        {attempt(run) > 1 && <span {...cn("role")}>{t("process.attempt", { n: attempt(run) })}</span>}
+        {model && <span {...cn("role")}>{modelWord(model)}</span>}
         <span {...cn("grow")} />
-        {state === "now" &&
-          (run.phase === "gate" || run.blocked ? (
-            <span {...cn("state", "yours")}>{stateWord(t, run)}</span>
-          ) : run.current ? (
-            <Working talk={run.current} />
-          ) : (
-            <span {...cn("state")}>{t("process.preparing")}</span>
-          ))}
+        {!run.blocked && (
+          <span {...cn("state", { yours: asks, busy: !asks && !!run.current })}>
+            {asks ? t("process.waiting") : run.current ? t("process.working") : t("process.preparing")}
+          </span>
+        )}
       </div>
-      {talks.length > 0 && (
-        <div {...cn("talks")}>
-          {talks.map((k) => (
-            <button key={k.id} {...cn("talk")} title={k.summary} onClick={() => openConversation(k.id)}>
-              <MessageSquare size={11} strokeWidth={1.75} />
-              {k.role === "work" ? step.name : t(`process.role.${k.role}`, { step: step.name })}
-              {k.attempt > 1 && ` · ${t("process.attempt", { n: k.attempt })}`}
-            </button>
-          ))}
-        </div>
+      {!shown && line && <p {...cn("doing")}>{line}</p>}
+      {run.current && !asks && !run.blocked && (
+        <Fold open={open} onToggle={() => setOpen((v) => !v)} label={t("process.talk")} />
       )}
-      {/* À la porte, la carte au-dessus montre déjà ce qu'il faut regarder. */}
-      {!(state === "now" && run.phase === "gate") && <Files projectId={projectId} files={files} />}
-    </li>
+      {shown && <div {...cn("live")}>{renderTalk(run.current!, step.name)}</div>}
+    </section>
   );
 }
 
-/** Qui travaille, et s'il est arrêté sur une permission. Un clic y mène. */
-function Working({ talk }: { talk: string }) {
-  const t = useT();
-  const s = useAgentTurn(talk);
-  const asks = !!(s.permission || s.elicitation);
+const modelWord = (m: { provider: string; model: string }) => `${providerName(m.provider)} · ${m.model}`;
+
+function Fold({ open, onToggle, label }: { open: boolean; onToggle: () => void; label: string }) {
   return (
-    <button {...cn("state", { yours: asks, busy: !asks })} onClick={() => openConversation(talk)}>
-      {asks ? t("process.waiting") : t("process.working")}
+    <button {...cn("talk")} aria-expanded={open} onClick={onToggle}>
+      {open ? <ChevronDown size={12} strokeWidth={1.75} /> : <ChevronRight size={12} strokeWidth={1.75} />}
+      {label}
     </button>
+  );
+}
+
+/**
+ * Tout ce qui a mené là, replié : les conversations finies, avec ce qu'elles
+ * ont rendu, et les fichiers des essais d'avant.
+ */
+function History({ projectId, run, p, place }: { projectId: string; run: Run; p: Definition; place: Place }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const done = run.talks.filter((k) => k.id !== run.current);
+  if (done.length === 0) return null;
+  return (
+    <section {...cn("section")}>
+      <Fold
+        open={open}
+        onToggle={() => setOpen((v) => !v)}
+        label={t("process.history", { count: done.length })}
+      />
+      {open && <HistoryList projectId={projectId} run={run} p={p} place={place} done={done} />}
+    </section>
+  );
+}
+
+function HistoryList({
+  projectId,
+  run,
+  p,
+  place,
+  done,
+}: {
+  projectId: string;
+  run: Run;
+  p: Definition;
+  place: Place;
+  done: Run["talks"];
+}) {
+  const t = useT();
+  const models = useModels(projectId, run.updated);
+  /** Un seul fil déplié : ils sont longs. */
+  const [read, setRead] = useState("");
+  return (
+    <>
+      {Object.keys(run.inputs).length > 0 && (
+        <dl {...cn("inputs")}>
+          {Object.entries(run.inputs).map(([k, v]) => (
+            <div key={k}>
+              <dt>{human(k)}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <ol {...cn("trail")}>
+        {[...done].reverse().map((k) => {
+          const name = p.steps.find((s) => s.id === k.step)?.name ?? k.step;
+          return (
+            <li key={k.id}>
+              <button {...cn("line", "entry")} aria-expanded={read === k.id} onClick={() => setRead((r) => (r === k.id ? "" : k.id))}>
+                <strong>{k.role === "work" ? name : t(`process.role.${k.role}`, { step: name })}</strong>
+                {k.attempt > 1 && <span {...cn("role")}>{t("process.attempt", { n: k.attempt })}</span>}
+                {models[k.id] && <span {...cn("role")}>{modelWord(models[k.id])}</span>}
+              </button>
+              {k.summary && read !== k.id && <p {...cn("doing")}>{k.summary}</p>}
+              {read === k.id && <Transcript projectId={projectId} talk={k.id} />}
+            </li>
+          );
+        })}
+      </ol>
+      {p.steps.map((s) => (
+        <OldFiles key={s.id} projectId={projectId} run={run} place={place} step={s} />
+      ))}
+    </>
+  );
+}
+
+function OldFiles({ projectId, run, place, step }: { projectId: string; run: Run; place: Place; step: Step }) {
+  const t = useT();
+  const { old } = useStepFiles(projectId, run, place, step, false);
+  if (old.length === 0) return null;
+  return (
+    <div {...cn("shown")}>
+      <h4>{t("process.oldFiles", { step: step.name })}</h4>
+      <Files projectId={projectId} files={old} />
+    </div>
+  );
+}
+
+/** Une conversation finie, relue du disque : pas d'agent à réveiller pour ça. */
+function Transcript({ projectId, talk }: { projectId: string; talk: string }) {
+  const t = useT();
+  const [entries, setEntries] = useState<Entry[] | null>(null);
+  useEffect(() => {
+    let dead = false;
+    void invoke<Entry[]>("transcript_read", { projectId, conversation: talk })
+      .then((e) => !dead && setEntries(e))
+      .catch(() => !dead && setEntries([]));
+    return () => {
+      dead = true;
+    };
+  }, [projectId, talk]);
+  if (!entries) return null;
+  return (
+    <div {...cn("body")}>
+      {entries.length > 0 ? (
+        <Stream entries={entries} projectId={projectId} />
+      ) : (
+        <p {...cn("hint")}>{t("process.nothing")}</p>
+      )}
+    </div>
   );
 }
 
 // -------------------------------------------------------------- les fichiers
 
-/** Images en vignettes, textes à déplier, le reste par son nom. */
-function Files({ projectId, files, open = false }: { projectId: string; files: Found[]; open?: boolean }) {
-  const images = files.filter((f) => isImage(f.path));
-  const others = files.filter((f) => !isImage(f.path));
+/** Ce qu'on montre d'un rendu avant « tout voir » : images, puis autres fichiers. */
+const BRIEF = { images: 4, others: 3 };
+
+/**
+ * Images en vignettes, textes à déplier, le reste par son nom.
+ *
+ * `brief` : les premiers seulement — une étape peut déposer trente fichiers de
+ * mesure à côté de son vrai livrable, que le process déclare en premier.
+ */
+function Files({
+  projectId,
+  files,
+  open = false,
+  brief = false,
+}: {
+  projectId: string;
+  files: Found[];
+  open?: boolean;
+  brief?: boolean;
+}) {
+  const t = useT();
+  const [all, setAll] = useState(false);
+  const cut = brief && !all;
+  const images = files.filter((f) => isImage(f.path)).slice(0, cut ? BRIEF.images : undefined);
+  const others = files.filter((f) => !isImage(f.path)).slice(0, cut ? BRIEF.others : undefined);
+  const more = brief && (all || images.length + others.length < files.length);
   if (files.length === 0) return null;
   return (
     <div {...cn("files")}>
@@ -506,6 +801,9 @@ function Files({ projectId, files, open = false }: { projectId: string; files: F
             {f.path}
           </code>
         )
+      )}
+      {more && (
+        <Fold open={all} onToggle={() => setAll((v) => !v)} label={t("process.allFiles", { count: files.length })} />
       )}
     </div>
   );
@@ -547,12 +845,15 @@ function GateCard({
   p,
   place,
   visible,
+  chosen,
 }: {
   projectId: string;
   run: Run;
   p: Definition;
   place: Place;
   visible: boolean;
+  /** Une réponse choisie ailleurs : « revenir à cette étape ». */
+  chosen: string;
 }) {
   const t = useT();
   const { shows, question, answers } = answersOf(p, run);
@@ -563,6 +864,11 @@ function GateCard({
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (chosen) setWriting(chosen);
+  }, [chosen]);
+  // Choisie depuis la barre, une réponse se confirme toujours ici, même sans
+  // rien à écrire : ce clic-là ne doit pas relancer un agent.
   const asked = answers.find((a) => a.name === writing);
   const last = [...run.talks].reverse().find((k) => k.step === run.step && k.role !== "after");
 
@@ -589,7 +895,13 @@ function GateCard({
       )}
       {!run.exhausted && last?.summary && <Markdown projectId={projectId}>{last.summary}</Markdown>}
       {refs.map((r) => {
-        const files = found.slice(from, (from += r.paths.length)).flat();
+        const { now, old } = byAge(
+          found.slice(from, (from += r.paths.length)).flat(),
+          lastWork(run, r.label.split(".")[0])
+        );
+        // Rien de neuf : l'agent n'a peut-être rien eu à réécrire. On montre
+        // ce qu'il y a plutôt qu'une carte vide.
+        const files = now.length > 0 ? now : old;
         if (r.optional && !r.value && files.length === 0) return null;
         return (
           <div key={r.label} {...cn("shown")}>
@@ -617,10 +929,13 @@ function GateCard({
         <>
           <label {...cn("field")}>
             <span>
-              {human(asked.name)} · {human(asked.asks)}
-              {!asked.optional && <em> · {t("process.required")}</em>}
+              {human(asked.name)}
+              {asked.asks && ` · ${human(asked.asks)}`}
+              {asked.asks && !asked.optional && <em> · {t("process.required")}</em>}
             </span>
-            <textarea rows={4} autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+            {asked.asks && (
+              <textarea rows={4} autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+            )}
           </label>
           <div {...cn("actions")}>
             <button {...cn(":btn")} disabled={busy} onClick={() => setWriting("")}>
@@ -628,8 +943,8 @@ function GateCard({
             </button>
             <button
               {...cn(":btn", ":primary")}
-              disabled={busy || (!asked.optional && !text.trim())}
-              onClick={() => void send(asked.name, text)}
+              disabled={busy || (!!asked.asks && !asked.optional && !text.trim())}
+              onClick={() => void send(asked.name, asked.asks ? text : "")}
             >
               {t("process.send")}
             </button>

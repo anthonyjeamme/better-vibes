@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import {
   answered, answersOf, checkInputs, enter, followed, globOf, judged, needsHuman, pathsOf,
+  bornAt, byAge, isTalk, lastWork, talkId, waysBack,
   promptFor, readPlace, readProcess, refOf, reportOf, shortName, taskName, worked,
   type Run,
 } from "../src/lib/process.ts";
@@ -89,6 +90,16 @@ r = followed(p, judged(p, worked(p, r), true, ""));
 is("validation, sans agent", where(r), "validation/gate");
 is("retour au modèle", where(answered(p, r, "rework-model", "bras")), "modeling/work");
 is("approuvé", followed(p, answered(p, r, "approve", "")).phase, "done");
+
+// Ce que la vue montre.
+is("revenir, si une réponse y mène", waysBack(p, r), { modeling: "rework-model", sheet: "rework-sheet" });
+is("pas en plein travail", waysBack(p, { ...r, phase: "work" }), {});
+const born = 1_798_000_000_000;
+is("un fil d'étape", [isTalk(talkId(born, "ab12")), isTalk("cmy5o8a5m0"), bornAt(talkId(born, "ab12"))], [true, false, born]);
+const twice = { ...base, talks: [1, 2].map((n) => ({ id: talkId(born + n * 1000, "aaaa"), step: "sheet", role: "work" as const, attempt: n })) };
+is("le dernier essai d'abord", byAge([{ stamp: born + 1500 }, { stamp: born + 2500 }], lastWork(twice, "sheet")), {
+  now: [{ stamp: born + 2500 }], old: [{ stamp: born + 1500 }],
+});
 
 // Les chemins.
 is("deux fichiers", pathsOf(p.steps[0].produces.idea, place, base), [

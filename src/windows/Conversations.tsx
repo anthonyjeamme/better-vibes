@@ -41,6 +41,8 @@ import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
 import Chain from "../components/Chain";
 import Process from "../components/Process";
+import { isTalk } from "../lib/process";
+import { runOfTalk } from "../store/process";
 import Modal from "../components/Modal";
 import ArchivedConversations from "../components/ArchivedConversations";
 import { act as chainAct, peekChain, stakeOf } from "../store/chain";
@@ -401,8 +403,12 @@ function Thread({
   onChoose,
   renderTask,
   onDrop,
+  embedded = false,
 }: {
   projectId: string;
+  /** Dans la vue d'un process : le modèle est celui de l'étape, il ne se
+   *  change pas ici, et c'est la vue qui le dit. */
+  embedded?: boolean;
   conv: Conversation;
   visible: boolean;
   /** La fiche d'une tâche, rendue par l'atelier. Voir `Conversations`. */
@@ -436,7 +442,8 @@ function Thread({
     // serait du bruit. Celle qui vient de s'arrêter, si — c'est le minuteur
     // plus bas qui la clôt, et qui sonne.
     if (loop.peek(conv.id)) return;
-    if (!(visible && looking())) raise(conv.id, "done");
+    // Une étape de process finie n'attend personne : la suite part toute seule.
+    if (!embedded && !(visible && looking())) raise(conv.id, "done");
   }, [s.handed, visible, conv.id]);
 
   /* **La boucle.** Le minuteur est ici, pas chez Claude Code (voir
@@ -563,7 +570,7 @@ function Thread({
   const blocked = !!(s.permission || s.elicitation || s.ask);
   useEffect(() => {
     if (!blocked) settleNeeds(conv.id);
-    else if (!(visible && looking())) raise(conv.id, "needs");
+    else if (!embedded && !(visible && looking())) raise(conv.id, "needs");
   }, [blocked, visible, conv.id]);
 
   /* Vu, donc lu : l'onglet affiché dans une fenêtre qui a le focus. */
@@ -1353,6 +1360,19 @@ function Thread({
           runId={conv.doc}
           visible={visible}
           onRun={(run) => onChoose(undefined, "process", { path: run.id, name: run.title })}
+          renderTalk={(id, title) => (
+            <Thread
+              key={id}
+              projectId={projectId}
+              conv={{ ...conv, id, title, kind: "", doc: "", parent: "", keep: false }}
+              visible={visible}
+              pending={false}
+              embedded
+              onRename={() => {}}
+              onChoose={async () => {}}
+              onDrop={() => {}}
+            />
+          )}
         />
       </div>
     );
@@ -1939,7 +1959,7 @@ function Thread({
           show what it says it can set — but the row itself is unconditional,
           because the gauge at its end is always drawn. */}
       <div {...cn("knobs")}>
-          {s.config
+          {(embedded ? [] : s.config)
             .filter((o) => o.id === "model" || o.id === "effort")
             .map((o) => (
               <Select
@@ -2208,7 +2228,10 @@ export default function Conversations({
   // (`Preview.tsx`); this screen forgot to.
   useEffect(() => releaseMic, []);
 
-  const [list, setList] = useState<Conversation[]>([]);
+  const [every, setList] = useState<Conversation[]>([]);
+  // Les conversations d'étape d'un process ne sont pas des onglets : la vue de
+  // leur tâche les montre. `setList`, lui, garde la liste entière.
+  const list = useMemo(() => every.filter((c) => !isTalk(c.id)), [every]);
 
   /**
    * En grille, la conversation ouverte par-dessus — `null` : on regarde les
@@ -2780,13 +2803,15 @@ export default function Conversations({
   useOpenConversation(
     useCallback(
       (id: string) => {
-        const found = list.find((c) => c.id === id);
+        // Une conversation d'étape s'ouvre dans la vue de sa tâche.
+        const run = isTalk(id) ? runOfTalk(projectId, id) : undefined;
+        const found = list.find((c) => (run ? c.kind === "process" && c.doc === run : c.id === id));
         if (found) {
-          setActive((a) => ({ ...a, [paneOf(found)]: id }));
-          reveal(id);
+          setActive((a) => ({ ...a, [paneOf(found)]: found.id }));
+          reveal(found.id);
         }
       },
-      [list, reveal]
+      [projectId, list, reveal]
     )
   );
 
