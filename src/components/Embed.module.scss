@@ -1,0 +1,149 @@
+.Embed {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 10px 0;
+  border: 1px solid var(--border-strong);
+  // Pas de découpe arrondie autour du cadre (`overflow: hidden` + rayon) : à
+  // forte densité d'écran, Chromium n'y transmet plus les clics. D'où le bas droit.
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--surface-1);
+  color: var(--text);
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    flex: none;
+    padding: 0 6px 0 10px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-muted);
+
+    b {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text);
+    }
+  }
+
+  // Au premier plan (`popover`) : le navigateur centre et borne par défaut.
+  &.full {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+
+    .hold {
+      flex: 1;
+      min-height: 0;
+    }
+  }
+}
+
+.foreign {
+  flex: none;
+  font-size: 11px;
+  color: var(--warn);
+}
+
+.hold {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-0);
+
+  iframe {
+    position: absolute;
+    top: 0;
+    border: 0;
+    // Une page sans fond compte sur celui du navigateur, qui est blanc.
+    background: #fff;
+    transform-origin: 0 0;
+  }
+}
+
+.wait {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  font-size: 12.5px;
+
+  p {
+    margin: 0;
+  }
+  code {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  pre {
+    margin: 6px 0 0;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: pre-wrap;
+  }
+}
+
+.faint {
+  color: var(--text-faint);
+}
+
+.need {
+  display: flex;
+  gap: 9px;
+  min-width: 0;
+
+  > i {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    margin-top: 6px;
+    border-radius: 50%;
+    background: var(--danger);
+  }
+  &.ready > i {
+    background: var(--ok);
+  }
+  &.starting > i {
+    background: var(--warn);
+  }
+}
+
+.go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.error {
+  margin: 0;
+  padding: 0 14px 12px;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.bad {
+  margin: 10px 0;
+  font-size: 12px;
+  color: var(--warn);
+
+  pre {
+    margin: 4px 0 0;
+    color: var(--text-muted);
+    white-space: pre-wrap;
+  }
+}

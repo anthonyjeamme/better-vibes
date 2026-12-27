@@ -419,6 +419,33 @@ const fr: Partial_<Catalogue> = {
     next: "Image suivante — →",
   },
 
+  embed: {
+    checking: "Je vérifie ce dont cette page a besoin…",
+    ready: "tourne",
+    starting: "démarre…",
+    down: "est arrêté",
+    failed: "s'est arrêté sur une erreur (code {code})",
+    undeclared: "n'est pas déclaré dans ce projet",
+    noServer: "n'a plus de serveur : son worktree a disparu, ou il n'en a jamais eu",
+    missing: "« {name} » n'est pas déclaré dans ce projet",
+    blocked: "Pas lancé : « {name} » retient une ressource dont il a besoin. Arrête-le d'abord.",
+    noAddress: "« {name} » tourne, mais on ne lui connaît aucun port : pas de page à montrer.",
+    start: "Lancer",
+    foreign: "pas lancé d'ici",
+    foreignHint: "Le port répond, mais ce n'est pas Better Vibes qui a lancé ce serveur : c'est peut-être un autre programme",
+    reload: "Recharger",
+    browser: "Ouvrir dans le navigateur intégré",
+    full: "Plein écran",
+    shrink: "Revenir à la conversation — Échap",
+    own: "C'est l'adresse de Better Vibes : il ne peut pas s'afficher dans lui-même.",
+    bad: {
+      json: "Page illisible : le bloc n'est pas du JSON valide.",
+      empty: "Page illisible : ni adresse, ni serveur.",
+      need: "Page illisible : un de ses « needs » ne nomme rien.",
+      url: "Page impossible à montrer : seulement du https, ou localhost.",
+    },
+  },
+
   bottom: {
     close: "Masquer la barre — Ctrl+ù",
     split: "Partager en deux",

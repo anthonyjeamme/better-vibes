@@ -842,7 +842,7 @@ function ThreadBody({ data, conv }: { data: Data; conv: Conversation }) {
           </div>
         ) : (
           <div key={i} className="msg agent">
-            <Markdown>{m.t}</Markdown>
+            <Markdown project={conv.project_id}>{m.t}</Markdown>
             {m.img && <Shots img={m.img} />}
           </div>
         )

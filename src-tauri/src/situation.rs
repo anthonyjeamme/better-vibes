@@ -24,6 +24,23 @@ pub const OPENING: &str = "Tu réponds depuis better-vibes,";
 /// returns, and a list nobody reads any more serves no one.
 const MAX_TASKS: usize = 12;
 
+/// Comment poser une page vivante dans un message.
+const EMBED: &str = r#"
+Pour montrer une page VIVANTE plutôt qu'une capture, mets dans ton dernier
+message un bloc de code de langue `embed`, en JSON :
+```embed
+{"title": "Tarifs, en mobile", "path": "/tarifs", "width": 390, "needs": ["web"]}
+```
+`needs` : ce qui doit tourner. Le premier sert la page, `path` s'ajoute à son
+adresse. Chacun est l'identifiant d'un service déclaré, ou
+{"process": "<tâche>"} pour le serveur d'une tâche de process, ou
+{"command": "pnpm dev --port 3105", "dir": "worktrees/x", "port": 3105} pour un
+autre serveur, celui d'un worktree par exemple. Une page en ligne se donne par
+"url" (https), sans `needs`. `title`, `width` et `height` sont facultatifs. Si un
+serveur est arrêté, l'humain le voit et le lance d'un clic. Au téléphone, une
+page servie par ce PC ne s'affiche pas dans le fil : joins aussi une capture.
+"#;
+
 /// A blank line **before** a block, and only if something precedes it.
 ///
 /// The separator used to be a `\n` prefixed to the block that wanted it. When
@@ -745,6 +762,13 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
          `![légende](chemin)`. Le fil l'affiche en vignette, au PC comme au\n\
          téléphone ; inutile de la décrire en plus.\n",
     );
+
+    // --- montrer une page
+    //
+    // Même raison que l'image au-dessus : ce qui n'est pas dit ici, personne ne
+    // l'écrit. Le format entier est dans `docs/embeds.md` ; ceci suffit à s'en
+    // servir (`src/lib/embed.ts`).
+    out.push_str(EMBED);
 
     // --- comment on parle ici
     //

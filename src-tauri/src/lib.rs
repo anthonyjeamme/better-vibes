@@ -10,6 +10,7 @@ mod conversations;
 mod deploys;
 mod documents;
 mod domains;
+mod embed;
 mod envfiles;
 mod files;
 mod fsx;
@@ -499,6 +500,7 @@ pub fn run() {
             services::service_logs,
             runs::run_start,
             runs::runs_list,
+            embed::embed_state,
             process::process_read,
             process::process_write,
             process::process_dirs,

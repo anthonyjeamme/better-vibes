@@ -219,10 +219,17 @@ pub fn wait_ready(
 /// A live process doesn't mean a ready server: a `vite` takes a second, a Rust
 /// build several minutes. The only checkable truth is that the port accepts a
 /// connection.
-fn port_answers(port: u16) -> bool {
-    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(150)).is_ok()
+///
+/// **On both loopbacks.** A server told to listen on `localhost` — Vite's
+/// default — binds only `::1` on Windows: probed on `127.0.0.1` alone, it
+/// stayed “starting” for ever while its page was perfectly open.
+pub(crate) fn port_answers(port: u16) -> bool {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+    [IpAddr::from(Ipv4Addr::LOCALHOST), IpAddr::from(Ipv6Addr::LOCALHOST)]
+        .into_iter()
+        .any(|ip| {
+            TcpStream::connect_timeout(&SocketAddr::new(ip, port), Duration::from_millis(150)).is_ok()
+        })
 }
 
 struct Running {

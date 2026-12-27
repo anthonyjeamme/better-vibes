@@ -30,7 +30,7 @@ img-src     'self' data: asset: http://asset.localhost;
 font-src    'self' data:;
 media-src   'self' data: blob:;
 connect-src 'self' data: ipc: http://ipc.localhost https://ultima.statushive.app;
-frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'
+frame-src http://localhost:* http://127.0.0.1:* https:; object-src 'none'; base-uri 'self'; form-action 'none'
 ```
 
 Line by line, because each source is there for one reason and removing it breaks
@@ -54,6 +54,10 @@ one screen:
   nothing talks to Rust at all.
 - **`https://ultima.statushive.app`.** The release history read by the About
   screen. The updater itself goes through Rust and is not concerned.
+
+- **`frame-src`.** The live pages an agent puts in a conversation
+  (`docs/embeds.md`): local servers and https, never the application's own
+  address — same origin, a framed copy would hold our rights.
 
 **It only applies to a built application.** In desktop dev the frontend is
 served by Vite and Tauri has no response to inject the header into

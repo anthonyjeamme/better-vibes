@@ -584,13 +584,20 @@ async function prepare(
     tree = { ...tree, ready: true };
     run = await put();
   }
+  return gone() ? run : serve(projectId, place, run, want.server);
+}
 
+/** Le port d'un worktree, et son serveur s'il en a un. Garde ceux qui vivent. */
+async function serve(projectId: string, place: Place, from: Run, server: string): Promise<Run> {
+  let run = from;
+  let tree = run.worktree!;
+  const put = async () => save(projectId, place, { ...find(projectId, from.id)!, worktree: tree });
   const alive =
     !!tree.server &&
     (await invoke<{ id: string; running: boolean }[]>("runs_list", { projectId })).some(
       (r) => r.id === tree.server && r.running
     );
-  if (!alive && (want.server || !tree.port) && !gone()) {
+  if (!alive && (server || !tree.port)) {
     const taken = (views.get(projectId) ?? NOTHING).runs
       .filter((r) => r.id !== from.id && !over(r))
       .flatMap((r) => (r.worktree?.port ? [r.worktree.port] : []));
@@ -601,12 +608,12 @@ async function prepare(
       port: await invoke<number>("process_port", { from: first, to: last, avoid: [...avoid, ...taken] }),
     };
     run = await put();
-    if (want.server) {
+    if (server) {
       const r = await invoke<{ id: string }>("run_start", {
         projectId,
         name: `${from.id} · ${tree.port}`,
-        command: fillFor(want.server, place, run),
-        dir: folder,
+        command: fillFor(server, place, run),
+        dir: tree.folder,
         wait: false,
       });
       tree = { ...tree, server: r.id };
@@ -614,6 +621,18 @@ async function prepare(
     }
   }
   return run;
+}
+
+/** Relance le serveur du worktree d'une tâche : une page posée dans un fil en dépend. */
+export async function serveRun(projectId: string, id: string): Promise<void> {
+  await loadedView(projectId);
+  await exclusive(projectId, id, async () => {
+    const run = find(projectId, id);
+    const place = await placeOf(projectId);
+    const server = run && processOf(run, place).steps.find((s) => s.worktree?.server)?.worktree?.server;
+    if (!run?.worktree || !server) throw new Error(translate("embed.noServer"));
+    await serve(projectId, place, run, server);
+  });
 }
 
 /**

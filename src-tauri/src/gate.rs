@@ -284,7 +284,10 @@ pub fn allowed(kind: &str, payload: &Value, level: u8, commands: bool) -> Result
             Some("answer") => 3,
             _ => return Err(Refusal::Bad("geste inconnu")),
         },
-        "message" | "note" | "chain" | "rename" | "archive" | "unarchive" => 2,
+        // `embed` : l'état des serveurs d'une page posée dans un fil. Il sonde
+        // des ports de ce poste, donc pas pour un simple lecteur. Rien ne se
+        // lance par là.
+        "message" | "note" | "chain" | "rename" | "archive" | "unarchive" | "embed" => 2,
         "search" => 1,
         _ => return Err(Refusal::Bad("geste inconnu")),
     };
@@ -758,6 +761,7 @@ mod tests {
         assert!(allowed("chain", &json!({ "action": "approve" }), 2, false).is_err());
         assert!(allowed("chain", &json!({ "action": "skip" }), 2, false).is_ok());
         let act = |a: &str, level| allowed("process", &json!({ "action": a }), level, false).is_ok();
+        assert!(allowed("embed", &v, 1, true).is_err() && allowed("embed", &v, 2, false).is_ok());
         assert!(act("read", 1) && !act("start", 1));
         assert!(act("start", 2) && !act("answer", 2));
         assert!(act("answer", 3) && !act("stop", 4));

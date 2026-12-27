@@ -26,6 +26,7 @@ connaît que les gestes déjà permis depuis la base :
 |---|---|
 | `message` (dont un fil neuf, `fresh`), `note`, `rename`, `chain` | écrire (2) |
 | `archive`, `unarchive` | écrire (2) |
+| `embed` (l'état des serveurs d'une page, `docs/embeds.md`) | écrire (2) |
 | `search` | lire (1) |
 | `chain` avec `action: approve`, `answer` | décider (3) |
 | `command` | le droit « commandes », à part |

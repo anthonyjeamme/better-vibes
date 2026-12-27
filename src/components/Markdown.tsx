@@ -1,5 +1,5 @@
-import { isValidElement, memo, type ReactNode } from "react";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import { isValidElement, memo, useMemo, type ReactNode } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkKeepUnderscores from "../lib/underscores";
 import { invoke } from "@tauri-apps/api/core";
@@ -10,6 +10,7 @@ import { openDoc } from "../store/openDoc";
 import CopyButton from "./CopyButton";
 import TaskChip, { TASK_ID } from "./TaskChip";
 import Shot from "./Shot";
+import Embed from "./Embed";
 import { imagePaths } from "../lib/agentImages";
 import { translate } from "../i18n";
 import styles from "./Markdown.module.scss";
@@ -44,6 +45,13 @@ function keepDrive(url: string): string {
   return /^[A-Za-z]:[\\/]/.test(url) ? url : defaultUrlTransform(url);
 }
 
+/** Le contenu d'un bloc de code `embed`, ou `null` si c'en est un autre. */
+function embedOf(children: ReactNode): string | null {
+  if (!isValidElement(children)) return null;
+  const { className } = children.props as { className?: string };
+  return /(^|\s)language-embed(\s|$)/.test(className ?? "") ? textOf(children) : null;
+}
+
 /**
  * Markdown rendering of messages.
  * Links NEVER navigate inside the webview — they go to the system browser,
@@ -64,16 +72,18 @@ function MarkdownBase({
    * Pour ce qu'un agent écrit, pas pour un document : un `.md` du dépôt cite
    * ses images relativement à **son** dossier, et une galerie sous une note
    * serait du bruit qu'on n'a pas demandé.
+   *
+   * Et ses pages vivantes (`Embed`), pour la même raison : un document ou le
+   * message de quelqu'un d'autre n'a pas à en charger une ici.
    */
   images?: boolean;
 }) {
   const shots = images ? imagePaths(children, { inPlace: true }) : [];
-  return (
-    <div {...cn("Markdown")}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkKeepUnderscores]}
-        urlTransform={keepDrive}
-        components={{
+  // **La même table d'un rendu à l'autre.** Une fonction neuve est, pour React,
+  // un autre composant : tout le message était démonté puis remonté à chaque
+  // mot reçu, et une page posée dedans se serait rechargée autant de fois.
+  const components = useMemo<Components>(
+    () => ({
           // A table can be wider than the column it lands in, and the only
           // honest answer is to let it scroll on its own rather than squeeze
           // five columns into three hundred pixels. That takes a box around
@@ -90,16 +100,20 @@ function MarkdownBase({
            * L'enveloppe existe pour porter le bouton : `pre` défile
            * horizontalement, et un bouton posé dedans partirait avec le texte
            * dès qu'on fait glisser une ligne longue. */
-          pre: ({ children }) => (
-            <div {...cn("codeWrap")}>
-              <pre>{children}</pre>
-              <CopyButton
-                text={textOf(children)}
-                className={cn("codeCopy").className}
-                title={translate("common.copyCode")}
-              />
-            </div>
-          ),
+          pre: ({ children }) => {
+            const page = images && projectId ? embedOf(children) : null;
+            if (page !== null) return <Embed source={page} projectId={projectId!} />;
+            return (
+              <div {...cn("codeWrap")}>
+                <pre>{children}</pre>
+                <CopyButton
+                  text={textOf(children)}
+                  className={cn("codeCopy").className}
+                  title={translate("common.copyCode")}
+                />
+              </div>
+            );
+          },
           /* Une image Markdown qui pointe dans le projet : la vignette, là où
            * elle est écrite. Le `<img>` nu chargeait un chemin relatif depuis
            * l'adresse de l'appli — c'est-à-dire nulle part. Une adresse web,
@@ -189,7 +203,15 @@ function MarkdownBase({
               {children}
             </a>
           ),
-        }}
+    }),
+    [projectId, images]
+  );
+  return (
+    <div {...cn("Markdown")}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkKeepUnderscores]}
+        urlTransform={keepDrive}
+        components={components}
       >
         {children}
       </ReactMarkdown>

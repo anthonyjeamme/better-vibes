@@ -1,4 +1,3 @@
-Process : l'assistant vocal sait maintenant les voir, en lancer un, dire où en est une tâche (avec les images) et transmettre ta réponse quand elle t'attend.
-L'agent d'une conversation peut aussi lancer un process de lui-même quand ta demande s'y prête. La tâche dit d'où elle vient, et la conversation est prévenue à la fin.
-Une tâche continue d'avancer quand la fenêtre de son projet est fermée, tant que better-vibes tourne.
-Une tâche coupée entre deux étapes repart seule à la réouverture.
+Pages vivantes : un agent peut poser une vraie page dans la conversation. Tu t'en sers sur place, en plein écran, ou dans le navigateur intégré.
+Si un serveur dont elle dépend est arrêté, la page dit lequel et un bouton le lance.
+Au téléphone, une page en https s'affiche dans le fil. Une page servie par le PC s'ouvre par un lien, sur le même Wi-Fi ; sinon, la raison est dite.

@@ -189,6 +189,29 @@ fn already_running(
     })
 }
 
+/// La dernière exécution de cette commande dans ce dossier — vivante de
+/// préférence. C'est ainsi qu'une page posée dans un fil (`embed`) retrouve le
+/// serveur dont elle dépend, que ce soit l'agent ou son bouton qui l'ait lancé.
+pub fn latest_of(sup: &Supervisor, project_id: &str, command: &str, dir: &str) -> Option<String> {
+    let known = crate::services::known_of(sup, project_id);
+    let memos = held(&memos());
+    known
+        .into_iter()
+        .filter(|(id, _)| {
+            memos
+                .get(id)
+                .is_some_and(|m| m.command == command.trim() && folder(&m.dir) == folder(dir))
+        })
+        .max_by_key(|(id, code)| (code.is_none(), id.clone()))
+        .map(|(id, _)| id)
+}
+
+/// Même dossier, même écriture : `./a/b/` et `a\\b` ne font qu'un.
+fn folder(dir: &str) -> String {
+    let d = dir.trim().replace('\\', "/");
+    d.trim_start_matches("./").trim_end_matches('/').to_string()
+}
+
 /// Les exécutions dont on peut encore dire quelque chose, pour ce projet.
 ///
 /// **Les vivantes d'abord et toutes**, puis les dernières finies. La coupure

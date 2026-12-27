@@ -162,6 +162,12 @@ export interface DirectBody {
  * la base dirait la même chose, ou ferait deux fois le geste.
  */
 export async function direct(body: DirectBody): Promise<string | null> {
+  const r = await ask(body);
+  return r && ("error" in r ? r.error : "");
+}
+
+/** Pareil, avec ce que le poste a rendu : pour une question, qui n'a pas de repli. */
+export async function ask(body: DirectBody): Promise<{ result: unknown } | { error: string } | null> {
   const route = routes.get(body.project_id);
   if (!route) return null;
   const key = await deviceKey();
@@ -196,16 +202,19 @@ export async function direct(body: DirectBody): Promise<string | null> {
       signal: ctl.signal,
     });
     // Admise, faite ou en cours.
-    if (r.status === 200 || r.status === 202) return "";
+    if (r.status === 200 || r.status === 202) {
+      const out = (await r.json().catch(() => ({}))) as { result?: unknown };
+      return { result: out.result ?? null };
+    }
     // Clé pas encore connue du poste, poste sans porte, tunnel sans poste
     // derrière (502, 530…) : la base prend le relais.
     if (r.status === 401 || r.status === 404 || r.status >= 500) return null;
     const out = (await r.json().catch(() => ({}))) as { error?: unknown };
-    return typeof out.error === "string" ? out.error : `refusé par le poste (${r.status})`;
+    return { error: typeof out.error === "string" ? out.error : `refusé par le poste (${r.status})` };
   } catch {
     // Une coupure tout de suite : rien n'est parti, la base prend le relais.
     // Au-delà, la demande a pu arriver : la redéposer la ferait deux fois.
-    return Date.now() - started < 5_000 ? null : "envoyé, sans confirmation du poste";
+    return Date.now() - started < 5_000 ? null : { error: "envoyé, sans confirmation du poste" };
   } finally {
     clearTimeout(timer);
   }

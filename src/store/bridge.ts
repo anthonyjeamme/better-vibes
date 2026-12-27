@@ -12,6 +12,8 @@ import * as work from "./work";
 import { withPlanNote } from "../lib/planNote";
 import { isTalk } from "../lib/process";
 import { engage } from "./process";
+import { stateOf } from "./embed";
+import type { Need } from "../lib/embed";
 
 /**
  * Ce que l'agent vit, porté au téléphone — et ce que le téléphone répond,
@@ -762,6 +764,16 @@ async function handle(r: Request, claimed = false): Promise<boolean | void> {
     return search(r);
   }
   if (r.kind === "command") return command(r);
+  // Une page posée dans un fil : le téléphone demande si elle est joignable.
+  // Il ne lance rien, et par la porte seulement — la réponse ne vaut que tout de suite.
+  if (r.kind === "embed") {
+    if (!direct.has(r.id) || !(await claim(r))) return;
+    const needs = Array.isArray(r.payload.needs) ? (r.payload.needs as Need[]).slice(0, 8) : [];
+    return stateOf(projectRows.get(r.project_id!)!, needs, true).then(
+      (states) => succeed(r, { states }),
+      (e) => fail(r, String(e))
+    );
+  }
   if (r.kind === "process") {
     if (!direct.has(r.id) || !(await claim(r))) return;
     return onProcess(r);

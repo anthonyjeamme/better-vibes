@@ -1596,3 +1596,94 @@ button.small.danger {
 .picker-chevron.open {
   transform: rotate(180deg);
 }
+
+/* Une page vivante posée par l'agent (`EmbedView.tsx`). */
+.embed {
+  display: flex;
+  flex-direction: column;
+  margin: 10px 0;
+  border: 1px solid var(--border-strong);
+  /* Ni arrondi ni découpe en bas : à forte densité, Chromium ne transmet plus
+     les clics à un cadre découpé en arrondi. */
+  border-radius: 10px 10px 0 0;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.embed.full {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  border: 0;
+  border-radius: 0;
+}
+
+.embed-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 40px;
+  padding: 0 4px 0 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.embed-head b {
+  flex: 1;
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.embed-head button,
+.embed-head a {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.embed iframe {
+  display: block;
+  width: 100%;
+  height: 60vh;
+  border: 0;
+  background: #fff;
+}
+
+.embed.full iframe {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+.embed-why {
+  padding: 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.embed-why p {
+  margin: 0 0 10px;
+}
+
+.embed-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

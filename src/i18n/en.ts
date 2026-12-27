@@ -418,6 +418,33 @@ const en = {
     next: "Next image — →",
   },
 
+  embed: {
+    checking: "Checking what this page needs…",
+    ready: "is running",
+    starting: "is starting…",
+    down: "is stopped",
+    failed: "stopped with an error (code {code})",
+    undeclared: "isn't declared in this project",
+    noServer: "has no server any more: its worktree is gone, or it never had one",
+    missing: "“{name}” isn't declared in this project",
+    blocked: "Not started: “{name}” holds a resource it needs. Stop it first.",
+    noAddress: "“{name}” is running, but no port is known for it: no page to show.",
+    start: "Start",
+    foreign: "not started from here",
+    foreignHint: "The port answers, but Better Vibes didn't start this server: it may be another program",
+    reload: "Reload",
+    browser: "Open in the integrated browser",
+    full: "Full screen",
+    shrink: "Back to the conversation — Esc",
+    own: "This is Better Vibes' own address: it can't be shown inside itself.",
+    bad: {
+      json: "This page can't be read: the block isn't valid JSON.",
+      empty: "This page can't be read: neither an address nor a server.",
+      need: "This page can't be read: one of its “needs” names nothing.",
+      url: "This page can't be shown: only https, or localhost.",
+    },
+  },
+
   bottom: {
     close: "Hide the bar — Ctrl+ù",
     split: "Split in two",
