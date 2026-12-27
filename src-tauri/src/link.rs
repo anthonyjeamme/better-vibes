@@ -113,6 +113,7 @@ pub const EVENTS: &[&str] = &[
     "chain://act",
     "chain://gone",
     "chain://view",
+    "chantiers://changed",
     "conversations://changed",
     "deploys://ended",
     "deploys://watch",

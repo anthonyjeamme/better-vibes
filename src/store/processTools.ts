@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { errorText } from "../agentIpc";
 import { ipc } from "../ipc";
+import { isChief } from "../lib/chantier";
 import { answersOf, byAge, isTalk, lastWork, needsHuman, over, refOf, stepOf, type Run } from "../lib/process";
 import {
   findAnswer,
@@ -14,6 +15,7 @@ import {
   type To,
 } from "../lib/processSay";
 import { peek } from "./agentStream";
+import { attachRun, chiefAct, type ChiefAct } from "./chantierTools";
 import {
   answerGate,
   filesOf,
@@ -47,6 +49,9 @@ export interface Act {
   answer?: string;
   remarks?: string;
 }
+
+/** Les gestes d'un chef de chantier prennent le même chemin, sous leur préfixe. */
+const isProcessAct = (a: Act | ChiefAct): a is Act => !a.action.startsWith("chantier-");
 
 export interface Done {
   text: string;
@@ -112,7 +117,13 @@ async function read(projectId: string, run: Run, to: To): Promise<Done> {
   };
 }
 
-export async function act(projectId: string, a: Act): Promise<Done> {
+export async function act(projectId: string, a: Act | ChiefAct): Promise<Done> {
+  if (!isProcessAct(a)) {
+    const text = await chiefAct(projectId, a, async (task) =>
+      (await act(projectId, { action: "read", to: "agent", task })).text
+    );
+    return { text, images: [] };
+  }
   const from = a.to === "agent" ? "agent" : "human";
   const find = async (): Promise<Run> => {
     const { runs } = await loadedView(projectId);
@@ -144,16 +155,19 @@ export async function act(projectId: string, a: Act): Promise<Done> {
     }
     const inputs = matchInputs(p, a.inputs ?? {});
     let asker: Run["asker"];
-    if (a.conversation) {
+    // Un chef n'est pas prévenu à la fin : il relit l'état de tout à chaque message.
+    const chief = !!a.conversation && isChief(a.conversation);
+    if (a.conversation && !chief) {
       const open = await invoke<{ id: string; title: string }[]>("conversations_list", { projectId });
       asker = { conversation: a.conversation, title: open.find((c) => c.id === a.conversation)?.title ?? "" };
     }
     const run = await startProcess(projectId, p.id, inputs, { from, asker });
+    if (a.conversation && chief) await attachRun(projectId, a.conversation, run);
     const first = `Première étape : « ${p.steps[0].name} ».`;
     return {
       text:
         a.to === "agent"
-          ? `Lancée : « ${run.title} » [task: ${run.id}]. ${first} Elle avance seule ; cette conversation recevra un message à la fin. L'humain la suit dans l'onglet Process et répond lui-même à ses portes.`
+          ? `Lancée : « ${run.title} » [task: ${run.id}]. ${first} Elle avance seule ; ${chief ? "elle est rattachée au chantier, où son état se lit" : "cette conversation recevra un message à la fin"}. L'humain la suit dans l'onglet Process et répond lui-même à ses portes.`
           : `Lancée : « ${run.title} » [tache_id: ${run.id}]. ${first} lire_tache dit où elle en est.`,
       images: [],
     };
@@ -195,7 +209,7 @@ export async function act(projectId: string, a: Act): Promise<Done> {
  * l'application tourne sans service. Le premier qui prend exécute.
  */
 export function hearActs(wants: (projectId: string) => boolean): () => void {
-  const un = listen<{ actId: number; projectId: string; body: Act }>("process://act", async (e) => {
+  const un = listen<{ actId: number; projectId: string; body: Act | ChiefAct }>("process://act", async (e) => {
     const { actId, projectId, body } = e.payload;
     if (!wants(projectId)) return;
     if (!(await invoke<boolean>("process_take", { id: actId }))) return;

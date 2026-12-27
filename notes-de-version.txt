@@ -1,3 +1,3 @@
-Pages vivantes : un agent peut poser une vraie page dans la conversation. Tu t'en sers sur place, en plein écran, ou dans le navigateur intégré.
-Si un serveur dont elle dépend est arrêté, la page dit lequel et un bouton le lance.
-Au téléphone, une page en https s'affiche dans le fil. Une page servie par le PC s'ouvre par un lien, sur le même Wi-Fi ; sinon, la raison est dite.
+Nouvelle vue « Chantiers », à côté des colonnes et de la grille. Un chantier, c'est un titre, un but, une fiche courte et ses sous-tâches ; son statut se déduit de leur avancement.
+Chaque chantier a son chef : tu lui parles, il lance des conversations ou des process, lit ce qu'ils rendent et tient la fiche à jour.
+Le chef ne traîne pas de longue conversation : à chaque message, il repart de la fiche et de l'état des sous-tâches.

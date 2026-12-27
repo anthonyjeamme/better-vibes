@@ -110,9 +110,9 @@ export async function loadedView(projectId: string): Promise<View> {
 
 export const readText = (projectId: string, path: string) =>
   invoke<string | null>("process_read", { projectId, path });
-const writeText = (projectId: string, path: string, text: string) =>
+export const writeText = (projectId: string, path: string, text: string) =>
   invoke<void>("process_write", { projectId, path, text });
-const dirs = (projectId: string, path: string) =>
+export const dirsOf = (projectId: string, path: string) =>
   invoke<string[]>("process_dirs", { projectId, path });
 /** Les fichiers de chaque chemin, dans l'ordre demandé. */
 export const filesOf = (projectId: string, paths: string[]) =>
@@ -123,8 +123,8 @@ export const placeOf = async (projectId: string): Promise<Place> =>
 
 // ------------------------------------------------ plusieurs fenêtres, une tâche
 
-const HOLDER = `${windowLabel()}-${Math.random().toString(36).slice(2)}`;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const HOLDER = `${windowLabel()}-${Math.random().toString(36).slice(2)}`;
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Pose un état venu d'ailleurs, s'il est plus frais que le nôtre. */
 function take(projectId: string, run: Run) {
@@ -141,32 +141,37 @@ function take(projectId: string, run: Run) {
 const turns = new Map<string, Promise<unknown>>();
 
 /**
- * Fait avancer une tâche **sans personne d'autre dessus**, à partir de ce que
- * dit le disque. Le bail se périme : une fenêtre morte ne retient rien.
+ * Fait quelque chose **sans personne d'autre dessus**, dans cette fenêtre ni
+ * dans une autre. Le bail se périme : une fenêtre morte ne retient rien.
  *
  * Ne s'imbrique pas : appelé de l'intérieur, il s'attendrait lui-même.
  */
-function exclusive<T>(projectId: string, id: string, what: () => Promise<T>): Promise<T> {
-  const key = `${projectId}/${id}`;
-  const mine = (turns.get(key) ?? Promise.resolve()).then(() => leased(projectId, id, what));
+export function underLease<T>(key: string, what: () => Promise<T>): Promise<T> {
+  const mine = (turns.get(key) ?? Promise.resolve()).then(() => leased(key, what));
   turns.set(key, mine.catch(() => {}));
   return mine;
 }
 
-async function leased<T>(projectId: string, id: string, what: () => Promise<T>): Promise<T> {
-  const lease = () => invoke<boolean>("process_lease", { key: `${projectId}/${id}`, holder: HOLDER });
+async function leased<T>(key: string, what: () => Promise<T>): Promise<T> {
+  const lease = () => invoke<boolean>("process_lease", { key, holder: HOLDER });
   while (!(await lease())) await sleep(500);
   const beat = setInterval(() => void lease().catch(() => {}), 20_000);
   try {
-    await writing;
-    const raw = await readText(projectId, `${(await placeOf(projectId)).runs}/${id}/state.json`);
-    if (raw) take(projectId, JSON.parse(raw) as Run);
     return await what();
   } finally {
     clearInterval(beat);
-    await invoke("process_release", { key: `${projectId}/${id}`, holder: HOLDER }).catch(() => {});
+    await invoke("process_release", { key, holder: HOLDER }).catch(() => {});
   }
 }
+
+/** Fait avancer une tâche, seul dessus, à partir de ce que dit le disque. */
+const exclusive = <T>(projectId: string, id: string, what: () => Promise<T>): Promise<T> =>
+  underLease(`${projectId}/${id}`, async () => {
+    await writing;
+    const raw = await readText(projectId, `${(await placeOf(projectId)).runs}/${id}/state.json`);
+    if (raw) take(projectId, JSON.parse(raw) as Run);
+    return what();
+  });
 
 /** Les tâches qui avancent, par projet, d'où qu'elles soient menées. */
 const busy = new Map<string, Set<string>>();
@@ -259,7 +264,7 @@ export async function reloadProcesses(projectId: string): Promise<void> {
       await readText(projectId, `${place.main}/.better-vibes/repo.yaml`)
     );
     const processes: Listed[] = [];
-    for (const name of await dirs(projectId, where)) {
+    for (const name of await dirsOf(projectId, where)) {
       const dir = `${where}/${name}`;
       const text = await readText(projectId, `${dir}/process.yaml`);
       if (text === null) continue;
@@ -279,7 +284,7 @@ export async function reloadProcesses(projectId: string): Promise<void> {
 
 async function readRuns(projectId: string, place: Place): Promise<Run[]> {
   const runs: Run[] = [];
-  for (const name of await dirs(projectId, place.runs)) {
+  for (const name of await dirsOf(projectId, place.runs)) {
     const raw = await readText(projectId, `${place.runs}/${name}/state.json`);
     if (!raw) continue;
     try {

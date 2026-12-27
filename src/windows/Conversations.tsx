@@ -86,6 +86,7 @@ import { useOpenTaskTab } from "../store/openTaskTab";
 import Document from "../components/Document";
 import ConvGrid from "./ConvGrid";
 import { useConvView } from "../store/convView";
+import Chantiers from "../components/Chantiers";
 import styles from "./Conversations.module.scss";
 
 const cn = getClassName(styles);
@@ -2893,8 +2894,8 @@ export default function Conversations({
      ouverte, on y va. Posée à côté de l'onglet qu'on regarde. */
   useOpenTaskTab(
     useCallback(
-      (task: string, title: string) => {
-        const already = list.find((c) => c.kind === "task" && c.doc === task);
+      (task: string, title: string, kind: "task" | "process") => {
+        const already = list.find((c) => c.kind === kind && c.doc === task);
         if (already) {
           setActive((a) => ({ ...a, [paneOf(already)]: already.id }));
           reveal(already.id);
@@ -2908,7 +2909,7 @@ export default function Conversations({
           pane: here ? paneOf(here) : id,
           pending: false,
           color: "",
-          kind: "task",
+          kind,
           doc: task,
           parent: "",
           keep: false,
@@ -2925,7 +2926,7 @@ export default function Conversations({
           pending: false,
         })
           .then(() =>
-            invoke("conversation_ready", { projectId, id, kind: "task", doc: task })
+            invoke("conversation_ready", { projectId, id, kind, doc: task })
           )
           .catch(() => {});
       },
@@ -3315,10 +3316,34 @@ export default function Conversations({
     );
   }
 
+  // Les chantiers se posent par-dessus les colonnes, qui restent montées : un
+  // agent au travail, une file, un brouillon n'ont pas à souffrir d'un regard
+  // porté ailleurs.
+  const working = view === "work";
+  const work = working && (
+    <Chantiers
+      projectId={projectId}
+      renderTalk={(id, title) => (
+        <Thread
+          key={id}
+          projectId={projectId}
+          conv={{ id, title, pane: id, pending: false, color: "", kind: "", doc: "", parent: "", keep: false }}
+          visible
+          pending={false}
+          embedded
+          onRename={() => {}}
+          onChoose={async () => {}}
+          onDrop={() => {}}
+        />
+      )}
+    />
+  );
+
   // Closing the last tab closes the frame — a frame exists only through its
   // tabs. When none are left, the screen has nothing to show: it offers to start
   // again rather than stay black.
   if (panes.length === 0) {
+    if (work) return work;
     return (
       <div {...cn("Conversations", { empty: true })}>
         <button {...cn("startOver")} onClick={() => void create({ ask: true })}>
@@ -3344,7 +3369,8 @@ export default function Conversations({
       onDragCancel={() => setCarried(null)}
       onDragEnd={onDragEnd}
     >
-    <div {...cn("Conversations")}>
+    {work}
+    <div {...cn("Conversations", { away: working })}>
       {/* Le bord gauche du plateau : une colonne peut s'ouvrir avant tout le
           reste, et rien d'autre ne le permet. */}
       <Gap at={0} live={!!carried} edge />
@@ -3503,7 +3529,7 @@ export default function Conversations({
                   key={t.id}
                   projectId={projectId}
                   conv={t}
-                  visible={t.id === current.id}
+                  visible={t.id === current.id && !working}
                   pending={t.pending}
                   onRename={(title) => void rename(t.id, title)}
                   onChoose={(resume, kind, doc, dir) =>

@@ -76,6 +76,7 @@ export interface Place {
   main: string;
   worktrees: string;
   runs: string;
+  chantiers: string;
   captures: string;
   ports: { from: number; to: number; avoid: number[] };
   human: string;
@@ -106,6 +107,7 @@ export function readPlace(text: string | null): Place {
     main: bare(str(paths.main) || "main"),
     worktrees: bare(str(paths.worktrees) || "worktrees"),
     runs: bare(str(paths.runs) || ".better-vibes/runs"),
+    chantiers: bare(str(paths.chantiers) || ".better-vibes/chantiers"),
     captures: bare(str(paths.captures) || ".better-vibes/captures"),
     ports: {
       from: Number(range.from) || 8130,

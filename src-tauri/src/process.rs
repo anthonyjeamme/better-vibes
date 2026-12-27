@@ -427,6 +427,15 @@ pub fn process_take(id: u64) -> bool {
     held(offered()).remove(&id)
 }
 
+/// Cette conversation est-elle le tour d'un chef de chantier ? Jumeau de
+/// `isChief` (`src/lib/chantier.ts`) : `h`, l'heure en base 36, quatre signes.
+pub fn is_chief(conversation: &str) -> bool {
+    conversation.strip_prefix('h').is_some_and(|rest| {
+        (9..=12).contains(&rest.len())
+            && rest.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+    })
+}
+
 /// Le projet peut-il avoir des process ? Sinon ses agents n'en entendent pas
 /// parler. On ne lit pas le YAML ici : c'est `lib/process.ts` qui le comprend.
 pub fn enabled(root: &Path) -> bool {
@@ -455,6 +464,15 @@ mod tests {
         held(offered()).insert(u64::MAX);
         assert!(process_take(u64::MAX));
         assert!(!process_take(u64::MAX));
+    }
+
+    #[test]
+    fn un_chef_se_reconnait_a_son_identifiant() {
+        assert!(is_chief("hmjq2x8k1ab12"));
+        assert!(!is_chief("cmjq2x8k1ab12"), "une conversation ordinaire");
+        assert!(!is_chief("pmjq2x8k1ab12"), "une étape de process");
+        assert!(!is_chief("h"));
+        assert!(!is_chief("hello-world"));
     }
 
     fn scratch(name: &str) -> PathBuf {

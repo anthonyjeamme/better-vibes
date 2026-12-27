@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import ErrorBoundary from "../components/ErrorBoundary";
 import { agentIpc } from "../agentIpc";
 import { hidden } from "../store/hidden";
+import ChantierEngine from "../components/ChantierEngine";
 import ProcessEngine from "../components/ProcessEngine";
 import { engage, engaged, hearProcesses, scanProcesses } from "../store/process";
 import { hearActs } from "../store/processTools";
@@ -96,6 +97,7 @@ export default function ServiceRoot() {
       {engines.map((p) => (
         <ErrorBoundary key={`process ${p}`} onReset={() => {}}>
           <ProcessEngine projectId={p} />
+          <ChantierEngine projectId={p} />
         </ErrorBoundary>
       ))}
       {list.map((p) => (

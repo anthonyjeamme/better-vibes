@@ -458,6 +458,7 @@ fn tools(
     with_deploys: bool,
     with_slack: bool,
     with_processes: bool,
+    chief: bool,
 ) -> Value {
     let all = all_tools();
     let Some(list) = all.as_array() else {
@@ -471,7 +472,10 @@ fn tools(
             match t.get("name").and_then(Value::as_str).unwrap_or("") {
                 // The five task tools share the same prefix.
                 n if n.starts_with("task") => with_tasks,
-                "fork" => with_forks,
+                // Un chef de chantier ouvre ses sous-tâches par `chantier_open`,
+                // qui les rattache ; un fork lui échapperait.
+                "fork" => with_forks && !chief,
+                n if n.starts_with("chantier") => chief,
                 n if n.starts_with("deploy") => with_deploys,
                 "slack_reply" => with_slack,
                 n if n.starts_with("process") => with_processes,
@@ -647,6 +651,40 @@ fn all_tools() -> Value {
                 "type": "object",
                 "properties": { "task": { "type": "string", "description": "l'identifiant rendu par process_start ou process_list" } },
                 "required": ["task"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "chantier_open",
+            "description": "Ouvre une sous-tâche du chantier : une conversation neuve, avec son propre agent, qui se met au travail tout de suite. Rend la main aussitôt, sans le résultat : dis ce que tu as lancé et termine. Son agent ne connaît ni la fiche ni ton échange avec l'humain.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "trois à six mots, le sujet" },
+                    "brief": { "type": "string", "description": "la consigne complète : ce qu'il faut faire, les limites, les décisions qui comptent, les fichiers utiles, et à quoi on verra que c'est fini" }
+                },
+                "required": ["title", "brief"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "chantier_read",
+            "description": "Lit une sous-tâche du chantier : son état et son dernier message entier, ou l'avancement et les rendus d'un process.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "task": { "type": "string", "description": "l'identifiant entre crochets dans la liste des sous-tâches" } },
+                "required": ["task"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "chantier_update",
+            "description": "Réécrit la fiche du chantier. Chaque champ donné REMPLACE l'ancien ; un champ omis ne bouge pas. Garde-la courte : ce qui n'est plus vrai ou plus utile s'en va.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "state": { "type": "string", "description": "où on en est maintenant, 1500 caractères au plus : ce qui est fait, ce qui reste, ce qui bloque. Pas un journal" },
+                    "decisions": { "type": "array", "items": { "type": "string" }, "description": "la liste ENTIÈRE des décisions clés encore valables, 8 au plus, une phrase chacune avec sa raison (300 caractères)" },
+                    "goal": { "type": "string", "description": "seulement si l'humain change le but, 600 caractères au plus" }
+                },
+                "additionalProperties": false
             }
         },
         {
@@ -833,7 +871,8 @@ fn dispatch(app: &AppHandle, caller: &Caller, method: &str, params: Value) -> Re
             // pour un fil et ses forks. L'appel, lui, refuse hors d'un fil Slack.
             let with_slack = slack_enabled(app, &caller.project_id);
             let with_processes = processes_enabled(app, &caller.project_id);
-            Ok(json!({ "tools": tools(with_tasks, with_forks, with_deploys, with_slack, with_processes) }))
+            let chief = crate::process::is_chief(&caller.conversation);
+            Ok(json!({ "tools": tools(with_tasks, with_forks, with_deploys, with_slack, with_processes, chief) }))
         }
         "tools/call" => {
             let name = params
@@ -1684,6 +1723,32 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 }),
             };
             body["to"] = json!("agent");
+            body["conversation"] = json!(caller.conversation);
+            let done = crate::process::act(app, &caller.project_id, body)?;
+            Ok(text_result(done.get("text").and_then(Value::as_str).unwrap_or("").to_string()))
+        }
+
+        // --- le chantier
+        //
+        // Même chemin que les process : l'état se lit et s'écrit dans une page
+        // (`src/store/chantierTools.ts`). La conversation dit quel chantier.
+        "chantier_open" | "chantier_read" | "chantier_update" => {
+            if !crate::process::is_chief(&caller.conversation) {
+                return Err("cet outil est celui d'un chef de chantier".into());
+            }
+            let mut body = if args.is_object() { args.clone() } else { json!({}) };
+            let needed: &[&str] = match name {
+                "chantier_open" => &["title", "brief"],
+                "chantier_read" => &["task"],
+                _ => &[],
+            };
+            for k in needed {
+                if body.get(*k).and_then(Value::as_str).is_none_or(|v| v.trim().is_empty()) {
+                    return Err(format!("paramètre `{k}` manquant"));
+                }
+            }
+            // Après les arguments : l'agent ne choisit ni le geste ni l'appelant.
+            body["action"] = json!(name.replace('_', "-"));
             body["conversation"] = json!(caller.conversation);
             let done = crate::process::act(app, &caller.project_id, body)?;
             Ok(text_result(done.get("text").and_then(Value::as_str).unwrap_or("").to_string()))

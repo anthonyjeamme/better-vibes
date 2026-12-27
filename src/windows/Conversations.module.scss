@@ -6,6 +6,10 @@
   display: flex;
   padding: 12px;
   overflow-x: auto;
+
+  &.away {
+    display: none;
+  }
 }
 
 // Une colonne et son séparateur. La dernière s'étire pour ne pas laisser de
