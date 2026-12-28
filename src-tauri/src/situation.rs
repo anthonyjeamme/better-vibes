@@ -764,7 +764,9 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
     // prendre au lieu de la donner.
     out.push_str(
         "\nPour montrer une image à l'humain (capture, rendu), écris son chemin dans\n\
-         ton message — relatif au projet ou absolu, entre accents graves (`chemin`), ou\n\
+         ton message — entier et relatif à la racine du projet\n\
+         (`.better-vibes/captures/x/apres.png`), jamais le nom seul ; absolu si le\n\
+         fichier est hors du projet. Entre accents graves, ou\n\
          `![légende](chemin)`. Le fil l'affiche en vignette, au PC comme au\n\
          téléphone ; inutile de la décrire en plus.\n",
     );

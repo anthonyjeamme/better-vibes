@@ -1510,6 +1510,7 @@ function Thread({
           )}
           <Stream
             entries={s.entries}
+            conversation={conv.id}
             projectId={projectId}
             from={s.dropped}
             /* Le fil affiche, la conversation agit. `prompt` met en file si un

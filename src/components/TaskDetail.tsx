@@ -613,6 +613,7 @@ export default function TaskDetail({
               ) : (
                 <Stream
                   entries={entries}
+                  conversation={thread}
                   projectId={projectId}
                   // Le fil entier : seul ce que le flux a perdu par le haut
                   // décale les rangs. Relu du disque, rien n'a été perdu.

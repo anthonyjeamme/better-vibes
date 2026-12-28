@@ -172,6 +172,7 @@ function Opened({
             </p>
           ) : (
             <Stream
+              conversation={thread}
               entries={entries}
               projectId={projectId}
               from={inMemory ? s.dropped : 0}

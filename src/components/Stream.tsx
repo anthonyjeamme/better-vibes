@@ -9,6 +9,7 @@ import CopyButton from "./CopyButton";
 import { useContextMenu } from "./ContextMenu";
 import { ipc } from "../ipc";
 import Said from "./Said";
+import { ShotConversation } from "./Shot";
 import { invoke } from "@tauri-apps/api/core";
 import { GIT_PUSHED, type Diff, type Entry } from "../store/agentStream";
 import type { Plan } from "../agentIpc";
@@ -260,7 +261,18 @@ function Asked({ name, arg }: { name: string; arg: string }) {
   );
 }
 
-export default function Stream({
+/** Le fil, et de quelle conversation : ses images se cherchent depuis elle. */
+export default function Stream({ conversation, ...rest }: { conversation?: string } & StreamProps) {
+  return (
+    <ShotConversation.Provider value={conversation}>
+      <Thread {...rest} />
+    </ShotConversation.Provider>
+  );
+}
+
+type StreamProps = Parameters<typeof Thread>[0];
+
+function Thread({
   entries,
   projectId,
   from = 0,

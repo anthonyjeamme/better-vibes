@@ -745,7 +745,7 @@ function Transcript({ projectId, talk }: { projectId: string; talk: string }) {
   return (
     <div {...cn("body")}>
       {entries.length > 0 ? (
-        <Stream entries={entries} projectId={projectId} />
+        <Stream conversation={talk} entries={entries} projectId={projectId} />
       ) : (
         <p {...cn("hint")}>{t("process.nothing")}</p>
       )}

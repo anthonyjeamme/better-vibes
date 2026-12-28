@@ -1,8 +1,31 @@
 import { isValidElement, useMemo } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkKeepUnderscores from "./underscores";
 import EmbedView from "./EmbedView";
+
+/** `C:/a.png` n'est pas un protocole : sans ça, l'adresse serait effacée. */
+const keepDrive = (url: string) => (/^[A-Za-z]:[\\/]/.test(url) ? url : defaultUrlTransform(url));
+
+const samePath = (s: string) => {
+  let p = s;
+  try {
+    p = decodeURIComponent(s);
+  } catch {
+    /* un `%` du nom, pas un encodage */
+  }
+  return p.replace(/\\/g, "/").replace(/^file:\/\/\/?/i, "").replace(/^\.\//, "");
+};
+
+/**
+ * Un lien vers un fichier du PC ne mène nulle part ici. Si c'est une image, sa
+ * vignette est sous le message (`Shots`) : le lien l'ouvre en grand.
+ */
+function openShot(e: React.MouseEvent<HTMLElement>, href: string) {
+  e.preventDefault();
+  const all = e.currentTarget.closest(".msg")?.querySelectorAll<HTMLElement>("[data-shot-path]");
+  [...(all ?? [])].find((n) => samePath(n.dataset.shotPath!) === samePath(href))?.click();
+}
 
 /**
  * Ce que l'agent écrit, rendu comme sur le PC (`src/components/Markdown.tsx`) :
@@ -31,7 +54,14 @@ export default function Markdown({ children, project }: { children: string; proj
             );
           },
           a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noreferrer">
+            <a
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => {
+                if (href && !/^(?:(?!file:)[a-z][a-z0-9+.-]+:|\/\/|#)/i.test(href)) openShot(e, href);
+              }}
+            >
               {children}
             </a>
           ),
@@ -51,7 +81,7 @@ export default function Markdown({ children, project }: { children: string; proj
   );
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkKeepUnderscores]} components={components}>
+      <ReactMarkdown urlTransform={keepDrive} remarkPlugins={[remarkGfm, remarkKeepUnderscores]} components={components}>
         {children}
       </ReactMarkdown>
     </div>

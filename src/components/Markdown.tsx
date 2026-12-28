@@ -12,7 +12,7 @@ import TaskChip, { TASK_ID } from "./TaskChip";
 import Shot from "./Shot";
 import Embed from "./Embed";
 import TestButton from "./TestButton";
-import { imagePaths } from "../lib/agentImages";
+import { fixImageLinks, imagePaths, localImage, samePath } from "../lib/agentImages";
 import { translate } from "../i18n";
 import styles from "./Markdown.module.scss";
 
@@ -80,6 +80,7 @@ function MarkdownBase({
    */
   images?: boolean;
 }) {
+  const text = useMemo(() => (images ? fixImageLinks(children) : children), [children, images]);
   const shots = images ? imagePaths(children, { inPlace: true }) : [];
   // **La même table d'un rendu à l'autre.** Une fonction neuve est, pour React,
   // un autre composant : tout le message était démonté puis remonté à chaque
@@ -194,6 +195,15 @@ function MarkdownBase({
               href={href}
               onClick={(e) => {
                 e.preventDefault();
+                // Un lien vers une image du projet : sa vignette est dans ce
+                // message (`shots`), et c'est elle qui sait s'ouvrir en grand.
+                if (images && href && localImage(href)) {
+                  const all = e.currentTarget
+                    .closest("[data-markdown]")
+                    ?.querySelectorAll<HTMLElement>("[data-shot]");
+                  [...(all ?? [])].find((n) => samePath(n.dataset.shot!) === samePath(href))?.click();
+                  return;
+                }
                 // Le `catch` n'est pas décoratif : un lien qui n'ouvre pas —
                 // schéma inconnu, cible refusée — rejetait sans repreneur, et
                 // le filet de démarrage peignait alors tout l'écran. Un lien
@@ -212,13 +222,13 @@ function MarkdownBase({
     [projectId, images]
   );
   return (
-    <div {...cn("Markdown")}>
+    <div {...cn("Markdown")} data-markdown="">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkKeepUnderscores]}
         urlTransform={keepDrive}
         components={components}
       >
-        {children}
+        {text}
       </ReactMarkdown>
       {shots.length > 0 && (
         <div {...cn("shots")}>

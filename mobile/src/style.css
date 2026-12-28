@@ -1280,9 +1280,13 @@ button.small.danger {
 }
 
 .shot-lost code {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.shot-lost span,
+.shot-lost svg {
+  flex: none;
 }
 
 .lightbox {

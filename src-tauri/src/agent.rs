@@ -450,7 +450,7 @@ fn reassert_pointer(app: &AppHandle, key: &str, session_id: &str) {
 ///
 /// Rend `(racine, dossier)` : la racine reste la limite des fichiers que
 /// l'agent obtient par nous, même lancé plus bas.
-fn cwd_for(app: &AppHandle, project_id: &str, key: &str) -> Result<(String, String), String> {
+pub(crate) fn cwd_for(app: &AppHandle, project_id: &str, key: &str) -> Result<(String, String), String> {
     let root = {
         let store = app.state::<crate::projects::SharedStore>();
         let guard = held(&store);

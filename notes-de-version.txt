@@ -1,5 +1,4 @@
-Les agents se servent du navigateur intégré : ils ouvrent tes pages, cliquent, remplissent, regardent, et profitent de tes connexions. Sous Windows.
-Un coffre par projet (Réglages du projet > Aperçu) : tu y mets un compte et ta consigne, Better Vibes remplit le formulaire, l'agent ne voit jamais le mot de passe.
-Un bouton « Ouvrir dans le navigateur pour tester » dans la conversation : il lance le serveur, ouvre la page et te connecte.
-« Effacer les données de navigation », par projet.
-Corrigé : dans le navigateur intégré, un site qui demandait « Tout supprimer ? » recevait oui sans rien afficher.
+Les images qu'un agent cite s'affichent, au PC comme au téléphone : chemin relatif, chemin Windows complet, ou simple nom de fichier.
+Un chemin relatif se lit depuis le dossier de la conversation, puis depuis le projet. Un nom seul se cherche dans les captures, les process et les fichiers temporaires de la session.
+Un lien vers une image l'ouvre en grand.
+Une image introuvable le dit, avec son chemin entier.

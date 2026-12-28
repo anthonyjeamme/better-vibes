@@ -8,7 +8,8 @@
 //! nowhere — the clipboard — lands in `.better-vibes/attachments/`.
 
 use crate::held::held;
-use tauri::AppHandle;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager};
 
 use crate::projects::SharedStore;
 
@@ -125,55 +126,240 @@ pub(crate) fn thumb(path: &std::path::Path, max: Option<u32>) -> Result<String, 
 /// `max` bounds the longest side. Absent, three hundred pixels — the chip.
 /// The full-size view asks for more, and it's the same path rather than a
 /// second command: one decoder, one list of formats, one place to be wrong.
+///
+/// `conversation` : celle où l'agent a écrit ce chemin — son dossier de travail
+/// et ses fichiers temporaires servent à le retrouver, voir `find`.
 #[tauri::command]
 pub async fn file_thumb(
-    store: tauri::State<'_, SharedStore>,
+    app: AppHandle,
     path: String,
     max: Option<u32>,
     project_id: Option<String>,
+    conversation: Option<String>,
 ) -> Result<String, String> {
-    let path = resolve(&store, project_id.as_deref(), &path)?;
-    if !showable(&path) {
+    if !showable(Path::new(&path)) {
         return Err("not an image".into());
     }
-    if !path.is_file() {
-        return Err(MISSING.into());
-    }
-
-    tauri::async_runtime::spawn_blocking(move || thumb(&path, max))
-        .await
-        .map_err(|e| format!("thumbnail interrupted: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let places = match &project_id {
+            Some(id) => Places::of(&app, id, conversation.as_deref())?,
+            None => Places::default(),
+        };
+        let file = find(&places, &path).ok_or(MISSING)?;
+        thumb(&file, max)
+    })
+    .await
+    .map_err(|e| format!("thumbnail interrupted: {e}"))?
 }
 
 /// Ce que rend une image absente — un mot que la page reconnaît, pour dessiner
 /// « introuvable » plutôt qu'un lien mort.
 const MISSING: &str = "missing";
 
-/// Un chemin tel qu'un agent l'écrit, ramené à un fichier.
+/// Où un chemin écrit par un agent peut mener.
+#[derive(Default)]
+pub(crate) struct Places {
+    root: PathBuf,
+    /// Le dossier où tourne la conversation : la racine, ou un sous-dossier.
+    cwd: PathBuf,
+    /// Les dossiers temporaires de **cette** session, hors du projet.
+    temp: Vec<PathBuf>,
+}
+
+impl Places {
+    fn of(app: &AppHandle, project_id: &str, conversation: Option<&str>) -> Result<Self, String> {
+        let root = crate::projects::root_of(&app.state::<SharedStore>(), project_id)?;
+        let Some(key) = conversation else {
+            return Ok(Self { cwd: root.clone(), root, temp: Vec::new() });
+        };
+        let cwd = crate::agent::cwd_for(app, project_id, key)
+            .map(|(_, dir)| PathBuf::from(dir))
+            .unwrap_or_else(|_| root.clone());
+        let temp = crate::agent::session_of(app, key)
+            .map(|id| session_temp(&std::env::temp_dir().join("claude"), &id))
+            .unwrap_or_default();
+        Ok(Self { root, cwd, temp })
+    }
+
+    /// Le fichier peut-il partir vers le téléphone ? Voir `inside`.
+    fn sendable(&self, path: &Path) -> bool {
+        inside(&self.root, path) || self.temp.iter().any(|t| inside(t, path))
+    }
+}
+
+/// Les dossiers temporaires d'une session : Claude Code range les siens dans
+/// `<temp>/claude/<dossier>/<session>/`. La session n'est jamais qu'un nom.
+fn session_temp(base: &Path, session: &str) -> Vec<PathBuf> {
+    if session.is_empty() || !session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Vec::new();
+    }
+    subdirs(base).into_iter().map(|d| d.join(session)).filter(|d| d.is_dir()).collect()
+}
+
+fn subdirs(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .collect()
+}
+
+/// Un chemin tel qu'un agent l'écrit, ramené à un fichier qui existe.
 ///
-/// L'agent écrit `captures/rive2/apres.png` : relatif à **son** dossier, qui
-/// est la racine du projet. Sans le projet, un chemin relatif ne désigne rien
-/// — on le rend tel quel, et c'est le disque qui dira qu'il n'existe pas.
-/// `file://` est toléré : certains agents l'écrivent pour faire « lien ».
-pub(crate) fn resolve(
-    store: &SharedStore,
-    project_id: Option<&str>,
-    raw: &str,
-) -> Result<std::path::PathBuf, String> {
-    let mut s = raw.trim();
-    if let Some(rest) = s.strip_prefix("file:///") {
-        s = rest;
-    } else if let Some(rest) = s.strip_prefix("file://") {
-        s = rest;
+/// Tel quel d'abord, puis ses `%20` décodés : un lien Markdown en porte, un nom
+/// de fichier aussi, parfois.
+pub(crate) fn find(places: &Places, raw: &str) -> Option<PathBuf> {
+    let raw = raw.trim();
+    let mut bare = raw.strip_prefix("file://").unwrap_or(raw);
+    // `/C:/…` : ce qui reste de `file:///C:/…`.
+    if let [b'/', drive, b':', ..] = bare.as_bytes() {
+        if drive.is_ascii_alphabetic() {
+            bare = &bare[1..];
+        }
     }
-    let p = std::path::PathBuf::from(s);
-    if p.is_absolute() {
-        return Ok(p);
+    find_plain(places, bare).or_else(|| find_plain(places, &decoded(bare)?))
+}
+
+/// Les `%20` d'une adresse, décodés. `None` s'il n'y en a pas.
+fn decoded(s: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut rest = s.as_bytes();
+    while let [b, tail @ ..] = rest {
+        let hex = |i: usize| tail.get(i).and_then(|c| (*c as char).to_digit(16));
+        rest = match (b, hex(0), hex(1)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push((h * 16 + l) as u8);
+                &tail[2..]
+            }
+            _ => {
+                out.push(*b);
+                tail
+            }
+        };
     }
-    match project_id {
-        Some(id) => Ok(crate::projects::root_of(store, id)?.join(s.trim_start_matches("./"))),
-        None => Ok(p),
+    (out.len() != s.len()).then(|| String::from_utf8(out).ok()).flatten()
+}
+
+/// Dans l'ordre : absolu ; depuis le dossier de la conversation ; depuis la
+/// racine ; depuis un seul de ses dossiers (l'agent a pu changer de dossier en
+/// route) ; enfin là où les agents rangent leurs images. **Deux fichiers
+/// différents possibles, c'est aucun** : mieux vaut « introuvable » que la
+/// mauvaise image.
+fn find_plain(places: &Places, raw: &str) -> Option<PathBuf> {
+    let there = |p: PathBuf| p.is_file().then_some(p);
+    let path = PathBuf::from(raw);
+    if path.is_absolute() {
+        return there(path);
     }
+    // `/c/Users/…` : la même chose, écrite par un shell Git Bash.
+    #[cfg(windows)]
+    if let [b'/', drive, b'/', ..] = raw.as_bytes() {
+        if drive.is_ascii_alphabetic() {
+            if let Some(p) = there(PathBuf::from(format!("{}:{}", *drive as char, &raw[2..]))) {
+                return Some(p);
+            }
+        }
+    }
+    if places.root.as_os_str().is_empty() {
+        return there(path);
+    }
+    // Une barre en tête ferait oublier la racine à `join`.
+    let rel = raw.trim_start_matches("./").trim_start_matches(".\\").trim_start_matches(['/', '\\']);
+    if rel.is_empty() {
+        return None;
+    }
+    if let Some(p) = there(places.cwd.join(rel)).or_else(|| there(places.root.join(rel))) {
+        return Some(p);
+    }
+
+    let wanted: Vec<String> = rel.split(['/', '\\']).filter(|s| *s != ".").map(str::to_lowercase).collect();
+    if wanted.iter().any(|s| s == "..") {
+        return None;
+    }
+    if wanted.len() > 1 {
+        let below = subdirs(&places.root)
+            .into_iter()
+            .chain(subdirs(&places.root.join("worktrees")))
+            .filter_map(|d| there(d.join(rel)))
+            .collect();
+        if let Some(p) = only(below) {
+            return Some(p);
+        }
+    }
+
+    let mut found = Vec::new();
+    let mut left = SEARCH_MAX;
+    for dir in &places.temp {
+        search(dir, &wanted, SEARCH_DEPTH, &mut left, &mut found);
+    }
+    let mut bases = vec![&places.cwd];
+    if places.cwd != places.root {
+        bases.push(&places.root);
+    }
+    for base in bases {
+        for dir in IMAGE_DIRS {
+            search(&base.join(dir), &wanted, SEARCH_DEPTH, &mut left, &mut found);
+        }
+    }
+    // Arrêtée avant la fin, la recherche ne sait pas si l'image est la seule.
+    if left == 0 {
+        return None;
+    }
+    only(found)
+}
+
+/// Là où les agents, les captures et les process écrivent des images.
+const IMAGE_DIRS: [&str; 5] =
+    [".better-vibes/captures", ".better-vibes/attachments", ".better-vibes/runs", "captures", "runs"];
+const SEARCH_DEPTH: usize = 6;
+/// Des entrées de dossier : de quoi couvrir des mois de captures sans figer.
+const SEARCH_MAX: usize = 20_000;
+
+/// Les fichiers sous `dir` dont le chemin finit par `wanted`, sans la casse.
+fn search(dir: &Path, wanted: &[String], depth: usize, left: &mut usize, found: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if *left == 0 {
+            return;
+        }
+        *left -= 1;
+        let Ok(kind) = e.file_type() else { continue };
+        let path = e.path();
+        if kind.is_dir() {
+            let name = e.file_name();
+            if depth > 0 && name != "node_modules" && name != ".git" && name != "target" {
+                search(&path, wanted, depth - 1, left, found);
+            }
+        } else if kind.is_file()
+            && path
+                .components()
+                .rev()
+                .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+                .take(wanted.len())
+                .eq(wanted.iter().rev().cloned())
+        {
+            found.push(path);
+        }
+    }
+}
+
+/// Le seul candidat — des copies à l'octet près n'en font qu'un.
+fn only(found: Vec<PathBuf>) -> Option<PathBuf> {
+    let mut rest = found.into_iter();
+    let first = rest.next()?;
+    let mut bytes = None;
+    for other in rest {
+        let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
+        if size(&first) != size(&other) {
+            return None;
+        }
+        let mine = bytes.get_or_insert_with(|| std::fs::read(&first).ok());
+        if mine.is_none() || *mine != std::fs::read(&other).ok() {
+            return None;
+        }
+    }
+    Some(first)
 }
 
 /// Une image du projet, prête à partir vers le téléphone.
@@ -199,30 +385,28 @@ const PHONE_QUALITY: u8 = 70;
 /// relire le même fil cent fois ne l'envoie qu'une.
 #[tauri::command]
 pub async fn image_for_phone(
-    store: tauri::State<'_, SharedStore>,
+    app: AppHandle,
     project_id: String,
     path: String,
     bytes: bool,
+    conversation: Option<String>,
 ) -> Result<Option<PhoneImage>, String> {
-    let path = resolve(&store, Some(&project_id), &path)?;
-    if !showable(&path) {
+    if !showable(Path::new(&path)) {
         return Err("not an image".into());
     }
-    let Some(key) = phone_key(&path) else {
-        return Ok(None);
-    };
-    let root = crate::projects::root_of(&store, &project_id)?;
-    if !inside(&root, &path) {
-        return Err(OUTSIDE.into());
-    }
-    if !bytes {
-        return Ok(Some(PhoneImage { key, data: String::new() }));
-    }
     tauri::async_runtime::spawn_blocking(move || {
-        Ok(Some(PhoneImage {
-            key,
-            data: crate::captures::base64(&phone_jpeg(&path)?),
-        }))
+        let places = Places::of(&app, &project_id, conversation.as_deref())?;
+        let Some(path) = find(&places, &path) else {
+            return Ok(None);
+        };
+        let Some(key) = phone_key(&path) else {
+            return Ok(None);
+        };
+        if !places.sendable(&path) {
+            return Err(OUTSIDE.into());
+        }
+        let data = if bytes { crate::captures::base64(&phone_jpeg(&path)?) } else { String::new() };
+        Ok(Some(PhoneImage { key, data }))
     })
     .await
     .map_err(|e| format!("image interrupted: {e}"))?
@@ -237,7 +421,8 @@ const OUTSIDE: &str = "outside project";
 /// piégé peut lui faire écrire le chemin d'un scan dans le dossier personnel.
 /// Au PC, la vignette ne sort pas de la machine ; vers le téléphone, elle
 /// partirait sur Supabase sans que personne l'ait décidé. On n'envoie donc que
-/// ce qui est déjà dans le dépôt.
+/// ce qui est déjà dans le dépôt, ou dans le dossier temporaire que l'agent de
+/// cette conversation a reçu pour y écrire (`Places::sendable`).
 pub(crate) fn inside(root: &std::path::Path, path: &std::path::Path) -> bool {
     match (std::fs::canonicalize(root), std::fs::canonicalize(path)) {
         (Ok(r), Ok(p)) => p.starts_with(r),
@@ -307,6 +492,63 @@ mod tests {
         let back = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((back.width(), back.height()), (1280, 853));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn finds_what_an_agent_names() {
+        let base = std::env::temp_dir().join(format!("bv-find-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        let root = base.join("projet");
+        let put = |p: &str, text: &str| {
+            let f = base.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, text).unwrap();
+            f
+        };
+        let ici = put("projet/worktrees/w/shots/ici.png", "wt");
+        put("projet/shots/ici.png", "racine");
+        let racine = put("projet/shots/racine.png", "r");
+        let capture = put("projet/.better-vibes/captures/x/foo.png", "foo");
+        let run = put("projet/.better-vibes/runs/t/rendu.png", "run");
+        put("projet/.better-vibes/captures/a/deux.png", "1");
+        put("projet/.better-vibes/captures/b/deux.png", "2");
+        put("projet/.better-vibes/captures/a/copie.png", "=");
+        put("projet/.better-vibes/captures/b/copie.png", "=");
+        let espace = put("projet/shots/un deux.png", "e");
+        let depot = put("projet/app/out/d.png", "d");
+        put("projet/ailleurs/perdu.png", "p");
+        let brouillon = put("tmp/claude/h/abc-1/scratchpad/brouillon.png", "s");
+        put("tmp/claude/h/abc-2/scratchpad/autre.png", "s");
+        let dehors = put("dehors.png", "o");
+
+        let temp = session_temp(&base.join("tmp/claude"), "abc-1");
+        assert_eq!(temp.len(), 1);
+        assert!(session_temp(&base.join("tmp/claude"), "..").is_empty());
+        let places = Places { cwd: root.join("worktrees/w"), root: root.clone(), temp };
+        let same = |raw: &str, want: &Path| {
+            let got = find(&places, raw).unwrap_or_else(|| panic!("introuvable : {raw}"));
+            assert_eq!(std::fs::canonicalize(got).unwrap(), std::fs::canonicalize(want).unwrap(), "{raw}");
+        };
+        same("shots/ici.png", &ici);
+        same("./shots/racine.png", &racine);
+        same(".better-vibes/captures/x/foo.png", &capture);
+        same("captures/x/foo.png", &capture);
+        same("foo.png", &capture);
+        same("FOO.png", &capture);
+        same("rendu.png", &run);
+        same("out/d.png", &depot);
+        same("shots/un%20deux.png", &espace);
+        same("brouillon.png", &brouillon);
+        same(&dehors.to_string_lossy(), &dehors);
+        same(&format!("file:///{}", dehors.to_string_lossy().replace('\\', "/").trim_start_matches('/')), &dehors);
+        assert!(find(&places, "copie.png").is_some());
+        for absent in ["deux.png", "autre.png", "perdu.png", "rien.png", "x/rien.png", "../../x/foo.png", "/"] {
+            assert_eq!(find(&places, absent), None, "{absent}");
+        }
+        assert!(places.sendable(&capture) && places.sendable(&brouillon));
+        assert!(!places.sendable(&dehors));
+        assert!(!places.sendable(&base.join("tmp/claude/h/abc-2/scratchpad/autre.png")));
+        std::fs::remove_dir_all(&base).ok();
     }
 
     /// Les vraies captures d'un projet, quand on en désigne un :

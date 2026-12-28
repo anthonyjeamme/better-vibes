@@ -206,8 +206,8 @@ export default function Shots({ img }: { img: { p: string; s?: string; far?: tru
             <div key={i.p} className="shot-lost">
               <ImageOff size={13} strokeWidth={1.75} />
               {/* Hors du projet, le poste ne l'envoie pas : elle reste sur le PC. */}
-              <span>{i.far ? "Hors du projet — visible sur le PC" : "Image introuvable"}</span>
-              <code>{nameOf(i.p)}</code>
+              <span>{i.far ? "Hors du projet — visible sur le PC :" : "Image introuvable :"}</span>
+              <code>{i.p}</code>
             </div>
           );
         }
@@ -215,6 +215,7 @@ export default function Shots({ img }: { img: { p: string; s?: string; far?: tru
           <button
             key={i.p}
             className="shot"
+            data-shot-path={i.p}
             data-shot-url={url}
             data-shot-name={nameOf(i.p)}
             onClick={(e) =>

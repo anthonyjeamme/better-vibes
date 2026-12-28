@@ -263,9 +263,14 @@
   color: var(--text-muted);
   font-size: 0.9em;
 
+  // Le chemin entier : c'est lui qui dit ce que l'agent a voulu montrer.
   code {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  > span,
+  > svg {
+    flex: none;
   }
 }

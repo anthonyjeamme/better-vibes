@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronLeft, ChevronRight, Copy, ImageOff, X } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -20,15 +20,22 @@ const cn = getClassName(styles);
 const cache = new Map<string, Promise<string>>();
 
 /**
- * `projectId` : un chemin relatif — celui qu'un agent écrit, `captures/a.png` —
- * se lit depuis la racine de ce projet. Sans lui, seul un chemin absolu mène
- * quelque part.
+ * La conversation dont on lit le fil. Un chemin s'y comprend depuis **son**
+ * dossier de travail, et un nom seul se cherche aussi dans ses fichiers
+ * temporaires — d'où le contexte : la vignette est à cinq composants du fil.
  */
-function load(path: string, max: number, projectId?: string): Promise<string> {
-  const key = `${max}|${projectId ?? ""}|${path}`;
+export const ShotConversation = createContext<string | undefined>(undefined);
+
+/**
+ * `projectId` : un chemin relatif — celui qu'un agent écrit, `captures/a.png` —
+ * se lit depuis ce projet (`find`, côté Rust). Sans lui, seul un chemin absolu
+ * mène quelque part.
+ */
+function load(path: string, max: number, projectId?: string, conversation?: string): Promise<string> {
+  const key = `${max}|${projectId ?? ""}|${conversation ?? ""}|${path}`;
   let p = cache.get(key);
   if (!p) {
-    p = invoke<string>("file_thumb", { path, max, projectId });
+    p = invoke<string>("file_thumb", { path, max, projectId, conversation });
     cache.set(key, p);
     // A failure isn't kept: the file may appear later, and a poisoned entry
     // would make it invisible for the rest of the session.
@@ -89,23 +96,20 @@ function Peek({
   path,
   from,
   projectId,
-}: {
-  path: string;
-  from: DOMRect;
-  projectId?: string;
-}) {
+  conversation,
+}: Pic & { from: DOMRect }) {
   const [src, setSrc] = useState("");
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let dead = false;
-    void load(path, PEEK, projectId)
+    void load(path, PEEK, projectId, conversation)
       .then((d) => !dead && setSrc(d))
       .catch(() => {});
     return () => {
       dead = true;
     };
-  }, [path, projectId]);
+  }, [path, projectId, conversation]);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -152,7 +156,7 @@ function Peek({
 
 
 /** Une image de la visionneuse : ce qu'il faut pour la relire. */
-type Pic = { path: string; projectId?: string };
+type Pic = { path: string; projectId?: string; conversation?: string };
 
 /**
  * Le défilant qui contient la vignette — le fil, ou sa case dans la grille.
@@ -181,7 +185,7 @@ function galleryFrom(el: Element, self: Pic): { pics: Pic[]; at: number } {
     const path = n.dataset.shot!;
     if (seen.has(path)) continue;
     seen.add(path);
-    pics.push({ path, projectId: n.dataset.shotProject || undefined });
+    pics.push({ path, projectId: n.dataset.shotProject || undefined, conversation: n.dataset.shotConversation || undefined });
   }
   const at = pics.findIndex((p) => p.path === self.path);
   return at < 0 ? { pics: [self], at: 0 } : { pics, at };
@@ -206,23 +210,23 @@ function Viewer({ pics, start, onClose }: { pics: Pic[]; start: number; onClose:
   useEffect(() => {
     let dead = false;
     // La vignette d'abord si elle est là (déjà en cache), la pleine taille ensuite.
-    void load(pic.path, 300, pic.projectId)
+    void load(pic.path, 300, pic.projectId, pic.conversation)
       .then((d) => !dead && setShown((s) => (s?.path === pic.path ? s : { path: pic.path, src: d })))
       .catch(() => {});
-    void load(pic.path, 2000, pic.projectId)
+    void load(pic.path, 2000, pic.projectId, pic.conversation)
       .then((d) => !dead && setShown({ path: pic.path, src: d }))
       .catch(() => {});
     // Les voisines se préparent pendant qu'on regarde celle-ci.
     if (many) {
       for (const d of [1, -1]) {
         const n = pics[(at + d + pics.length) % pics.length];
-        void load(n.path, 2000, n.projectId).catch(() => {});
+        void load(n.path, 2000, n.projectId, n.conversation).catch(() => {});
       }
     }
     return () => {
       dead = true;
     };
-  }, [at, pic.path, pic.projectId]);
+  }, [at, pic.path, pic.projectId, pic.conversation]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -342,6 +346,7 @@ export default function Shot({
    */
   onRemove?: () => void;
 }) {
+  const conversation = useContext(ShotConversation);
   const [src, setSrc] = useState("");
   /** Le fichier n'a pas pu être lu : absent, ou pas une image. */
   const [lost, setLost] = useState(false);
@@ -393,7 +398,7 @@ export default function Shot({
   /** The full size takes over: two pictures of the same thing is one too many. */
   const enlarge = (e: React.MouseEvent) => {
     leave();
-    setGallery(galleryFrom(e.currentTarget, { path, projectId }));
+    setGallery(galleryFrom(e.currentTarget, { path, projectId, conversation }));
   };
 
   /**
@@ -416,7 +421,7 @@ export default function Shot({
    * dans un `ClipboardItem`. On a exactement ce qu'il faut sous la main.
    */
   const copy = async () => {
-    const url = await load(path, 2000, projectId);
+    const url = await load(path, 2000, projectId, conversation);
     const pixels = await (await fetch(url)).blob();
     await navigator.clipboard.write([
       new ClipboardItem({
@@ -437,13 +442,13 @@ export default function Shot({
   useEffect(() => {
     let dead = false;
     setLost(false);
-    void load(path, 300, projectId)
+    void load(path, 300, projectId, conversation)
       .then((d) => !dead && setSrc(d))
       .catch(() => !dead && setLost(true));
     return () => {
       dead = true;
     };
-  }, [path, projectId]);
+  }, [path, projectId, conversation]);
 
   // Nothing while it decodes: a broken frame that then fills in is worse than a
   // beat of nothing, and the beat is short.
@@ -459,8 +464,8 @@ export default function Shot({
     return (
       <span {...cn("lost")} title={path}>
         <ImageOff size={13} strokeWidth={1.75} />
-        <span>{translate("shot.missing")}</span>
-        <code>{niceName(path)}</code>
+        <span>{translate("shot.missing")} :</span>
+        <code>{path}</code>
       </span>
     );
   }
@@ -480,6 +485,7 @@ export default function Shot({
             {...cn("pillBody")}
             data-shot={path}
             data-shot-project={projectId}
+            data-shot-conversation={conversation}
             onClick={enlarge}
             onPointerEnter={rest}
             onPointerLeave={leave}
@@ -498,6 +504,7 @@ export default function Shot({
           {...cn("Shot")}
           data-shot={path}
           data-shot-project={projectId}
+          data-shot-conversation={conversation}
           onClick={enlarge}
           onContextMenu={menu.open}
           onPointerEnter={rest}
@@ -508,7 +515,7 @@ export default function Shot({
       )}
       {menu.portal}
 
-      {at && !open && <Peek path={path} from={at} projectId={projectId} />}
+      {at && !open && <Peek path={path} from={at} projectId={projectId} conversation={conversation} />}
 
       {gallery && (
         <Viewer pics={gallery.pics} start={gallery.at} onClose={() => setGallery(null)} />

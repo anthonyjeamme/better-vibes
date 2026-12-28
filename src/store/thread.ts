@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { links, projectRows, remote } from "./remote";
 import { castActivity } from "./activityCast";
-import { imagePaths } from "../lib/agentImages";
+import { fixImageLinks, imagePaths } from "../lib/agentImages";
 import { LateLink } from "../lib/lateLink";
 import type { ToolEvent } from "../agentIpc";
 
@@ -82,13 +82,13 @@ async function load(conversation: string, project: string): Promise<Item[]> {
 
 /**
  * Une image nommée par l'agent, telle que le téléphone la reçoit : le chemin
- * écrit (`p`), et sa copie dans le seau (`s`). Sans `s`, le fichier n'existe
- * pas sur le poste — le téléphone le dit au lieu d'afficher un lien mort.
+ * écrit (`p`), et sa copie dans le seau (`s`). Sans `s`, le fichier est
+ * introuvable sur le poste — le téléphone le dit au lieu d'afficher un lien mort.
  */
 interface Img {
   p: string;
   s?: string;
-  /** Hors du projet : jamais envoyée — voir `inside`, côté Rust. */
+  /** Hors du projet et des fichiers de la session : jamais envoyée — voir `inside`, côté Rust. */
   far?: true;
 }
 
@@ -125,6 +125,7 @@ function bytesOf(b64: string): Uint8Array {
 async function images(
   project: string,
   row: string,
+  conversation: string,
   items: Item[]
 ): Promise<Map<Item, Img[]>> {
   const out = new Map<Item, Img[]>();
@@ -133,7 +134,7 @@ async function images(
     .filter((i) => i.k === "agent")
     .map((item) => ({ item, paths: imagePaths(item.t) }))
     .filter((l) => l.paths.length > 0);
-  const sent = await sendImages(project, row, lists.map((l) => l.paths));
+  const sent = await sendImages(project, row, lists.map((l) => l.paths), conversation);
   sent?.forEach((list, i) => out.set(lists[i].item, list));
   return out;
 }
@@ -143,7 +144,12 @@ async function images(
  * liste demandée, et efface celles d'avant que plus rien ne nomme.
  * `null` : pas de compte relié.
  */
-export async function sendImages(project: string, row: string, lists: string[][]): Promise<Img[][] | null> {
+export async function sendImages(
+  project: string,
+  row: string,
+  lists: string[][],
+  conversation?: string
+): Promise<Img[][] | null> {
   const c = remote.client();
   const root = await folderOf();
   if (!c || !root) return null;
@@ -167,6 +173,7 @@ export async function sendImages(project: string, row: string, lists: string[][]
           projectId: project,
           path: p,
           bytes: false,
+          conversation,
         });
         if (!meta) {
           list.push({ p });
@@ -178,6 +185,7 @@ export async function sendImages(project: string, row: string, lists: string[][]
             projectId: project,
             path: p,
             bytes: true,
+            conversation,
           });
           if (!img) {
             list.push({ p });
@@ -232,7 +240,7 @@ async function write(conversation: string, shown: Item[], reply?: string) {
   const c = remote.client();
   const l = links.get(conversation);
   if (!c || !l) return;
-  const imgs = await images(l.project, l.row, shown).catch((e) => {
+  const imgs = await images(l.project, l.row, conversation, shown).catch((e) => {
     console.warn("[thread] images", e);
     return new Map<Item, Img[]>();
   });
@@ -243,7 +251,7 @@ async function write(conversation: string, shown: Item[], reply?: string) {
       ...(reply ? { last_reply: tail(reply, REPLY_MAX) } : {}),
       transcript: shown.map((i) => {
         const img = imgs.get(i);
-        return { ...i, t: i.k === "agent" ? tail(i.t, ITEM_MAX) : i.t.slice(0, ITEM_MAX), ...(img?.length ? { img } : {}) };
+        return { ...i, t: i.k === "agent" ? tail(fixImageLinks(i.t), ITEM_MAX) : i.t.slice(0, ITEM_MAX), ...(img?.length ? { img } : {}) };
       }),
       updated_at: new Date().toISOString(),
     })

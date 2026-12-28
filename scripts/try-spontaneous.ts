@@ -8,6 +8,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
 import { LateLink } from "../src/lib/lateLink.ts";
 import { CatchUp } from "../src/lib/catchUp.ts";
+import { fixImageLinks, imagePaths } from "../src/lib/agentImages.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "bv-turns-"));
 const file = join(dir, "transcript.json");
@@ -66,7 +67,7 @@ const agentIpc = new Proxy({
 });
 const warnings: unknown[] = [];
 const env = {
-  agentIpc, console: { warn: (...args: unknown[]) => warnings.push(args) }, LateLink, CatchUp, COLD_TTL: 0, MAIN: key, errorText: (e: Error) => e.message ?? String(e),
+  agentIpc, console: { warn: (...args: unknown[]) => warnings.push(args) }, LateLink, CatchUp, fixImageLinks, imagePaths, COLD_TTL: 0, MAIN: key, errorText: (e: Error) => e.message ?? String(e),
   localStorage: { getItem: () => null, setItem() {} },
   listen: async () => {}, subscribe() {}, planSpent() {},
   links: new Map([[key, { project: "p", row: id }]]), remote: { client: () => db },

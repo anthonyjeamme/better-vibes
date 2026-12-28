@@ -100,6 +100,7 @@ export default function Conversation({
 
         <Stream
           entries={s.entries}
+          conversation={thread}
           projectId={projectId}
           from={s.dropped}
           live={s.inFlight > 0}
