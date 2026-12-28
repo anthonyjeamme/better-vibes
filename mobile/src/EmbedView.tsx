@@ -151,6 +151,9 @@ export default function EmbedView({ source, project, button = false }: { source:
                   téléphone est sur le même Wi-Fi.
                 </p>
               )}
+              {button && typeof page !== "string" && page.identity && (
+                <p>À ouvrir avec l'identité « {page.identity} », qui n'existe que sur le PC.</p>
+              )}
               {account && (
                 <p>Connecte-toi toi-même : le compte « {account} » n'est rempli tout seul que sur le PC.</p>
               )}

@@ -412,6 +412,8 @@ fn tools(
 }
 
 fn all_tools() -> Value {
+    // Le même paramètre pour tous les outils du navigateur.
+    let identity = json!({ "type": "string", "description": "l'identité (une session à part : « Admin », « Office »…) dont prendre la page ; la situation les liste. Reste valable ensuite. Vide au départ : celle par défaut. Chacune garde sa page : passer de l'une à l'autre ne perd rien" });
     json!([
         {
             "name": "services_list",
@@ -554,11 +556,12 @@ fn all_tools() -> Value {
         },
         {
             "name": "browser_open",
-            "description": "Ouvre une adresse dans le navigateur intégré du projet et rend ce que la page montre : textes, liens, boutons et champs, ceux qu'on manipule portant une référence (e12). C'est une page à toi, dans le même profil que le navigateur de l'humain : là où il est connecté, tu l'es aussi — donc ce que tu y fais est réel, et fait en son nom. Pour l'adresse d'un service, prends celle de services_list.",
+            "description": "Ouvre une adresse dans le navigateur intégré du projet et rend ce que la page montre : textes, liens, boutons et champs, ceux qu'on manipule portant une référence (e12). Avec `identity`, dans les sessions de cette identité. C'est une page à toi, dans le même profil que le navigateur de l'humain : là où il est connecté, tu l'es aussi — donc ce que tu y fais est réel, et fait en son nom. Pour l'adresse d'un service, prends celle de services_list.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "url": { "type": "string", "description": "l'adresse entière, http ou https" },
+                    "identity": identity,
                     "device": { "type": "string", "enum": ["ordinateur", "iphone", "android", "tablette"], "description": "se présenter comme cet appareil : taille, tactile, densité et nom du navigateur. Ordinateur au départ ; reste valable ensuite" },
                     "width": { "type": "number", "description": "une autre largeur, en pixels. Seule et sous 600, c'est un iPhone de cette largeur" }
                 },
@@ -573,7 +576,8 @@ fn all_tools() -> Value {
                 "properties": {
                     "find": { "type": "string", "description": "ne garder que ce qui contient ce texte, et ce qui le situe" },
                     "actions_only": { "type": "boolean", "description": "seulement ce qui se manipule" },
-                    "wait_for": { "type": "string", "description": "attendre d'abord que ce texte apparaisse, 15 secondes au plus" }
+                    "wait_for": { "type": "string", "description": "attendre d'abord que ce texte apparaisse, 15 secondes au plus" },
+                    "identity": identity
                 },
                 "additionalProperties": false
             }
@@ -588,7 +592,8 @@ fn all_tools() -> Value {
                     "target": { "type": "string", "description": "la référence (e12), ou le texte exact et visible du bouton, du lien, du champ. Facultatif pour scroll et press" },
                     "text": { "type": "string", "description": "type : le texte. select : le choix. press : Enter, Escape, Tab, ArrowDown… scroll : up pour remonter" },
                     "submit": { "type": "boolean", "description": "type : appuyer sur Entrée ensuite" },
-                    "accept_dialog": { "type": "boolean", "description": "répondre oui si la page demande une confirmation. Sinon c'est non, et on te le dit" }
+                    "accept_dialog": { "type": "boolean", "description": "répondre oui si la page demande une confirmation. Sinon c'est non, et on te le dit" },
+                    "identity": identity
                 },
                 "required": ["action"], "additionalProperties": false
             }
@@ -598,7 +603,7 @@ fn all_tools() -> Value {
             "description": "Photographie la page ouverte : pour juger un rendu, ou montrer le résultat à l'humain. Rend l'image et son chemin.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "full_page": { "type": "boolean", "description": "toute la page, pas seulement l'écran" } },
+                "properties": { "full_page": { "type": "boolean", "description": "toute la page, pas seulement l'écran" }, "identity": identity },
                 "additionalProperties": false
             }
         },
@@ -607,7 +612,7 @@ fn all_tools() -> Value {
             "description": "Les erreurs de la page ouverte : console, exceptions, requêtes échouées, boîtes de dialogue.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "all": { "type": "boolean", "description": "tous les messages, pas seulement les erreurs" } },
+                "properties": { "all": { "type": "boolean", "description": "tous les messages, pas seulement les erreurs" }, "identity": identity },
                 "additionalProperties": false
             }
         },
@@ -616,8 +621,8 @@ fn all_tools() -> Value {
             "description": "Connecte ta page avec un compte du coffre du projet : Better Vibes remplit le formulaire lui-même, tu ne vois jamais le mot de passe. Si la session est déjà ouverte, rien n'est tapé. À n'appeler que si la page te demande de te connecter. Respecte la consigne de l'humain rendue avec le compte. Ne demande jamais un mot de passe dans la conversation : s'il manque un compte, l'humain l'ajoute dans Réglages du projet > Aperçu.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "account": { "type": "string", "description": "le nom du compte ; la situation les liste" } },
-                "required": ["account"], "additionalProperties": false
+                "properties": { "account": { "type": "string", "description": "le nom du compte ; la situation les liste. Facultatif dans une identité liée à un compte : c'est le sien, et aucun autre" }, "identity": identity },
+                "additionalProperties": false
             }
         },
         {

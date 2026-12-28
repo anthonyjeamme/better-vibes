@@ -5,6 +5,8 @@ import getClassName from "../lib/classname";
 import { translate, useT } from "../i18n";
 import { bookmarks, sameUrl, useBookmarks } from "../store/bookmarks";
 import { previewTabs, usePreviewTabs } from "../store/previewTabs";
+import { useIdentities } from "../store/identities";
+import IdentityMark from "./IdentityMark";
 import TabStrip from "./TabStrip";
 import styles from "./PreviewTabs.module.scss";
 
@@ -49,6 +51,7 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
   const t = useT();
   const { tabs, active } = usePreviewTabs();
   const marks = useBookmarks();
+  const { list: who } = useIdentities(projectId);
 
   // This row lives in a different webview from the preview: it loads the list
   // for itself, or it would know no names at startup.
@@ -64,7 +67,14 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
   // front of you: one more tab for nothing. The project's addresses are what
   // you actually want at that moment, and they're written in the repo — so the
   // same for whoever opens it.
-  const open = () => void previewTabs.open("", projectId);
+  // It stays in the identity you are in, like Ctrl+T.
+  const open = () => void previewTabs.open("", projectId, tabs[active]?.identity);
+
+  /** Whose tab it is. With a single identity there is nothing to tell apart. */
+  const markOf = (id: string) => {
+    const one = who.length > 1 ? who.find((i) => i.id === id) : undefined;
+    return one && <IdentityMark identity={one} />;
+  };
 
   /**
    * What the generic row can't know: what you do with a page.
@@ -83,7 +93,7 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
         // opens the second, and the renaming that tells them apart.
         label: translate("preview.duplicateTab"),
         icon: <CopyPlus size={12} strokeWidth={1.75} />,
-        onSelect: () => void previewTabs.open(t.url, projectId),
+        onSelect: () => void previewTabs.open(t.url, projectId, t.identity),
       },
       {
         label: translate(kept ? "preview.removeBookmark" : "preview.addBookmark"),
@@ -118,9 +128,12 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
           marks.find((b) => sameUrl(b.url, t.url))?.title ?? ""
         ),
         title: t.url,
-        lead: t.loading ? (
-          <LoaderCircle {...cn("spin")} size={11} strokeWidth={2} />
-        ) : undefined,
+        lead: (t.loading || markOf(t.identity)) && (
+          <span {...cn("lead")}>
+            {t.loading && <LoaderCircle {...cn("spin")} size={11} strokeWidth={2} />}
+            {markOf(t.identity)}
+          </span>
+        ),
       }))}
       active={tabs[active]?.id ?? ""}
       onSelect={(id) => void previewTabs.select(id)}

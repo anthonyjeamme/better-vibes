@@ -42,7 +42,7 @@ export default function TestButton({ source, projectId }: { source: string; proj
       const url = pageOf(page, states);
       if (!url) throw new Error(t("embed.noAddress", { name: states[0]?.name ?? "" }));
       setStep(page.account ? t("tester.signing", { name: page.account }) : t("tester.opening"));
-      await invoke("browser_test", { url, title: page.title || url, projectId, account: page.account || null });
+      await invoke("browser_test", { url, title: page.title || url, projectId, account: page.account || null, identity: page.identity || null });
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -89,7 +89,8 @@ export default function TestButton({ source, projectId }: { source: string; proj
           {step ? <Loader size={14} strokeWidth={2} {...cn("spin")} /> : <Globe size={14} strokeWidth={2} />}
           {step || t("tester.open")}
         </button>
-        {!step && page.account && <span>{t("tester.as", { name: page.account })}</span>}
+        {!step && page.identity && <span>{t("tester.identity", { name: page.identity })}</span>}
+        {!step && page.account && !page.identity && <span>{t("tester.as", { name: page.account })}</span>}
       </div>
       {error && <p {...cn("error")}>{error}</p>}
     </div>

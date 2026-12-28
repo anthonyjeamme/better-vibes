@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { errorText } from "../agentIpc";
 import { useT } from "../i18n";
 import getClassName from "../lib/classname";
+import { VAULT_CHANGED } from "../store/identities";
 import styles from "./Vault.module.scss";
 
 const cn = getClassName(styles);
@@ -51,6 +52,8 @@ export default function Vault({ projectId }: { projectId: string }) {
     setError("");
     try {
       setList(await invoke<Entry[]>(cmd, { projectId, ...args }));
+      // Une identité liée à ce compte montre son nom, et s'il a été refusé.
+      window.dispatchEvent(new Event(VAULT_CHANGED));
       start(null);
     } catch (e) {
       setError(errorText(e));
@@ -157,36 +160,6 @@ export default function Vault({ projectId }: { projectId: string }) {
           {t("vault.add")}
         </button>
       )}
-      {error && <p {...cn("error")}>{error}</p>}
-    </div>
-  );
-}
-
-/** Tout effacer déconnecte de partout : deux clics, pas un. */
-export function ClearBrowser({ projectId }: { projectId: string }) {
-  const t = useT();
-  const [state, setState] = useState<"" | "ask" | "busy" | "done">("");
-  const [error, setError] = useState("");
-
-  const click = async () => {
-    if (state !== "ask") return setState("ask");
-    setState("busy");
-    setError("");
-    try {
-      await invoke("browser_clear", { projectId });
-      setState("done");
-    } catch (e) {
-      setError(errorText(e));
-      setState("");
-    }
-  };
-
-  return (
-    <div {...cn("Vault")}>
-      <button {...cn(":btn", ":sm", { danger: state === "ask" })} disabled={state === "busy"} onClick={() => void click()}>
-        {t(state === "ask" ? "browserData.confirm" : state === "busy" ? "browserData.busy" : "browserData.clear")}
-      </button>
-      {state === "done" && <p {...cn("done")}>{t("browserData.done")}</p>}
       {error && <p {...cn("error")}>{error}</p>}
     </div>
   );

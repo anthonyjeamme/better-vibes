@@ -130,6 +130,46 @@
   }
 }
 
+// Comme l'appareil : la pastille se voit, la liste se clique.
+.identity {
+  position: relative;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--text-faint);
+
+  &:hover,
+  &:focus-within {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+
+  select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  option,
+  optgroup {
+    background: var(--surface-1);
+    color: var(--text);
+  }
+}
+
+// Au-dessus de la page, jamais dessus : le trou rétrécit et la page descend.
+.naming {
+  flex: 0 0 auto;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
 // Une page est en route. Toujours là, pour que la page ne bouge pas d'un pixel
 // quand elle finit de charger.
 .progress {

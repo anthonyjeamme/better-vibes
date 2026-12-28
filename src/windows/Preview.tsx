@@ -19,13 +19,17 @@ import {
   Star,
   Trash2,
   TriangleAlert,
+  UserRound,
   Wand2,
   Waves,
   X,
 } from "lucide-react";
 import ContextMenu from "../components/ContextMenu";
 import PreviewHome from "../components/PreviewHome";
+import { IdentityForm } from "../components/Identities";
+import IdentityMark from "../components/IdentityMark";
 import { bookmarks, sameUrl, useBookmarks } from "../store/bookmarks";
+import { identityName, useIdentities } from "../store/identities";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
@@ -37,7 +41,7 @@ import styles from "./Preview.module.scss";
 
 const cn = getClassName(styles);
 
-/** Imitating a phone and voice annotation both need the Windows engine. */
+/** Imitating a phone, voice annotation and identities need the Windows engine. */
 const WINDOWS = navigator.userAgent.includes("Windows");
 
 /** Context of the designated point, as the injected script sends it. */
@@ -233,6 +237,12 @@ export default function Preview({
   /** A fresh tab: no page laid down, the frame is ours. */
   const home = tabs[active]?.home ?? false;
   const loading = tabs[active]?.loading ?? false;
+  const { list: who } = useIdentities(projectId);
+  const mine = who.find((i) => i.id === (tabs[active]?.identity ?? ""));
+  /** Naming a new identity: the page opens in it as soon as it exists. */
+  const [naming, setNaming] = useState(false);
+  /** The account that has just reopened an expired session. */
+  const [revived, setRevived] = useState("");
   const zoom = Math.round((tabs[active]?.zoom ?? 1) * 100);
 
   const [draft, setDraft] = useState(target);
@@ -379,6 +389,34 @@ export default function Preview({
       ),
     []
   );
+
+  // A session that expired and was reopened: said, because the page you get isn't
+  // the one the site had sent you to.
+  useEffect(
+    () =>
+      subscribe(
+        listen<{ account: string; error?: string }>("preview://revived", ({ payload }) => {
+          if (payload.error) setError(payload.error);
+          else setRevived(payload.account);
+        })
+      ),
+    []
+  );
+  useEffect(() => {
+    if (!revived) return;
+    const timer = setTimeout(() => setRevived(""), 6000);
+    return () => clearTimeout(timer);
+  }, [revived]);
+
+  /** What the identity list asks for: `switch:`, `beside:` or `new:`, then whose. */
+  const pickIdentity = (what: string) => {
+    if (what === "create") return setNaming(true);
+    const [verb, id] = [what.slice(0, what.indexOf(":")), what.slice(what.indexOf(":") + 1)];
+    const tab = tabs[active]?.id;
+    if (!tab) return;
+    const done = verb === "new" ? previewTabs.open("", projectId, id) : previewTabs.become(tab, id, verb === "beside");
+    void done.catch((e) => setError(String(e)));
+  };
 
   const hole = useRef<HTMLDivElement>(null);
   const rec = useRef<MediaRecorder | null>(null);
@@ -970,6 +1008,59 @@ export default function Preview({
           )}
         </button>
 
+        {/* Whose sessions this page has. A native list, for the reason given at
+            the device's: ours would open under the page. */}
+        {WINDOWS && (
+          <label
+            {...cn("identity")}
+            title={t("identity.tab", { name: identityName(mine) })}
+          >
+            {mine && who.length > 1 ? (
+              <IdentityMark identity={mine} />
+            ) : (
+              <UserRound size={13} strokeWidth={1.75} />
+            )}
+            <select
+              aria-label={t("identity.tab", { name: identityName(mine) })}
+              value=""
+              onChange={(e) => {
+                pickIdentity(e.target.value);
+                e.target.blur();
+              }}
+            >
+              <option value="" hidden />
+              {who.length > 1 && (
+                <optgroup label={t("identity.switch")}>
+                  {who.filter((i) => i !== mine).map((i) => (
+                    <option key={i.id} value={`switch:${i.id}`}>
+                      {identityName(i)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {who.length > 1 && !home && (
+                <optgroup label={t("identity.duplicate")}>
+                  {who.filter((i) => i !== mine).map((i) => (
+                    <option key={i.id} value={`beside:${i.id}`}>
+                      {identityName(i)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {who.length > 1 && (
+                <optgroup label={t("identity.open")}>
+                  {who.map((i) => (
+                    <option key={i.id} value={`new:${i.id}`}>
+                      {identityName(i)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <option value="create">{t("identity.new")}</option>
+            </select>
+          </label>
+        )}
+
         {/* The star is placed **inside** the field, on the right. It's the place
             every browser gives it, and it is the right one: setting a page aside
             talks about the address, not about the window. */}
@@ -1120,6 +1211,18 @@ export default function Preview({
 
       <div {...cn("progress", { on: loading })} />
 
+      {naming && (
+        <div {...cn("naming")}>
+          <IdentityForm
+            projectId={projectId}
+            onDone={(saved) => {
+              setNaming(false);
+              if (saved) pickIdentity(`${home ? "switch" : "beside"}:${saved.id}`);
+            }}
+          />
+        </div>
+      )}
+
       <div {...cn("middle")}>
         {/* The hole. Nothing we draw in it is visible while a page is laid over
             it — except on a fresh tab, which has none. */}
@@ -1263,6 +1366,13 @@ export default function Preview({
           <button {...cn("dismiss")} onClick={() => setError(null)}>
             fermer
           </button>
+        </div>
+      )}
+
+      {revived && (
+        <div {...cn("strip")}>
+          <Check size={12} strokeWidth={2.5} />
+          <span {...cn("last")}>{t("identity.revived", { name: revived })}</span>
         </div>
       )}
 

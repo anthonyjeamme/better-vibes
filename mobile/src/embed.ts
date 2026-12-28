@@ -36,6 +36,8 @@ export interface Embed {
   needs: Need[];
   /** Le compte du coffre avec lequel s'y connecter (bloc `tester` seulement). */
   account: string;
+  /** L'identité du navigateur où l'ouvrir (bloc `tester` seulement). */
+  identity: string;
 }
 
 /** Pourquoi un bloc ne se lit pas. L'écran en fait une phrase. */
@@ -113,6 +115,7 @@ export function readEmbed(source: string): Embed | Bad {
     height: size(o.height, 120, 2000),
     needs,
     account: text(o.account),
+    identity: text(o.identity),
   };
 }
 

@@ -452,6 +452,7 @@ const fr: Partial_<Catalogue> = {
   tester: {
     open: "Ouvrir dans le navigateur pour tester",
     as: "connecté avec « {name} »",
+    identity: "dans l'identité « {name} »",
     starting: "Lancement de {names}…",
     opening: "Ouverture…",
     signing: "Connexion avec « {name} »…",
@@ -475,13 +476,34 @@ const fr: Partial_<Catalogue> = {
     noteExample: "Compte de production : lecture seule, ne rien modifier.",
   },
 
+  identity: {
+    title: "Identités du navigateur",
+    hint: "Une identité est une session à part : ses connexions, ses cookies et son cache ne se mélangent pas aux autres. Deux comptes d'un même site restent ouverts côte à côte. Liée à un compte de connexion, elle se reconnecte toute seule quand sa session expire. L'agent peut prendre une identité par son nom.",
+    default: "Par défaut",
+    add: "Ajouter une identité",
+    new: "Nouvelle identité…",
+    create: "Créer",
+    name: "Nom",
+    nameExample: "Office Couserans",
+    color: "Couleur",
+    account: "Compte qui la reconnecte",
+    noAccount: "Aucun : je me connecte moi-même",
+    linked: "se reconnecte avec « {name} »",
+    paused: "Le site a refusé « {name} » : plus de reconnexion automatique. Vérifie le compte et enregistre-le pour réessayer.",
+    delete: "Supprimer",
+    confirm: "Supprimer avec ses sessions",
+    tab: "Identité de cet onglet : {name}",
+    switch: "Passer cet onglet en",
+    duplicate: "Ouvrir la même page en",
+    open: "Nouvel onglet en",
+    revived: "Connecté automatiquement avec « {name} ».",
+  },
+
   browserData: {
-    title: "Données de navigation",
-    hint: "Le navigateur intégré garde les connexions, les cookies et le cache de ce projet, à part des autres projets. L'agent se sert des mêmes.",
-    clear: "Effacer les données de navigation",
-    confirm: "Tout effacer et déconnecter partout",
+    clear: "Effacer les données",
+    confirm: "Effacer et déconnecter",
     busy: "Effacement…",
-    done: "Effacé. Une page encore ouverte se recharge pour en tenir compte.",
+    done: "Données de « {name} » effacées. Recharge une page encore ouverte pour en tenir compte.",
   },
 
   embed: {

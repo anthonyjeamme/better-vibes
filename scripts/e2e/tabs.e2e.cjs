@@ -305,16 +305,16 @@ const site = http.createServer(async (q, r) => {
     await goTo("/appareil");
     const dev = await tab("/appareil");
     const reads = (re) => until(async () => re.test(await dev.locator("#p").innerText()), 8000);
-    await chrome.locator("select[aria-label]").selectOption("iphone");
+    await chrome.locator('select[aria-label^="Voir la page"]').selectOption("iphone");
     check("l'humain voit la page comme sur un iPhone", await reads(/^390\|844\|3\|5\|true\|iphone$/), await dev.locator("#p").innerText());
     await sleep(500);
     await shot("2-iphone");
     fs.writeFileSync(path.join(SHOTS, "tabs-3-iphone-page.png"), await dev.screenshot().catch(() => Buffer.alloc(0)));
-    await chrome.locator("select[aria-label]").selectOption("android");
+    await chrome.locator('select[aria-label^="Voir la page"]').selectOption("android");
     check("ou sur un Android", await reads(/^360\|800\|3\|5\|true\|android$/), await dev.locator("#p").innerText());
-    await chrome.locator("select[aria-label]").selectOption("");
+    await chrome.locator('select[aria-label^="Voir la page"]').selectOption("");
     check("et revient à l'ordinateur", await reads(/\|1(\.\d+)?\|0\|false\|autre$/), await dev.locator("#p").innerText());
-    await chrome.locator("select[aria-label]").selectOption("iphone");
+    await chrome.locator('select[aria-label^="Voir la page"]').selectOption("iphone");
     await reads(/iphone$/);
 
     // ── Les outils des agents.

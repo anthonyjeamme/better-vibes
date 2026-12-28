@@ -1,8 +1,6 @@
-Navigateur intégré, plus sûr : un site ne peut plus voir ni imiter ce que Better Vibes pose dans ses pages.
-« Se connecter avec Google » et les autres fenêtres de connexion s'ouvrent, et rendent la connexion à la page.
-Un bouton pour voir la page comme sur un iPhone, un Android ou une tablette. Les agents aussi peuvent le faire.
-L'icône de Better Vibes en haut à gauche du navigateur : un clic ramène la fenêtre du projet.
-Tes onglets reviennent quand tu rouvres le navigateur.
-Raccourcis (Ctrl+T, Ctrl+W, Ctrl+Maj+T, Ctrl+Tab, Ctrl+1 à 9, Ctrl+L), zoom, outils de développement (F12), et un signe quand une page charge.
-Les agents cliquent plus vite sur les pages animées, et ne disent plus « fait » quand un champ ou une page n'a pas répondu.
-Sur Mac, l'annotation vocale dans le navigateur est coupée pour l'instant.
+Navigateur intégré : des identités. Plusieurs comptes d'un même site, ouverts côte à côte, chacun avec sa session.
+Chaque onglet porte le nom et la couleur de son identité. On en change, ou on en crée une, à gauche de l'adresse.
+Liée à un compte du coffre, une identité se reconnecte seule quand sa session expire. Le mot de passe ne passe jamais par l'agent.
+Les agents peuvent ouvrir une page avec l'identité que tu nommes, et le bouton d'essai aussi.
+Effacer les données de navigation se fait identité par identité, dans les réglages du projet.
+Les identités sont sur Windows seulement pour l'instant.

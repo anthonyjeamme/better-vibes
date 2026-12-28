@@ -1,0 +1,138 @@
+.Identities {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+// La couleur et le nom, toujours ensemble : une couleur seule s'oublie.
+.mark {
+  flex: 0 0 auto;
+  max-width: 130px;
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--c);
+  color: var(--surface-0);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.what {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.link {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+
+  &:hover {
+    color: var(--text);
+  }
+}
+
+.danger,
+.danger:hover {
+  color: var(--danger);
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+
+  label {
+    display: flex;
+    flex: 1 1 170px;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  input,
+  select {
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface-0);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12.5px;
+
+    &:focus {
+      outline: none;
+      border-color: var(--n-600);
+    }
+  }
+}
+
+.hues {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+}
+
+.hue {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--c);
+
+  &.on {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+  }
+}
+
+.actions {
+  display: flex;
+  gap: 6px;
+}
+
+.done,
+.error {
+  margin: 0;
+  font-size: 12px;
+}
+.done {
+  color: var(--ok);
+}
+.error {
+  color: var(--danger);
+  white-space: pre-wrap;
+}

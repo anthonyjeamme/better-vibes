@@ -75,6 +75,37 @@ voir, ni remplacer un `fetch` dont il se servirait. Et il n'écoute que les gest
 Le canal est reposé à chaque page, parce que changer de site change de processus.
 `Runtime.enable` l'éviterait, mais une page sait le détecter.
 
+## Les identités
+
+Plusieurs comptes d'un même site, ouverts en même temps. Une identité est une
+session à part : son dossier de navigateur, donc ses cookies, son stockage, son
+cache. Celle par défaut (`id` vide) garde le dossier que le projet a toujours eu.
+Code : `src-tauri/src/identity.rs`, `src/components/Identities.tsx`. Essai :
+`scripts/e2e/identity.e2e.cjs`.
+
+- **Un onglet a l'identité de sa naissance.** Changer d'identité ferme sa page et
+  en ouvre une autre à la même place : ce qui y était saisi est perdu. Un lien, un
+  nouvel onglet et « Dupliquer » restent dans la même.
+- **Les agents** passent `identity` à n'importe quel outil `browser_*`. Une page
+  par identité et par conversation ; sans rien dire, ils restent dans la dernière.
+- **Le bloc `tester`** accepte `identity`. Un `account` seul s'ouvre dans
+  l'identité qui lui est liée, s'il y en a une.
+- **Effacer et supprimer** se font par identité. Supprimer ferme ses onglets.
+
+**Liée à un compte du coffre, elle se reconnecte seule** (`browser::reopen`), et
+revient à la page voulue. Les règles :
+
+- seulement quand la page est celle de connexion du compte. Un champ « mot de
+  passe » ailleurs (« changer mon mot de passe ») ne déclenche rien ;
+- un compte refusé n'est plus retenté, jusqu'à ce que l'humain réenregistre le
+  compte ou l'identité (`vault-refused.json`) ;
+- un autre compte que le sien ne s'y tape pas ;
+- passer par une adresse de déconnexion n'est pas une session qui expire. Un site
+  qui déconnecte sans changer d'adresse ne se distingue pas : là, on reconnecte.
+
+Le prix : un navigateur de plus en mémoire par identité ouverte. Windows seulement :
+ailleurs, les dossiers ne séparent pas les sessions.
+
 ## Le coffre
 
 Réglages du projet > Aperçu > Comptes de connexion. L'identifiant et le mot de
@@ -114,8 +145,9 @@ en ligne, ou servie sur le même Wi-Fi.
 
 ## Effacer les données de navigation
 
-Même écran. Cookies, sessions, stockage et cache du projet, pour l'humain et
-l'agent. Ni le coffre, ni les favoris, ni les autres projets.
+Même écran, sur la ligne de chaque identité. Ses cookies, sessions, stockage et
+cache, pour l'humain et l'agent. Ni le coffre, ni les favoris, ni les autres
+identités, ni les autres projets.
 
 ## Pour toucher à ce code
 

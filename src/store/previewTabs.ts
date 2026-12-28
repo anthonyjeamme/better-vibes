@@ -16,6 +16,8 @@ export interface Tab {
   zoom: number;
   /** The device it is shown as (`device.rs`). Empty: the window as it is. */
   device: string;
+  /** Whose sessions it has (`store/identities`). Empty: the default one. */
+  identity: string;
 }
 
 interface State {
@@ -65,12 +67,22 @@ export const previewTabs = {
     invoke("preview_tab_close", { label: previewLabel(), id }).catch(() => {}),
 
   /** An empty address = a fresh tab, opening on the project's bookmarks. */
-  open: (url: string, projectId: string) =>
+  open: (url: string, projectId: string, identity = "") =>
     invoke<string>("preview_tab_open", {
       label: previewLabel(),
       url,
       projectId,
+      identity,
     }),
+
+  /**
+   * Shows a tab's page as somebody else: in its place, or `beside` it.
+   *
+   * A page can't change cookie jar, so this closes one and opens another — what
+   * was typed in it is lost, as on a reload.
+   */
+  become: (id: string, identity: string, beside: boolean) =>
+    invoke("preview_tab_identity", { label: previewLabel(), id, identity, beside }),
 
   move: (id: string, to: number) =>
     invoke("preview_tab_move", { label: previewLabel(), id, to }).catch(

@@ -10,6 +10,10 @@
 //! l'onglet ni le clavier de personne, et il travaille quand aucune fenêtre
 //! n'est ouverte.
 //!
+//! **Une page par identité.** Un projet peut avoir plusieurs identités
+//! (`identity.rs`), chacune avec ses sessions. L'agent dit laquelle il prend ;
+//! chacune garde sa page, et sans rien dire il reste dans la dernière.
+//!
 //! **Pas d'outil pour exécuter du JavaScript.** Ce serait la façon la plus
 //! simple de lire un mot de passe que le coffre vient de taper.
 //!
@@ -30,6 +34,7 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl};
 use crate::cdp::{self, Watch};
 use crate::device::{self, Device};
 use crate::held::held;
+use crate::identity::{self, Identity};
 use crate::vault::{self, Entry};
 
 /// Le nom des fenêtres hors écran. `service.rs` s'en sert pour ne pas prendre
@@ -641,13 +646,17 @@ pub fn sign_in(page: &Page, project_id: &str, entry: &Entry) -> Result<SignedIn,
         page.settle();
         field = page.find("password", false)?;
     }
-    let field = field.ok_or("le site n'a pas demandé de mot de passe après l'identifiant : il refuse ce compte, ou se connecte autrement")?;
+    let field = field.ok_or_else(|| {
+        vault::pause(page.wv.app_handle(), &entry.id);
+        "le site n'a pas demandé de mot de passe après l'identifiant : il refuse ce compte, ou se connecte autrement"
+    })?;
     type_secret(page, entry, field, &secret.password)?;
     submit(page)?;
 
     page.settle();
     if page.wait_for(Duration::from_secs(12), |p| matches!(p.find("password", false), Ok(None))) {
         page.settle();
+        vault::resume(page.wv.app_handle(), &entry.id);
         return Ok(SignedIn::Done);
     }
     // Refusé : rien de ce qu'on a tapé ne reste dans la page.
@@ -656,15 +665,88 @@ pub fn sign_in(page: &Page, project_id: &str, entry: &Entry) -> Result<SignedIn,
             let _ = page.fill(n, "");
         }
     }
+    vault::pause(page.wv.app_handle(), &entry.id);
     Err(format!(
         "le site n'a pas accepté le compte « {} » (mot de passe changé, code ou captcha demandé ?). N'insiste pas : un compte se bloque après quelques essais.",
         entry.name
     ))
 }
 
+/// Une connexion à la fois par identité : trois onglets qui expirent ensemble ne
+/// tapent pas trois fois le mot de passe. Et quand la dernière a abouti.
+type Turn = Arc<Mutex<Option<Instant>>>;
+
+fn turn(project_id: &str, identity: &str) -> Turn {
+    static T: OnceLock<Mutex<HashMap<(String, String), Turn>>> = OnceLock::new();
+    held(T.get_or_init(Default::default)).entry((project_id.into(), identity.into())).or_default().clone()
+}
+
+/// Une session rouverte il y a moins que ça vaut encore : le site la refuse pour
+/// une autre raison, et recommencer tournerait en rond.
+const FRESH: Duration = Duration::from_secs(30);
+
+/// Cette page est-elle celle de connexion du compte ? **Elle, et pas n'importe
+/// quel champ « mot de passe »** : il y en a aussi sur « changer mon mot de
+/// passe », où personne n'a demandé qu'on tape quoi que ce soit.
+pub fn at_login(entry: &Entry, page: &str) -> bool {
+    vault::fits(&entry.url, page) && login_url(entry, page).is_ok_and(|l| same_page(page, l.as_str()))
+}
+
+/// Une adresse ou un bouton qui déconnecte : ce n'est pas une session qui expire,
+/// et on ne la rouvre pas dans le dos de celui qui vient de la fermer.
+pub fn leaves(said: &str) -> bool {
+    // Le chemin seulement : `/login?next=/logout` ne déconnecte pas.
+    let said = Url::parse(said).map(|u| u.path().to_string()).unwrap_or_else(|_| said.into()).to_lowercase();
+    let flat: String = said.chars().filter(|c| !matches!(c, '-' | '_' | ' ')).collect();
+    ["logout", "logoff", "signout", "signoff", "deconnexion", "déconnexion", "deconnecter", "déconnecter", "d%c3%a9connexion"]
+        .iter()
+        .any(|w| flat.contains(w))
+}
+
+/// Rouvre la session d'une identité, dont la page vient d'arriver à la connexion.
+/// `wanted` : la page qu'on voulait. Rend le compte si la session est rouverte.
+pub fn reopen(page: &Page, project_id: &str, who: &Identity, entry: &Entry, wanted: Option<&Url>) -> Result<bool, String> {
+    if vault::paused(page.wv.app_handle(), &entry.id) {
+        return Err(format!(
+            "la session de « {} » est fermée, et le site a refusé le compte « {} » la dernière fois : plus d'essai automatique. L'humain vérifie le compte dans Réglages du projet > Aperçu et l'enregistre.",
+            who.said(),
+            entry.name
+        ));
+    }
+    let turn = turn(project_id, &who.id);
+    let mut last = held(&turn);
+    page.settle();
+    // Un autre onglet, ou l'humain, a pu le faire entre-temps.
+    if !at_login(entry, &page.url()) {
+        return Ok(false);
+    }
+    if !last.is_some_and(|t| t.elapsed() < FRESH) {
+        if sign_in(page, project_id, entry)? == SignedIn::Already {
+            return Ok(false);
+        }
+        *last = Some(Instant::now());
+    } else if wanted.is_none() {
+        page.go(&login_url(entry, &page.url())?)?;
+    }
+    if let Some(url) = wanted.filter(|u| u.as_str() != page.url()) {
+        page.go(url)?;
+    }
+    Ok(!at_login(entry, &page.url()))
+}
+
+/// La même chose dans un onglet de l'aperçu (`preview::expired`).
+pub fn reopen_tab(wv: Webview, project_id: &str, who: &Identity, entry: &Entry, wanted: Option<&Url>) -> Result<bool, String> {
+    let page = Page::new(wv, false)?;
+    let done = reopen(&page, project_id, who, entry, wanted);
+    let _ = page.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": false }));
+    done
+}
+
 /// Un onglet de l'aperçu, amené là où l'humain doit regarder : connecté, sur la
 /// bonne page. Voir `preview::browser_test`.
-pub fn bring(wv: Webview, project_id: &str, entry: &Entry, target: &Url) -> Result<SignedIn, String> {
+pub fn bring(wv: Webview, project_id: &str, identity: &str, entry: &Entry, target: &Url) -> Result<SignedIn, String> {
+    let turn = turn(project_id, identity);
+    let mut last = held(&turn);
     let page = Page::new(wv, false)?;
     // L'onglet vient peut-être de naître : sa page n'est pas encore là.
     page.wait_for(Duration::from_secs(20), |p| p.url().starts_with("http") || p.url().starts_with("chrome-error"));
@@ -676,6 +758,7 @@ pub fn bring(wv: Webview, project_id: &str, entry: &Entry, target: &Url) -> Resu
     // L'onglet est à l'humain : on lui rend son clavier tel quel.
     let _ = page.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": false }));
     let done = done?;
+    *last = Some(Instant::now());
     if page.url() != target.as_str() {
         page.go(target)?;
     }
@@ -976,6 +1059,7 @@ struct Tab {
     page: Page,
     window: String,
     project: String,
+    who: Identity,
     device: Option<Device>,
 }
 
@@ -1032,11 +1116,35 @@ fn sweeper(app: &AppHandle) {
     });
 }
 
-/// Une page à nous, hors de l'écran, dans le profil du projet.
+/// Les pages des agents par conversation et par identité.
+fn key(conversation: &str, identity: &str) -> String {
+    format!("{conversation}\n{identity}")
+}
+
+/// L'identité où en est chaque conversation. Absente : celle par défaut.
+fn current() -> &'static Mutex<HashMap<String, String>> {
+    static C: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// Celle que l'agent demande, ou celle où il en était.
+fn who(app: &AppHandle, project_id: &str, conversation: &str, args: &Value) -> Result<Identity, String> {
+    if let Some(name) = args.get("identity").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) {
+        return identity::find(app, project_id, name);
+    }
+    let last = held(current()).get(conversation).cloned().unwrap_or_default();
+    identity::by_id(app, project_id, &last).map_err(|_| {
+        // Supprimée entre-temps : on le dit, sans continuer en douce dans une autre.
+        held(current()).remove(conversation);
+        "l'identité où tu étais a été supprimée : rouvre la page, dans celle par défaut ou avec `identity`".into()
+    })
+}
+
+/// Une page à nous, hors de l'écran, dans le profil de l'identité.
 ///
 /// **Affichée, mais loin.** Cachée pour de bon, une webview cesse de dessiner :
 /// plus de capture, et des animations qui n'avancent pas.
-fn open_tab(app: &AppHandle, project_id: &str) -> Result<Tab, String> {
+fn open_tab(app: &AppHandle, project_id: &str, who: &Identity) -> Result<Tab, String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let label = format!("{LABEL}-{}", NEXT.fetch_add(1, Ordering::SeqCst));
     let window = WindowBuilder::new(app, &label)
@@ -1070,7 +1178,7 @@ fn open_tab(app: &AppHandle, project_id: &str) -> Result<Tab, String> {
             }
             NewWindowResponse::Deny
         });
-    if let Some(dir) = crate::preview::profile(app, project_id) {
+    if let Some(dir) = crate::preview::profile(app, project_id, &who.id) {
         builder = builder.data_directory(dir);
     }
     let ready = window
@@ -1085,7 +1193,7 @@ fn open_tab(app: &AppHandle, project_id: &str) -> Result<Tab, String> {
             Ok(page)
         });
     match ready {
-        Ok(page) => Ok(Tab { page, window: label, project: project_id.into(), device: None }),
+        Ok(page) => Ok(Tab { page, window: label, project: project_id.into(), who: who.clone(), device: None }),
         Err(e) => {
             let _ = window.destroy();
             Err(format!("le navigateur du projet ne s'ouvre pas ({e}). S'il est ouvert sur le PC, le fermer puis réessayer peut suffire."))
@@ -1190,15 +1298,17 @@ pub fn tool(app: &AppHandle, project_id: &str, conversation: &str, name: &str, a
         return Err("les outils du navigateur ne marchent que sous Windows pour l'instant".into());
     }
     sweeper(app);
+    let who = who(app, project_id, conversation, args)?;
+    let key = key(conversation, &who.id);
     let slot = {
         let mut map = held(slots());
         let s = map
-            .entry(conversation.to_string())
+            .entry(key.clone())
             .or_insert_with(|| Slot { tab: Arc::new(Mutex::new(None)), used: Instant::now() });
         s.used = Instant::now();
         s.tab.clone()
     };
-    tidy(app, conversation);
+    tidy(app, &key);
     let mut guard = held(&slot);
 
     // Sa fenêtre a pu disparaître (plantage du navigateur, profil effacé).
@@ -1207,27 +1317,59 @@ pub fn tool(app: &AppHandle, project_id: &str, conversation: &str, name: &str, a
     }
     if guard.is_none() {
         if !matches!(name, "browser_open" | "browser_login") {
-            return Err("aucune page ouverte : commence par browser_open (une page inutilisée dix minutes se ferme)".into());
+            let where_ = if who.id.is_empty() { String::new() } else { format!(" dans l'identité « {} »", who.said()) };
+            return Err(format!("aucune page ouverte{where_} : commence par browser_open (une page inutilisée dix minutes se ferme)"));
         }
-        *guard = Some(open_tab(app, project_id)?);
+        *guard = Some(open_tab(app, project_id, &who)?);
     }
+    held(current()).insert(conversation.to_string(), who.id.clone());
     let tab = guard.as_mut().expect("ouverte juste au-dessus");
+    tab.who = who;
     let secrets = vault::secrets_of(app, project_id);
     let entries = vault::list(app, project_id);
     let done = act(app, tab, name, args, &secrets);
-    let reminder = vault::reminder(&entries, &tab.page.url());
+    // Une identité liée dit quel compte est connecté : sa consigne seule.
+    let here = tab.page.url();
+    let reminder = match identity::linked(app, project_id, &tab.who).filter(|e| vault::fits(&e.url, &here)) {
+        Some(own) => vault::reminder(&[own], &here),
+        None => vault::reminder(&entries, &here),
+    };
+    let several = identity::list(app, project_id).is_ok_and(|l| l.len() > 1);
+    let head = if several { format!("Identité : {}\n", tab.who.said()) } else { String::new() };
 
     let with = |text: String| {
         let text = vault::redact(&text, &secrets);
         match &reminder {
-            Some(r) => format!("{r}\n\n{text}"),
-            None => text,
+            Some(r) => format!("{r}\n\n{head}{text}"),
+            None => format!("{head}{text}"),
         }
     };
     match done {
         Ok(a) => Ok(Answer { text: with(a.text), image: a.image }),
         Err(e) => Err(with(e)),
     }
+}
+
+/// La page vient-elle d'arriver à la connexion de l'identité ? On rouvre sa
+/// session, et on le dit : la phrase va en tête de ce que l'outil rend.
+fn revive(app: &AppHandle, tab: &Tab, wanted: Option<&Url>) -> Option<String> {
+    let entry = identity::linked(app, &tab.project, &tab.who)?;
+    if !at_login(&entry, &tab.page.url()) {
+        return None;
+    }
+    match reopen(&tab.page, &tab.project, &tab.who, &entry, wanted) {
+        Ok(true) => Some(format!("La session était fermée : Better Vibes l'a rouverte avec le compte « {} ».", entry.name)),
+        Ok(false) => None,
+        Err(e) => Some(format!("La session est fermée et n'a pas pu être rouverte : {e}")),
+    }
+}
+
+/// Le geste demandé est-il « se déconnecter » ? Par ce qu'il vise, ou par la
+/// ligne de la page que sa référence désigne.
+fn asks_out(args: &Value, lines: &[String]) -> bool {
+    let target = args.get("target").and_then(Value::as_str).unwrap_or("").trim_matches(['[', ']']);
+    let mark = format!("[{target}]");
+    leaves(target) || lines.iter().any(|l| l.contains(&mark) && leaves(l))
 }
 
 fn act(app: &AppHandle, tab: &mut Tab, name: &str, args: &Value, secrets: &[vault::Secret]) -> Result<Answer, String> {
@@ -1246,9 +1388,13 @@ fn act(app: &AppHandle, tab: &mut Tab, name: &str, args: &Value, secrets: &[vaul
             }
             held(&tab.page.watch.console).clear();
             tab.page.go(&url)?;
+            // La page de connexion demandée exprès se montre telle quelle.
+            let asked = identity::linked(app, &tab.project, &tab.who).is_some_and(|e| at_login(&e, url.as_str())) || leaves(url.as_str());
+            let revived = if asked { None } else { revive(app, tab, Some(&url)) };
+            let revived = revived.map(|r| format!("{r}\n")).unwrap_or_default();
             let view = tab.device.as_ref().filter(|d| **d != device::DESKTOP);
             let view = view.map(|d| format!("Vue : {}. Elle reste jusqu'au prochain `device`.\n", d.say())).unwrap_or_default();
-            said(format!("{view}{}", shown(&tab.page, true)?))
+            said(format!("{revived}{view}{}", shown(&tab.page, true)?))
         }
 
         "browser_read" => {
@@ -1301,6 +1447,13 @@ fn act(app: &AppHandle, tab: &mut Tab, name: &str, args: &Value, secrets: &[vaul
                 out.push_str(&format!("\nUne page a été demandée, et rien n'est arrivé : {}. C'est toujours l'ancienne.", page.nothing_came()));
             }
             if arrived || page.url() != url {
+                let back = Url::parse(&url).ok();
+                let was_there = identity::linked(app, &tab.project, &tab.who).is_some_and(|e| at_login(&e, &url));
+                if !was_there && !asks_out(args, &before.lines) {
+                    if let Some(r) = revive(app, tab, back.as_ref()) {
+                        out.push_str(&format!("\n{r} Tu es revenu où tu étais : refais ton geste s'il n'a pas abouti."));
+                    }
+                }
                 out.push_str(&format!("\n\n{}", shown(page, true)?));
                 return said(out);
             }
@@ -1365,7 +1518,13 @@ fn act(app: &AppHandle, tab: &mut Tab, name: &str, args: &Value, secrets: &[vaul
         }
 
         "browser_login" => {
-            let entry = vault::find(app, &tab.project, s("account"))?;
+            let asked = match s("account").trim() {
+                "" => None,
+                name => Some(vault::find(app, &tab.project, name)?),
+            };
+            let own = identity::linked(app, &tab.project, &tab.who);
+            let entry = identity::account_for(&tab.who, own, asked)?
+                .ok_or("paramètre `account` manquant : aucun compte n'est lié à cette identité")?;
             let how = sign_in(&tab.page, &tab.project, &entry)?;
             let mut out = match how {
                 SignedIn::Done => format!("Connexion faite avec « {} ».", entry.name),
@@ -1485,32 +1644,61 @@ fn keep(app: &AppHandle, project_id: &str, data: &str) -> Result<String, String>
 
 // ------------------------------------------------------- effacer les données
 
-/// Cookies, sessions, stockage et cache du navigateur d'un projet. Pas le
-/// coffre, ni les favoris.
+/// Cookies, sessions, stockage et cache d'une identité (par défaut : celle par
+/// défaut). Pas le coffre, ni les favoris, ni les autres identités.
 ///
 /// Par le navigateur, pas en supprimant le dossier : une fenêtre ouverte le
 /// tient, et n'en aurait rien su.
 #[tauri::command]
-pub async fn browser_clear(app: AppHandle, project_id: String) -> Result<(), String> {
+pub async fn browser_clear(app: AppHandle, project_id: String, identity: Option<String>) -> Result<(), String> {
     if !cdp::available() {
         return Err("effacer les données de navigation ne marche que sous Windows pour l'instant".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        // Les pages des agents d'abord : l'une d'elles réécrirait sa session.
-        let mine: Vec<Arc<Mutex<Option<Tab>>>> = held(slots()).values().map(|s| s.tab.clone()).collect();
-        for slot in mine {
-            let mut t = held(&slot);
-            if t.as_ref().is_some_and(|t| t.project == project_id) {
-                close(&app, t.take());
+    let who = identity::by_id(&app, &project_id, &identity.unwrap_or_default())?;
+    tauri::async_runtime::spawn_blocking(move || wipe(&app, &project_id, &who))
+        .await
+        .map_err(|e| format!("effacement interrompu : {e}"))?
+}
+
+fn wipe(app: &AppHandle, project_id: &str, who: &Identity) -> Result<(), String> {
+    // Les pages des agents d'abord : l'une d'elles réécrirait sa session.
+    let mine: Vec<Arc<Mutex<Option<Tab>>>> = held(slots()).values().map(|s| s.tab.clone()).collect();
+    for slot in mine {
+        let mut t = held(&slot);
+        if t.as_ref().is_some_and(|t| t.project == project_id && t.who.id == who.id) {
+            close(app, t.take());
+        }
+    }
+    let tab = open_tab(app, project_id, who)?;
+    let done = cdp::clear(&tab.page.wv);
+    close(app, Some(tab));
+    done
+}
+
+/// Une identité supprimée : ses données, puis son dossier. Il est tenu tant que
+/// son navigateur s'éteint : on insiste un peu, sans faire attendre personne.
+pub async fn forget(app: &AppHandle, project_id: &str, id: &str) -> Result<(), String> {
+    let Some(dir) = crate::preview::profile(app, project_id, id).filter(|d| !id.is_empty() && d.exists()) else {
+        return Ok(());
+    };
+    let (app, project_id, who) = (app.clone(), project_id.to_string(), Identity { id: id.into(), ..Default::default() });
+    let done = if cdp::available() {
+        tauri::async_runtime::spawn_blocking(move || wipe(&app, &project_id, &who))
+            .await
+            .map_err(|e| format!("effacement interrompu : {e}"))?
+    } else {
+        Ok(())
+    };
+    std::thread::spawn(move || {
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_secs(2));
+            if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
+                return;
             }
         }
-        let tab = open_tab(&app, &project_id)?;
-        let done = cdp::clear(&tab.page.wv);
-        close(&app, Some(tab));
-        done
-    })
-    .await
-    .map_err(|e| format!("effacement interrompu : {e}"))?
+        log::warn!("[navigateur] dossier d'une identité supprimée encore tenu : {}", dir.display());
+    });
+    done.map_err(|e| format!("identité supprimée, mais ses données n'ont pas pu être effacées tout de suite : {e}"))
 }
 
 #[cfg(test)]
@@ -1578,6 +1766,24 @@ mod tests {
         assert_eq!(login_url(&e, "about:blank").unwrap().as_str(), "http://localhost:3000/login");
         let e = Entry { url: "https://a.fr/login".into(), ..Default::default() };
         assert_eq!(login_url(&e, "https://b.fr/").unwrap().as_str(), "https://a.fr/login");
+    }
+
+    #[test]
+    fn une_session_ne_se_rouvre_que_sur_sa_page_de_connexion() {
+        let e = Entry { url: "https://a.fr/login".into(), ..Default::default() };
+        assert!(at_login(&e, "https://a.fr/login/?next=%2Fclients"));
+        assert!(!at_login(&e, "https://a.fr/compte/mot-de-passe") && !at_login(&e, "https://b.fr/login"));
+        let e = Entry { url: "http://localhost:3000/login".into(), ..Default::default() };
+        assert!(at_login(&e, "http://localhost:3105/login"), "un worktree, sur un autre port");
+    }
+
+    #[test]
+    fn se_deconnecter_n_est_pas_expirer() {
+        assert!(leaves("https://a.fr/auth/sign-out") && leaves("https://a.fr/logout?x=1") && leaves("Se déconnecter"));
+        assert!(!leaves("https://a.fr/login?next=/logout") && !leaves("https://a.fr/clients"));
+        let lines = ["button \"Se déconnecter\" [e12]".to_string(), "button \"Ajouter\" [e1]".to_string()];
+        assert!(asks_out(&json!({ "target": "e12" }), &lines) && !asks_out(&json!({ "target": "e1" }), &lines));
+        assert!(!asks_out(&json!({ "action": "scroll" }), &lines));
     }
 
     #[test]

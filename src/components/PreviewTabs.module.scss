@@ -15,6 +15,17 @@
   }
 }
 
+.lead {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+
+  // Le nom de l'identité cède avant le titre de la page.
+  > span {
+    max-width: 84px;
+  }
+}
+
 .spin {
   display: block;
   color: var(--text-muted);

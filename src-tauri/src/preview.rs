@@ -34,6 +34,7 @@ use serde_json::{json, Value};
 use crate::cdp::{self, Start, Told};
 use crate::device;
 use crate::held::held;
+use crate::identity;
 use tauri::{
     webview::WebviewBuilder, window::WindowBuilder, AppHandle, Emitter, LogicalPosition,
     LogicalSize, Manager, WebviewUrl,
@@ -93,6 +94,19 @@ pub struct Tab {
     pub zoom: f64,
     /// L'appareil imité (`device.rs`). Vide : la fenêtre telle qu'elle est.
     pub device: String,
+    /// L'identité dont il a les sessions (`identity.rs`). Vide : celle par
+    /// défaut. Fixée à la naissance de sa page : en changer, c'est en refaire une.
+    pub identity: String,
+    /// Où on allait, et d'où l'on venait : où revenir quand une session expirée
+    /// a mené à la page de connexion.
+    #[serde(skip)]
+    wanted: String,
+    #[serde(skip)]
+    from: String,
+    /// La dernière session rouverte ici. Un site qui renvoie sans fin à la
+    /// connexion ne doit pas nous y faire tourner avec lui.
+    #[serde(skip)]
+    revived: Option<std::time::Instant>,
     /// Sa webview existe, ou est en train de naître. Un onglet retrouvé d'une
     /// fois sur l'autre dort jusqu'à ce qu'on aille dessus : dix pages rouvertes
     /// d'un coup, c'est dix processus pour en regarder une.
@@ -118,6 +132,10 @@ impl Tab {
             loading: false,
             zoom: 1.0,
             device: String::new(),
+            identity: String::new(),
+            wanted: String::new(),
+            from: String::new(),
+            revived: None,
             awake: false,
             world: None,
             spot: (0.0, 0.0, 1.0),
@@ -246,6 +264,7 @@ struct Kept {
     name: String,
     title: String,
     device: String,
+    identity: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -259,7 +278,7 @@ struct Session {
 const KEPT: usize = 30;
 
 fn keep(t: &Tab) -> Kept {
-    Kept { url: t.url.clone(), name: t.name.clone(), title: t.title.clone(), device: t.device.clone() }
+    Kept { url: t.url.clone(), name: t.name.clone(), title: t.title.clone(), device: t.device.clone(), identity: t.identity.clone() }
 }
 
 fn session_of(tabs: &Tabs) -> Session {
@@ -405,7 +424,7 @@ fn q(s: &str) -> String {
 ///
 /// Nothing to build: a tab with no webview *is* the home screen. Everything
 /// that follows (layout, selection, closing) treats it like the others.
-fn open_home(app: &AppHandle, label: &str, project_id: &str) -> Result<String, String> {
+fn open_home(app: &AppHandle, label: &str, project_id: &str, identity: &str) -> Result<String, String> {
     let id = {
         let mut reg = held(&registry());
         let tabs = reg.entry(label.to_string()).or_default();
@@ -414,7 +433,7 @@ fn open_home(app: &AppHandle, label: &str, project_id: &str) -> Result<String, S
         }
         tabs.next += 1;
         let id = format!("{label}-tab{}", tabs.next);
-        tabs.list.push(Tab::new(&id, ""));
+        tabs.list.push(Tab { identity: identity.into(), ..Tab::new(&id, "") });
         tabs.active = tabs.list.len() - 1;
         id
     };
@@ -430,8 +449,8 @@ fn open_home(app: &AppHandle, label: &str, project_id: &str) -> Result<String, S
 /// last time and by a page's popup: all must produce exactly the same tab,
 /// script included. Writing this twice is a guarantee that one day one of them
 /// will have lost the annotation.
-fn attach(app: &AppHandle, label: &str, id: &str, start: Start, project_id: &str, device: &str) -> Result<(), String> {
-    match build(app, label, id, &start, project_id) {
+fn attach(app: &AppHandle, label: &str, id: &str, start: Start, project_id: &str, identity: &str, device: &str) -> Result<(), String> {
+    match build(app, label, id, &start, project_id, identity) {
         Ok(wv) if cdp::available() => {
             let orders = device::find(device).map(|d| {
                 let mut o = d.orders(1.0);
@@ -452,7 +471,7 @@ fn attach(app: &AppHandle, label: &str, id: &str, start: Start, project_id: &str
     }
 }
 
-fn build(app: &AppHandle, label: &str, id: &str, start: &Start, project_id: &str) -> Result<tauri::webview::Webview, String> {
+fn build(app: &AppHandle, label: &str, id: &str, start: &Start, project_id: &str, identity: &str) -> Result<tauri::webview::Webview, String> {
     let window = app
         .get_window(label)
         .ok_or_else(|| format!("no window {label}"))?;
@@ -510,7 +529,8 @@ fn build(app: &AppHandle, label: &str, id: &str, start: &Start, project_id: &str
         builder = builder.with_environment(p.environment());
     }
 
-    // **One cookie jar per project.**
+    // **One cookie jar per project — and per identity** (`identity.rs`), for the
+    // same reason one step down: two accounts on one site, side by side.
     //
     // Without it there is only one for the whole application, and two projects
     // served on the same port — `localhost:3000` is the norm, not the exception
@@ -525,7 +545,7 @@ fn build(app: &AppHandle, label: &str, id: &str, start: &Start, project_id: &str
     //
     // These folders are only cleaned on request (`browser::browser_clear`) — they
     // also hold the cache, which isn't small.
-    if let Some(dir) = profile(app, project_id) {
+    if let Some(dir) = profile(app, project_id, identity) {
         builder = builder.data_directory(dir);
     }
 
@@ -541,7 +561,7 @@ fn build(app: &AppHandle, label: &str, id: &str, start: &Start, project_id: &str
 
 /// Réveille l'onglet actif s'il dort encore.
 fn wake(app: &AppHandle, label: &str) -> Result<(), String> {
-    let (id, url, project, device) = {
+    let (id, url, project, device, identity) = {
         let mut reg = held(&registry());
         let Some(tabs) = reg.get_mut(label) else { return Ok(()) };
         let project = tabs.project.clone();
@@ -549,9 +569,9 @@ fn wake(app: &AppHandle, label: &str) -> Result<(), String> {
         let Some(t) = tabs.list.get_mut(active).filter(|t| !t.home && !t.awake) else { return Ok(()) };
         // Sous le même verrou : deux réveils à la fois feraient deux pages.
         t.awake = true;
-        (t.id.clone(), t.url.clone(), project, t.device.clone())
+        (t.id.clone(), t.url.clone(), project, t.device.clone(), t.identity.clone())
     };
-    let done = attach(app, label, &id, Start::Go(url), &project, &device);
+    let done = attach(app, label, &id, Start::Go(url), &project, &identity, &device);
     if done.is_err() {
         change(app, label, &id, |t| t.awake = false);
     }
@@ -570,11 +590,32 @@ fn heard(app: &AppHandle, label: &str, id: &str, told: Told) -> bool {
         }
         // `about:blank` est la page d'attente d'un onglet qu'on équipe.
         Told::Loading(Some(url)) if url != "about:blank" => change(app, label, id, |t| {
+            // Une redirection repart d'ici sans être finie : on garde où l'on
+            // allait vraiment.
+            if !t.loading {
+                t.from = std::mem::replace(&mut t.wanted, url.clone());
+            }
             t.loading = true;
             t.url = url;
         }),
-        Told::Loading(None) => change(app, label, id, |t| t.loading = false),
-        Told::Source(url) if url.starts_with("http") => change(app, label, id, |t| t.url = url),
+        Told::Loading(None) => {
+            change(app, label, id, |t| t.loading = false);
+            expired(app, label, id);
+        }
+        Told::Source(url) if url.starts_with("http") => {
+            let mut moved = false;
+            change(app, label, id, |t| {
+                // Une application qui change d'adresse sans recharger.
+                if !t.loading && t.url != url {
+                    t.from = std::mem::replace(&mut t.wanted, url.clone());
+                    moved = true;
+                }
+                t.url = url;
+            });
+            if moved {
+                expired(app, label, id);
+            }
+        }
         Told::Loading(_) | Told::Source(_) => {}
         Told::Zoom(z) => change(app, label, id, |t| t.zoom = z),
         Told::Popup(popup, url) => beside(app, label, id, Start::Popup(popup), &url, true),
@@ -594,6 +635,51 @@ fn heard(app: &AppHandle, label: &str, id: &str, told: Told) -> bool {
         }
     }
     false
+}
+
+/// La page vient-elle d'arriver à la connexion du compte lié à son identité ?
+/// Sa session a expiré : on la rouvre, et on ramène l'onglet où il allait.
+///
+/// Rien d'autre ne déclenche ça : ni une identité sans compte, ni un compte que
+/// le site a refusé, ni une déconnexion demandée.
+fn expired(app: &AppHandle, label: &str, id: &str) {
+    if !cdp::available() {
+        return;
+    }
+    let (app, label, id) = (app.clone(), label.to_string(), id.to_string());
+    std::thread::spawn(move || {
+        let Some((project, tab)) = tab_of(&label, &id) else { return };
+        let Ok(who) = identity::by_id(&app, &project, &tab.identity) else { return };
+        let Some(entry) = identity::linked(&app, &project, &who) else { return };
+        if !crate::browser::at_login(&entry, &tab.url)
+            || crate::browser::leaves(&tab.wanted)
+            || crate::browser::leaves(&tab.from)
+            || tab.revived.is_some_and(|t| t.elapsed().as_secs() < 60)
+            || crate::vault::paused(&app, &entry.id)
+        {
+            return;
+        }
+        // Où il allait, sinon d'où il venait ; jamais la connexion elle-même.
+        let back = [&tab.wanted, &tab.from]
+            .into_iter()
+            .find(|u| crate::vault::fits(&entry.url, u) && !crate::browser::at_login(&entry, u))
+            .and_then(|u| u.parse().ok());
+        let Some(wv) = app.get_webview(&id) else { return };
+        change(&app, &label, &id, |t| t.revived = Some(std::time::Instant::now()));
+        let done = crate::browser::reopen_tab(wv, &project, &who, &entry, back.as_ref());
+        let said = match done {
+            Ok(true) => json!({ "account": entry.name }),
+            Ok(false) => return,
+            Err(e) => json!({ "account": entry.name, "error": e }),
+        };
+        let _ = app.emit_to(chrome_label(&label).as_str(), "preview://revived", said);
+    });
+}
+
+fn tab_of(label: &str, id: &str) -> Option<(String, Tab)> {
+    let reg = held(&registry());
+    let tabs = reg.get(label)?;
+    Some((tabs.project.clone(), tabs.list.iter().find(|t| t.id == id)?.clone()))
 }
 
 fn script_said(app: &AppHandle, label: &str, id: &str, world: i64, mut v: Value) {
@@ -655,16 +741,18 @@ fn in_active(app: &AppHandle, label: &str, js: &str) {
 fn beside(app: &AppHandle, label: &str, from: &str, start: Start, url: &str, focus: bool) {
     let (app, label, from, url) = (app.clone(), label.to_string(), from.to_string(), url.to_string());
     std::thread::spawn(move || {
-        // Un onglet ouvert depuis un téléphone est un téléphone.
-        let (project, device) = {
+        // Un onglet ouvert depuis un téléphone est un téléphone, et il garde les
+        // sessions de la page d'où il vient.
+        let (project, device, identity) = {
             let reg = held(&registry());
             let t = reg.get(&label);
             (
                 t.map(|t| t.project.clone()).unwrap_or_default(),
                 t.and_then(|t| t.list.iter().find(|t| t.id == from)).map(|t| t.device.clone()).unwrap_or_default(),
+                t.and_then(|t| t.list.iter().find(|t| t.id == from)).map(|t| t.identity.clone()).unwrap_or_default(),
             )
         };
-        if let Err(e) = spawn_tab_at(&app, &label, start, &url, &project, &device, Some(&from), focus) {
+        if let Err(e) = spawn_tab_at(&app, &label, start, &url, &project, &identity, &device, Some(&from), focus) {
             log::warn!("[preview] onglet refusé : {e}");
         }
     });
@@ -710,7 +798,8 @@ fn perform(app: &AppHandle, label: &str, what: &str) -> Result<(), String> {
     match what {
         "new" => {
             let project = held(&registry()).get(label).map(|t| t.project.clone()).unwrap_or_default();
-            open_home(app, label, &project)?;
+            // Un nouvel onglet reste dans l'identité où l'on est.
+            open_home(app, label, &project, &here.identity)?;
             to_bar(app, label);
             Ok(())
         }
@@ -794,16 +883,26 @@ fn slug(project_id: &str) -> String {
         .collect()
 }
 
-/// Le dossier de navigateur d'un projet : ses cookies, ses sessions, son cache.
-/// Les pages des agents (`browser.rs`) s'ouvrent dans le même.
-pub fn profile(app: &AppHandle, project_id: &str) -> Option<std::path::PathBuf> {
+/// Le dossier de navigateur d'une identité : ses cookies, ses sessions, son
+/// cache. Celle par défaut (`identity` vide) a celui du projet, le seul d'avant.
+/// Les pages des agents (`browser.rs`) s'ouvrent dans les mêmes.
+pub fn profile(app: &AppHandle, project_id: &str, identity: &str) -> Option<std::path::PathBuf> {
     let dir = app.path().app_local_data_dir().ok()?;
-    Some(dir.join("browser").join(slug(project_id)))
+    Some(dir.join("browser").join(folder(project_id, identity)))
+}
+
+/// Le tiret ne peut venir ni d'un projet ni d'une identité (`slug`) : deux
+/// identités ne tombent jamais dans le même dossier.
+fn folder(project_id: &str, identity: &str) -> String {
+    match slug(identity).as_str() {
+        "" => slug(project_id),
+        i => format!("{}-{i}", slug(project_id)),
+    }
 }
 
 /// Opens a tab in an existing window and makes it active.
-fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Result<String, String> {
-    spawn_tab_at(app, label, Start::Go(url.into()), url, project_id, "", None, true)
+fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str, identity: &str) -> Result<String, String> {
+    spawn_tab_at(app, label, Start::Go(url.into()), url, project_id, identity, "", None, true)
 }
 
 /// Un onglet, posé où il faut et actif ou non.
@@ -820,6 +919,7 @@ fn spawn_tab_at(
     start: Start,
     url: &str,
     project_id: &str,
+    identity: &str,
     device: &str,
     after: Option<&str>,
     focus: bool,
@@ -838,7 +938,7 @@ fn spawn_tab_at(
         let at = after
             .and_then(|src| tabs.list.iter().position(|t| t.id == src))
             .map_or(tabs.list.len(), |i| i + 1);
-        let tab = Tab { home: false, awake: true, device: device.into(), ..Tab::new(&id, url) };
+        let tab = Tab { home: false, awake: true, device: device.into(), identity: identity.into(), ..Tab::new(&id, url) };
         tabs.list.insert(at, tab);
         // Insérer avant l'actif décale son indice : sans ça, ouvrir un onglet
         // en arrière-plan faisait sauter la rangée sur le voisin.
@@ -850,7 +950,7 @@ fn spawn_tab_at(
         (id, was)
     };
 
-    if let Err(e) = attach(app, label, &id, start, project_id, device) {
+    if let Err(e) = attach(app, label, &id, start, project_id, identity, device) {
         {
             let mut reg = held(&registry());
             if let Some(tabs) = reg.get_mut(label) {
@@ -876,13 +976,13 @@ pub async fn open_preview(
     title: String,
     project_id: String,
 ) -> Result<(), String> {
-    show(&app, &url, &title, &project_id, false).map(|_| ())
+    show(&app, &url, &title, &project_id, "", false).map(|_| ())
 }
 
 /// **Le bouton « Ouvrir dans le navigateur pour tester ».**
 ///
 /// L'aperçu du projet sur la bonne page, et connecté avec ce compte du coffre
-/// si la session n'est pas ouverte. Les serveurs, eux, sont lancés avant par le
+/// si la session n'est pas ouverte, dans l'identité demandée. Les serveurs, eux, sont lancés avant par le
 /// bouton (`src/components/TestButton.tsx`).
 ///
 /// Une connexion ratée n'est pas un échec du bouton : la fenêtre est ouverte,
@@ -894,20 +994,19 @@ pub async fn browser_test(
     title: String,
     project_id: String,
     account: Option<String>,
+    identity: Option<String>,
 ) -> Result<Option<crate::browser::SignedIn>, String> {
     let target = url.parse().map_err(|e| format!("adresse illisible : {e}"))?;
-    // Avant d'ouvrir : un compte inconnu se dit tout de suite.
-    let entry = match account.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
-        Some(name) => Some(crate::vault::find(&app, &project_id, name)?),
-        None => None,
-    };
-    let id = show(&app, &url, &title, &project_id, true)?;
+    // Avant d'ouvrir : un compte ou une identité inconnus se disent tout de suite.
+    let said = |s: &Option<String>| s.as_deref().unwrap_or("").trim().to_string();
+    let (who, entry) = identity::for_test(&app, &project_id, &said(&identity), &said(&account))?;
+    let id = show(&app, &url, &title, &project_id, &who.id, true)?;
     let Some(entry) = entry else { return Ok(None) };
     if !crate::cdp::available() {
         return Err("page ouverte, mais la connexion automatique ne marche que sous Windows pour l'instant".into());
     }
     let wv = app.get_webview(&id).ok_or("onglet disparu")?;
-    tauri::async_runtime::spawn_blocking(move || crate::browser::bring(wv, &project_id, &entry, &target))
+    tauri::async_runtime::spawn_blocking(move || crate::browser::bring(wv, &project_id, &who.id, &entry, &target))
         .await
         .map_err(|e| format!("connexion interrompue : {e}"))?
         .map(Some)
@@ -916,7 +1015,7 @@ pub async fn browser_test(
 /// Montre une adresse dans l'aperçu du projet et rend l'onglet. `reuse` : un
 /// onglet déjà sur cette page est repris et rechargé, au lieu d'un de plus à
 /// chaque clic.
-fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, reuse: bool) -> Result<String, String> {
+fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, identity: &str, reuse: bool) -> Result<String, String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(format!("address refused: {url}"));
     }
@@ -930,7 +1029,7 @@ fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, reuse: bool) 
         let _ = w.set_focus();
         if reuse {
             let cut = |s: &str| s.split('#').next().unwrap_or("").trim_end_matches('/').to_string();
-            let known = snapshot(&label).0.into_iter().find(|t| !t.home && cut(&t.url) == cut(url));
+            let known = snapshot(&label).0.into_iter().find(|t| !t.home && t.identity == identity && cut(&t.url) == cut(url));
             if let Some(tab) = known {
                 select(app, &label, &tab.id)?;
                 if let (Some(wv), Ok(target)) = (app.get_webview(&tab.id), url.parse()) {
@@ -940,8 +1039,9 @@ fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, reuse: bool) 
             }
         }
         // Window already there: the requested address becomes one more tab.
-        return spawn_tab(app, &label, url, project_id);
+        return spawn_tab(app, &label, url, project_id, identity);
     }
+    follow(app);
 
     let chrome_page = format!(
         "index.html?preview={}&title={}&project={}",
@@ -1001,7 +1101,12 @@ fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, reuse: bool) 
     // même si elle y était déjà.
     let same = |a: &str| a.split('#').next() == url.split('#').next();
     let known = {
-        let back = held(sessions(app)).get(project_id).cloned().unwrap_or_default();
+        let mut back = held(sessions(app)).get(project_id).cloned().unwrap_or_default();
+        // Un onglet d'une identité supprimée ne revient pas : rouvert dans une
+        // autre, il montrerait la page d'un autre compte sans le dire.
+        if let Ok(all) = identity::list(app, project_id) {
+            back.tabs.retain(|k| all.iter().any(|i| i.id == k.identity));
+        }
         let mut reg = held(&registry());
         let tabs = reg.entry(label.clone()).or_default();
         tabs.project = project_id.to_string();
@@ -1010,17 +1115,50 @@ fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, reuse: bool) 
             let id = format!("{label}-tab{}", tabs.next);
             tabs.list.push(asleep(&id, k));
         }
-        tabs.list.iter().find(|t| same(&t.url)).map(|t| t.id.clone())
+        tabs.list.iter().find(|t| t.identity == identity && same(&t.url)).map(|t| t.id.clone())
     };
     match known {
         Some(id) => select(app, &label, &id).map(|_| id),
-        None => spawn_tab(app, &label, url, project_id),
+        None => spawn_tab(app, &label, url, project_id, identity),
     }
 }
 
 /// Un onglet retrouvé : à sa place, sans page tant qu'on n'y va pas.
 fn asleep(id: &str, k: Kept) -> Tab {
-    Tab { name: k.name, title: k.title, device: k.device, ..Tab::new(id, &k.url) }
+    Tab { name: k.name, title: k.title, device: k.device, identity: k.identity, ..Tab::new(id, &k.url) }
+}
+
+/// Une identité supprimée emporte ses onglets, où qu'elle l'ait été : l'annonce
+/// vient du service, les onglets sont ici.
+fn follow(app: &AppHandle) {
+    use tauri::Listener;
+    static ON: std::sync::Once = std::sync::Once::new();
+    let app = app.clone();
+    ON.call_once(move || {
+        let me = app.clone();
+        app.listen_any(identity::CHANGED, move |_| {
+            // Hors du fil de l'interface : fermer un onglet peut en réveiller un.
+            let app = me.clone();
+            std::thread::spawn(move || {
+                let open: Vec<(String, String)> =
+                    held(&registry()).iter().map(|(l, t)| (l.clone(), t.project.clone())).collect();
+                for (label, project) in open {
+                    let Ok(all) = identity::list(&app, &project) else { continue };
+                    let known = |id: &str| all.iter().any(|i| i.id == id);
+                    if let Some(t) = held(&registry()).get_mut(&label) {
+                        t.closed.retain(|(_, k)| known(&k.identity));
+                    }
+                    for tab in snapshot(&label).0.iter().filter(|t| !known(&t.identity)) {
+                        let _ = close(&app, &label, &tab.id);
+                    }
+                    // `close` les a rangés parmi les onglets à rouvrir.
+                    if let Some(t) = held(&registry()).get_mut(&label) {
+                        t.closed.retain(|(_, k)| known(&k.identity));
+                    }
+                }
+            });
+        });
+    });
 }
 
 // ------------------------------------------------------------------- tabs
@@ -1045,18 +1183,61 @@ pub async fn preview_tab_open(
     label: String,
     url: String,
     project_id: String,
+    identity: Option<String>,
 ) -> Result<String, String> {
+    let identity = identity.unwrap_or_default();
+    identity::by_id(&app, &project_id, &identity)?;
     // An empty address isn't an error: it's the request for a fresh tab.
     // Opening on the home screen rather than copying the current page is what
     // makes “one more tab” different from “the same thing twice” — nobody opens
     // a tab to re-read what they already have in front of them.
     if url.trim().is_empty() {
-        return open_home(&app, &label, &project_id);
+        return open_home(&app, &label, &project_id, &identity);
     }
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(format!("address refused: {url}"));
     }
-    spawn_tab(&app, &label, &url, &project_id)
+    spawn_tab(&app, &label, &url, &project_id, &identity)
+}
+
+/// Passe un onglet dans une autre identité (`beside` faux), ou ouvre la même page
+/// à côté dans cette identité.
+///
+/// Une page ne change pas de dossier de navigateur : la sienne se ferme, une
+/// autre s'ouvre à la même place, à la même adresse. Ce qui y était saisi est
+/// perdu, comme à un rechargement.
+#[tauri::command]
+pub async fn preview_tab_identity(app: AppHandle, label: String, id: String, identity: String, beside: bool) -> Result<(), String> {
+    let (project, tab) = tab_of(&label, &id).ok_or("onglet inconnu")?;
+    identity::by_id(&app, &project, &identity)?;
+    if !beside && tab.identity == identity {
+        return Ok(());
+    }
+    if tab.home && !beside {
+        change(&app, &label, &id, |t| t.identity = identity);
+        return Ok(());
+    }
+    let next = {
+        let mut reg = held(&registry());
+        let tabs = reg.get_mut(&label).ok_or("fenêtre fermée")?;
+        let at = tabs.list.iter().position(|t| t.id == id).ok_or("onglet inconnu")?;
+        tabs.next += 1;
+        let next = format!("{label}-tab{}", tabs.next);
+        // Endormi : `select` le réveille, dans sa nouvelle identité.
+        let new = Tab { home: tab.home, ..asleep(&next, Kept { identity, title: String::new(), ..keep(&tab) }) };
+        if beside {
+            tabs.list.insert(at + 1, new);
+        } else {
+            tabs.list[at] = new;
+        }
+        next
+    };
+    if !beside {
+        if let Some(wv) = app.get_webview(&id) {
+            let _ = wv.close();
+        }
+    }
+    select(&app, &label, &next)
 }
 
 /// `async` : l'onglet dort peut-être, et le réveiller crée une webview.
@@ -1424,6 +1605,13 @@ mod tests {
         assert_eq!((w, h, s), (195.0, 422.0, 0.5));
         assert_eq!((x, y), (402.0, 78.0));
         assert_eq!(fit(d.as_ref(), 0.0, 0.0, 1000.0, 2000.0).4, 1.0, "jamais agrandi");
+    }
+
+    #[test]
+    fn chaque_identite_a_son_dossier() {
+        assert_eq!(folder("ab-12", ""), "ab12", "celle par défaut garde le dossier d'avant");
+        assert_eq!(folder("ab-12", "f0"), "ab12-f0");
+        assert_ne!(folder("ab", "12"), folder("ab1", "2"));
     }
 
     #[test]

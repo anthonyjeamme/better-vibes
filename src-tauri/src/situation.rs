@@ -34,7 +34,8 @@ mets dans ton dernier message un bloc de code de langue `tester`, en JSON :
 Il devient un bouton « Ouvrir dans le navigateur pour tester » : un clic lance
 les serveurs arrêtés, ouvre le navigateur intégré sur la page, et le connecte
 avec ce compte du coffre si besoin. `account` est facultatif : seulement si la
-page demande d'être connecté.
+page demande d'être connecté. `identity`, facultatif aussi : le nom d'une identité
+du navigateur (une session à part), pour ouvrir la page avec elle et son compte.
 `needs` : ce qui doit tourner. Le premier sert la page, `path` s'ajoute à son
 adresse. Chacun est l'identifiant d'un service déclaré, ou
 {"process": "<tâche>"} pour le serveur d'une tâche de process, ou
@@ -796,6 +797,20 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
             for a in &accounts {
                 let note = if a.note.is_empty() { String::new() } else { format!(" — consigne : {}", a.note) };
                 out.push_str(&format!("- « {} » ({}){note}\n", a.name, a.url));
+            }
+        }
+        // Une seule identité ne se choisit pas : rien à dire.
+        let who = crate::identity::list(app, project_id).unwrap_or_default();
+        if who.len() > 1 {
+            out.push_str(
+                "Identités du navigateur : des sessions séparées, plusieurs comptes ouverts à la fois sur\n\
+                 un même site. Paramètre `identity` des outils browser_*, champ `identity` du bloc `tester` :\n",
+            );
+            for i in &who {
+                let link = accounts.iter().find(|a| a.id == i.account);
+                let link = link.map(|a| format!(" — liée au compte « {} », sa session se rouvre seule", a.name)).unwrap_or_default();
+                let first = if i.id.is_empty() { " (celle par défaut)" } else { "" };
+                out.push_str(&format!("- « {} »{first}{link}\n", i.said()));
             }
         }
     }

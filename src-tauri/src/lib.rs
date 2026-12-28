@@ -7,6 +7,7 @@ mod attachments;
 mod avatar;
 mod bookmarks;
 mod browser;
+mod identity;
 mod captures;
 mod cdp;
 mod claude;
@@ -562,6 +563,10 @@ pub fn run() {
             preview::open_preview,
             preview::browser_test,
             browser::browser_clear,
+            identity::identity_list,
+            identity::identity_save,
+            identity::identity_delete,
+            preview::preview_tab_identity,
             vault::vault_list,
             vault::vault_save,
             vault::vault_delete,

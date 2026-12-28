@@ -451,6 +451,7 @@ const en = {
   tester: {
     open: "Open in the browser to test",
     as: "signed in as “{name}”",
+    identity: "in the “{name}” identity",
     starting: "Starting {names}…",
     opening: "Opening…",
     signing: "Signing in as “{name}”…",
@@ -474,13 +475,34 @@ const en = {
     noteExample: "Production account: read-only, do not modify anything.",
   },
 
+  identity: {
+    title: "Browser identities",
+    hint: "An identity is a separate session: its sign-ins, cookies and cache never mix with the others. Two accounts on one site stay open side by side. Linked to a sign-in account, it signs itself back in when its session expires. The agent can take an identity by name.",
+    default: "Default",
+    add: "Add an identity",
+    new: "New identity…",
+    create: "Create",
+    name: "Name",
+    nameExample: "Tourist office",
+    color: "Colour",
+    account: "Account that signs it back in",
+    noAccount: "None: I sign in myself",
+    linked: "signs back in as “{name}”",
+    paused: "The site refused “{name}”: no more automatic sign-in. Check the account and save it to try again.",
+    delete: "Delete",
+    confirm: "Delete with its sessions",
+    tab: "This tab's identity: {name}",
+    switch: "Switch this tab to",
+    duplicate: "Open the same page as",
+    open: "New tab as",
+    revived: "Signed in automatically as “{name}”.",
+  },
+
   browserData: {
-    title: "Browsing data",
-    hint: "The integrated browser keeps this project's sessions, cookies and cache, apart from other projects. The agent uses the same ones.",
-    clear: "Clear browsing data",
-    confirm: "Clear everything and sign out everywhere",
+    clear: "Clear data",
+    confirm: "Clear and sign out",
     busy: "Clearing…",
-    done: "Cleared. Reload any page still open for it to take effect.",
+    done: "Data of “{name}” cleared. Reload any page still open for it to take effect.",
   },
 
   embed: {

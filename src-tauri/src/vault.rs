@@ -159,6 +159,56 @@ pub fn redact(text: &str, secrets: &[Secret]) -> String {
     out
 }
 
+// ------------------------------------------------- les comptes refusés
+
+/// Les fiches qu'un site a refusées, dans un fichier à part : le client et le
+/// service l'écrivent tous les deux.
+///
+/// **Un refus se retient.** Une session qui se rouvre toute seule retaperait un
+/// mot de passe périmé à chaque page, jusqu'à bloquer le compte. On ne réessaie
+/// que si l'humain réenregistre le compte ou l'identité, ou si une connexion
+/// demandée aboutit.
+fn refused_path(app: &AppHandle) -> Option<PathBuf> {
+    Some(path(app).ok()?.with_file_name("vault-refused.json"))
+}
+
+fn refused(app: &AppHandle) -> Vec<String> {
+    refused_path(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn paused(app: &AppHandle, id: &str) -> bool {
+    !id.is_empty() && refused(app).iter().any(|r| r == id)
+}
+
+fn set_paused(app: &AppHandle, id: &str, on: bool) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = held(&ONE);
+    let mut all = refused(app);
+    if all.iter().any(|r| r == id) == on {
+        return;
+    }
+    all.retain(|r| r != id);
+    if on {
+        all.push(id.to_string());
+    }
+    if let (Some(p), Ok(body)) = (refused_path(app), serde_json::to_string(&all)) {
+        if let Err(e) = crate::fsx::write_atomic(p, body) {
+            log::warn!("[coffre] refus non retenu : {e}");
+        }
+    }
+}
+
+pub fn pause(app: &AppHandle, id: &str) {
+    set_paused(app, id, true);
+}
+
+pub fn resume(app: &AppHandle, id: &str) {
+    set_paused(app, id, false);
+}
+
 pub fn secrets_of(app: &AppHandle, project_id: &str) -> Vec<Secret> {
     list(app, project_id)
         .iter()
@@ -237,6 +287,7 @@ pub fn vault_save(
         &slot(&entry.id),
         &serde_json::to_string(&new).map_err(|e| e.to_string())?,
     )?;
+    resume(&app, &entry.id);
     match known {
         Some(i) => list[i] = entry,
         None => list.push(entry),
@@ -257,6 +308,7 @@ pub fn vault_delete(app: AppHandle, project_id: String, id: String) -> Result<Ve
     // Le secret d'abord : une fiche sans secret se voit et se retire, un secret
     // sans fiche resterait là sans que personne le sache.
     crate::secrets::remove(&project_id, &slot(&id))?;
+    resume(&app, &id);
     list.retain(|e| e.id != id);
     let out = list.clone();
     save(&app, &all)?;

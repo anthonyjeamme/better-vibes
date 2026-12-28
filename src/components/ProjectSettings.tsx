@@ -20,7 +20,8 @@ import { IDLE_DEFAULT, SIZES } from "../store/compact";
 import Help, { code } from "./Help";
 import Modal from "./Modal";
 import DeployKeys from "./DeployKeys";
-import Vault, { ClearBrowser } from "./Vault";
+import Identities from "./Identities";
+import Vault from "./Vault";
 import { ASK, GRANT, PROVIDERS } from "./Trust";
 import styles from "./ProjectSettings.module.scss";
 
@@ -608,10 +609,10 @@ export default function ProjectSettings({
         <section>
           <h3 {...cn(":settings-section")}>
             <Cookie size={12} strokeWidth={1.75} />
-            {t("browserData.title")}
-            <Help>{t("browserData.hint")}</Help>
+            {t("identity.title")}
+            <Help>{t("identity.hint")}</Help>
           </h3>
-          <ClearBrowser projectId={projectId} />
+          <Identities projectId={projectId} />
         </section>
 
         <section>

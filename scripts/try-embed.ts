@@ -35,6 +35,7 @@ check("un chemin ne change pas d'hôte", new URL(pageOf(page({ needs: ["web"], p
 check("sans port connu, pas d'adresse", pageOf(page({ needs: ["web"] }), [up(null)]), null);
 check("au téléphone, l'adresse du réseau local", pageOf(page({ needs: ["web"] }), [up("http://localhost:1", "http://192.168.1.2:1")], true), "http://192.168.1.2:1/");
 check("le compte à connecter", [page({ needs: ["web"], account: " Admin " }).account, page({ needs: ["web"] }).account], ["Admin", ""]);
+check("l'identité où ouvrir", [page({ needs: ["web"], identity: " Office " }).identity, page({ needs: ["web"] }).identity], ["Office", ""]);
 check("en ligne ou ici", [isLocal(page({ url: "https://a.fr" })), isLocal(page({ needs: ["web"] })), isLocal(page({ url: "http://127.0.0.1:3/", needs: ["web"] }))], [false, true, true]);
 
 check(
