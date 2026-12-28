@@ -191,13 +191,20 @@ const TOOLS = [
   },
   {
     name: "archiver",
-    title: "Archiver une conversation",
+    title: "Archiver des conversations",
     description:
-      "Range une conversation finie : elle sort de la liste, rien n'est supprimé, et la recherche la retrouve. Refusé si elle est en cours ou attend une réponse. Envoyer un message dedans la désarchive.",
+      "Range une ou plusieurs conversations finies : elles sortent de la liste, rien n'est supprimé, et la recherche les retrouve. Pour en ranger plusieurs, passe-les toutes en un seul appel dans conversation_ids (30 au plus) : le résultat donne une ligne par conversation — archivée, refusée (en cours ou en attente d'une réponse), introuvable, ou demandée si le PC est éteint. Choisis la liste avec l'humain : « prête » veut seulement dire que l'agent a fini son tour, pas que le sujet est clos — n'archive jamais tout ce qui est prêt de toi-même. Envoyer un message dans une conversation archivée la désarchive.",
     inputSchema: {
       type: "object",
-      properties: { conversation_id: { type: "string" } },
-      required: ["conversation_id"],
+      properties: {
+        conversation_id: { type: "string", description: "une seule conversation" },
+        conversation_ids: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 30,
+          description: "plusieurs conversations d'un coup, choisies avec l'humain",
+        },
+      },
     },
   },
   {
@@ -580,48 +587,175 @@ async function searchConversations(user: Db, query: string, projet?: string) {
  * attend une réponse — le poste le revérifie. PC éteint : la demande attend
  * son retour, comme un renommage.
  */
-async function archive(user: Db, args: { conversation_id?: string }, on: boolean) {
-  const c = await user
-    .from("conversations")
-    .select("id,project_id,title,state")
-    .eq("id", args.conversation_id ?? "")
-    .maybeSingle();
-  if (!c.data) {
-    throw new Error("Conversation introuvable : relis voir_conversations (archivees=vrai pour les archivées).");
+async function archive(
+  user: Db,
+  args: { conversation_id?: string; conversation_ids?: unknown },
+  on: boolean
+) {
+  if (on && args.conversation_ids !== undefined) return archiveMany(user, args);
+  const s = await archiveStep(user, args.conversation_id ?? "", on);
+  const name = `« ${s.title} »`;
+  switch (s.kind) {
+    case "missing":
+      throw new Error(
+        s.why === "projet"
+          ? "Projet introuvable : relis voir_conversations."
+          : "Conversation introuvable : relis voir_conversations (archivees=vrai pour les archivées)."
+      );
+    case "busy":
+      throw new Error(`Pas archivée : ${name} est ${s.why}. On l'archivera quand elle aura fini.`);
+    case "refused":
+      throw new Error(s.why);
+    case "done":
+      return on ? `${name} est archivée : elle sort de la liste, rien n'est perdu.` : `${name} revient dans la liste.`;
+    case "queued":
+      return await settle(user, s.request, s.project, {
+        done: on ? `${name} est archivée : elle sort de la liste, rien n'est perdu.` : `${name} revient dans la liste.`,
+        offline: `Demande déposée pour ${name}, mais le PC est éteint ou better-vibes est fermé : elle se fera à sa réouverture.`,
+        late: `Demande déposée pour ${name}, pas encore faite. Si ça dure, better-vibes sur le PC n'est peut-être pas à jour.`,
+      });
   }
-  const name = `« ${c.data.title || "Sans titre"} »`;
+}
+
+type ArchiveStep =
+  | { kind: "missing"; id: string; title: string; why?: "projet" }
+  | { kind: "busy" | "refused"; id: string; title: string; why: string }
+  | { kind: "done"; id: string; title: string }
+  | { kind: "queued"; id: string; title: string; request: string; project: Project };
+
+/** Une conversation : vérifier, puis la demande au poste (porte, sinon base).
+ *  Ne lève pas : l'issue est rendue, pour qu'un lot continue après un refus. */
+async function archiveStep(user: Db, id: string, on: boolean): Promise<ArchiveStep> {
+  const c = await user.from("conversations").select("id,project_id,title,state").eq("id", id).maybeSingle();
+  if (!c.data) return { kind: "missing", id, title: "Sans titre" };
+  const title = c.data.title || "Sans titre";
   if (on && c.data.state !== "ready") {
-    throw new Error(
-      `Pas archivée : ${name} est ${c.data.state === "running" ? "en cours" : "en attente d'une réponse"}. On l'archivera quand elle aura fini.`
-    );
+    return { kind: "busy", id, title, why: c.data.state === "running" ? "en cours" : "en attente d'une réponse" };
   }
   const project = await projectOf(user, c.data.project_id);
-  if (!project) throw new Error("Projet introuvable : relis voir_conversations.");
+  if (!project) return { kind: "missing", id, title, why: "projet" };
   const kind = on ? "archive" : "unarchive";
-  const done = on
-    ? `${name} est archivée : elle sort de la liste, rien n'est perdu.`
-    : `${name} revient dans la liste.`;
   const via = await relay(user, actorOf(user), project.machine_id, {
     kind,
     project_id: project.id,
     conversation_id: c.data.id,
     payload: {},
   });
-  if (via) {
-    if (!via.ok) throw new Error(`Le PC a refusé : ${via.error}`);
-    return done;
-  }
+  if (via) return via.ok ? { kind: "done", id, title } : { kind: "refused", id, title, why: `Le PC a refusé : ${via.error}` };
   const ins = await user
     .from("requests")
     .insert({ project_id: project.id, conversation_id: c.data.id, kind, payload: {} })
     .select("id")
     .single();
-  if (ins.error) throw refusal(ins.error, on ? "archiver" : "désarchiver");
-  return await settle(user, ins.data.id, project, {
-    done,
-    offline: `Demande déposée pour ${name}, mais le PC est éteint ou better-vibes est fermé : elle se fera à sa réouverture.`,
-    late: `Demande déposée pour ${name}, pas encore faite. Si ça dure, better-vibes sur le PC n'est peut-être pas à jour.`,
-  });
+  if (ins.error) return { kind: "refused", id, title, why: refusal(ins.error, on ? "archiver" : "désarchiver").message };
+  return { kind: "queued", id, title, request: ins.data.id, project };
+}
+
+/** Au plus autant de conversations par appel : au-delà, un second appel. */
+const BATCH_MAX = 30;
+/** Ce qu'un lot s'accorde pour déposer, puis pour attendre le poste : sous la
+ *  patience de l'app Claude (une trentaine de secondes). */
+const BATCH_SEND_MS = 15_000;
+const BATCH_WAIT_MS = 22_000;
+
+/**
+ * **Archiver un lot**, choisi par l'humain avec l'assistant vocal — jamais
+ * « tout ce qui est prêt » : prête veut dire que l'agent a fini son tour, pas
+ * que le sujet est clos. Une à une, dans l'ordre (le poste republie après
+ * chaque rangement) ; un refus n'arrête pas les suivantes. Une issue par
+ * conversation.
+ */
+async function archiveMany(user: Db, args: { conversation_id?: string; conversation_ids?: unknown }) {
+  if (!Array.isArray(args.conversation_ids)) throw new Error("conversation_ids doit être une liste d'identifiants.");
+  const ids = [
+    ...new Set(
+      [args.conversation_id, ...args.conversation_ids]
+        .filter((x): x is string => typeof x === "string")
+        .map((x) => x.trim())
+        .filter(Boolean)
+    ),
+  ];
+  if (!ids.length) throw new Error("Aucune conversation à archiver : conversation_ids est vide.");
+  if (ids.length > BATCH_MAX) {
+    throw new Error(`Trop de conversations d'un coup (${ids.length}) : ${BATCH_MAX} au plus par appel, fais-en plusieurs.`);
+  }
+  const start = Date.now();
+  const steps: ArchiveStep[] = [];
+  const skipped: string[] = [];
+  for (const id of ids) {
+    if (Date.now() - start > BATCH_SEND_MS) skipped.push(id);
+    else steps.push(await archiveStep(user, id, true));
+  }
+
+  // Ce qui est passé par la base : on attend le poste une fois pour tout le lot.
+  const queued = steps.filter((s): s is Extract<ArchiveStep, { kind: "queued" }> => s.kind === "queued");
+  const offline = new Set<string>();
+  if (queued.length) {
+    const machines = await machinesOf(user);
+    const open = queued.filter((q) => {
+      if (alive(machines.get(q.project.machine_id))) return true;
+      offline.add(q.id);
+      return false;
+    });
+    let left = open;
+    while (left.length && Date.now() - start < BATCH_WAIT_MS) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const r = await user
+        .from("requests")
+        .select("id,status,result")
+        .in(
+          "id",
+          left.map((q) => q.request)
+        );
+      if (r.error) break;
+      const rows = new Map((r.data as { id: string; status: string; result: { error?: string } | null }[]).map((x) => [x.id, x]));
+      left = left.filter((q) => {
+        const row = rows.get(q.request);
+        if (!row) {
+          Object.assign(q, { kind: "done" });
+          return false;
+        }
+        if (row.status === "failed") {
+          Object.assign(q, { kind: "refused", why: `Le PC a refusé : ${row.result?.error ?? "raison inconnue"}` });
+          return false;
+        }
+        return true;
+      });
+    }
+  }
+
+  const say = (s: ArchiveStep) => {
+    const name = s.kind === "missing" && !s.why ? `[conversation_id: ${s.id}]` : `« ${s.title} »`;
+    switch (s.kind) {
+      case "done":
+        return `- ${name} : archivée.`;
+      case "busy":
+        return `- ${name} : refusée, elle est ${s.why}.`;
+      case "refused":
+        return `- ${name} : refusée. ${s.why}`;
+      case "missing":
+        return s.why === "projet" ? `- ${name} : introuvable (projet introuvable).` : `- ${name} : introuvable.`;
+      case "queued":
+        return offline.has(s.id)
+          ? `- ${name} : demandée, le PC est éteint ou better-vibes fermé : elle se fera à sa réouverture.`
+          : `- ${name} : demandée, pas encore confirmée par le PC.`;
+    }
+  };
+  const count = (k: ArchiveStep["kind"]) => steps.filter((s) => s.kind === k).length;
+  const head = [
+    `${count("done")} archivée${count("done") > 1 ? "s" : ""} sur ${ids.length}`,
+    count("queued") ? `${count("queued")} en attente du PC` : "",
+    count("busy") + count("refused") ? `${count("busy") + count("refused")} refusée${count("busy") + count("refused") > 1 ? "s" : ""}` : "",
+    count("missing") ? `${count("missing")} introuvable${count("missing") > 1 ? "s" : ""}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const tail = skipped.length
+    ? [
+        `Pas traitées, faute de temps (rappelle archiver avec celles-ci) : ${skipped.map((id) => `[conversation_id: ${id}]`).join(", ")}.`,
+      ]
+    : [];
+  return [`${head}.`, ...steps.map(say), ...tail].join("\n");
 }
 
 /** Envoyer dans une conversation archivée la ressort (le poste le fait,
