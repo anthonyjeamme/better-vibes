@@ -18,16 +18,21 @@
 //!   - an inactive tab stays **alive**. That's the whole point of a tab — you
 //!     come back and the form is still filled in — and it is paid for in memory.
 //!
-//! The page can't talk to us over IPC: Tauri forbids that to remote origins,
-//! and rightly so. The injected script goes through the local HTTP server,
-//! which has a happy side effect — the same script will work in a browser
-//! extension, where IPC won't exist either.
+//! The page can't talk to us at all. Our script can: it lives in a world of its
+//! own inside the page (`cdp::equip`), with a channel that exists only there.
+//! Windows only — elsewhere the page is shown without our script, so without
+//! voice annotation. Links and popups still work (`builder.on_new_window`).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use serde::Serialize;
-use serde_json::Value;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::cdp::{self, Start, Told};
+use crate::device;
 use crate::held::held;
 use tauri::{
     webview::WebviewBuilder, window::WindowBuilder, AppHandle, Emitter, LogicalPosition,
@@ -83,6 +88,41 @@ pub struct Tab {
     /// home tab materialises at the first address given to it — it never stays a
     /// special case.
     pub home: bool,
+    /// Une page est en route.
+    pub loading: bool,
+    pub zoom: f64,
+    /// L'appareil imité (`device.rs`). Vide : la fenêtre telle qu'elle est.
+    pub device: String,
+    /// Sa webview existe, ou est en train de naître. Un onglet retrouvé d'une
+    /// fois sur l'autre dort jusqu'à ce qu'on aille dessus : dix pages rouvertes
+    /// d'un coup, c'est dix processus pour en regarder une.
+    #[serde(skip)]
+    awake: bool,
+    /// D'où parle notre script dans la page affichée.
+    #[serde(skip)]
+    world: Option<i64>,
+    /// La place de la page dans la fenêtre, et sa réduction : ce qu'il faut pour
+    /// photographier un de ses éléments.
+    #[serde(skip)]
+    spot: (f64, f64, f64),
+}
+
+impl Tab {
+    fn new(id: &str, url: &str) -> Self {
+        Self {
+            id: id.into(),
+            url: url.into(),
+            title: String::new(),
+            name: String::new(),
+            home: url.is_empty(),
+            loading: false,
+            zoom: 1.0,
+            device: String::new(),
+            awake: false,
+            world: None,
+            spot: (0.0, 0.0, 1.0),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -94,6 +134,10 @@ struct Tabs {
     /// avoids asking the interface again when materialising a home tab, when it
     /// hasn't changed since opening.
     project: String,
+    /// Le micro d'annotation est armé : à redire à chaque page qui arrive.
+    armed: bool,
+    /// Les onglets fermés, le dernier à la fin : Ctrl+Maj+T.
+    closed: Vec<(usize, Kept)>,
 }
 
 fn registry() -> &'static Mutex<HashMap<String, Tabs>> {
@@ -135,6 +179,19 @@ fn set_rect(wv: &tauri::webview::Webview, x: f64, y: f64, w: f64, h: f64) {
     });
 }
 
+/// L'onglet affiché, une fois sa webview née : un onglet qu'on vient de réveiller
+/// met une seconde à l'être. **Jamais depuis le fil de l'interface**, qui la crée.
+fn born(app: &AppHandle, label: &str) -> Result<tauri::webview::Webview, String> {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match active_of(app, label) {
+            Err(e) if std::time::Instant::now() > end => return Err(e),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            ok => return ok,
+        }
+    }
+}
+
 /// A window's visible tab.
 fn active_of(app: &AppHandle, label: &str) -> Result<tauri::webview::Webview, String> {
     let id = {
@@ -164,8 +221,105 @@ fn announce(app: &AppHandle, label: &str) {
     let _ = app.emit_to(
         chrome_label(label).as_str(),
         "preview://tabs",
-        serde_json::json!({ "tabs": list, "active": active }),
+        json!({ "tabs": list, "active": active }),
     );
+    remember(app, label);
+}
+
+/// Change un onglet, et le dit. Rien si l'onglet n'est plus là.
+fn change(app: &AppHandle, label: &str, id: &str, f: impl FnOnce(&mut Tab)) {
+    {
+        let mut reg = held(&registry());
+        let Some(t) = reg.get_mut(label).and_then(|t| t.list.iter_mut().find(|t| t.id == id)) else { return };
+        f(t);
+    }
+    announce(app, label);
+}
+
+// ---------------------------------------------------- d'une fois sur l'autre
+
+/// Ce qu'on garde d'un onglet : de quoi le rouvrir.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Kept {
+    url: String,
+    name: String,
+    title: String,
+    device: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Session {
+    tabs: Vec<Kept>,
+    active: usize,
+}
+
+/// Au-delà, on ne garde que les plus à droite : personne ne relit trente onglets.
+const KEPT: usize = 30;
+
+fn keep(t: &Tab) -> Kept {
+    Kept { url: t.url.clone(), name: t.name.clone(), title: t.title.clone(), device: t.device.clone() }
+}
+
+fn session_of(tabs: &Tabs) -> Session {
+    let web = |t: &&Tab| !t.home && t.url.starts_with("http");
+    let all: Vec<&Tab> = tabs.list.iter().filter(web).collect();
+    let from = all.len().saturating_sub(KEPT);
+    let active = tabs.list.iter().take(tabs.active).filter(web).count();
+    Session { tabs: all[from..].iter().map(|t| keep(t)).collect(), active: active.saturating_sub(from) }
+}
+
+fn sessions_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    Some(app.path().app_config_dir().ok()?.join("preview-tabs.json"))
+}
+
+/// Les onglets de chaque projet, tels qu'ils sont sur le disque.
+fn sessions(app: &AppHandle) -> &'static Mutex<HashMap<String, Session>> {
+    static S: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new();
+    S.get_or_init(|| {
+        let read = sessions_file(app).and_then(|p| std::fs::read_to_string(p).ok());
+        Mutex::new(read.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+    })
+}
+
+/// Retient les onglets de cette fenêtre. L'écriture suit, sur son propre fil :
+/// on est souvent ici sur celui de l'interface.
+fn remember(app: &AppHandle, label: &str) {
+    let (project, now) = {
+        let reg = held(&registry());
+        let Some(t) = reg.get(label).filter(|t| !t.project.is_empty()) else { return };
+        (t.project.clone(), session_of(t))
+    };
+    {
+        let mut all = held(sessions(app));
+        if all.get(&project) == Some(&now) {
+            return;
+        }
+        all.insert(project, now);
+    }
+    static WRITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if WRITING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // Avant de lire : un changement pendant l'écriture en redemande une.
+        WRITING.store(false, std::sync::atomic::Ordering::SeqCst);
+        flush(&app);
+    });
+}
+
+fn flush(app: &AppHandle) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = held(&ONE);
+    let text = serde_json::to_string(&*held(sessions(app)));
+    if let (Some(path), Ok(text)) = (sessions_file(app), text) {
+        if let Err(e) = crate::fsx::write_atomic(path, text) {
+            log::warn!("[preview] onglets non gardés : {e}");
+        }
+    }
 }
 
 /// Realigns chrome and tabs on the window's current size.
@@ -202,17 +356,36 @@ fn relayout(app: &AppHandle, label: &str) {
         };
         if n == active {
             let _ = wv.show();
-            set_rect(
-                &wv,
-                i.left,
-                i.top,
-                w - i.left - i.right,
-                h - i.top - i.bottom,
-            );
+            place(label, tab, &wv, i.left, i.top, w - i.left - i.right, h - i.top - i.bottom);
         } else {
             // Hidden, not destroyed: you come back and the page is intact.
             let _ = wv.hide();
         }
+    }
+}
+
+/// Où va la page dans la place qu'elle a, et à quelle échelle : toute la place,
+/// ou un téléphone au milieu, réduit s'il est plus haut que la fenêtre.
+fn fit(device: Option<&device::Device>, x: f64, y: f64, w: f64, h: f64) -> (f64, f64, f64, f64, f64) {
+    let Some(d) = device else { return (x, y, w, h, 1.0) };
+    let (dw, dh) = (d.width as f64, d.height as f64);
+    let scale = (w / dw).min(h / dh).clamp(0.1, 1.0);
+    let (pw, ph) = ((dw * scale).floor(), (dh * scale).floor());
+    ((x + (w - pw) / 2.0).floor(), (y + (h - ph) / 2.0).floor(), pw, ph, scale)
+}
+
+fn place(label: &str, tab: &Tab, wv: &tauri::webview::Webview, x: f64, y: f64, w: f64, h: f64) {
+    let device = device::find(&tab.device);
+    let (x, y, w, h, scale) = fit(device.as_ref(), x, y, w, h);
+    set_rect(wv, x, y, w, h);
+    let was = {
+        let mut reg = held(&registry());
+        let Some(t) = reg.get_mut(label).and_then(|t| t.list.iter_mut().find(|t| t.id == tab.id)) else { return };
+        std::mem::replace(&mut t.spot, (x, y, scale))
+    };
+    if let Some(d) = device.filter(|_| (was.2 - scale).abs() > 0.001) {
+        let (m, params) = d.metrics(scale);
+        cdp::post(wv, m, params);
     }
 }
 
@@ -241,13 +414,7 @@ fn open_home(app: &AppHandle, label: &str, project_id: &str) -> Result<String, S
         }
         tabs.next += 1;
         let id = format!("{label}-tab{}", tabs.next);
-        tabs.list.push(Tab {
-            id: id.clone(),
-            url: String::new(),
-            title: String::new(),
-            name: String::new(),
-            home: true,
-        });
+        tabs.list.push(Tab::new(&id, ""));
         tabs.active = tabs.list.len() - 1;
         id
     };
@@ -259,55 +426,89 @@ fn open_home(app: &AppHandle, label: &str, project_id: &str) -> Result<String, S
 
 /// Lays a tab's webview down and wires it to the window.
 ///
-/// Shared by direct opening and by materialising a home tab: both must produce
-/// exactly the same tab, injected script included. Writing this twice is a
-/// guarantee that one day one of the two will have lost the annotation.
-/// l'annotation.
-fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -> Result<(), String> {
+/// Shared by direct opening, by materialising a home tab, by waking a tab from
+/// last time and by a page's popup: all must produce exactly the same tab,
+/// script included. Writing this twice is a guarantee that one day one of them
+/// will have lost the annotation.
+fn attach(app: &AppHandle, label: &str, id: &str, start: Start, project_id: &str, device: &str) -> Result<(), String> {
+    match build(app, label, id, &start, project_id) {
+        Ok(wv) if cdp::available() => {
+            let orders = device::find(device).map(|d| {
+                let mut o = d.orders(1.0);
+                o.push(d.finger());
+                o
+            });
+            let (told, win, me) = (app.clone(), label.to_string(), id.to_string());
+            cdp::equip(&wv, ANNOTATE.into(), orders.unwrap_or_default(), start, Arc::new(move |t| heard(&told, &win, &me, t)))
+        }
+        Ok(_) => Ok(()),
+        Err(e) => {
+            // La page qui a demandé cette fenêtre attend une réponse.
+            if let Start::Popup(p) = start {
+                let _ = app.run_on_main_thread(move || p.refuse());
+            }
+            Err(e)
+        }
+    }
+}
+
+fn build(app: &AppHandle, label: &str, id: &str, start: &Start, project_id: &str) -> Result<tauri::webview::Webview, String> {
     let window = app
         .get_window(label)
         .ok_or_else(|| format!("no window {label}"))?;
 
-    // Le laissez-passer voyage dans le chemin : c'est ce qui distingue notre
-    // script d'un site quelconque qui balaierait la boucle locale. Il n'est
-    // glissé qu'ici, à l'injection, et n'apparaît nulle part dans la page.
-    let endpoint = {
-        let mcp = app.state::<crate::mcp::McpServer>();
-        format!("http://127.0.0.1:{}/annotate/{}", mcp.port, mcp.gate)
-    };
-    let script = ANNOTATE
-        .replace("__BV_ENDPOINT__", &endpoint)
-        .replace("__BV_PROJECT__", project_id)
-        .replace("__BV_TAB__", &id);
+    let mut target: tauri::Url = "about:blank".parse().expect("adresse fixe");
+    if let Start::Go(url) = start {
+        let url = url.parse().map_err(|e| format!("adresse illisible : {e}"))?;
+        // Sous Windows, la vraie page attend que l'onglet soit équipé.
+        if !cdp::available() {
+            target = url;
+        }
+    }
 
-    let target = url
-        .parse()
-        .map_err(|e| format!("adresse illisible : {e}"))?;
-
-    // The address bar follows the page, not the other way round: it's the page
-    // that says where it went, including when a link took it there.
-    let notify = app.clone();
-    let win = label.to_string();
-    let me = id.to_string();
-
-    let (w, h) = logical_size(&window);
+    let (titled, win, me) = (app.clone(), label.to_string(), id.to_string());
     let mut builder = WebviewBuilder::new(id, WebviewUrl::External(target))
-                .initialization_script(&script)
-                .on_navigation(move |u| {
-                    // Sur le fil de l'interface, et prend le registre en
-                    // bloquant : nommé, sinon le guetteur dirait « aucune
-                    // commande en cours » pendant qu'il le tient.
-                    let _frame = crate::watch::enter("preview:on_navigation");
-                    let mut reg = held(&registry());
-                    if let Some(tabs) = reg.get_mut(&win) {
-                        if let Some(t) = tabs.list.iter_mut().find(|t| t.id == me) {
-                            t.url = u.to_string();
-                        }
-                    }
-                    drop(reg);
-                    announce(&notify, &win);
-                    true
-                });
+        .on_document_title_changed(move |_, title| change(&titled, &win, &me, |t| t.title = title));
+
+    // Ailleurs que sous Windows, ce que `cdp::equip` ne nous dira pas.
+    if !cdp::available() {
+        let (notify, win, me) = (app.clone(), label.to_string(), id.to_string());
+        let (loads, win2, me2) = (app.clone(), label.to_string(), id.to_string());
+        let (opens, win3, me3) = (app.clone(), label.to_string(), id.to_string());
+        builder = builder
+            // The address bar follows the page, not the other way round: it's
+            // the page that says where it went, including when a link took it
+            // there.
+            .on_navigation(move |u| {
+                // Sur le fil de l'interface, et prend le registre en bloquant :
+                // nommé, sinon le guetteur dirait « aucune commande en cours »
+                // pendant qu'il le tient.
+                let _frame = crate::watch::enter("preview:on_navigation");
+                change(&notify, &win, &me, |t| t.url = u.to_string());
+                true
+            })
+            .on_page_load(move |_, p| {
+                let on = matches!(p.event(), tauri::webview::PageLoadEvent::Started);
+                change(&loads, &win2, &me2, |t| t.loading = on);
+            })
+            .on_new_window(move |url, features| {
+                if !matches!(url.scheme(), "http" | "https") {
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+                // Une petite fenêtre — « Se connecter avec Google » — garde le
+                // lien avec la page qui l'ouvre.
+                if features.size().is_some() {
+                    return tauri::webview::NewWindowResponse::Allow;
+                }
+                beside(&opens, &win3, &me3, Start::Go(url.to_string()), url.as_str(), true);
+                tauri::webview::NewWindowResponse::Deny
+            });
+    }
+
+    #[cfg(windows)]
+    if let Start::Popup(p) = start {
+        builder = builder.with_environment(p.environment());
+    }
 
     // **One cookie jar per project.**
     //
@@ -328,14 +529,260 @@ fn attach(app: &AppHandle, label: &str, id: &str, url: &str, project_id: &str) -
         builder = builder.data_directory(dir);
     }
 
+    let (w, h) = logical_size(&window);
     window
         .add_child(
             builder,
             LogicalPosition::new(0.0, CHROME_H),
             LogicalSize::new(w, (h - CHROME_H).max(1.0)),
         )
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
+}
+
+/// Réveille l'onglet actif s'il dort encore.
+fn wake(app: &AppHandle, label: &str) -> Result<(), String> {
+    let (id, url, project, device) = {
+        let mut reg = held(&registry());
+        let Some(tabs) = reg.get_mut(label) else { return Ok(()) };
+        let project = tabs.project.clone();
+        let active = tabs.active;
+        let Some(t) = tabs.list.get_mut(active).filter(|t| !t.home && !t.awake) else { return Ok(()) };
+        // Sous le même verrou : deux réveils à la fois feraient deux pages.
+        t.awake = true;
+        (t.id.clone(), t.url.clone(), project, t.device.clone())
+    };
+    let done = attach(app, label, &id, Start::Go(url), &project, &device);
+    if done.is_err() {
+        change(app, label, &id, |t| t.awake = false);
+    }
+    done
+}
+
+/// Ce qu'une page, ou notre script en elle, vient de dire. **Sur le fil de
+/// l'interface** : ce qui crée ou ferme une webview part sur un autre.
+fn heard(app: &AppHandle, label: &str, id: &str, told: Told) -> bool {
+    let _frame = crate::watch::enter("preview:heard");
+    match told {
+        Told::Message(world, said) => {
+            if let Ok(v) = serde_json::from_str::<Value>(&said) {
+                script_said(app, label, id, world, v);
+            }
+        }
+        // `about:blank` est la page d'attente d'un onglet qu'on équipe.
+        Told::Loading(Some(url)) if url != "about:blank" => change(app, label, id, |t| {
+            t.loading = true;
+            t.url = url;
+        }),
+        Told::Loading(None) => change(app, label, id, |t| t.loading = false),
+        Told::Source(url) if url.starts_with("http") => change(app, label, id, |t| t.url = url),
+        Told::Loading(_) | Told::Source(_) => {}
+        Told::Zoom(z) => change(app, label, id, |t| t.zoom = z),
+        Told::Popup(popup, url) => beside(app, label, id, Start::Popup(popup), &url, true),
+        Told::Closed => {
+            let (app, label, id) = (app.clone(), label.to_string(), id.to_string());
+            std::thread::spawn(move || close(&app, &label, &id));
+        }
+        Told::Key { vk, ctrl, shift, alt } => {
+            let Some(what) = shortcut(vk, ctrl, shift, alt) else { return false };
+            let (app, label) = (app.clone(), label.to_string());
+            std::thread::spawn(move || {
+                if let Err(e) = perform(&app, &label, &what) {
+                    log::warn!("[preview] {what} : {e}");
+                }
+            });
+            return true;
+        }
+    }
+    false
+}
+
+fn script_said(app: &AppHandle, label: &str, id: &str, world: i64, mut v: Value) {
+    let phase = v.get("phase").and_then(Value::as_str).unwrap_or("").to_string();
+    match phase.as_str() {
+        "hello" => {
+            let armed = {
+                let mut reg = held(&registry());
+                let Some(tabs) = reg.get_mut(label) else { return };
+                if let Some(t) = tabs.list.iter_mut().find(|t| t.id == id) {
+                    t.world = Some(world);
+                }
+                tabs.armed
+            };
+            if armed {
+                in_world(app, id, world, "window.__betterVibesArm(true)");
+            }
+        }
+        "open" => {
+            let url = v.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+            // On n'ouvre que ce qui se navigue.
+            if url.starts_with("http://") || url.starts_with("https://") {
+                let focus = v.get("focus").and_then(Value::as_bool).unwrap_or(true);
+                beside(app, label, id, Start::Go(url.clone()), &url, focus);
+            }
+        }
+        _ => {
+            // D'où ça vient, c'est nous qui le savons : pas la page.
+            let project = held(&registry()).get(label).map(|t| t.project.clone()).unwrap_or_default();
+            v["project"] = json!(project);
+            v["tab"] = json!(id);
+            let _ = app.emit_to(chrome_label(label).as_str(), "preview://annotate", v);
+        }
+    }
+}
+
+/// Fait dire quelque chose à notre script, dans son monde.
+fn in_world(app: &AppHandle, id: &str, world: i64, js: &str) {
+    if let Some(wv) = app.get_webview(id) {
+        cdp::post(&wv, "Runtime.evaluate", json!({ "expression": js, "contextId": world }));
+    }
+}
+
+/// La même chose dans l'onglet affiché. Rien tant qu'aucune page n'y est.
+fn in_active(app: &AppHandle, label: &str, js: &str) {
+    let at = {
+        let reg = held(&registry());
+        reg.get(label).and_then(|t| t.list.get(t.active)).and_then(|t| Some((t.id.clone(), t.world?)))
+    };
+    if let Some((id, world)) = at {
+        in_world(app, &id, world, js);
+    }
+}
+
+/// Un onglet demandé par une page, rangé à côté d'elle.
+///
+/// Sur son propre fil : on est ici sur celui de l'interface, au milieu d'un
+/// événement du navigateur, et créer une webview l'attendrait.
+fn beside(app: &AppHandle, label: &str, from: &str, start: Start, url: &str, focus: bool) {
+    let (app, label, from, url) = (app.clone(), label.to_string(), from.to_string(), url.to_string());
+    std::thread::spawn(move || {
+        // Un onglet ouvert depuis un téléphone est un téléphone.
+        let (project, device) = {
+            let reg = held(&registry());
+            let t = reg.get(&label);
+            (
+                t.map(|t| t.project.clone()).unwrap_or_default(),
+                t.and_then(|t| t.list.iter().find(|t| t.id == from)).map(|t| t.device.clone()).unwrap_or_default(),
+            )
+        };
+        if let Err(e) = spawn_tab_at(&app, &label, start, &url, &project, &device, Some(&from), focus) {
+            log::warn!("[preview] onglet refusé : {e}");
+        }
+    });
+}
+
+// ------------------------------------------------------------ les raccourcis
+
+/// Ce que demande une touche, avec les mêmes gestes que partout ailleurs. Le
+/// navigateur garde les siens : recharger, chercher, zoomer, outils de
+/// développement. Jumeau dans `src/windows/Preview.tsx`, pour quand le clavier
+/// est dans notre barre.
+fn shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
+    // Ctrl+Alt est AltGr : une lettre, pas un raccourci.
+    let what = match (ctrl, alt, shift, vk) {
+        (true, false, false, 0x54) => "new",          // T
+        (true, false, true, 0x54) => "reopen",        // Maj+T
+        (true, false, false, 0x57 | 0x73) => "close", // W, F4
+        (true, false, false, 0x09 | 0x22) => "next",  // Tab, Page suivante
+        (true, false, true, 0x09) | (true, false, false, 0x21) => "previous",
+        (true, false, false, 0x4C) | (false, true, false, 0x44) | (false, false, false, 0x75) => "address", // L, Alt+D, F6
+        (true, false, false, n @ 0x31..=0x39) => return Some(format!("tab:{}", n - 0x30)),
+        _ => return None,
+    };
+    Some(what.into())
+}
+
+/// Les crans du zoom, ceux de Chrome.
+const ZOOMS: &[f64] = &[0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
+
+fn zoomed(now: f64, up: bool) -> f64 {
+    if up {
+        ZOOMS.iter().copied().find(|z| *z > now + 0.01).unwrap_or(5.0)
+    } else {
+        ZOOMS.iter().rev().copied().find(|z| *z < now - 0.01).unwrap_or(0.25)
+    }
+}
+
+/// Jamais depuis le fil de l'interface : certains gestes créent une page.
+fn perform(app: &AppHandle, label: &str, what: &str) -> Result<(), String> {
+    let (list, active) = snapshot(label);
+    let here = list.get(active).ok_or("aucun onglet")?;
+    let go = |n: usize| list.get(n).map_or(Ok(()), |t| select(app, label, &t.id));
+    match what {
+        "new" => {
+            let project = held(&registry()).get(label).map(|t| t.project.clone()).unwrap_or_default();
+            open_home(app, label, &project)?;
+            to_bar(app, label);
+            Ok(())
+        }
+        "close" => close(app, label, &here.id),
+        "reopen" => reopen(app, label),
+        "next" => go((active + 1) % list.len()),
+        "previous" => go((active + list.len() - 1) % list.len()),
+        "address" => {
+            to_bar(app, label);
+            Ok(())
+        }
+        // Un accueil n'a pas de page.
+        "zoom-in" | "zoom-out" | "zoom-reset" | "back" | "forward" | "reload" | "stop" | "devtools" if here.home => Ok(()),
+        "zoom-in" | "zoom-out" | "zoom-reset" => {
+            let z = if what == "zoom-reset" { 1.0 } else { zoomed(here.zoom, what == "zoom-in") };
+            born(app, label)?.set_zoom(z).map_err(|e| e.to_string())?;
+            change(app, label, &here.id, |t| t.zoom = z);
+            Ok(())
+        }
+        "back" | "forward" | "reload" | "stop" | "devtools" => cdp::button(&born(app, label)?, what),
+        other => match other.strip_prefix("tab:").and_then(|n| n.parse::<usize>().ok()) {
+            // Neuf : le dernier, quel que soit leur nombre.
+            Some(9) => go(list.len() - 1),
+            Some(n) if n > 0 => go(n - 1),
+            _ => Err(format!("action inconnue : {other}")),
+        },
+    }
+}
+
+/// Rend le clavier à notre barre d'adresse.
+fn to_bar(app: &AppHandle, label: &str) {
+    if let Some(chrome) = app.get_webview(&chrome_label(label)) {
+        let _ = chrome.set_focus();
+    }
+    let _ = app.emit_to(chrome_label(label).as_str(), "preview://address", ());
+}
+
+#[tauri::command]
+pub async fn preview_do(app: AppHandle, label: String, what: String) -> Result<(), String> {
+    perform(&app, &label, &what)
+}
+
+/// Montre l'onglet affiché comme sur cet appareil. Vide : la fenêtre.
+///
+/// La page est rechargée : un site choisit sa version à l'arrivée.
+#[tauri::command]
+pub async fn preview_device(app: AppHandle, label: String, device: String) -> Result<(), String> {
+    if !cdp::available() {
+        return Err("imiter un téléphone ne marche que sous Windows pour l'instant".into());
+    }
+    if !device.is_empty() && device::find(&device).is_none() {
+        return Err(format!("appareil inconnu : {device}"));
+    }
+    let wv = born(&app, &label)?;
+    change(&app, &label, wv.label(), |t| {
+        t.device = device.clone();
+        // Aucune échelle connue : `place` la redira.
+        t.spot.2 = 0.0;
+    });
+    let orders = match device::find(&device) {
+        Some(d) => {
+            let mut o = d.orders(1.0);
+            o.push(d.finger());
+            o
+        }
+        None => device::release(),
+    };
+    for (m, params) in orders {
+        cdp::post(&wv, m, params);
+    }
+    relayout(&app, &label);
+    cdp::button(&wv, "reload")
 }
 
 /// A project id reduced to what makes a folder name or a window label. The same
@@ -356,7 +803,7 @@ pub fn profile(app: &AppHandle, project_id: &str) -> Option<std::path::PathBuf> 
 
 /// Opens a tab in an existing window and makes it active.
 fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Result<String, String> {
-    spawn_tab_at(app, label, url, project_id, None, true)
+    spawn_tab_at(app, label, Start::Go(url.into()), url, project_id, "", None, true)
 }
 
 /// Un onglet, posé où il faut et actif ou non.
@@ -366,94 +813,60 @@ fn spawn_tab(app: &AppHandle, label: &str, url: &str, project_id: &str) -> Resul
 /// lien se range à côté de celui qui l'a ouvert — c'est ce que fait un
 /// navigateur, et le retrouver au bout d'une rangée de dix serait le perdre. Et
 /// le clic molette met de côté sans partir : il n'active pas.
+#[allow(clippy::too_many_arguments)]
 fn spawn_tab_at(
     app: &AppHandle,
     label: &str,
+    start: Start,
     url: &str,
     project_id: &str,
+    device: &str,
     after: Option<&str>,
     focus: bool,
 ) -> Result<String, String> {
-    let id = {
+    // Rangé avant de naître : ce que la page raconte dès sa première seconde
+    // doit trouver son onglet.
+    let (id, was) = {
         let mut reg = held(&registry());
         let tabs = reg.entry(label.to_string()).or_default();
         if tabs.project.is_empty() {
             tabs.project = project_id.to_string();
         }
         tabs.next += 1;
-        format!("{label}-tab{}", tabs.next)
-    };
-
-    attach(app, label, &id, url, project_id)?;
-
-    {
-        let mut reg = held(&registry());
-        let tabs = reg.entry(label.to_string()).or_default();
+        let id = format!("{label}-tab{}", tabs.next);
+        let was = tabs.list.get(tabs.active).map(|t| t.id.clone());
         let at = after
             .and_then(|src| tabs.list.iter().position(|t| t.id == src))
             .map_or(tabs.list.len(), |i| i + 1);
-
-        tabs.list.insert(
-            at,
-            Tab {
-                id: id.clone(),
-                url: url.to_string(),
-                title: String::new(),
-                name: String::new(),
-                home: false,
-            },
-        );
-
+        let tab = Tab { home: false, awake: true, device: device.into(), ..Tab::new(&id, url) };
+        tabs.list.insert(at, tab);
+        // Insérer avant l'actif décale son indice : sans ça, ouvrir un onglet
+        // en arrière-plan faisait sauter la rangée sur le voisin.
         if focus {
             tabs.active = at;
-        } else if at <= tabs.active {
-            // Insérer avant l'actif décale son indice : sans ça, ouvrir un
-            // onglet en arrière-plan faisait sauter la rangée sur le voisin,
-            // ce qui est exactement l'inverse de ce qu'on demandait.
+        } else if at <= tabs.active && tabs.list.len() > 1 {
             tabs.active += 1;
         }
-        // Le décalage ci-dessus peut sortir des bornes sur une liste qui était
-        // vide. Ça ne devrait pas arriver — il faut une page pour cliquer
-        // dedans — mais un indice hors bornes rend une rangée sans onglet actif
-        // et rien ne dirait pourquoi.
-        tabs.active = tabs.active.min(tabs.list.len().saturating_sub(1));
+        (id, was)
+    };
+
+    if let Err(e) = attach(app, label, &id, start, project_id, device) {
+        {
+            let mut reg = held(&registry());
+            if let Some(tabs) = reg.get_mut(label) {
+                tabs.list.retain(|t| t.id != id);
+                tabs.active = was
+                    .and_then(|w| tabs.list.iter().position(|t| t.id == w))
+                    .unwrap_or(0);
+            }
+        }
+        announce(app, label);
+        return Err(e);
     }
 
     relayout(app, label);
     announce(app, label);
     Ok(id)
-}
-
-/// Une page a demandé un onglet : clic molette, `target="_blank"`, `window.open`.
-///
-/// La demande vient du script injecté, par HTTP sur la boucle locale — une page
-/// distante n'a pas le droit de parler en IPC à Tauri, et c'est le même chemin
-/// que l'annotation. Elle nomme l'onglet d'où elle part, ce qui suffit à placer
-/// le nouveau à côté.
-///
-/// **Sur le fil principal**, parce que créer une webview lui appartient. Appelé
-/// depuis le fil du serveur HTTP, ça n'aurait pas tenu.
-pub fn open_from_page(app: &AppHandle, v: &Value) {
-    let get = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let (project, tab, url) = (get("project"), get("tab"), get("url"));
-
-    // Une page peut demander n'importe quoi : on n'ouvre que ce qui se navigue.
-    if project.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
-        return;
-    }
-    let focus = v.get("focus").and_then(Value::as_bool).unwrap_or(true);
-    let label = format!("preview-{}", slug(&project));
-
-    let app = app.clone();
-    let _ = app.clone().run_on_main_thread(move || {
-        // Créer une webview, sur le fil de l'interface, hors de toute commande :
-        // exactement le trou que le guetteur ne savait pas nommer.
-        let _frame = crate::watch::enter("preview:open_from_page");
-        let after = (!tab.is_empty()).then_some(tab.as_str());
-        if let Err(e) = spawn_tab_at(&app, &label, &url, &project, after, focus) {
-            log::warn!("[preview] onglet refusé : {e}");
-        }
-    });
 }
 
 #[tauri::command]
@@ -519,7 +932,7 @@ fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, reuse: bool) 
             let cut = |s: &str| s.split('#').next().unwrap_or("").trim_end_matches('/').to_string();
             let known = snapshot(&label).0.into_iter().find(|t| !t.home && cut(&t.url) == cut(url));
             if let Some(tab) = known {
-                preview_tab_select(app.clone(), label, tab.id.clone())?;
+                select(app, &label, &tab.id)?;
                 if let (Some(wv), Ok(target)) = (app.get_webview(&tab.id), url.parse()) {
                     wv.navigate(target).map_err(|e| e.to_string())?;
                 }
@@ -579,13 +992,44 @@ fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, reuse: bool) 
             let _frame = crate::watch::enter("preview:destroyed");
             held(&insets()).remove(&watched);
             held(&registry()).remove(&watched);
+            // L'application s'arrête peut-être avec cette fenêtre.
+            flush(&watcher);
         }
     });
 
-    spawn_tab(app, &label, url, project_id)
+    // Les onglets de la dernière fois, endormis, puis la page demandée — la
+    // même si elle y était déjà.
+    let same = |a: &str| a.split('#').next() == url.split('#').next();
+    let known = {
+        let back = held(sessions(app)).get(project_id).cloned().unwrap_or_default();
+        let mut reg = held(&registry());
+        let tabs = reg.entry(label.clone()).or_default();
+        tabs.project = project_id.to_string();
+        for k in back.tabs {
+            tabs.next += 1;
+            let id = format!("{label}-tab{}", tabs.next);
+            tabs.list.push(asleep(&id, k));
+        }
+        tabs.list.iter().find(|t| same(&t.url)).map(|t| t.id.clone())
+    };
+    match known {
+        Some(id) => select(app, &label, &id).map(|_| id),
+        None => spawn_tab(app, &label, url, project_id),
+    }
+}
+
+/// Un onglet retrouvé : à sa place, sans page tant qu'on n'y va pas.
+fn asleep(id: &str, k: Kept) -> Tab {
+    Tab { name: k.name, title: k.title, device: k.device, ..Tab::new(id, &k.url) }
 }
 
 // ------------------------------------------------------------------- tabs
+
+/// Le rang de l'onglet affiché, pour une interface qui vient de s'ouvrir.
+#[tauri::command]
+pub fn preview_active(label: String) -> usize {
+    snapshot(&label).1
+}
 
 #[tauri::command]
 pub fn preview_tabs(label: String) -> Vec<Tab> {
@@ -615,35 +1059,53 @@ pub async fn preview_tab_open(
     spawn_tab(&app, &label, &url, &project_id)
 }
 
+/// `async` : l'onglet dort peut-être, et le réveiller crée une webview.
 #[tauri::command]
-pub fn preview_tab_select(app: AppHandle, label: String, id: String) -> Result<(), String> {
-    {
+pub async fn preview_tab_select(app: AppHandle, label: String, id: String) -> Result<(), String> {
+    select(&app, &label, &id)
+}
+
+fn select(app: &AppHandle, label: &str, id: &str) -> Result<(), String> {
+    let armed = {
         let mut reg = held(&registry());
         let tabs = reg
-            .get_mut(&label)
+            .get_mut(label)
             .ok_or_else(|| format!("no preview named {label}"))?;
         tabs.active = tabs
             .list
             .iter()
             .position(|t| t.id == id)
             .ok_or("onglet inconnu")?;
-    }
-    relayout(&app, &label);
-    announce(&app, &label);
-    Ok(())
+        tabs.armed
+    };
+    let woken = wake(app, label);
+    relayout(app, label);
+    announce(app, label);
+    in_active(app, label, &format!("window.__betterVibesArm({armed})"));
+    woken
 }
 
 #[tauri::command]
-pub fn preview_tab_close(app: AppHandle, label: String, id: String) -> Result<(), String> {
+pub async fn preview_tab_close(app: AppHandle, label: String, id: String) -> Result<(), String> {
+    close(&app, &label, &id)
+}
+
+fn close(app: &AppHandle, label: &str, id: &str) -> Result<(), String> {
     let emptied = {
         let mut reg = held(&registry());
         let tabs = reg
-            .get_mut(&label)
+            .get_mut(label)
             .ok_or_else(|| format!("no preview named {label}"))?;
         let Some(n) = tabs.list.iter().position(|t| t.id == id) else {
             return Ok(());
         };
-        tabs.list.remove(n);
+        let gone = tabs.list.remove(n);
+        if !gone.home {
+            tabs.closed.push((n, keep(&gone)));
+            if tabs.closed.len() > KEPT {
+                tabs.closed.remove(0);
+            }
+        }
         if tabs.active >= n && tabs.active > 0 {
             tabs.active -= 1;
         }
@@ -658,18 +1120,37 @@ pub fn preview_tab_close(app: AppHandle, label: String, id: String) -> Result<()
     // Closing the window takes its webviews with it: nothing to close one by
     // one, and `Destroyed` empties the registry along the way.
     if emptied {
-        if let Some(w) = app.get_window(&label) {
+        // Fermés un par un, exprès : ils n'ont pas à revenir.
+        remember(app, label);
+        if let Some(w) = app.get_window(label) {
             let _ = w.close();
         }
         return Ok(());
     }
 
-    if let Some(wv) = app.get_webview(&id) {
+    if let Some(wv) = app.get_webview(id) {
         let _ = wv.close();
     }
-    relayout(&app, &label);
-    announce(&app, &label);
-    Ok(())
+    // Le voisin qui prend la place dort peut-être.
+    let woken = wake(app, label);
+    relayout(app, label);
+    announce(app, label);
+    woken
+}
+
+/// Rouvre le dernier onglet fermé, à sa place.
+fn reopen(app: &AppHandle, label: &str) -> Result<(), String> {
+    let id = {
+        let mut reg = held(&registry());
+        let Some(tabs) = reg.get_mut(label) else { return Ok(()) };
+        let Some((at, k)) = tabs.closed.pop() else { return Ok(()) };
+        tabs.next += 1;
+        let id = format!("{label}-tab{}", tabs.next);
+        let at = at.min(tabs.list.len());
+        tabs.list.insert(at, asleep(&id, k));
+        id
+    };
+    select(app, label, &id)
 }
 
 /// Reorders the tabs.
@@ -727,20 +1208,6 @@ pub fn preview_tab_rename(app: AppHandle, label: String, id: String, name: Strin
     announce(&app, &label);
 }
 
-/// The title, reported by the page: it alone knows its `<title>`.
-#[tauri::command]
-pub fn preview_tab_title(app: AppHandle, label: String, id: String, title: String) {
-    {
-        let mut reg = held(&registry());
-        if let Some(tabs) = reg.get_mut(&label) {
-            if let Some(t) = tabs.list.iter_mut().find(|t| t.id == id) {
-                t.title = title;
-            }
-        }
-    }
-    announce(&app, &label);
-}
-
 // --------------------------------------------------------------- the active tab
 
 /// The interface has measured the hole: we put the page in it, and keep the
@@ -770,8 +1237,9 @@ pub fn preview_bounds(
     }
     // A home tab has no page to place, and that isn't an anomaly: we keep the
     // margins anyway, they'll serve for the first address.
-    if let Ok(wv) = active_of(&app, &label) {
-        set_rect(&wv, x, y, width, height);
+    let (list, active) = snapshot(&label);
+    if let (Some(tab), Ok(wv)) = (list.get(active), active_of(&app, &label)) {
+        place(&label, tab, &wv, x, y, width, height);
     }
     Ok(())
 }
@@ -786,35 +1254,31 @@ pub async fn preview_navigate(app: AppHandle, label: String, url: String) -> Res
     // A home tab has no page to take: it takes one. After which it's a tab like
     // the others, at the same rank, with the same identity — you don't see it
     // close and reopen.
-    let materialize = {
-        let reg = held(&registry());
-        let tabs = reg
-            .get(&label)
-            .ok_or_else(|| format!("no preview named {label}"))?;
-        let tab = tabs.list.get(tabs.active).ok_or("aucun onglet")?;
-        tab.home.then(|| (tab.id.clone(), tabs.project.clone()))
-    };
-
-    if let Some((id, project)) = materialize {
-        attach(&app, &label, &id, &url, &project)?;
-        {
-            let mut reg = held(&registry());
-            if let Some(tabs) = reg.get_mut(&label) {
-                if let Some(t) = tabs.list.iter_mut().find(|t| t.id == id) {
-                    t.home = false;
-                    t.url = url.clone();
-                }
-            }
-        }
-        relayout(&app, &label);
-        announce(&app, &label);
-        return Ok(());
-    }
-
-    let target = url
+    let target: tauri::Url = url
         .parse()
         .map_err(|e| format!("adresse illisible : {e}"))?;
-    active_of(&app, &label)?
+    let asleep = {
+        let mut reg = held(&registry());
+        let tabs = reg
+            .get_mut(&label)
+            .ok_or_else(|| format!("no preview named {label}"))?;
+        let active = tabs.active;
+        let tab = tabs.list.get_mut(active).ok_or("aucun onglet")?;
+        if !tab.awake {
+            tab.home = false;
+            tab.url = url.clone();
+        }
+        !tab.awake
+    };
+
+    if asleep {
+        let woken = wake(&app, &label);
+        relayout(&app, &label);
+        announce(&app, &label);
+        return woken;
+    }
+
+    born(&app, &label)?
         .navigate(target)
         .map_err(|e| e.to_string())
 }
@@ -832,11 +1296,14 @@ pub fn preview_focus(app: AppHandle, label: String) -> Result<(), String> {
 /// browser's key: we don't confiscate a shortcut without being asked.
 #[tauri::command]
 pub fn preview_annotate(app: AppHandle, label: String, on: bool) -> Result<(), String> {
-    active_of(&app, &label)?
-        .eval(&format!(
-            "window.__betterVibesArm && window.__betterVibesArm({on})"
-        ))
-        .map_err(|e| e.to_string())
+    if on && !cdp::available() {
+        return Err("l'annotation vocale ne marche que sous Windows pour l'instant".into());
+    }
+    if let Some(t) = held(&registry()).get_mut(&label) {
+        t.armed = on;
+    }
+    in_active(&app, &label, &format!("window.__betterVibesArm({on})"));
+    Ok(())
 }
 
 /// The microphone level, pushed into the page while recording. That's what
@@ -844,11 +1311,8 @@ pub fn preview_annotate(app: AppHandle, label: String, on: bool) -> Result<(), S
 /// nothing.
 #[tauri::command]
 pub fn preview_level(app: AppHandle, label: String, level: f64) -> Result<(), String> {
-    active_of(&app, &label)?
-        .eval(&format!(
-            "window.__betterVibesLevel && window.__betterVibesLevel({level:.3})"
-        ))
-        .map_err(|e| e.to_string())
+    in_active(&app, &label, &format!("window.__betterVibesLevel({level:.3})"));
+    Ok(())
 }
 
 #[tauri::command]
@@ -858,32 +1322,15 @@ pub fn preview_pins(
     pins: String,
     visible: bool,
 ) -> Result<(), String> {
-    active_of(&app, &label)?
-        .eval(&format!(
-            "window.__betterVibesPins && window.__betterVibesPins({pins},{visible})"
-        ))
-        .map_err(|e| e.to_string())
+    in_active(&app, &label, &format!("window.__betterVibesPins({pins},{visible})"));
+    Ok(())
 }
 
 #[tauri::command]
 pub fn preview_reveal(app: AppHandle, label: String, selector: String) -> Result<(), String> {
     let arg = serde_json::to_string(&selector).unwrap_or_else(|_| "\"\"".into());
-    active_of(&app, &label)?
-        .eval(&format!(
-            "window.__betterVibesReveal && window.__betterVibesReveal({arg})"
-        ))
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn preview_history(app: AppHandle, label: String, action: String) -> Result<(), String> {
-    let js = match action.as_str() {
-        "back" => "history.back()",
-        "forward" => "history.forward()",
-        "reload" => "location.reload()",
-        other => return Err(format!("action inconnue : {other}")),
-    };
-    active_of(&app, &label)?.eval(js).map_err(|e| e.to_string())
+    in_active(&app, &label, &format!("window.__betterVibesReveal({arg})"));
+    Ok(())
 }
 
 /// Photographs the designated element, as it is at the moment of the gesture.
@@ -916,18 +1363,16 @@ pub async fn preview_shot(
         .inner_position()
         .map_err(|e| format!("unreadable window position: {e}"))?;
 
-    let i = held(&insets())
-        .get(&label)
-        .copied()
-        .unwrap_or(Insets {
-            top: CHROME_H,
-            ..Default::default()
-        });
+    // La place de la page, sa réduction (un téléphone trop haut) et son zoom.
+    let (list, active) = snapshot(&label);
+    let tab = list.get(active).ok_or("aucun onglet")?;
+    let (left, top, shrink) = tab.spot;
+    let px = shrink * tab.zoom;
 
-    let sx = origin.x as f64 + (i.left + x) * scale;
-    let sy = origin.y as f64 + (i.top + y) * scale;
-    let sw = width * scale;
-    let sh = height * scale;
+    let sx = origin.x as f64 + (left + x * px) * scale;
+    let sy = origin.y as f64 + (top + y * px) * scale;
+    let sw = width * px * scale;
+    let sh = height * px * scale;
 
     // A readable timestamp makes a readable file name: you find the capture in
     // the folder without going through the application.
@@ -948,4 +1393,45 @@ pub async fn preview_shot(
     })
     .await
     .map_err(|e| format!("capture interrompue : {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn les_raccourcis_de_partout() {
+        assert_eq!(shortcut(0x54, true, false, false).as_deref(), Some("new"));
+        assert_eq!(shortcut(0x54, true, true, false).as_deref(), Some("reopen"));
+        assert_eq!(shortcut(0x09, true, true, false).as_deref(), Some("previous"));
+        assert_eq!(shortcut(0x33, true, false, false).as_deref(), Some("tab:3"));
+        assert_eq!(shortcut(0x54, false, false, false), None, "une lettre reste une lettre");
+        assert_eq!(shortcut(0x33, true, false, true), None, "AltGr aussi");
+        assert_eq!(shortcut(0x52, true, false, false), None, "recharger est au navigateur");
+    }
+
+    #[test]
+    fn le_zoom_a_des_crans() {
+        assert_eq!((zoomed(1.0, true), zoomed(1.0, false)), (1.1, 0.9));
+        assert_eq!((zoomed(5.0, true), zoomed(0.25, false)), (5.0, 0.25));
+    }
+
+    #[test]
+    fn un_telephone_tient_dans_la_fenetre() {
+        let d = device::find("iphone");
+        assert_eq!(fit(None, 0.0, 78.0, 1000.0, 700.0), (0.0, 78.0, 1000.0, 700.0, 1.0));
+        let (x, y, w, h, s) = fit(d.as_ref(), 0.0, 78.0, 1000.0, 422.0);
+        assert_eq!((w, h, s), (195.0, 422.0, 0.5));
+        assert_eq!((x, y), (402.0, 78.0));
+        assert_eq!(fit(d.as_ref(), 0.0, 0.0, 1000.0, 2000.0).4, 1.0, "jamais agrandi");
+    }
+
+    #[test]
+    fn on_garde_les_pages_pas_les_accueils() {
+        let tab = |id: &str, url: &str| Tab::new(id, url);
+        let tabs = Tabs { list: vec![tab("a", ""), tab("b", "http://x/1"), tab("c", "http://x/2")], active: 2, ..Default::default() };
+        let s = session_of(&tabs);
+        assert_eq!(s.tabs.iter().map(|k| k.url.as_str()).collect::<Vec<_>>(), ["http://x/1", "http://x/2"]);
+        assert_eq!(s.active, 1);
+    }
 }

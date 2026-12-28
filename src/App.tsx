@@ -162,6 +162,11 @@ export default function App() {
         onAbout={route.kind !== "preview" ? () => setAbout(true) : undefined}
         onPrefs={route.kind !== "preview" ? () => setPrefsOpen(true) : undefined}
         minimal={route.kind === "preview"}
+        onBrand={
+          route.kind === "preview"
+            ? () => void ipc.openProjectInNewWindow(route.projectId)
+            : undefined
+        }
         center={
           route.kind === "preview" ? (
             <PreviewTabs projectId={route.projectId} />

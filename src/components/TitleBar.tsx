@@ -6,6 +6,7 @@ import Account from "./Account";
 import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { setTheme, useTheme, type Theme } from "../store/theme";
+import logo from "../assets/logo.svg";
 import styles from "./TitleBar.module.scss";
 
 const cn = getClassName(styles);
@@ -25,6 +26,7 @@ export default function TitleBar({
   onAbout,
   onPrefs,
   minimal = false,
+  onBrand,
   center,
   view,
   right,
@@ -63,6 +65,11 @@ export default function TitleBar({
   onPrefs?: () => void;
   /** Secondary window (preview): no menu, just the title and the controls. */
   minimal?: boolean;
+  /**
+   * The house icon, first in the bar: this window looks like a browser, the
+   * icon says whose it is. Clicking it leads back to the project's window.
+   */
+  onBrand?: () => void;
   /**
    * Occupies the drag area. Used by the preview's tabs: the title bar is lost
    * to the content, so it may as well carry something.
@@ -115,6 +122,17 @@ export default function TitleBar({
     // That's what visually ties it to its page.
     <header {...cn("TitleBar", { frame: !!center })}>
       <div {...cn("left")} ref={menuRef}>
+        {onBrand && (
+          <button
+            {...cn("button")}
+            title={t("app.backToProject")}
+            aria-label={t("app.backToProject")}
+            onClick={onBrand}
+          >
+            <img src={logo} alt="" width={16} height={16} draggable={false} />
+          </button>
+        )}
+
         {!minimal && (
           <button
             {...cn("button")}

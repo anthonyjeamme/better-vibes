@@ -11,6 +11,11 @@ export interface Tab {
   name: string;
   /** A fresh tab: no page, our home screen occupies the frame. */
   home: boolean;
+  loading: boolean;
+  /** 1 = the page's own size. */
+  zoom: number;
+  /** The device it is shown as (`device.rs`). Empty: the window as it is. */
+  device: string;
 }
 
 interface State {
@@ -44,8 +49,11 @@ function wire() {
   wired = true;
   void listen<State>("preview://tabs", (e) => set(e.payload));
   // First fill: the event only arrives on the next change.
-  void invoke<Tab[]>("preview_tabs", { label: previewLabel() })
-    .then((tabs) => set({ tabs, active: state.active }))
+  void Promise.all([
+    invoke<Tab[]>("preview_tabs", { label: previewLabel() }),
+    invoke<number>("preview_active", { label: previewLabel() }),
+  ])
+    .then(([tabs, active]) => set({ tabs, active }))
     .catch(() => {});
 }
 
@@ -75,8 +83,53 @@ export const previewTabs = {
       () => {}
     ),
 
+  /** Every gesture that has a key, or belongs to the browser: see `perform`. */
+  do: (what: string) => invoke("preview_do", { label: previewLabel(), what }),
+
   get: () => state,
 };
+
+/**
+ * What a key asks for, when the keyboard is in our bar.
+ *
+ * The page has its own ear (`shortcut` in `preview.rs`): same gestures, same
+ * names. Here the browser engine would act on **our** webview — zoom the bar,
+ * reload the interface — so we also take what the page keeps for itself.
+ */
+export function previewShortcut(e: KeyboardEvent): string | null {
+  const key = e.key.toLowerCase();
+  if (e.key === "F12") return "devtools";
+  if (e.key === "F5") return "reload";
+  if (e.key === "F6") return "address";
+  if (e.altKey && !e.ctrlKey && !e.metaKey) return key === "d" ? "address" : null;
+  // Ctrl+Alt is AltGr: a letter, not a shortcut.
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
+  if (key === "tab") return e.shiftKey ? "previous" : "next";
+  if (key === "t") return e.shiftKey ? "reopen" : "new";
+  if (key === "i" && e.shiftKey) return "devtools";
+  if (key === "+" || key === "=") return "zoom-in";
+  if (e.shiftKey && !/^Digit[0-9]$/.test(e.code)) return null;
+  if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey) return `tab:${e.code.slice(5)}`;
+  switch (key) {
+    case "w":
+    case "f4":
+      return "close";
+    case "pagedown":
+      return "next";
+    case "pageup":
+      return "previous";
+    case "l":
+      return "address";
+    case "r":
+      return "reload";
+    case "-":
+      return "zoom-out";
+    case "0":
+      return "zoom-reset";
+    default:
+      return null;
+  }
+}
 
 export function usePreviewTabs(): State {
   wire();

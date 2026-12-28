@@ -97,23 +97,22 @@ less reason to leave the folder they were given.
 
 ## 3. Any web page could post on the loopback
 
-`/annotate` and `/open` are the gestures of the script injected into the
-observed page: annotate what you point at, open a link in a tab. They cannot
-identify themselves by origin — they come from an arbitrary site, and that is
-the intent, since the script is meant to become a browser extension as it
-stands.
+The script injected into the observed page used to post its gestures there,
+`/annotate` and `/open`, with a pass in the URL. The pass kept strangers out, not
+the page itself: it shares its `fetch` with whatever runs in it, so a hostile
+site could replace that function, read the URL, and then open tabs, start the
+microphone or forge remarks.
 
-CORS protects nothing here. It governs **reading a response**, not sending a
-request, and an order nobody needs to read back went through whole. Add that the
-body is `text/plain` — a “simple” request, no preflight — and any page open in
-any browser on the machine could sweep the loopback ports and post to us.
+**There is no such route any more, and no pass to steal.** The script lives in an
+isolated world of the page and speaks through a binding that exists only there
+(`cdp::equip`, [navigateur.md](navigateur.md)). What the page still shares with it
+is the document, where it can forge clicks: only `isTrusted` events are heard.
 
-What distinguishes our script is not where it comes from, it is **what it
-knows**: a pass, drawn from the system's RNG at startup, that we slip into the
-URL at injection time and that appears nowhere in the page. Sixteen bytes; the
-sweep has no object any more.
+CORS would not have helped. It governs **reading a response**, not sending a
+request: any page open in any browser on the machine can sweep the loopback ports
+and post to us. Hence the tokens below.
 
-The session tokens on `/mcp/` come from the same generator. The previous recipe
+The session tokens on `/mcp/` come from the system's RNG. The previous recipe
 — an FNV of the project name mixed with the clock — was just as long to read and
 perfectly guessable to anyone who knows which project is open and to the second
 when the conversation started. **The loopback is not a fence.**
@@ -124,5 +123,5 @@ but it gave something to read — a project's tool list, that is to say the
 inventory of what there would be to obtain. A door opens or it does not; it does
 not stand ajar for questions.
 
-The wildcard `Access-Control-Allow-Origin` is gone with it. The script reads
-nothing back, so it asks in `no-cors` and the server owes it no header.
+The wildcard `Access-Control-Allow-Origin` is gone too: nobody reads us from a
+page.

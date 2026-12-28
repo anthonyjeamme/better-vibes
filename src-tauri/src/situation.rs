@@ -787,7 +787,8 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
             "\nTu peux ouvrir et manipuler une page toi-même avec les outils `browser_*` :\n\
              browser_open, puis browser_read, browser_act, browser_screenshot,\n\
              browser_console. Vérifie ainsi ce que tu changes à l'écran avant de le dire\n\
-             fait. Ta page partage les connexions de l'humain dans ce projet.\n",
+             fait. Ta page partage les connexions de l'humain dans ce projet. Pour voir\n\
+             la version téléphone : browser_open avec device \"iphone\" ou \"android\".\n",
         );
         let accounts = crate::vault::list(app, project_id);
         if !accounts.is_empty() {

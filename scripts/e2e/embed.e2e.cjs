@@ -14,8 +14,8 @@ const path = require("path");
 
 const EXE = path.resolve(process.env.BV_EXE || "src-tauri/target/debug/better-vibes.exe");
 const SHOTS = path.resolve(process.env.BV_SHOTS || "mobile/scratch/shots");
-const CONFIG = path.join(process.env.APPDATA, "dev.bettervibes.e2e");
-const LOCAL = path.join(process.env.LOCALAPPDATA, "dev.bettervibes.e2e");
+const CONFIG = path.join(process.env.APPDATA, process.env.BV_E2E_ID || "dev.bettervibes.e2e");
+const LOCAL = path.join(process.env.LOCALAPPDATA, process.env.BV_E2E_ID || "dev.bettervibes.e2e");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let bad = 0;
 const check = (n, ok, d = "") => {

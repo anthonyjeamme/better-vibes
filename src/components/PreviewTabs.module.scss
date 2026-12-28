@@ -14,3 +14,15 @@
     color: var(--text);
   }
 }
+
+.spin {
+  display: block;
+  color: var(--text-muted);
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

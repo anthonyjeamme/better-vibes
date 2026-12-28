@@ -1,6 +1,6 @@
 [package]
 name = "better-vibes"
-version = "0.7.12"
+version = "0.7.13"
 description = "Un atelier pour piloter des agents, pas un IDE."
 authors = ["better-vibes"]
 license = ""
@@ -93,6 +93,8 @@ windows = { version = "0.62", features = [
   "Win32_System_Threading",
   # Sortir de Alt+Tab la page des agents (`browser.rs`).
   "Win32_UI_WindowsAndMessaging",
+  # Savoir si Contrôle est enfoncé, pour les raccourcis d'onglets (`cdp.rs`).
+  "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 # Un `tao` à nous, le temps que la correction d'amont devienne atteignable.

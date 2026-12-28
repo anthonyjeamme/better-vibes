@@ -36,18 +36,6 @@ pub struct Caller {
 
 pub struct McpServer {
     pub port: u16,
-    /// **Le laissez-passer des gestes venus de la page observée.**
-    ///
-    /// `/annotate` et `/open` ne peuvent pas s'authentifier par leur origine :
-    /// ils partent d'un site quelconque, et c'est bien le but — le script sera
-    /// un jour celui d'une extension. Ce qui les distingue d'un site hostile
-    /// n'est donc pas d'où ils viennent, mais **ce qu'ils savent** : cette
-    /// valeur, que nous seuls glissons dans le script au moment de l'injecter.
-    ///
-    /// Un seul pour toute l'application, et non un par onglet : il ne sépare
-    /// rien, il ouvre. Ce qui sépare les projets, ce sont les jetons de session
-    /// ci-dessous.
-    pub gate: String,
     /// token -> caller
     tokens: Mutex<HashMap<String, Caller>>,
     /// Questions in flight: id -> where the answer comes back.
@@ -148,13 +136,6 @@ fn new_token() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Comparaison à temps constant. Deux jetons de même longueur ne se distinguent
-/// pas au chronomètre : on ne laisse pas deviner un préfixe à la fois.
-fn same(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
 /// Le type de contenu annoncé est-il de ceux qu'on accepte ici ?
 ///
 /// Second tour de clé, jamais la serrure. Ce qu'il apporte est étroit mais
@@ -218,20 +199,17 @@ pub fn start(app: AppHandle) -> Result<McpServer, String> {
 
     Ok(McpServer {
         port,
-        gate: new_token(),
         tokens: Mutex::new(HashMap::new()),
         asks: Mutex::new(HashMap::new()),
         next_ask: std::sync::atomic::AtomicU64::new(1),
     })
 }
 
-/// Ce que le client sait du serveur MCP : où il est, et son laissez-passer.
-/// Le serveur lui-même tourne dans le service ; l'aperçu, qui vit côté client,
-/// a besoin de ces deux valeurs pour que la page observée puisse lui parler.
-pub fn stub(port: u16, gate: String) -> McpServer {
+/// Ce que le client sait du serveur MCP : où il est. Le serveur lui-même tourne
+/// dans le service.
+pub fn stub(port: u16) -> McpServer {
     McpServer {
         port,
-        gate,
         tokens: Mutex::new(HashMap::new()),
         asks: Mutex::new(HashMap::new()),
         next_ask: std::sync::atomic::AtomicU64::new(1),
@@ -253,7 +231,7 @@ fn since_ms(stamp: i64) -> String {
     }
 }
 
-/// Le segment qui suit un préfixe de chemin : `/annotate/abcd?x=1` → `abcd`.
+/// Le segment qui suit un préfixe de chemin : `/hook/abcd?x=1` → `abcd`.
 ///
 /// Rend une chaîne vide plutôt que rien quand il manque : un laissez-passer
 /// absent et un laissez-passer faux se refusent exactement pareil, et les
@@ -263,29 +241,6 @@ fn after<'a>(url: &'a str, prefix: &str) -> &'a str {
         .and_then(|rest| rest.strip_prefix('/'))
         .and_then(|rest| rest.split(['/', '?']).next())
         .unwrap_or("")
-}
-
-/// Le corps d'un geste venu de la page observée, **s'il a le droit d'être là**.
-///
-/// La page est distante et quelconque : on ne peut ni l'authentifier par son
-/// origine, ni compter sur CORS, qui n'empêche pas d'émettre une requête mais
-/// seulement d'en lire la réponse — et un ordre qu'on n'a pas besoin de relire
-/// passait donc en entier. Le laissez-passer est la seule chose que nous soyons
-/// seuls à savoir.
-fn gesture(app: &AppHandle, request: &mut tiny_http::Request, prefix: &str) -> Option<Value> {
-    if !same(after(&request.url().to_string(), prefix), &app.state::<McpServer>().gate) {
-        log::warn!("[mcp] {prefix} sans laissez-passer valable — ignoré");
-        return None;
-    }
-    // Corps en `text/plain` : c'est ce qu'envoie un `fetch` sur une chaîne, et
-    // c'est ce qui évite un pré-vol au script injecté (voir `annotate.js`).
-    if !content_type_is(request, &["text/plain", "application/json"]) {
-        log::warn!("[mcp] {prefix} : type de contenu refusé");
-        return None;
-    }
-    let mut body = String::new();
-    let _ = std::io::Read::read_to_string(&mut request.as_reader(), &mut body);
-    serde_json::from_str(&body).ok()
 }
 
 fn serve(app: &AppHandle, mut request: tiny_http::Request) {
@@ -298,44 +253,6 @@ fn serve(app: &AppHandle, mut request: tiny_http::Request) {
             }
 
             let url = request.url().to_string();
-
-            // The annotation gesture, from the script injected into the observed
-            // page. It can't talk to us over IPC — Tauri forbids that to remote
-            // origins — so it comes through here, exactly as a browser extension
-            // will.
-            if url.starts_with("/annotate") {
-                let code = match gesture(app, &mut request, "/annotate") {
-                    Some(v) => {
-                        let _ = app.emit("preview://annotate", v);
-                        204
-                    }
-                    None => 403,
-                };
-                let _ = request.respond(tiny_http::Response::empty(code));
-                return;
-            }
-
-            // Un lien ouvert dans un onglet : clic molette, `target="_blank"`,
-            // `window.open`. Même chemin que l'annotation, et pour la même
-            // raison — la page est distante, elle ne peut pas nous parler
-            // autrement.
-            if url.starts_with("/open") {
-                let code = match gesture(app, &mut request, "/open") {
-                    Some(v) => {
-                        // L'aperçu est une fenêtre : en deux programmes, elle
-                        // vit chez le client, qui l'apprend par le lien.
-                        if crate::link::role() == crate::link::Role::Service {
-                            let _ = app.emit("preview://open", v);
-                        } else {
-                            crate::preview::open_from_page(app, &v);
-                        }
-                        204
-                    }
-                    None => 403,
-                };
-                let _ = request.respond(tiny_http::Response::empty(code));
-                return;
-            }
 
             // **Le jeton vaut pour tout, pas seulement pour agir.**
             //
@@ -642,7 +559,8 @@ fn all_tools() -> Value {
                 "type": "object",
                 "properties": {
                     "url": { "type": "string", "description": "l'adresse entière, http ou https" },
-                    "width": { "type": "number", "description": "largeur de l'écran en pixels, 1280 par défaut ; 390 pour un téléphone. Reste valable ensuite" }
+                    "device": { "type": "string", "enum": ["ordinateur", "iphone", "android", "tablette"], "description": "se présenter comme cet appareil : taille, tactile, densité et nom du navigateur. Ordinateur au départ ; reste valable ensuite" },
+                    "width": { "type": "number", "description": "une autre largeur, en pixels. Seule et sous 600, c'est un iPhone de cette largeur" }
                 },
                 "required": ["url"], "additionalProperties": false
             }
@@ -662,7 +580,7 @@ fn all_tools() -> Value {
         },
         {
             "name": "browser_act",
-            "description": "Un geste dans la page ouverte : click, type (remplace le contenu d'un champ), select (un choix d'une liste), scroll, press (une touche).",
+            "description": "Un geste dans la page ouverte : click, type (remplace le contenu d'un champ), select (un choix d'une liste), scroll, press (une touche). Rend ce que le geste a changé : inutile de relire la page ensuite, sauf pour voir le reste.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2261,7 +2179,7 @@ mod ask_tests {
 
     #[test]
     fn une_question_sans_tour_ne_recoit_plus_rien_en_direct() {
-        let server = stub(0, String::new());
+        let server = stub(0);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         held(&server.asks).insert(1, Pending { conversation: Some("a".into()), tx });
         let (tx, _rx2) = std::sync::mpsc::sync_channel(1);

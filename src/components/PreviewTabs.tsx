@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { CopyPlus, Link, Plus, Star, StarOff } from "lucide-react";
+import { CopyPlus, Link, LoaderCircle, Plus, Star, StarOff } from "lucide-react";
 import type { ContextMenuItem } from "./ContextMenu";
 import getClassName from "../lib/classname";
 import { translate, useT } from "../i18n";
@@ -118,6 +118,9 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
           marks.find((b) => sameUrl(b.url, t.url))?.title ?? ""
         ),
         title: t.url,
+        lead: t.loading ? (
+          <LoaderCircle {...cn("spin")} size={11} strokeWidth={2} />
+        ) : undefined,
       }))}
       active={tabs[active]?.id ?? ""}
       onSelect={(id) => void previewTabs.select(id)}

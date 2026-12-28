@@ -8,8 +8,10 @@ Trois choses qui partagent un même navigateur, celui du projet :
 
 Code : `src-tauri/src/browser.rs` (les gestes, la connexion), `cdp.rs` (parler à
 la page), `vault.rs` (le coffre), `quiet.rs` (ne pas abîmer les sites visités),
-`preview.rs` (`browser_test`), `src/components/TestButton.tsx`,
-`src/components/Vault.tsx`. Essai : `scripts/e2e/browser.e2e.cjs`.
+`preview.rs` (les onglets de l'humain, `browser_test`), `device.rs` (les
+appareils), `scripts/annotate.js` (notre script dans ses pages),
+`src/components/TestButton.tsx`, `src/components/Vault.tsx`. Essais :
+`scripts/e2e/browser.e2e.cjs` et `scripts/e2e/tabs.e2e.cjs`.
 
 **Windows seulement** pour piloter, se connecter et effacer. Ailleurs, les outils
 ne sont pas annoncés, et le bouton ouvre la page sans se connecter.
@@ -18,9 +20,9 @@ ne sont pas annoncés, et le bouton ouvre la page sans se connecter.
 
 | Outil | |
 |---|---|
-| `browser_open` | ouvre une adresse, rend ce que la page montre |
+| `browser_open` | ouvre une adresse, rend ce que la page montre ; `device` : `ordinateur`, `iphone`, `android`, `tablette` |
 | `browser_read` | relit la page ; `find`, `actions_only`, `wait_for` |
-| `browser_act` | `click`, `type`, `select`, `scroll`, `press` |
+| `browser_act` | `click`, `type`, `select`, `scroll`, `press` ; rend ce que le geste a changé |
 | `browser_screenshot` | l'image, et son fichier à citer dans un message |
 | `browser_console` | erreurs de console, exceptions, dialogues |
 | `browser_login` | connecte la page avec un compte du coffre |
@@ -35,6 +37,43 @@ Une page inutilisée dix minutes se ferme ; cinq ouvertes au plus.
 Pas d'outil pour exécuter du JavaScript : il suffirait à lire un mot de passe.
 Une demande de confirmation reçoit « non », sauf `accept_dialog`. Rien ne se
 télécharge. Le contenu d'une page est rendu entre deux balises, comme des données.
+
+**Rien n'est annoncé fait qui ne l'est pas.** Un champ de fichier, figé ou
+désactivé est refusé ; un champ rempli est relu. Une adresse qui ne rend aucune
+page (204, téléchargement, serveur muet) est une erreur, qui rappelle que
+l'ancienne page est toujours là. Un cadre d'un autre site (paiement, captcha) ne
+se lit pas : la lecture commence par le dire.
+
+**Attendre, mais pas une animation.** Après un geste, on guette les changements
+de la page ; le même changement qui se répète ne compte plus. Une réponse du
+serveur attendue par la page est attendue aussi, quatre secondes au plus.
+
+**Un appareil**, c'est quatre choses ensemble : la taille, le tactile, la densité
+et le nom du navigateur. Le moteur reste celui de Windows : un défaut propre à
+Safari ne s'y verra pas.
+
+## Les onglets de l'humain
+
+- **Raccourcis** : Ctrl+T, Ctrl+W, Ctrl+Maj+T, Ctrl+Tab, Ctrl+1 à 9, Ctrl+L. Le
+  moteur garde les siens : F5, Ctrl+F, zoom, F12. Dans la page, c'est
+  `preview.rs::shortcut` ; dans notre barre, `previewShortcut`.
+- **Restauration** : `preview-tabs.json`, dans les réglages de l'application, par
+  projet. Un onglet retrouvé dort : sa page ne se charge que quand on y va.
+- **Popups** : demandée avec une taille (« Se connecter avec Google »), c'est la
+  petite fenêtre du moteur ; sans taille, un onglet. Les deux gardent le lien avec
+  la page qui les ouvre. Sans geste de l'humain, elle est refusée.
+- **Sur Mac**, ni annotation vocale, ni appareils, ni outils de développement :
+  notre script n'y a pas de monde à part, donc il n'y est pas posé.
+
+### Notre script dans la page
+
+Il vit dans un **monde isolé** : le même document que la page, d'autres variables.
+Il nous parle par une fonction (`__bv`) qui n'existe que là. La page ne peut ni la
+voir, ni remplacer un `fetch` dont il se servirait. Et il n'écoute que les gestes
+`isTrusted` : elle ne peut pas non plus les imiter.
+
+Le canal est reposé à chaque page, parce que changer de site change de processus.
+`Runtime.enable` l'éviterait, mais une page sait le détecter.
 
 ## Le coffre
 

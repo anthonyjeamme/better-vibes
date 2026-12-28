@@ -1,4 +1,8 @@
-Les images qu'un agent cite s'affichent, au PC comme au téléphone : chemin relatif, chemin Windows complet, ou simple nom de fichier.
-Un chemin relatif se lit depuis le dossier de la conversation, puis depuis le projet. Un nom seul se cherche dans les captures, les process et les fichiers temporaires de la session.
-Un lien vers une image l'ouvre en grand.
-Une image introuvable le dit, avec son chemin entier.
+Navigateur intégré, plus sûr : un site ne peut plus voir ni imiter ce que Better Vibes pose dans ses pages.
+« Se connecter avec Google » et les autres fenêtres de connexion s'ouvrent, et rendent la connexion à la page.
+Un bouton pour voir la page comme sur un iPhone, un Android ou une tablette. Les agents aussi peuvent le faire.
+L'icône de Better Vibes en haut à gauche du navigateur : un clic ramène la fenêtre du projet.
+Tes onglets reviennent quand tu rouvres le navigateur.
+Raccourcis (Ctrl+T, Ctrl+W, Ctrl+Maj+T, Ctrl+Tab, Ctrl+1 à 9, Ctrl+L), zoom, outils de développement (F12), et un signe quand une page charge.
+Les agents cliquent plus vite sur les pages animées, et ne disent plus « fait » quand un champ ou une page n'a pas répondu.
+Sur Mac, l'annotation vocale dans le navigateur est coupée pour l'instant.

@@ -1,27 +1,45 @@
 /**
- * Couche d'annotation, injectée dans la page observée.
+ * Couche d'annotation, posée sur la page observée.
  *
- * Ce fichier est volontairement **autonome** : pas d'import, pas d'API Tauri,
- * pas de dépendance à la fenêtre parente. Il ne parle que par HTTP, sur la
- * boucle locale. C'est ce qui lui permettra de devenir tel quel le script de
- * contenu d'une extension Chrome ou Firefox — seule l'adresse changera.
+ * **Elle vit dans un monde à part** (`cdp::WORLD`) : le même document que la
+ * page, mais ses propres variables et ses propres fonctions. La page ne peut
+ * pas lire ce fichier, remplacer un `fetch` dont il se servirait, ni appeler
+ * `__bv`, qui n'existe pas chez elle. Il n'y a donc plus ni adresse ni
+ * laissez-passer à lui cacher.
  *
- * Trois valeurs sont substituées à l'injection : __BV_ENDPOINT__, __BV_PROJECT__
- * et __BV_TAB__. L'adresse porte un laissez-passer tiré au hasard au démarrage
- * — sans lui le serveur refuse, et c'est ce qui empêche un site quelconque de
- * poster à notre place en balayant la boucle locale.
+ * Reste ce que les deux partagent, le document : la page peut y fabriquer de
+ * faux clics. D'où la règle de tout ce fichier : **un geste n'est écouté que
+ * s'il est `isTrusted`**, c'est-à-dire venu de la souris ou du clavier.
  *
  * Geste : on maintient Alt, la page passe en désignation, l'élément sous le
  * curseur se souligne. On appuie, on parle, on relâche.
  */
 (() => {
-  const ENDPOINT = "__BV_ENDPOINT__";
-  const PROJECT = "__BV_PROJECT__";
-  const TAB = "__BV_TAB__";
+  // Les cadres reçoivent aussi le script. La page seule nous intéresse.
+  if (window.top !== window) return;
 
-  // L'injection a lieu sur chaque document : on ne s'installe qu'une fois.
-  if (window.__betterVibes) return;
-  window.__betterVibes = true;
+  // Le canal arrive parfois juste après nous (`cdp::equip`) : on garde ce qu'on
+  // a à dire jusque-là.
+  const waiting = [];
+  let tries = 0;
+  const flush = () => {
+    if (typeof __bv === "function") {
+      while (waiting.length) __bv(waiting.shift());
+    } else if (tries++ < 200) {
+      setTimeout(flush, 25);
+    }
+  };
+  const post = (payload) => {
+    waiting.push(JSON.stringify(payload));
+    flush();
+  };
+  // Dit d'où l'on parle : c'est par là que l'application nous répondra.
+  const hello = () => post({ phase: "hello" });
+  hello();
+  // Une page ressortie du cache par « Précédent » ne rejoue pas ce script.
+  addEventListener("pageshow", (e) => {
+    if (e.persisted) hello();
+  });
 
   // Éteint par défaut : tant que l'humain n'a pas armé le micro, Alt reste
   // la touche du navigateur. On ne confisque pas un raccourci sans le dire.
@@ -31,26 +49,6 @@
   let target = null;
   let box = null;
   let hint = null;
-
-  const post = (payload) => {
-    // Corps en text/plain : requête « simple » au sens CORS, donc pas de
-    // pré-vol. Un pré-vol raté rendrait le geste muet sans rien dire.
-    //
-    // `no-cors` parce qu'on n'a rien à lire : la réponse est vide, et le
-    // serveur n'a donc plus à s'ouvrir à toutes les origines pour qu'elle
-    // arrive. Ce qui nous autorise à parler ne tient pas à d'où l'on vient,
-    // mais au laissez-passer que l'ENDPOINT porte dans son chemin.
-    try {
-      fetch(ENDPOINT, {
-        method: "POST",
-        mode: "no-cors",
-        body: JSON.stringify({ project: PROJECT, tab: TAB, ...payload }),
-        keepalive: true,
-      }).catch(() => {});
-    } catch {
-      /* la page peut avoir une CSP hostile : on échoue en silence */
-    }
-  };
 
   /** Un chemin court et lisible, pas un sélecteur exhaustif. */
   const selectorOf = (el) => {
@@ -290,6 +288,7 @@
           ? ";animation:__bvBreathe 1.2s ease-in-out infinite"
           : "");
       dot.addEventListener("click", (e) => {
+        if (!e.isTrusted) return;
         e.preventDefault();
         e.stopPropagation();
         post({ phase: "pin", index: i });
@@ -344,13 +343,9 @@
 
   // Une page fraîchement chargée le signale : c'est ce qui permet de viser un
   // élément après une navigation, sans deviner un délai.
-  // Le titre part avec : seule la page connaît son `<title>`, et c'est lui
-  // qu'on lit dans l'onglet.
-  addEventListener("load", () =>
-    post({ phase: "ready", url: location.href, title: document.title })
-  );
+  addEventListener("load", () => post({ phase: "ready", url: location.href }));
 
-  // Seul point d'entrée depuis l'application, appelé par `eval`.
+  // L'application nous parle par ces quelques fonctions, dans notre monde.
   window.__betterVibesArm = (on) => {
     enabled = !!on;
     if (enabled) return;
@@ -364,7 +359,7 @@
   addEventListener(
     "keydown",
     (e) => {
-      if (!enabled || e.key !== "Alt" || armed) return;
+      if (!e.isTrusted || !enabled || e.key !== "Alt" || armed) return;
       armed = true;
       document.documentElement.style.cursor = "crosshair";
       say("maintiens le clic sur un élément et parle");
@@ -375,7 +370,7 @@
   addEventListener(
     "keyup",
     (e) => {
-      if (e.key !== "Alt") return;
+      if (!e.isTrusted || e.key !== "Alt") return;
       if (holding) {
         holding = false;
         post({ phase: "stop" });
@@ -408,7 +403,7 @@
   addEventListener(
     "mousedown",
     (e) => {
-      if (!armed) return;
+      if (!e.isTrusted || !armed) return;
       // En désignation, le clic annote — il ne suit pas le lien du dessous.
       e.preventDefault();
       e.stopPropagation();
@@ -429,7 +424,7 @@
   addEventListener(
     "mouseup",
     (e) => {
-      if (!holding) return;
+      if (!e.isTrusted || !holding) return;
       e.preventDefault();
       e.stopPropagation();
       holding = false;
@@ -443,13 +438,9 @@
 
   // ------------------------------------------------------------------ liens
   //
-  // Une webview n'a pas de « nouvel onglet » : le clic molette ne faisait rien,
-  // et une cible `_blank` réclamait une fenêtre que personne n'ouvre. Le lien
-  // partait donc dans le vide, sans que rien ne le dise.
-  //
-  // On rend les trois gestes du navigateur, et c'est nous qui posons l'onglet.
-  // Même laissez-passer, autre geste : on ne change que le verbe du chemin.
-  const OPEN = ENDPOINT.replace("/annotate/", "/open/");
+  // Une webview n'a pas de « nouvel onglet » : on rend les gestes du navigateur,
+  // et c'est l'application qui pose l'onglet. `window.open`, lui, passe par le
+  // navigateur (`cdp::equip`) : la page doit garder le lien avec sa fenêtre.
 
   /** L'adresse d'un lien, si c'en est une qu'on sait ouvrir. */
   const linkOf = (el) => {
@@ -459,18 +450,7 @@
     return a && /^https?:/i.test(a.href) ? a : null;
   };
 
-  const openTab = (url, focus) => {
-    try {
-      fetch(OPEN, {
-        method: "POST",
-        mode: "no-cors",
-        body: JSON.stringify({ project: PROJECT, tab: TAB, url, focus }),
-        keepalive: true,
-      }).catch(() => {});
-    } catch {
-      /* CSP hostile : on échoue en silence, comme le reste du fichier */
-    }
-  };
+  const openTab = (url, focus) => post({ phase: "open", url, focus });
 
   // Le défilement automatique de la molette se coupe au `mousedown` : à
   // l'`auxclick` il est déjà parti, et la page se met à glisser sous l'onglet
@@ -486,7 +466,7 @@
   addEventListener(
     "auxclick",
     (e) => {
-      if (e.button !== 1) return;
+      if (!e.isTrusted || e.button !== 1) return;
       const a = linkOf(e.target);
       if (!a) return;
       e.preventDefault();
@@ -502,7 +482,7 @@
     (e) => {
       // Alt appartient à l'annotation quand le micro est armé : on ne prend
       // pas un raccourci qui est déjà pris.
-      if (e.altKey || holding) return;
+      if (!e.isTrusted || e.altKey || holding) return;
       const a = linkOf(e.target);
       if (!a) return;
 
@@ -513,7 +493,8 @@
       }
 
       const target = (a.target || "").toLowerCase();
-      if (target === "_blank" || target === "_new") {
+      // `opener` demandé exprès : la page veut parler à ce qu'elle ouvre.
+      if ((target === "_blank" || target === "_new") && !a.relList.contains("opener")) {
         e.preventDefault();
         e.stopPropagation();
         // Au premier plan : c'est là qu'on voulait aller.
@@ -522,22 +503,4 @@
     },
     true
   );
-
-  // `window.open` n'avait aucune fenêtre à ouvrir. On pose un onglet à la
-  // place. On rend quand même `null` : sans vraie fenêtre il n'y a pas de
-  // poignée à donner, et une page qui teste le retour croira à un bloqueur.
-  // C'est le seul des trois gestes qu'on ne sait pas rendre entièrement.
-  const nativeOpen = window.open;
-  window.open = function (url, name, features) {
-    try {
-      const absolute = url ? new URL(String(url), location.href).href : "";
-      if (/^https?:/i.test(absolute)) {
-        openTab(absolute, true);
-        return null;
-      }
-    } catch {
-      /* adresse illisible : on laisse le comportement d'origine décider */
-    }
-    return nativeOpen ? nativeOpen.call(window, url, name, features) : null;
-  };
 })();

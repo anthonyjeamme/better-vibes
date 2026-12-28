@@ -121,8 +121,6 @@ pub const EVENTS: &[&str] = &[
     "git://push-progress",
     "notes://changed",
     "org://send",
-    "preview://annotate",
-    "preview://open",
     "process://act",
     "process://changed",
     "remote://sync",
@@ -160,12 +158,13 @@ pub const LOCAL: &[&str] = &[
     "preview_tab_open",
     "preview_tab_select",
     "preview_tab_close",
-    "preview_tab_title",
     "preview_tab_rename",
     "preview_tab_move",
     "preview_bounds",
     "preview_navigate",
-    "preview_history",
+    "preview_active",
+    "preview_do",
+    "preview_device",
     "preview_annotate",
     "preview_focus",
     "preview_reveal",
@@ -542,7 +541,7 @@ struct Hello {
     client: String,
 }
 
-fn serve_events(app: &AppHandle, token: &str, stream: TcpStream, mcp: (u16, String)) {
+fn serve_events(app: &AppHandle, token: &str, stream: TcpStream, mcp: u16) {
     let Ok(read) = stream.try_clone() else { return };
     let mut reader = BufReader::new(read);
     let mut first = String::new();
@@ -560,8 +559,7 @@ fn serve_events(app: &AppHandle, token: &str, stream: TcpStream, mcp: (u16, Stri
     let welcome = serde_json::json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
-        "mcpPort": mcp.0,
-        "mcpGate": mcp.1,
+        "mcpPort": mcp,
     });
     if out.write_all(format!("{welcome}\n").as_bytes()).is_err() {
         return;
@@ -637,7 +635,7 @@ fn serve_events(app: &AppHandle, token: &str, stream: TcpStream, mcp: (u16, Stri
 
 /// Démarre le service : les deux ports, la carte, l'écoute des événements.
 /// `Err` si un autre service tourne déjà — il n'y en a qu'un par personne.
-pub fn serve(app: &AppHandle, mcp: (u16, String)) -> Result<(), String> {
+pub fn serve(app: &AppHandle, mcp: u16) -> Result<(), String> {
     if let Some(card) = read_card(app).filter(ping) {
         if card.version == env!("CARGO_PKG_VERSION") {
             return Err(format!("un service tourne déjà (pid {})", card.pid));
@@ -687,7 +685,6 @@ pub fn serve(app: &AppHandle, mcp: (u16, String)) -> Result<(), String> {
             for stream in events.incoming().flatten() {
                 let app = app.clone();
                 let token = token.clone();
-                let mcp = mcp.clone();
                 std::thread::spawn(move || serve_events(&app, &token, stream, mcp));
             }
         });
@@ -813,7 +810,6 @@ fn spawn_service() -> Result<(), String> {
 /// Ce que le service a dit en nous accueillant.
 pub struct Welcome {
     pub mcp_port: u16,
-    pub mcp_gate: String,
 }
 
 fn open_events(app: &AppHandle, card: &Card, id: &str) -> Result<(Welcome, TcpStream), String> {
@@ -833,7 +829,6 @@ fn open_events(app: &AppHandle, card: &Card, id: &str) -> Result<(Welcome, TcpSt
     let _ = stream.set_read_timeout(Some(Duration::from_secs(75)));
     let welcome = Welcome {
         mcp_port: v.get("mcpPort").and_then(Value::as_u64).unwrap_or(0) as u16,
-        mcp_gate: v.get("mcpGate").and_then(Value::as_str).unwrap_or("").to_string(),
     };
 
     // La lecture : ce que le service et les autres clients émettent.

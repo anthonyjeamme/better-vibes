@@ -7,18 +7,21 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Code2,
   Crosshair,
   ExternalLink,
   MapPin,
   Mic,
   PanelRight,
   RotateCw,
+  Smartphone,
   MessageCircleQuestion,
   Star,
   Trash2,
   TriangleAlert,
   Wand2,
   Waves,
+  X,
 } from "lucide-react";
 import ContextMenu from "../components/ContextMenu";
 import PreviewHome from "../components/PreviewHome";
@@ -28,11 +31,14 @@ import { useT } from "../i18n";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { subscribe } from "../lib/subscribe";
 import { stream } from "../store/agentStream";
-import { usePreviewTabs } from "../store/previewTabs";
+import { previewShortcut, previewTabs, usePreviewTabs } from "../store/previewTabs";
 import { tasks as api } from "../tasks";
 import styles from "./Preview.module.scss";
 
 const cn = getClassName(styles);
+
+/** Imitating a phone and voice annotation both need the Windows engine. */
+const WINDOWS = navigator.userAgent.includes("Windows");
 
 /** Context of the designated point, as the injected script sends it. */
 interface Annotate {
@@ -226,6 +232,8 @@ export default function Preview({
   const current = tabs[active]?.url ?? target;
   /** A fresh tab: no page laid down, the frame is ours. */
   const home = tabs[active]?.home ?? false;
+  const loading = tabs[active]?.loading ?? false;
+  const zoom = Math.round((tabs[active]?.zoom ?? 1) * 100);
 
   const [draft, setDraft] = useState(target);
   const [editing, setEditing] = useState(false);
@@ -342,6 +350,36 @@ export default function Preview({
     if (home) bar.current?.focus();
   }, [home, tabs[active]?.id]);
 
+  const act = useCallback(
+    (what: string) => void previewTabs.do(what).catch((e) => setError(String(e))),
+    []
+  );
+
+  // The keyboard is in the page most of the time, and the page's own ear is in
+  // Rust. This is for when it is here: same gestures.
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      const what = previewShortcut(e);
+      if (!what) return;
+      e.preventDefault();
+      act(what);
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, [act]);
+
+  // Asked from the page: Rust has already given us the keyboard.
+  useEffect(
+    () =>
+      subscribe(
+        listen("preview://address", () => {
+          bar.current?.focus();
+          bar.current?.select();
+        })
+      ),
+    []
+  );
+
   const hole = useRef<HTMLDivElement>(null);
   const rec = useRef<MediaRecorder | null>(null);
   const meter = useRef<{ ctx: AudioContext; timer: number } | null>(null);
@@ -351,6 +389,10 @@ export default function Preview({
   useEffect(() => {
     if (!editing) setDraft(current);
   }, [current, editing]);
+
+  // Another tab came forward while the bar had the keyboard: what was being
+  // typed belonged to the one before.
+  useEffect(() => setDraft(current), [tabs[active]?.id]);
 
   // The list is re-read from the file rather than stacked in memory: what we
   // show is what is really written in the project.
@@ -368,10 +410,12 @@ export default function Preview({
   // had opened it once.
   useEffect(reload, [reload]);
 
-  // The script is reinjected on every page: `current` as a dependency is enough
-  // to rearm it after a navigation, without the user noticing.
+  // Rust remembers it and tells every page that arrives.
   useEffect(() => {
-    void invoke("preview_annotate", { label, on: armed }).catch(() => {});
+    void invoke("preview_annotate", { label, on: armed }).catch((e) => {
+      setArmed(false);
+      if (armed) setError(String(e));
+    });
     // Arming without giving the keyboard to the page forced you to click inside
     // it before `Alt` did anything.
     if (armed) void invoke("preview_focus", { label }).catch(() => {});
@@ -417,7 +461,7 @@ export default function Preview({
   /**
    * Level metering, pushed into the page while recording.
    *
-   * Twelve times a second is enough for the eye, and it's only twelve `eval`s a
+   * Twelve times a second is enough for the eye, and it's only twelve calls a
    * second while you speak — never at rest.
    */
   const stopMeter = useCallback(() => {
@@ -558,7 +602,7 @@ export default function Preview({
   );
 
   /**
-   * The gesture comes from the page, through the local server. The microphone,
+   * The gesture comes from our script in the page, through Rust. The microphone,
    * though, is ours: the page has neither our origin nor our permission, and it
    * is better that it stays that way.
    */
@@ -577,15 +621,6 @@ export default function Preview({
           }
 
           if (a.phase === "ready") {
-            // Only the page knows its title, and it's the one you read in the
-            // tab.
-            if (a.tab) {
-              void invoke("preview_tab_title", {
-                label,
-                id: a.tab,
-                title: a.title ?? "",
-              }).catch(() => {});
-            }
             // New page, new script: it knows nothing of the markers until we
             // give them back to it.
             paint.current();
@@ -688,8 +723,8 @@ export default function Preview({
     );
   };
 
-  const history = (action: "back" | "forward" | "reload") =>
-    void invoke("preview_history", { label, action });
+  const show = (device: string) =>
+    void invoke("preview_device", { label, device }).catch((e) => setError(String(e)));
 
   /** Set aside, or remove. The same button says which of the two it will do. */
   const toggleMark = () => {
@@ -911,23 +946,28 @@ export default function Preview({
         <button
           {...cn(":icon")}
           title={t("preview.back")}
-          onClick={() => history("back")}
+          onClick={() => act("back")}
         >
           <ArrowLeft size={13} strokeWidth={1.75} />
         </button>
         <button
           {...cn(":icon")}
           title={t("preview.forward")}
-          onClick={() => history("forward")}
+          onClick={() => act("forward")}
         >
           <ArrowRight size={13} strokeWidth={1.75} />
         </button>
         <button
           {...cn(":icon")}
-          title={t("preview.reload")}
-          onClick={() => history("reload")}
+          title={t(loading ? "preview.stop" : "preview.reload")}
+          disabled={home}
+          onClick={() => act(loading ? "stop" : "reload")}
         >
-          <RotateCw size={13} strokeWidth={1.75} />
+          {loading ? (
+            <X size={14} strokeWidth={1.75} />
+          ) : (
+            <RotateCw size={13} strokeWidth={1.75} />
+          )}
         </button>
 
         {/* The star is placed **inside** the field, on the right. It's the place
@@ -967,6 +1007,51 @@ export default function Preview({
             </button>
           )}
         </div>
+
+        {/* Only when it says something: at 100 % there is nothing to undo. */}
+        {!home && zoom !== 100 && (
+          <button
+            {...cn("zoom")}
+            title={t("preview.zoomReset")}
+            onClick={() => act("zoom-reset")}
+          >
+            {zoom} %
+          </button>
+        )}
+
+        {/* A native list, against the house rule: ours would open **under** the
+            page. The system draws this one, above everything. */}
+        {WINDOWS && !home && (
+          <label
+            {...cn("device", { on: !!tabs[active]?.device })}
+            title={t("preview.device")}
+          >
+            <Smartphone size={13} strokeWidth={1.75} />
+            <select
+              aria-label={t("preview.device")}
+              value={tabs[active]?.device ?? ""}
+              onChange={(e) => {
+                show(e.target.value);
+                e.target.blur();
+              }}
+            >
+              <option value="">{t("preview.deviceNone")}</option>
+              <option value="iphone">iPhone</option>
+              <option value="android">Android</option>
+              <option value="tablette">{t("preview.deviceTablet")}</option>
+            </select>
+          </label>
+        )}
+
+        {WINDOWS && !home && (
+          <button
+            {...cn(":icon")}
+            title={t("preview.devtools")}
+            onClick={() => act("devtools")}
+          >
+            <Code2 size={14} strokeWidth={1.75} />
+          </button>
+        )}
 
         <button
           {...cn(":icon")}
@@ -1032,6 +1117,8 @@ export default function Preview({
           <PanelRight size={13} strokeWidth={1.75} />
         </button>
       </div>
+
+      <div {...cn("progress", { on: loading })} />
 
       <div {...cn("middle")}>
         {/* The hole. Nothing we draw in it is visible while a page is laid over

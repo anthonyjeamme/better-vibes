@@ -78,6 +78,84 @@
   }
 }
 
+.zoom {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--surface-3);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+
+  &:hover {
+    color: var(--text);
+  }
+}
+
+// L'icône se voit, la liste se clique : elle est posée dessus, transparente.
+.device {
+  position: relative;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--text-faint);
+
+  &:hover,
+  &:focus-within {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+
+  &.on {
+    background: color-mix(in srgb, var(--ok) 14%, transparent);
+    color: var(--ok);
+  }
+
+  select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  option {
+    background: var(--surface-1);
+    color: var(--text);
+  }
+}
+
+// Une page est en route. Toujours là, pour que la page ne bouge pas d'un pixel
+// quand elle finit de charger.
+.progress {
+  flex: 0 0 auto;
+  height: 2px;
+  overflow: hidden;
+
+  &.on::before {
+    content: "";
+    display: block;
+    width: 35%;
+    height: 100%;
+    background: var(--ok);
+    animation: progress 1.1s ease-in-out infinite;
+  }
+}
+
+@keyframes progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+
 // Un état, pas une phrase : le mode d'emploi vit dans l'infobulle.
 .mic {
   flex: 0 0 auto;

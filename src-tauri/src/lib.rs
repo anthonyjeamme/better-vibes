@@ -13,6 +13,7 @@ mod claude;
 mod commands;
 mod conversations;
 mod deploys;
+mod device;
 mod documents;
 mod domains;
 mod embed;
@@ -297,24 +298,12 @@ pub fn run() {
                 }
             }
             let engine = link::engine_here();
-            if !engine {
-                // Un onglet demandé par une page observée : le geste arrive au
-                // serveur MCP, donc au service, et l'aperçu est ici.
-                use tauri::Listener;
-                let handle = app.handle().clone();
-                app.listen_any("preview://open", move |event| {
-                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(event.payload()) {
-                        preview::open_from_page(&handle, &v);
-                    }
-                });
-            }
-
             app.manage(agent::AgentState::default());
             app.manage(services::Supervisor::default());
             match welcome {
                 // Le serveur MCP tourne dans le service ; d'ici on n'en garde
-                // que l'adresse, pour l'aperçu.
-                Some(w) => app.manage(mcp::stub(w.mcp_port, w.mcp_gate)),
+                // que l'adresse.
+                Some(w) => app.manage(mcp::stub(w.mcp_port)),
                 None => app.manage(mcp::start(app.handle().clone())?),
             };
             // La porte : là où tourne le moteur, et seulement là (`gate.rs`).
@@ -324,8 +313,8 @@ pub fn run() {
                 }
             }
             if as_service {
-                let mcp = app.state::<mcp::McpServer>();
-                if let Err(e) = link::serve(app.handle(), (mcp.port, mcp.gate.clone())) {
+                let mcp = app.state::<mcp::McpServer>().port;
+                if let Err(e) = link::serve(app.handle(), mcp) {
                     // Un service tourne déjà : celui-ci n'a rien à faire.
                     log::warn!("[lien] {e}");
                     std::process::exit(0);
@@ -580,12 +569,13 @@ pub fn run() {
             preview::preview_tab_open,
             preview::preview_tab_select,
             preview::preview_tab_close,
-            preview::preview_tab_title,
             preview::preview_tab_rename,
             preview::preview_tab_move,
             preview::preview_bounds,
             preview::preview_navigate,
-            preview::preview_history,
+            preview::preview_active,
+            preview::preview_do,
+            preview::preview_device,
             preview::preview_annotate,
             preview::preview_focus,
             preview::preview_reveal,
