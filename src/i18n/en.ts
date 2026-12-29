@@ -36,6 +36,7 @@ const en = {
     settings: "Project settings",
     agentBrowser: "Show the agent's browser",
     agentBrowserHide: "Hide the agent's browser",
+    agentBrowserClose: "Close the agents' browsers",
     projects: "Projects",
     newWindow: "New window",
     about: "About better-vibes",

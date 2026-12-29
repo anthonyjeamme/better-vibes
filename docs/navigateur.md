@@ -32,11 +32,13 @@ Une page se lit par son arbre d'accessibilité : du texte, et une référence
 
 **Une page par conversation, invisible**, dans le profil du projet : les
 cookies sont ceux de l'humain, mais ni son onglet ni son clavier ne sont pris.
-Une page inutilisée dix minutes se ferme ; cinq ouvertes au plus.
+Elle se ferme vingt secondes après la fin du tour de l'agent, ou au bout de dix
+minutes sans servir ; cinq ouvertes au plus.
 
 **La voir** : menu de la fenêtre du projet > « Voir le navigateur de l'agent ». Coupé
 par défaut et à chaque redémarrage. La croix de la fenêtre la recache ; l'agent
-continue dedans.
+continue dedans. « Fermer les navigateurs des agents », dans le même menu et à
+l'accueil, les ferme toutes, tous projets confondus.
 
 **Invisible, pas cachée** (`browser.rs::show`). La fenêtre reste affichée pour
 Windows, voilée (`DWMWA_CLOAK`) et posée hors des moniteurs après sa création.

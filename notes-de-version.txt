@@ -1,2 +1,3 @@
-Le navigateur des agents ne s'affiche plus à l'écran. Il travaille invisible, aussi vite qu'avant.
-Pour le regarder : menu de la fenêtre du projet, « Voir le navigateur de l'agent ». La fenêtre se déplace, et sa croix la recache sans arrêter l'agent.
+Le navigateur d'un agent se ferme tout seul quand l'agent a fini.
+Nouveau dans le menu : « Fermer les navigateurs des agents », tous projets confondus.
+Depuis la 0.7.15, ce navigateur travaille invisible. « Voir le navigateur de l'agent », dans le menu du projet, le montre avec une barre de titre et une croix.

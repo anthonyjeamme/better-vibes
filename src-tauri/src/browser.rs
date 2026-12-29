@@ -45,6 +45,9 @@ const HEIGHT: u32 = 800;
 /// Une page oubliée se ferme : c'est un processus de navigateur, et il retient
 /// le dossier du projet.
 const IDLE: Duration = Duration::from_secs(10 * 60);
+/// Le tour de l'agent est fini : on laisse ce temps à un message déjà en file de
+/// reprendre la page où elle en est, puis on la ferme.
+const AFTER_TURN: Duration = Duration::from_secs(20);
 /// Pages ouvertes ensemble, tous projets confondus.
 const MAX: usize = 5;
 /// Ce qu'une lecture rend au plus, en caractères.
@@ -1116,6 +1119,46 @@ fn sweeper(app: &AppHandle) {
     });
 }
 
+/// L'agent d'une conversation a fini son tour, ou s'est arrêté (`dead`) : ses
+/// pages se ferment, sauf s'il s'est remis au travail entre-temps.
+pub fn finished(app: &AppHandle, conversation: &str, dead: bool) {
+    let mine = format!("{conversation}\n");
+    let at = Instant::now();
+    if !held(slots()).keys().any(|k| k.starts_with(&mine)) {
+        return;
+    }
+    let (app, conversation) = (app.clone(), conversation.to_string());
+    std::thread::spawn(move || {
+        std::thread::sleep(AFTER_TURN);
+        if !dead && crate::agent::is_turning(&conversation) {
+            return;
+        }
+        let mut gone = Vec::new();
+        held(slots()).retain(|k, s| {
+            if !k.starts_with(&mine) || s.used > at {
+                return true;
+            }
+            let Ok(mut t) = s.tab.try_lock() else { return true };
+            gone.push(t.take());
+            false
+        });
+        for t in gone {
+            close(&app, t);
+        }
+    });
+}
+
+/// « Fermer les navigateurs des agents » : toutes les pages, tous projets
+/// confondus, même en plein geste. Le geste échoue, et l'agent rouvre s'il en a
+/// encore besoin.
+#[tauri::command(async)]
+pub fn browser_close_agents(app: AppHandle) {
+    let all: Vec<String> = held(windows()).keys().cloned().collect();
+    for w in all.iter().filter_map(|l| app.get_window(l)) {
+        let _ = w.destroy();
+    }
+}
+
 /// Les pages des agents par conversation et par identité.
 fn key(conversation: &str, identity: &str) -> String {
     format!("{conversation}\n{identity}")
@@ -1283,6 +1326,8 @@ fn show(_: &tauri::Window, _: bool) {}
 pub struct View {
     available: bool,
     shown: bool,
+    /// Pages d'agents ouvertes, tous projets confondus.
+    open: usize,
 }
 
 /// Lit l'état, ou le change (`show`). Les pages déjà ouvertes suivent tout de
@@ -1292,7 +1337,7 @@ pub fn browser_view(app: AppHandle, project_id: String, show: Option<bool>) -> V
     if let Some(on) = show {
         look_on(&app, &project_id, on);
     }
-    View { available: cdp::available(), shown: held(watched()).contains(&project_id) }
+    View { available: cdp::available(), shown: held(watched()).contains(&project_id), open: held(windows()).len() }
 }
 
 fn look_on(app: &AppHandle, project_id: &str, on: bool) {
@@ -1432,7 +1477,7 @@ pub fn tool(app: &AppHandle, project_id: &str, conversation: &str, name: &str, a
     if guard.is_none() {
         if !matches!(name, "browser_open" | "browser_login") {
             let where_ = if who.id.is_empty() { String::new() } else { format!(" dans l'identité « {} »", who.said()) };
-            return Err(format!("aucune page ouverte{where_} : commence par browser_open (une page inutilisée dix minutes se ferme)"));
+            return Err(format!("aucune page ouverte{where_} : commence par browser_open (ta page se ferme à la fin de ton tour, ou après dix minutes sans servir)"));
         }
         *guard = Some(open_tab(app, project_id, &who)?);
     }

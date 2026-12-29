@@ -125,6 +125,10 @@ fn turning() -> HashMap<String, u32> {
     held(&TURNING).clone().unwrap_or_default()
 }
 
+pub fn is_turning(conversation: &str) -> bool {
+    held(&TURNING).as_ref().is_some_and(|m| m.contains_key(conversation))
+}
+
 #[tauri::command]
 pub fn agent_turning() -> HashMap<String, u32> {
     turning()
@@ -1126,6 +1130,7 @@ impl Host for AppHost {
         let remaining = turn_ended(&self.conversation);
         if remaining == 0 {
             self.app.state::<crate::mcp::McpServer>().release_turn(&self.conversation);
+            crate::browser::finished(&self.app, &self.conversation, false);
         }
         let mut payload = match outcome {
             Ok(done) => json!({
@@ -1235,6 +1240,9 @@ impl Host for AppHost {
     // autre l'a remplacé, voir `CURRENT`.
     fn closed(&self) {
         let current = is_current(&format!("{}/{}", self.project_id, self.conversation), self.epoch);
+        if current {
+            crate::browser::finished(&self.app, &self.conversation, true);
+        }
         let _ = self.app.emit(
             "agent://closed",
             json!({ "conversation": self.conversation, "epoch": self.epoch, "current": current }),

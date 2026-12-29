@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { AppWindow, ArrowLeft, Copy, Eye, EyeOff, Footprints, Gauge, Info, LayoutTemplate, Menu as MenuIcon, Minus, Moon, Settings, SlidersHorizontal, Square, Sun, Wrench, X } from "lucide-react";
+import { AppWindow, ArrowLeft, Copy, Eye, EyeOff, Footprints, MonitorX, Gauge, Info, LayoutTemplate, Menu as MenuIcon, Minus, Moon, Settings, SlidersHorizontal, Square, Sun, Wrench, X } from "lucide-react";
 import { ipc } from "../ipc";
 import Account from "./Account";
 import getClassName from "../lib/classname";
@@ -11,6 +11,13 @@ import logo from "../assets/logo.svg";
 import styles from "./TitleBar.module.scss";
 
 const cn = getClassName(styles);
+
+/** Le navigateur des agents : se pilote-t-il ici, le montre-t-on, combien de pages. */
+interface AgentView {
+  available: boolean;
+  shown: boolean;
+  open: number;
+}
 
 /**
  * A house title bar. Windows are created without native decorations:
@@ -92,13 +99,13 @@ export default function TitleBar({
   const [maximized, setMaximized] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const [agentView, setAgentView] = useState<{ available: boolean; shown: boolean } | null>(null);
+  const [agentView, setAgentView] = useState<AgentView | null>(null);
 
   // Relu à chaque ouverture : la fenêtre se recache aussi par sa croix.
   useEffect(() => {
-    if (!menuOpen || !agentBrowser) return;
+    if (!menuOpen) return;
     let alive = true;
-    invoke<{ available: boolean; shown: boolean }>("browser_view", { projectId: agentBrowser })
+    invoke<AgentView>("browser_view", { projectId: agentBrowser ?? "" })
       .then((v) => alive && setAgentView(v))
       .catch(() => alive && setAgentView(null));
     return () => {
@@ -258,6 +265,21 @@ export default function TitleBar({
                   <Eye size={14} strokeWidth={1.75} />
                 )}
                 {t(agentView.shown ? "menu.agentBrowserHide" : "menu.agentBrowser")}
+              </button>
+            )}
+
+            {/* Tous projets confondus, et donc aussi depuis l'accueil : une fenêtre
+                qui gêne ne dit pas de quel projet elle vient. */}
+            {!!agentView?.open && (
+              <button
+                {...cn("item")}
+                onClick={() => {
+                  setMenuOpen(false);
+                  void invoke("browser_close_agents");
+                }}
+              >
+                <MonitorX size={14} strokeWidth={1.75} />
+                {t("menu.agentBrowserClose")}
               </button>
             )}
 

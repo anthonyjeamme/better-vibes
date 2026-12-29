@@ -290,6 +290,15 @@ const block = (o) => "```tester\n" + JSON.stringify(o) + "\n```\n";
     wins = await until(() => { const w = agentWindows(); return unseen(w) && w; }, 10_000);
     check("sa croix la recache sans la fermer", !!wins, JSON.stringify(agentWindows()));
     check("et le menu le sait", (await invoke(page, "browser_view", { projectId: PID })).shown === false);
+    await page.locator('[class*="TitleBar"] button').first().click();
+    await page.getByRole("button", { name: "Fermer les navigateurs des agents" }).waitFor();
+    await page.screenshot({ path: path.join(SHOTS, "browser-9-fermer.png") });
+    await page.getByRole("button", { name: "Fermer les navigateurs des agents" }).click();
+    check("« Fermer les navigateurs des agents » les ferme", await until(() => agentWindows().length === 0, 10_000), JSON.stringify(agentWindows()));
+    r = await tool("browser_read");
+    check("l'agent apprend que sa page est fermée", r.bad && /aucune page ouverte/.test(r.text), r.text);
+    r = await tool("browser_open", { url: "http://localhost:4410/clients" });
+    check("et peut la rouvrir", !r.bad && /heading "Clients"/.test(r.text), r.text);
     check("la consigne lui est rappelée, sans qu'il se soit connecté", r.text.includes(NOTE), r.text);
     const ref = (text, label) => new RegExp(`"${label}" \\[(e\\d+)\\]`).exec(text)?.[1];
     check("ce qui se manipule porte une référence", !!ref(r.text, "Ajouter") && !!ref(r.text, "Nom"), r.text);
@@ -367,6 +376,7 @@ const block = (o) => "```tester\n" + JSON.stringify(o) + "\n```\n";
       const done = await until(async () => (await count()) > start && /Zoé/.test(await page.locator("body").innerText()), 240_000, 1500);
       check("un vrai agent se connecte seul, lit la page, et pose un bouton", !!done && log().length === before + 1, log().join());
       await page.screenshot({ path: path.join(SHOTS, "browser-7-agent.png") });
+      check("son tour fini, son navigateur se ferme", await until(() => agentWindows().length === 0, 60_000, 2000), JSON.stringify(agentWindows()));
     }
 
     // ── Rien n'a fui.

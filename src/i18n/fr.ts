@@ -35,6 +35,7 @@ const fr: Partial_<Catalogue> = {
     settings: "Réglages du projet",
     agentBrowser: "Voir le navigateur de l'agent",
     agentBrowserHide: "Cacher le navigateur de l'agent",
+    agentBrowserClose: "Fermer les navigateurs des agents",
     projects: "Projets",
     newWindow: "Nouvelle fenêtre",
     about: "À propos de better-vibes",
