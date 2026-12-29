@@ -1,3 +1,2 @@
-Le navigateur d'un agent se ferme tout seul quand l'agent a fini.
-Nouveau dans le menu : « Fermer les navigateurs des agents », tous projets confondus.
-Depuis la 0.7.15, ce navigateur travaille invisible. « Voir le navigateur de l'agent », dans le menu du projet, le montre avec une barre de titre et une croix.
+Nouvelle vue Process, dans la barre de titre à côté des chantiers : toutes les tâches du projet, y compris celles lancées par l'assistant ou par un agent.
+Le chiffre sur son icône compte celles qui t'attendent. Better Vibes te prévient aussi pour elles, même sans onglet ouvert.

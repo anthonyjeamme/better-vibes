@@ -13,6 +13,7 @@ import {
   isTalk,
   lastWork,
   moving,
+  needsHuman,
   enter,
   fillFor,
   followed,
@@ -69,6 +70,8 @@ export interface View {
   /** Le dossier où ils ont été cherchés. */
   where: string;
   runs: Run[];
+  /** Les tâches dont l'agent au travail attend une réponse : permission, question. */
+  asks: string[];
   error: string;
 }
 
@@ -77,7 +80,7 @@ export interface Found {
   stamp: number;
 }
 
-const NOTHING: View = { loaded: false, processes: [], where: "", runs: [], error: "" };
+const NOTHING: View = { loaded: false, processes: [], where: "", runs: [], asks: [], error: "" };
 const views = new Map<string, View>();
 const listeners = new Set<() => void>();
 
@@ -95,6 +98,17 @@ export function useProcesses(projectId: string): View {
     () => views.get(projectId) ?? NOTHING
   );
 }
+
+/** L'agent d'une tâche attend une réponse, ou ne l'attend plus. */
+export function setAsks(projectId: string, id: string, on: boolean) {
+  const { asks } = views.get(projectId) ?? NOTHING;
+  if (asks.includes(id) === on) return;
+  set(projectId, { asks: on ? [...asks, id] : asks.filter((x) => x !== id) });
+}
+
+/** Les tâches qui attendent l'humain, qui que ce soit qui les ait lancées. */
+export const waitingOf = (v: View): Run[] =>
+  v.runs.filter((r) => needsHuman(r) || (!over(r) && v.asks.includes(r.id)));
 
 /** L'état d'un projet, une fois ses tâches relues du disque. */
 export async function loadedView(projectId: string): Promise<View> {
@@ -304,10 +318,18 @@ export async function openProcesses(projectId: string): Promise<void> {
   await reloadProcesses(projectId);
   try {
     const place = await placeOf(projectId);
+    const since = new Date().toISOString();
     const runs = await readRuns(projectId, place);
     // Ce que cette fenêtre est en train de mener est plus frais que le disque.
     const mine = (views.get(projectId) ?? NOTHING).runs.filter((r) => driving.has(`${projectId}/${r.id}`));
     const all = runs.map((r) => mine.find((m) => m.id === r.id) ?? r);
+    // Lancée ou avancée ailleurs pendant cette lecture : l'événement est déjà
+    // passé, il ne repassera pas.
+    for (const r of (views.get(projectId) ?? NOTHING).runs) {
+      const i = all.findIndex((x) => x.id === r.id);
+      if (i < 0 && r.updated >= since) all.push(r);
+      else if (i >= 0 && r.updated > all[i].updated) all[i] = r;
+    }
     all.sort((a, b) => b.created.localeCompare(a.created));
     set(projectId, { loaded: true, runs: all });
     // Celles que personne n'attend plus : la version d'avant en faisait des
@@ -389,7 +411,7 @@ export async function startProcess(
   projectId: string,
   processId: string,
   given: Record<string, string>,
-  opts: { from?: "human" | "agent"; asker?: Run["asker"] } = {}
+  opts: Pick<Run, "from" | "voice" | "asker"> = {}
 ): Promise<Run> {
   await reloadProcesses(projectId);
   const listed = (views.get(projectId) ?? NOTHING).processes.find((l) => l.process?.id === processId);
@@ -429,6 +451,7 @@ export async function startProcess(
     fails: {},
     talks: [],
     from,
+    voice: opts.voice,
     asker: opts.asker,
   };
   const run = await save(projectId, place, enter(p, fresh, p.steps[0].id));

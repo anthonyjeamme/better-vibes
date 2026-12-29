@@ -149,6 +149,11 @@ Les deux passent par le même code (`src/store/processTools.ts`), appelé par
   tâche est un fichier du PC. Rien n'est mis en attente dans la base — une porte
   tranchée des heures après serait une autre question. PC éteint ou tunnel
   coupé : l'outil le dit, et rien n'est fait.
+- **Au PC, elle se voit comme les autres** : la vue Process (barre de titre, à
+  côté des chantiers) liste toutes les tâches du projet, d'où qu'elles viennent,
+  avec la mention « Lancée par l'assistant ». Le chiffre sur son icône compte
+  celles qui attendent l'humain ; la fenêtre du projet sonne quand une de plus
+  attend, même sans onglet. Banc : `scripts/e2e/process.e2e.cjs`.
 - **`porte`** : le repère de la question lue. Si la tâche a avancé depuis, la
   réponse est refusée.
 - **Une tâche avance sans la fenêtre de son projet** : le service en

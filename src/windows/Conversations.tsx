@@ -40,7 +40,7 @@ import PushConfirm, { findingText, findingWhere, type Finding, type Pushed } fro
 import SessionPicker, { type PastSession } from "../components/SessionPicker";
 import Notes from "../components/Notes";
 import Chain from "../components/Chain";
-import Process from "../components/Process";
+import Process, { Board, RunAlerts } from "../components/Process";
 import { isTalk } from "../lib/process";
 import { runOfTalk } from "../store/process";
 import Modal from "../components/Modal";
@@ -82,10 +82,10 @@ import type { Repo } from "../components/CommitConfirm";
 import { looking, raise, settle, settleNeeds, useAttention } from "../store/attention";
 import { useOpenConversation } from "../store/openConversation";
 import { useOpenDoc } from "../store/openDoc";
-import { useOpenTaskTab } from "../store/openTaskTab";
+import { openTaskTab, useOpenTaskTab } from "../store/openTaskTab";
 import Document from "../components/Document";
 import ConvGrid from "./ConvGrid";
-import { useConvView } from "../store/convView";
+import { leaveWork, useConvView } from "../store/convView";
 import Chantiers from "../components/Chantiers";
 import styles from "./Conversations.module.scss";
 
@@ -3243,6 +3243,14 @@ export default function Conversations({
         </Modal>
       );
 
+  const alerts = (
+    <RunAlerts
+      projectId={projectId}
+      tabbed={list.filter((c) => c.kind === "process").map((c) => c.doc)}
+      visible={view === "process"}
+    />
+  );
+
   /* La grille : les mêmes fils, montés de la même façon, posés dans une
      modale plutôt que dans des cadres. Avant le retour « rien d'ouvert » : la
      grille vide a déjà sa tuile pour commencer. */
@@ -3276,6 +3284,7 @@ export default function Conversations({
     const shown = opened && list.some((c) => c.id === opened) ? opened : null;
     return (
       <>
+        {alerts}
         <ConvGrid
           projectId={projectId}
           tiles={list}
@@ -3317,11 +3326,19 @@ export default function Conversations({
     );
   }
 
-  // Les chantiers se posent par-dessus les colonnes, qui restent montées : un
-  // agent au travail, une file, un brouillon n'ont pas à souffrir d'un regard
-  // porté ailleurs.
-  const working = view === "work";
-  const work = working && (
+  // Les chantiers et les process se posent par-dessus les colonnes, qui restent
+  // montées : un agent au travail, une file, un brouillon n'ont pas à souffrir
+  // d'un regard porté ailleurs.
+  const working = view === "work" || view === "process";
+  const work = view === "process" ? (
+    <Board
+      projectId={projectId}
+      onRun={(run) => {
+        leaveWork();
+        openTaskTab(run.id, run.title, "process");
+      }}
+    />
+  ) : view === "work" && (
     <Chantiers
       projectId={projectId}
       renderTalk={(id, title) => (
@@ -3344,9 +3361,10 @@ export default function Conversations({
   // tabs. When none are left, the screen has nothing to show: it offers to start
   // again rather than stay black.
   if (panes.length === 0) {
-    if (work) return work;
+    if (work) return <>{alerts}{work}</>;
     return (
       <div {...cn("Conversations", { empty: true })}>
+        {alerts}
         <button {...cn("startOver")} onClick={() => void create({ ask: true })}>
           <Plus size={15} strokeWidth={1.75} />
           {t("conversation.fresh")}
@@ -3370,6 +3388,7 @@ export default function Conversations({
       onDragCancel={() => setCarried(null)}
       onDragEnd={onDragEnd}
     >
+    {alerts}
     {work}
     <div {...cn("Conversations", { away: working })}>
       {/* Le bord gauche du plateau : une colonne peut s'ouvrir avant tout le

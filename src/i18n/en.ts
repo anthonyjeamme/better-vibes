@@ -181,6 +181,9 @@ const en = {
   },
   process: {
     title: "Process",
+    titleWaiting: "Process: {count} waiting for you",
+    launch: "Start a process",
+    byAssistant: "Started by the assistant.",
     none: "No process found in {where}.",
     start: "Start",
     starting: "Starting…",

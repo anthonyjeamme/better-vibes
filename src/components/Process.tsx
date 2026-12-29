@@ -9,6 +9,7 @@ import {
   answersOf,
   attempt,
   byAge,
+  inOrder,
   lastWork,
   needsHuman,
   over,
@@ -38,6 +39,7 @@ import {
   startProcess,
   stopRun,
   useProcesses,
+  waitingOf,
   type Found,
   type Listed,
 } from "../store/process";
@@ -111,12 +113,60 @@ export default function Process({
 
 // ------------------------------------------------------------------- lancer
 
+/**
+ * **La vue Process** : toutes les tâches du projet, d'où qu'elles aient été
+ * lancées — l'écran, l'assistant, un agent —, et de quoi en lancer une.
+ */
+export function Board({ projectId, onRun }: { projectId: string; onRun: (run: Run) => void }) {
+  return <Launcher projectId={projectId} onRun={onRun} board />;
+}
+
+/** La clé des tâches sans onglet dans `attention` : un seul signal pour toutes. */
+const UNTABBED = "process:untabbed";
+/** Ce qu'on a déjà signalé, par projet. Hors du composant : changer de vue le remonte. */
+const known = new Map<string, string[]>();
+
+/**
+ * Prévient pour les tâches **sans onglet** : un onglet prévient pour la sienne,
+ * mais une tâche lancée par l'assistant ou par un agent n'en a pas. Sonne quand
+ * une de plus attend, une seule fois si plusieurs arrivent ensemble. N'affiche rien.
+ */
+export function RunAlerts({ projectId, tabbed, visible }: { projectId: string; tabbed: string[]; visible: boolean }) {
+  const view = useProcesses(projectId);
+  // Avec l'étape : la porte suivante d'une même tâche est une autre question.
+  const waiting = waitingOf(view)
+    .filter((r) => !tabbed.includes(r.id))
+    .map((r) => `${r.id}/${r.step}/${r.talks.length}`)
+    .sort()
+    .join("\n");
+  useEffect(() => {
+    if (!waiting) {
+      known.delete(projectId);
+      return settleNeeds(UNTABBED);
+    }
+    // Un instant de répit : lancée depuis un onglet, une tâche y entre juste après.
+    const soon = setTimeout(() => {
+      const now = waiting.split("\n");
+      const was = known.get(projectId) ?? [];
+      known.set(projectId, now);
+      if (now.every((w) => was.includes(w)) || (visible && looking())) return;
+      settleNeeds(UNTABBED);
+      raise(UNTABBED, "needs");
+    }, 1000);
+    return () => clearTimeout(soon);
+  }, [projectId, waiting, visible]);
+  return null;
+}
+
 function Launcher({
   projectId,
   onRun,
+  board = false,
 }: {
   projectId: string;
   onRun: (run: Run) => void;
+  /** Dans la vue Process : les tâches d'abord. */
+  board?: boolean;
 }) {
   const t = useT();
   const view = useProcesses(projectId);
@@ -124,12 +174,45 @@ function Launcher({
   useEffect(() => void reloadProcesses(projectId), [projectId]);
 
   const chosen = view.processes.find((l) => l.dir === picked);
+  const tasks = view.runs.length > 0 && (
+    <section {...cn("section")}>
+      <h3>{t("process.existing")}</h3>
+      <div {...cn("list")}>
+        {inOrder(view.runs, view.asks).map((r) => {
+          const asks = !over(r) && view.asks.includes(r.id);
+          const by = byWord(t, r);
+          return (
+            <button key={r.id} {...cn("choice")} onClick={() => onRun(r)}>
+              <span {...cn("grow")}>
+                {r.title}
+                {by && <em>{by}</em>}
+              </span>
+              <span {...cn("state", { yours: needsHuman(r) || asks })}>
+                {asks ? t("process.waiting") : stateWord(t, r)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
   return (
     <div {...cn("Process")}>
       <div {...cn("page")}>
+        {board && (
+          <header {...cn("top")}>
+            <h2>{t("process.title")}</h2>
+          </header>
+        )}
         {view.error && <p {...cn("error")}>{view.error}</p>}
         {view.where && view.processes.length === 0 && (
           <p {...cn("hint")}>{t("process.none", { where: view.where })}</p>
+        )}
+        {board && tasks}
+        {board && view.processes.length > 0 && (
+          <section {...cn("section")}>
+            <h3>{t("process.launch")}</h3>
+          </section>
         )}
         <div {...cn("list")}>
           {view.processes.map((l) => (
@@ -150,25 +233,20 @@ function Launcher({
         {chosen?.process && (
           <Form key={chosen.dir} projectId={projectId} listed={chosen} onRun={onRun} />
         )}
-        {view.runs.length > 0 && (
-          <section {...cn("section")}>
-            <h3>{t("process.existing")}</h3>
-            <div {...cn("list")}>
-              {view.runs.map((r) => (
-                <button key={r.id} {...cn("choice")} onClick={() => onRun(r)}>
-                  <span {...cn("grow")}>{r.title}</span>
-                  <span {...cn("state", { yours: needsHuman(r) })}>{stateWord(t, r)}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
+        {!board && tasks}
       </div>
     </div>
   );
 }
 
 type T = ReturnType<typeof useT>;
+
+/** Qui l'a lancée, quand ce n'est pas l'humain depuis l'écran. */
+function byWord(t: T, r: Run): string {
+  if (r.voice) return t("process.byAssistant");
+  if (r.asker) return t("process.byAgent", { title: r.asker.title || r.asker.conversation });
+  return "";
+}
 
 function stateWord(t: T, r: Run): string {
   if (r.phase === "done") return t("process.done");
@@ -373,7 +451,7 @@ function RunView({
           </button>
         )}
       </header>
-      {run.asker && <p {...cn("hint")}>{t("process.byAgent", { title: run.asker.title || run.asker.conversation })}</p>}
+      {byWord(t, run) && <p {...cn("hint")}>{byWord(t, run)}</p>}
       {p && <Bar p={p} run={run} seen={past?.id ?? run.step} onSee={setSeen} />}
       {(error || read.error) && <p {...cn("error")}>{error || read.error}</p>}
 

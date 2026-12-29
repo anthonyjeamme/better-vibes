@@ -82,6 +82,13 @@
     color: var(--text);
   }
 
+  em {
+    display: block;
+    color: var(--text-faint);
+    font-size: 11.5px;
+    font-style: normal;
+  }
+
   small {
     display: block;
     color: var(--danger);

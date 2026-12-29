@@ -7,7 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 import {
-  answered, answersOf, checkInputs, enter, followed, globOf, judged, needsHuman, pathsOf,
+  answered, answersOf, checkInputs, enter, followed, globOf, inOrder, judged, needsHuman, pathsOf,
   bornAt, byAge, isTalk, lastWork, talkId, waysBack,
   promptFor, readPlace, readProcess, refOf, reportOf, shortName, taskName, worked,
   type Run,
@@ -124,5 +124,10 @@ is("un bloc", reportOf('ok\n```json\n{"done": true, "summary": "a } b"}\n```', "
 is("pas de bloc", reportOf("j'ai une question ?", "work"), null);
 is("un vérificateur sans verdict", reportOf('```json\n{"done": true}\n```', "check"), null);
 is("un verdict", reportOf('```json\n{"done": true, "passed": false, "failed": ["a"]}\n```', "check")?.failed, ["a"]);
+
+// La liste des tâches : ce qui attend l'humain, puis ce qui avance, puis le fini.
+const at = (id: string, more: Partial<Run>): Run => ({ ...base, id, phase: "work", ...more });
+const mixed = [at("finie", { phase: "done", updated: "5" }), at("avance", { updated: "4" }), at("demande", { updated: "2" }), at("porte", { phase: "gate", updated: "3" }), at("bloquee", { blocked: "x", updated: "1" })];
+is("l'ordre des tâches", inOrder(mixed, ["demande"]).map((r) => r.id), ["porte", "demande", "bloquee", "avance", "finie"]);
 
 process.exit(bad === 0 ? 0 : 1);

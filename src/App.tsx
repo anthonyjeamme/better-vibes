@@ -173,7 +173,7 @@ export default function App() {
             <PreviewTabs projectId={route.projectId} />
           ) : undefined
         }
-        view={route.kind === "project" ? <ViewSwitch /> : undefined}
+        view={route.kind === "project" ? <ViewSwitch projectId={route.projectId} /> : undefined}
         right={route.kind === "project" ? <PanelPicker /> : undefined}
       />
 

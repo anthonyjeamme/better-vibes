@@ -357,6 +357,8 @@ export interface Run {
   worktree?: { folder: string; branch: string; ready: boolean; port?: number; server?: string };
   /** Qui l'a lancée. Absent : une tâche d'avant, donc un humain. */
   from?: "human" | "agent";
+  /** Demandée à l'assistant vocal ou au chat : un humain l'a voulue, pas depuis l'écran. */
+  voice?: boolean;
   /** La conversation dont l'agent l'a lancée : elle est prévenue de la fin. */
   asker?: { conversation: string; title: string };
   /** Elle l'a été. */
@@ -370,6 +372,11 @@ export const stepOf = (p: Process, r: Run): Step => {
 };
 
 export const over = (r: Run) => r.phase === "done" || r.phase === "stopped";
+/** Ce qui attend l'humain d'abord, puis ce qui avance, puis le reste ; le plus récent en tête. */
+export function inOrder(runs: Run[], asks: string[] = []): Run[] {
+  const rank = (r: Run) => (over(r) ? 2 : needsHuman(r) || asks.includes(r.id) ? 0 : 1);
+  return [...runs].sort((a, b) => rank(a) - rank(b) || b.updated.localeCompare(a.updated));
+}
 /** Elle avance toute seule : rien n'attend l'humain. */
 export const moving = (r: Run) => !over(r) && !r.blocked && r.phase !== "gate";
 export const attempt = (r: Run, step = r.step) => (r.fails[step] ?? 0) + 1;

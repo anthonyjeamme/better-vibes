@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { over } from "../lib/process";
 import { useAgentTurn } from "../store/agentStream";
-import { openProcesses, settled, useProcesses } from "../store/process";
+import { openProcesses, setAsks, settled, useProcesses } from "../store/process";
 import { hearActs } from "../store/processTools";
 
 /**
@@ -35,5 +35,10 @@ function Follow({ projectId, run, talk }: { projectId: string; run: string; talk
     if (s.turnSeq === 0 || s.inFlight > 0) return;
     void settled(projectId, run, talk, s.lastTurnText).catch(console.error);
   }, [projectId, run, talk, s.turnSeq, s.inFlight, s.lastTurnText]);
+  const asks = !!(s.permission || s.elicitation || s.ask);
+  useEffect(() => {
+    setAsks(projectId, run, asks);
+    return () => setAsks(projectId, run, false);
+  }, [projectId, run, asks]);
   return null;
 }

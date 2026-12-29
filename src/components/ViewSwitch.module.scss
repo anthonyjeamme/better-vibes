@@ -11,9 +11,11 @@
 }
 
 .opt {
-  display: grid;
-  place-items: center;
-  width: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 24px;
   padding: 0;
   border: 0;
   border-radius: 5px;
@@ -34,4 +36,12 @@
     background: var(--surface-3);
     color: var(--text);
   }
+}
+
+.count {
+  padding-right: 5px;
+  color: var(--plan);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
 }

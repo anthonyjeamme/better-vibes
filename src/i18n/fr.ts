@@ -179,6 +179,9 @@ const fr: Partial_<Catalogue> = {
   },
   process: {
     title: "Process",
+    titleWaiting: "Process : {count} en attente de toi",
+    launch: "Lancer un process",
+    byAssistant: "Lancée par l'assistant.",
     none: "Aucun process trouvé dans {where}.",
     start: "Lancer",
     starting: "Lancement…",

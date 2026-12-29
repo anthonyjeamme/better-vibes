@@ -10,6 +10,7 @@
 import {
   answersOf,
   attempt,
+  inOrder,
   needsHuman,
   over,
   stepOf,
@@ -114,8 +115,7 @@ export function sayProcesses(
     }
   }
   // Ce qui attend l'humain d'abord, puis ce qui tourne, puis le reste.
-  const rank = (r: Run) => (over(r) ? 2 : needsHuman(r) ? 0 : 1);
-  const tasks = [...runs].sort((a, b) => rank(a) - rank(b) || b.updated.localeCompare(a.updated));
+  const tasks = inOrder(runs);
   const shown = tasks.filter((r, i) => !over(r) || i < RECENT);
   if (shown.length) {
     out.push("Tâches :");

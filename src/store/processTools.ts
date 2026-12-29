@@ -161,7 +161,7 @@ export async function act(projectId: string, a: Act | ChiefAct): Promise<Done> {
       const open = await invoke<{ id: string; title: string }[]>("conversations_list", { projectId });
       asker = { conversation: a.conversation, title: open.find((c) => c.id === a.conversation)?.title ?? "" };
     }
-    const run = await startProcess(projectId, p.id, inputs, { from, asker });
+    const run = await startProcess(projectId, p.id, inputs, { from, asker, voice: a.to === "voice" || undefined });
     if (a.conversation && chief) await attachRun(projectId, a.conversation, run);
     const first = `Première étape : « ${p.steps[0].name} ».`;
     return {

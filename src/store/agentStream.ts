@@ -2461,6 +2461,7 @@ export interface TurnState {
   lastTurnText: string;
   permission: PermissionRequest | null;
   elicitation: ElicitationRequest | null;
+  ask: StreamState["ask"];
 }
 
 const turnViews = new Map<string, TurnState>();
@@ -2476,7 +2477,8 @@ function turnViewOf(key: string): TurnState {
     last.turnSeq === s.turnSeq &&
     last.lastTurnText === s.lastTurnText &&
     last.permission === s.permission &&
-    last.elicitation === s.elicitation
+    last.elicitation === s.elicitation &&
+    last.ask === s.ask
   ) {
     return last;
   }
@@ -2488,6 +2490,7 @@ function turnViewOf(key: string): TurnState {
     lastTurnText: s.lastTurnText,
     permission: s.permission,
     elicitation: s.elicitation,
+    ask: s.ask,
   };
   turnViews.set(key, view);
   return view;

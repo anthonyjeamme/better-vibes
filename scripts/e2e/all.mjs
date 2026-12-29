@@ -19,6 +19,7 @@ const benches = [
   ["scripts/e2e/phone.e2e.mjs"],
   ["scripts/e2e/windows.e2e.cjs"],
   ["scripts/e2e/split.e2e.cjs"],
+  ["scripts/e2e/process.e2e.cjs"],
   ["scripts/e2e/embed.e2e.cjs", ...agent],
   ["scripts/e2e/images.e2e.cjs"],
   ["scripts/e2e/browser.e2e.cjs", ...agent],
