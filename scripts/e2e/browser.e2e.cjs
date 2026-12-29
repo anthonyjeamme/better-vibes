@@ -40,6 +40,32 @@ async function until(fn, ms = 20_000, step = 300) {
 }
 const ps = (script) =>
   execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+/** Les fenêtres des agents, telles que Windows les voit. `close` : leur croix. */
+const agentWindows = (close = false) =>
+  JSON.parse(
+    ps(`Add-Type @"
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public class W { delegate bool P(IntPtr h, IntPtr l); public struct R { public int l, t, r, b; }
+[DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+[DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+[DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
+[DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr h, int i);
+[DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
+public static string All(int[] pids, bool close) { var o = new List<string>();
+EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); var t = new StringBuilder(200); GetWindowTextW(h, t, 200);
+if (Array.IndexOf(pids, (int)p) >= 0 && t.ToString().EndsWith("d'un agent")) { int k; DwmGetWindowAttribute(h, 14, out k, 4); R r; GetWindowRect(h, out r);
+// WM_NCHITTEST en haut de la fenêtre : 2, une barre de titre par où la tirer.
+bool bar = (int)SendMessageW(h, 0x84, IntPtr.Zero, (IntPtr)(((r.t + 14) << 16) | ((r.l + 300) & 0xffff))) == 2;
+o.Add("{\\"visible\\":" + (IsWindowVisible(h) ? "true" : "false") + ",\\"veiled\\":" + (k != 0 ? "true" : "false") + ",\\"onScreen\\":" + (MonitorFromWindow(h, 0) != IntPtr.Zero ? "true" : "false") + ",\\"bar\\":" + (bar ? "true" : "false") + ",\\"ghost\\":" + ((GetWindowLongW(h, -20) & 0x08000080) == 0x08000080 ? "true" : "false") + "}");
+if (close) PostMessageW(h, 0x10, IntPtr.Zero, IntPtr.Zero); } return true; }, IntPtr.Zero); return "[" + string.Join(",", o) + "]"; } }
+"@
+[W]::All([int[]]@(Get-Process better-vibes | Where-Object { $_.Path -eq '${EXE}' } | ForEach-Object { $_.Id }), $${close})`)
+  );
 /** Seulement l'exécutable de l'essai, par son chemin entier : jamais l'app installée. */
 function sweep() {
   try {
@@ -250,6 +276,20 @@ const block = (o) => "```tester\n" + JSON.stringify(o) + "\n```\n";
     check("lire sans page ouverte : on dit quoi faire", r.bad && /browser_open/.test(r.text), r.text);
     r = await tool("browser_open", { url: "http://localhost:4410/clients" });
     check("l'agent arrive connecté, par la session de l'humain", !r.bad && /heading "Clients"/.test(r.text) && /Zoé, Paris/.test(r.text), r.text);
+    const unseen = (w) => w.length > 0 && w.every((x) => x.visible && x.veiled && !x.onScreen && x.ghost);
+    const seen = (w) => w.length > 0 && w.every((x) => x.visible && !x.veiled && x.onScreen && x.bar && !x.ghost);
+    let wins = agentWindows();
+    check("sa fenêtre est invisible, et Windows la croit affichée", unseen(wins), JSON.stringify(wins));
+    await page.locator('[class*="TitleBar"] button').first().click();
+    await page.getByRole("button", { name: "Voir le navigateur de l'agent" }).waitFor();
+    await page.screenshot({ path: path.join(SHOTS, "browser-8-menu.png") });
+    await page.getByRole("button", { name: "Voir le navigateur de l'agent" }).click();
+    wins = await until(() => { const w = agentWindows(); return seen(w) && w; }, 10_000);
+    check("le menu la montre, avec une barre pour la déplacer", !!wins, JSON.stringify(agentWindows()));
+    agentWindows(true);
+    wins = await until(() => { const w = agentWindows(); return unseen(w) && w; }, 10_000);
+    check("sa croix la recache sans la fermer", !!wins, JSON.stringify(agentWindows()));
+    check("et le menu le sait", (await invoke(page, "browser_view", { projectId: PID })).shown === false);
     check("la consigne lui est rappelée, sans qu'il se soit connecté", r.text.includes(NOTE), r.text);
     const ref = (text, label) => new RegExp(`"${label}" \\[(e\\d+)\\]`).exec(text)?.[1];
     check("ce qui se manipule porte une référence", !!ref(r.text, "Ajouter") && !!ref(r.text, "Nom"), r.text);

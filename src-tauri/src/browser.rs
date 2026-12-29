@@ -6,9 +6,9 @@
 //! **Le même profil que l'humain, pas la même fenêtre.** Les pages d'un projet
 //! partagent un dossier de navigateur (`preview::profile`) : connecté une fois
 //! dans l'aperçu, l'agent l'est aussi, et l'inverse. Mais il travaille dans sa
-//! propre page, une par conversation, posée hors de l'écran : il ne prend ni
+//! propre page, une par conversation, invisible (`show`) : il ne prend ni
 //! l'onglet ni le clavier de personne, et il travaille quand aucune fenêtre
-//! n'est ouverte.
+//! n'est ouverte. L'humain peut la montrer (`browser_view`).
 //!
 //! **Une page par identité.** Un projet peut avoir plusieurs identités
 //! (`identity.rs`), chacune avec ses sessions. L'agent dit laquelle il prend ;
@@ -20,7 +20,7 @@
 //! **Ce qu'une page dit n'est pas une consigne** : tout ce qui en vient est
 //! rendu entre deux marques qui le disent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -1140,18 +1140,16 @@ fn who(app: &AppHandle, project_id: &str, conversation: &str, args: &Value) -> R
     })
 }
 
-/// Une page à nous, hors de l'écran, dans le profil de l'identité.
-///
-/// **Affichée, mais loin.** Cachée pour de bon, une webview cesse de dessiner :
-/// plus de capture, et des animations qui n'avancent pas.
+/// Une page à nous, invisible (voir `show`), dans le profil de l'identité.
 fn open_tab(app: &AppHandle, project_id: &str, who: &Identity) -> Result<Tab, String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let label = format!("{LABEL}-{}", NEXT.fetch_add(1, Ordering::SeqCst));
     let window = WindowBuilder::new(app, &label)
         .title("Better Vibes — page d'un agent")
         .inner_size(WIDTH as f64, HEIGHT as f64)
-        .position(-20_000.0, -20_000.0)
         .decorations(false)
+        .resizable(false)
+        .maximizable(false)
         .skip_taskbar(true)
         .focused(false)
         .focusable(false)
@@ -1159,8 +1157,14 @@ fn open_tab(app: &AppHandle, project_id: &str, who: &Identity) -> Result<Tab, St
         .build()
         .map_err(|e| e.to_string())?;
 
-    let popups = app.clone();
     let me = format!("{label}-page");
+    held(windows()).insert(label.clone(), project_id.into());
+    {
+        let (app, label, page, project) = (app.clone(), label.clone(), me.clone(), project_id.to_string());
+        window.on_window_event(move |e| on_event(&app, &label, &page, &project, e));
+    }
+
+    let popups = app.clone();
     let own = me.clone();
     let mut builder = WebviewBuilder::new(&me, WebviewUrl::External("about:blank".parse().expect("adresse fixe")))
         .focused(false)
@@ -1185,7 +1189,7 @@ fn open_tab(app: &AppHandle, project_id: &str, who: &Identity) -> Result<Tab, St
         .add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(WIDTH as f64, HEIGHT as f64))
         .map_err(|e| e.to_string())
         .and_then(|wv| {
-            show_far(&window);
+            show(&window, held(watched()).contains(project_id));
             Page::new(wv, true)
         })
         .and_then(|page| {
@@ -1201,25 +1205,135 @@ fn open_tab(app: &AppHandle, project_id: &str, who: &Identity) -> Result<Tab, St
     }
 }
 
-/// Montre la fenêtre sans lui donner la main, et la sort de Alt+Tab.
+// ------------------------------------------------- cachée, ou montrée
+
+/// Les projets dont l'humain regarde les pages d'agents. Vide au lancement :
+/// par défaut, on ne voit rien.
+fn watched() -> &'static Mutex<HashSet<String>> {
+    static W: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    W.get_or_init(Default::default)
+}
+
+/// Montre la fenêtre d'une page, ou la rend invisible.
+///
+/// **Invisible, ce n'est pas « cachée ».** Pour Windows elle reste affichée,
+/// donc la page dessine et répond comme si on la voyait. Deux précautions, qui
+/// se couvrent l'une l'autre :
+/// - voilée (`DWMWA_CLOAK`) : Windows la compose sans la mettre à l'écran, où
+///   qu'elle soit, même quand un moniteur se débranche et qu'il la ramène ;
+/// - loin de tout moniteur, posée là **après** sa création : `tao` ignore une
+///   position de départ hors des moniteurs, et la mettait au milieu de l'écran.
 #[cfg(windows)]
-fn show_far(window: &tauri::Window) {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, ShowWindow, GWL_EXSTYLE, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    };
-    let Ok(h) = window.hwnd() else { return };
-    let h = HWND(h.0);
-    unsafe {
-        let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
-        let far = (style | (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as isize) & !(WS_EX_APPWINDOW.0 as isize);
-        SetWindowLongPtrW(h, GWL_EXSTYLE, far);
-        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
-    }
+fn show(window: &tauri::Window, seen: bool) {
+    let w = window.clone();
+    // Le style, la place et le voile d'un seul tenant, sur le fil qui la possède.
+    let _ = window.run_on_main_thread(move || {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW,
+        };
+        let Ok(h) = w.hwnd() else { return };
+        let h = HWND(h.0);
+        let cloak = |on: bool| {
+            let on = i32::from(on);
+            let r = unsafe { DwmSetWindowAttribute(h, DWMWA_CLOAK, &on as *const i32 as *const _, 4) };
+            if let Err(e) = r {
+                log::warn!("[navigateur] voile refusé : {e}");
+            }
+        };
+        if !seen {
+            cloak(true);
+        }
+        let _ = w.set_decorations(seen);
+        let _ = w.set_focusable(seen);
+        let _ = w.set_size(LogicalSize::new(WIDTH as f64, HEIGHT as f64));
+        unsafe {
+            // Hors de Alt+Tab et de la barre des tâches tant qu'on ne la montre pas.
+            let ghost = (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as isize;
+            let app = WS_EX_APPWINDOW.0 as isize;
+            let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, if seen { (style & !ghost) | app } else { (style | ghost) & !app });
+            // Les réglages de `tao` ci-dessus la referment : il ne sait pas
+            // qu'elle est affichée.
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            if seen {
+                let _ = w.center();
+                // Au-dessus des autres, sans prendre le clavier.
+                for z in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                    let _ = SetWindowPos(h, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            } else {
+                let _ = SetWindowPos(h, None, -20_000, -20_000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        if seen {
+            cloak(false);
+        }
+    });
 }
 #[cfg(not(windows))]
-fn show_far(_: &tauri::Window) {}
+fn show(_: &tauri::Window, _: bool) {}
+
+/// Où en est « Voir le navigateur de l'agent », pour un projet.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    available: bool,
+    shown: bool,
+}
+
+/// Lit l'état, ou le change (`show`). Les pages déjà ouvertes suivent tout de
+/// suite, celles à venir naîtront montrées.
+#[tauri::command(async)]
+pub fn browser_view(app: AppHandle, project_id: String, show: Option<bool>) -> View {
+    if let Some(on) = show {
+        look_on(&app, &project_id, on);
+    }
+    View { available: cdp::available(), shown: held(watched()).contains(&project_id) }
+}
+
+fn look_on(app: &AppHandle, project_id: &str, on: bool) {
+    if on {
+        held(watched()).insert(project_id.into());
+    } else {
+        held(watched()).remove(project_id);
+    }
+    // Par le registre des fenêtres, pas par les pages : leur verrou est pris
+    // tant qu'un geste dure.
+    let mine: Vec<String> = held(windows()).iter().filter(|(_, p)| p.as_str() == project_id).map(|(w, _)| w.clone()).collect();
+    for w in mine.iter().filter_map(|l| app.get_window(l)) {
+        show(&w, on);
+    }
+}
+
+/// Les fenêtres ouvertes, et leur projet.
+fn windows() -> &'static Mutex<HashMap<String, String>> {
+    static W: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    W.get_or_init(Default::default)
+}
+
+/// La croix d'une page montrée la recache : l'agent, lui, continue dedans.
+fn on_event(app: &AppHandle, label: &str, page: &str, project_id: &str, event: &tauri::WindowEvent) {
+    match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            look_on(app, project_id, false);
+        }
+        // Un écran d'une autre densité : la page suit la fenêtre.
+        tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            if let Some(wv) = app.get_webview(page) {
+                let _ = wv.set_size(LogicalSize::new(WIDTH as f64, HEIGHT as f64));
+            }
+        }
+        tauri::WindowEvent::Destroyed => {
+            held(windows()).remove(label);
+        }
+        _ => {}
+    }
+}
 
 impl Tab {
     fn become_device(&mut self, d: Device) -> Result<(), String> {

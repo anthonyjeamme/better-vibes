@@ -33,6 +33,8 @@ const fr: Partial_<Catalogue> = {
     usage: "Consommation",
     tooling: "Le tâtonnement",
     settings: "Réglages du projet",
+    agentBrowser: "Voir le navigateur de l'agent",
+    agentBrowserHide: "Cacher le navigateur de l'agent",
     projects: "Projets",
     newWindow: "Nouvelle fenêtre",
     about: "À propos de better-vibes",

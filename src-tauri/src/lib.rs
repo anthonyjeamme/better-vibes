@@ -563,6 +563,7 @@ pub fn run() {
             preview::open_preview,
             preview::browser_test,
             browser::browser_clear,
+            browser::browser_view,
             identity::identity_list,
             identity::identity_save,
             identity::identity_delete,

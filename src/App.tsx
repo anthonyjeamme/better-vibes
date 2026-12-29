@@ -157,6 +157,7 @@ export default function App() {
         onSettings={
           route.kind === "project" ? () => setSettings(true) : undefined
         }
+        agentBrowser={projectKey ?? undefined}
         // With no project condition: this is what you open when nothing works,
         // and on the home screen there is precisely no project.
         onAbout={route.kind !== "preview" ? () => setAbout(true) : undefined}

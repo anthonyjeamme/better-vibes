@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { AppWindow, ArrowLeft, Copy, Footprints, Gauge, Info, LayoutTemplate, Menu as MenuIcon, Minus, Moon, Settings, SlidersHorizontal, Square, Sun, Wrench, X } from "lucide-react";
+import { AppWindow, ArrowLeft, Copy, Eye, EyeOff, Footprints, Gauge, Info, LayoutTemplate, Menu as MenuIcon, Minus, Moon, Settings, SlidersHorizontal, Square, Sun, Wrench, X } from "lucide-react";
 import { ipc } from "../ipc";
 import Account from "./Account";
 import getClassName from "../lib/classname";
@@ -23,6 +24,7 @@ export default function TitleBar({
   onUsage,
   onTooling,
   onSettings,
+  agentBrowser,
   onAbout,
   onPrefs,
   minimal = false,
@@ -59,6 +61,11 @@ export default function TitleBar({
   onTooling?: () => void;
   /** Opens the project settings — what doesn't live in the repository. */
   onSettings?: () => void;
+  /**
+   * Le projet dont on peut montrer le navigateur des agents. Il travaille
+   * invisible ; cette entrée le montre, et la croix de sa fenêtre le recache.
+   */
+  agentBrowser?: string;
   /** Version, update, prerequisites. Available everywhere, project or not. */
   onAbout?: () => void;
   /** Personal settings: they don't travel with the project. */
@@ -85,6 +92,19 @@ export default function TitleBar({
   const [maximized, setMaximized] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const [agentView, setAgentView] = useState<{ available: boolean; shown: boolean } | null>(null);
+
+  // Relu à chaque ouverture : la fenêtre se recache aussi par sa croix.
+  useEffect(() => {
+    if (!menuOpen || !agentBrowser) return;
+    let alive = true;
+    invoke<{ available: boolean; shown: boolean }>("browser_view", { projectId: agentBrowser })
+      .then((v) => alive && setAgentView(v))
+      .catch(() => alive && setAgentView(null));
+    return () => {
+      alive = false;
+    };
+  }, [menuOpen, agentBrowser]);
 
   useEffect(() => {
     const w = getCurrentWindow();
@@ -221,6 +241,23 @@ export default function TitleBar({
               >
                 <Settings size={14} strokeWidth={1.75} />
                 {t("menu.settings")}
+              </button>
+            )}
+
+            {agentBrowser && agentView?.available && (
+              <button
+                {...cn("item")}
+                onClick={() => {
+                  setMenuOpen(false);
+                  void invoke("browser_view", { projectId: agentBrowser, show: !agentView.shown });
+                }}
+              >
+                {agentView.shown ? (
+                  <EyeOff size={14} strokeWidth={1.75} />
+                ) : (
+                  <Eye size={14} strokeWidth={1.75} />
+                )}
+                {t(agentView.shown ? "menu.agentBrowserHide" : "menu.agentBrowser")}
               </button>
             )}
 

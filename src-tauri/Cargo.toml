@@ -1,6 +1,6 @@
 [package]
 name = "better-vibes"
-version = "0.7.14"
+version = "0.7.15"
 description = "Un atelier pour piloter des agents, pas un IDE."
 authors = ["better-vibes"]
 license = ""
@@ -91,7 +91,9 @@ windows = { version = "0.62", features = [
   # gel par épuisement mémoire. Voir `mem.rs`.
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
-  # Sortir de Alt+Tab la page des agents (`browser.rs`).
+  # Rendre invisible la page des agents (`browser.rs`).
+  "Win32_Graphics_Dwm",
+  # La montrer, ou la sortir de l'écran et de Alt+Tab.
   "Win32_UI_WindowsAndMessaging",
   # Savoir si Contrôle est enfoncé, pour les raccourcis d'onglets (`cdp.rs`).
   "Win32_UI_Input_KeyboardAndMouse",
