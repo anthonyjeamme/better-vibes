@@ -1,2 +1,2 @@
-Nouvelle vue Process, dans la barre de titre à côté des chantiers : toutes les tâches du projet, y compris celles lancées par l'assistant ou par un agent.
-Le chiffre sur son icône compte celles qui t'attendent. Better Vibes te prévient aussi pour elles, même sans onglet ouvert.
+En grille, une tâche de process au travail fait tourner le même indicateur qu'une conversation : sur sa carte, et sur celle de la conversation dont l'agent l'a lancée.
+Il s'arrête dès que la tâche finit ou t'attend ; sa carte dit alors « Attend votre réponse ».
