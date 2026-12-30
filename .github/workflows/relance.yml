@@ -1,0 +1,60 @@
+# Relancer la publication quand GitHub n'a pas fourni de machine.
+#
+# Les machines Mac manquent parfois : au bout de quinze minutes d'attente,
+# GitHub annule le job, et rien ne sort — Windows compris, puisque les deux
+# partent ensemble. La 0.7.18 et la 0.7.19 sont restées bloquées ainsi.
+#
+# Seul ce cas est relancé. Un test rouge ou une compilation cassée reste en
+# échec : le refaire ne le corrigerait pas. Les jobs déjà réussis ne sont pas
+# refaits. Six tentatives en tout, soit environ une heure et demie d'attente.
+
+name: Relance
+
+on:
+  workflow_run:
+    workflows: [Publication]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  relancer:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.head_branch == 'master' &&
+      github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-latest
+    steps:
+      - name: Relancer si une machine a manqué
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          TENTATIVE: ${{ github.event.workflow_run.run_attempt }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # Un push plus récent publie déjà tout : ne pas ressortir l'ancien.
+          dernier=$(gh api "repos/$REPO/commits/master" --jq .sha)
+          if [ "$dernier" != "$SHA" ]; then
+            echo "master a avancé : rien à relancer."
+            exit 0
+          fi
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$TENTATIVE/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')
+          manque=0
+          for id in $jobs; do
+            messages=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')
+            if grep -q "not acquired by Runner" <<< "$messages"; then
+              manque=1
+            else
+              echo "Le job $id a échoué pour une autre raison : pas de relance."
+              exit 0
+            fi
+          done
+          if [ "$manque" = 1 ]; then
+            gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
+            echo "Machine manquante : tentative $((TENTATIVE + 1)) lancée."
+          fi
