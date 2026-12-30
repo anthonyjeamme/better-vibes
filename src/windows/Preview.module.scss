@@ -14,7 +14,10 @@
   gap: 4px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--border);
-  background: var(--surface-1);
+  // Du ton de l'onglet affiché : les deux ne font qu'une surface.
+  background: var(--toolbar);
+  --text-faint: var(--n-400);
+  --surface-3: color-mix(in srgb, var(--text) 12%, var(--toolbar));
 }
 
 .urlwrap {

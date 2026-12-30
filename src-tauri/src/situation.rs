@@ -29,13 +29,17 @@ const TEST: &str = r#"
 Quand l'humain doit ESSAYER une page (tu viens de la changer, il doit juger),
 mets dans ton dernier message un bloc de code de langue `tester`, en JSON :
 ```tester
-{"title": "La page Tarifs", "path": "/tarifs", "needs": ["web"], "account": "Admin"}
+{"title": "La page Tarifs", "path": "/tarifs", "needs": ["web"], "profile": "<identifiant>"}
 ```
 Il devient un bouton « Ouvrir dans le navigateur pour tester » : un clic lance
-les serveurs arrêtés, ouvre le navigateur intégré sur la page, et le connecte
-avec ce compte du coffre si besoin. `account` est facultatif : seulement si la
-page demande d'être connecté. `identity`, facultatif aussi : le nom d'une identité
-du navigateur (une session à part), pour ouvrir la page avec elle et son compte.
+les serveurs arrêtés et ouvre le navigateur intégré sur la page.
+Une page qui demande d'être connecté, ou un état particulier, se PRÉPARE : crée un
+profil avec browser_profile, amène-le toi-même au point voulu (connexion, bon
+compte, bonne organisation, bons réglages), vérifie la page, et mets son
+identifiant dans `profile` : le lien rouvre ce profil tel que tu l'as laissé. Sans
+`profile`, la page s'ouvre dans le navigateur de l'humain, sans rien préparer.
+Plus simples, si une connexion suffit : `account`, un compte du coffre, ou
+`identity`, le nom d'une identité du navigateur.
 `needs` : ce qui doit tourner. Le premier sert la page, `path` s'ajoute à son
 adresse. Chacun est l'identifiant d'un service déclaré, ou
 {"process": "<tâche>"} pour le serveur d'une tâche de process, ou
@@ -801,7 +805,14 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
             }
         }
         // Une seule identité ne se choisit pas : rien à dire.
-        let who = crate::identity::list(app, project_id).unwrap_or_default();
+        let (temps, who): (Vec<_>, Vec<_>) = crate::identity::list(app, project_id).unwrap_or_default().into_iter().partition(|i| i.temp);
+        let mine: Vec<_> = temps.iter().filter(|i| !conversation.is_empty() && i.conversation == conversation).collect();
+        if !mine.is_empty() {
+            out.push_str("Profils temporaires que tu as préparés ici (`identity` des outils browser_*, `profile` du bloc `tester`) :\n");
+            for i in &mine {
+                out.push_str(&format!("- « {} » : {}\n", i.name, i.id));
+            }
+        }
         if who.len() > 1 {
             out.push_str(
                 "Identités du navigateur : des sessions séparées, plusieurs comptes ouverts à la fois sur\n\

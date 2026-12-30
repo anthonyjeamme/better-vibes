@@ -296,6 +296,39 @@ const site = http.createServer(async (q, r) => {
     await chrome.keyboard.press("Control+Shift+Tab");
     check("Ctrl+Maj+Tab tourne", await until(async () => (await invoke(chrome, "preview_active", { label })) === n0));
 
+    // ── Trop d'onglets : ils cèdent, jamais les boutons de la fenêtre.
+    {
+      const kept = new Set((await tabs()).map((t) => t.id));
+      const back = (await active()).id;
+      for (let i = 0; i < 14; i++) {
+        await chrome.locator('header button[aria-label="Nouvel onglet"]').click();
+        await until(async () => (await tabs()).length === kept.size + i + 1);
+      }
+      await sleep(400);
+      const bar = await chrome.evaluate(() => {
+        const box = (e) => { const r = e.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) }; };
+        const head = document.querySelector("header");
+        const row = head.querySelector("[class*=TabStrip]");
+        const list = row.querySelector("[class*=list]");
+        const all = [...list.children];
+        return { inner: innerWidth, controls: box(head.lastElementChild), drag: box(head.querySelector("[data-tauri-drag-region]")), row: box(row), list: box(list), last: box(all.at(-1)), min: Math.min(...all.map((e) => box(e).width)), rolls: list.scrollWidth > list.clientWidth };
+      });
+      await shot("4-pleine");
+      const d = JSON.stringify(bar);
+      check("quinze onglets : les boutons de la fenêtre restent à droite", bar.controls.right === bar.inner && bar.controls.width === 120, d);
+      check("la rangée s'arrête avant, avec de quoi déplacer la fenêtre", bar.row.right <= bar.drag.left && bar.drag.width >= 32 && bar.drag.right <= bar.controls.left, d);
+      check("les onglets restent lisibles et la rangée défile", bar.rolls && bar.min >= 96, d);
+      check("l'onglet qu'on vient d'ouvrir est sous les yeux", bar.last.right <= bar.list.right + 1, d);
+      const rolled = () => chrome.evaluate(() => document.querySelector("header [class*=TabStrip] [class*=list]").scrollLeft);
+      const far = await rolled();
+      await chrome.mouse.move((bar.list.left + bar.list.right) / 2, 16);
+      await chrome.mouse.wheel(0, -300);
+      check("la molette fait défiler la rangée", !!(await until(async () => (await rolled()) < far)), `${far} -> ${await rolled()}`);
+      for (const t of await tabs()) if (!kept.has(t.id)) await invoke(chrome, "preview_tab_close", { label, id: t.id });
+      await invoke(chrome, "preview_tab_select", { label, id: back });
+      await until(async () => (await tabs()).length === kept.size);
+    }
+
     // ── L'icône de la maison.
     await invoke(page, "plugin:window|minimize").catch(() => {});
     await chrome.getByRole("button", { name: "Revenir au projet dans Better Vibes" }).click();

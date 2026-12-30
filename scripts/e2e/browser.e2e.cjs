@@ -226,9 +226,12 @@ const block = (o) => "```tester\n" + JSON.stringify(o) + "\n```\n";
     const idle = (title) => until(async () => (await card(title).getByRole("button", { name: "Ouvrir dans le navigateur pour tester" }).count()) === 1, 60_000);
     await press("La page Clients");
     const PROFILE = path.join(LOCAL, "browser", PID.replace(/[^a-z0-9]/gi, ""));
-    const web = await attach(PROFILE);
+    // Un compte sans identité à lui s'ouvre dans un profil temporaire, pas dans la
+    // session de l'humain.
+    const own = await until(async () => (await invoke(page, "identity_list", { projectId: PID })).find((i) => i.temp && i.account === kept.id));
+    const web = await attach(`${PROFILE}-${own?.id}`);
     const tab = (part) => until(async () => { for (const p of pagesOf(web)) if (p.url().includes(part)) return p; }, 30_000);
-    const mine = await tab("4410/clients");
+    let mine = await tab("4410/clients");
     check("un clic : serveur lancé, navigateur ouvert, connecté, sur la bonne page", !!mine && (await until(async () => /Clients/.test(await mine.locator("h1").innerText()))), pagesOf(web ?? { contexts: () => [] }).map((p) => p.url()).join(" "));
     await idle("La page Clients");
     check("sans message d'erreur", (await card("La page Clients").locator("p").count()) === 0, await card("La page Clients").innerText());
@@ -248,6 +251,16 @@ const block = (o) => "```tester\n" + JSON.stringify(o) + "\n```\n";
     await idle("Dans le worktree");
     await press("Compte absent");
     check("un compte inconnu se dit, avec ceux qui existent", await until(async () => /aucun compte « Personne ».*Démo/s.test(await card("Compte absent").innerText())), await card("Compte absent").innerText());
+
+    // ── L'humain se connecte lui-même, dans sa session : elle n'avait rien reçu.
+    await invoke(page, "open_preview", { url: "http://localhost:4410/clients", title: "Essai", projectId: PID });
+    const home = await attach(PROFILE);
+    mine = await until(() => pagesOf(home).find((p) => p.url().includes("4410/")));
+    check("la session de l'humain n'est pas celle du bouton", await until(() => mine.url().includes("/login")), mine.url());
+    await mine.locator("input[type=password]").fill(PASSWORD);
+    await mine.locator("input:not([type=password]):not([type=hidden])").first().fill(LOGIN);
+    await mine.keyboard.press("Enter");
+    await until(() => mine.url().includes("/clients"));
 
     // ── Les outils, comme un agent les appelle.
     const box = page.locator('[contenteditable="true"]').first();
@@ -270,7 +283,7 @@ const block = (o) => "```tester\n" + JSON.stringify(o) + "\n```\n";
       return { text, bad: !!r.error || !!r.result?.isError, image: parts.find((c) => c.type === "image")?.data };
     };
     const names = ((await rpc("tools/list", {})).result?.tools ?? []).map((t) => t.name).filter((n) => n.startsWith("browser_"));
-    check("six outils, pas un de plus", names.length === 6, names.join());
+    check("sept outils, pas un de plus", names.length === 7, names.join());
 
     let r = await tool("browser_read");
     check("lire sans page ouverte : on dit quoi faire", r.bad && /browser_open/.test(r.text), r.text);

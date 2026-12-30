@@ -212,6 +212,32 @@ const block = (o) => "```tester\n" + JSON.stringify(o) + "\n```\n";
     check("une seule connexion par compte", tries.join() === "admin:ok,office:ok", tries.join());
     const marks = () => chrome.locator("[class*=TabStrip] [class*=mark]").allInnerTexts();
     check("chaque onglet porte le nom de son identité", !!(await until(async () => (await marks()).join() === "Par défaut,Office")), (await marks()).join());
+    // Rangée pleine, pastilles comprises : le titre se lit, les boutons restent.
+    {
+      const label = (await labelOf(chrome)).replace(/-chrome$/, "");
+      const all = () => invoke(chrome, "preview_tabs", { label });
+      const kept = (await all()).map((t) => t.id);
+      const back = kept[await invoke(chrome, "preview_active", { label })];
+      for (let k = 1; k <= 10; k++) {
+        await chrome.locator('header button[aria-label="Nouvel onglet"]').click();
+        await until(async () => (await all()).length === kept.length + k);
+      }
+      await sleep(400);
+      const seen = await chrome.evaluate(() => {
+        const head = document.querySelector("header");
+        const tabs = [...head.querySelector("[class*=TabStrip] [class*=list]").children];
+        return {
+          off: Math.round(innerWidth - head.lastElementChild.getBoundingClientRect().right),
+          title: Math.min(...tabs.map((t) => Math.round(t.querySelector("[class*=pick]").getBoundingClientRect().width))),
+          spill: tabs.filter((t) => t.scrollWidth > t.clientWidth + 1).length,
+        };
+      });
+      await chrome.screenshot({ path: path.join(SHOTS, "identity-4-pleine.png") });
+      check("rangée pleine : boutons à droite, titres lisibles à côté des pastilles", seen.off === 0 && seen.title >= 30 && seen.spill === 0, JSON.stringify(seen));
+      for (const t of await all()) if (!kept.includes(t.id)) await invoke(chrome, "preview_tab_close", { label, id: t.id });
+      await invoke(chrome, "preview_tab_select", { label, id: back });
+      await until(async () => (await all()).length === kept.length);
+    }
     await sleep(700);
     photo(path.join(SHOTS, "identity-2-cote-a-cote.png"));
 

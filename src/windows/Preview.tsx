@@ -34,6 +34,7 @@ import getClassName from "../lib/classname";
 import { useT } from "../i18n";
 import { MIN_MS, micStream, pickMime, releaseMic, wasSilenced } from "../lib/mic";
 import { subscribe } from "../lib/subscribe";
+import { listenHere } from "../lib/here";
 import { stream } from "../store/agentStream";
 import { previewShortcut, previewTabs, usePreviewTabs } from "../store/previewTabs";
 import { tasks as api } from "../tasks";
@@ -239,6 +240,8 @@ export default function Preview({
   const loading = tabs[active]?.loading ?? false;
   const { list: who } = useIdentities(projectId);
   const mine = who.find((i) => i.id === (tabs[active]?.identity ?? ""));
+  /** The ones you can choose: a temporary profile only opens from its link. */
+  const lasting = who.filter((i) => !i.temp);
   /** Naming a new identity: the page opens in it as soon as it exists. */
   const [naming, setNaming] = useState(false);
   /** The account that has just reopened an expired session. */
@@ -382,7 +385,7 @@ export default function Preview({
   useEffect(
     () =>
       subscribe(
-        listen("preview://address", () => {
+        listenHere("preview://address", () => {
           bar.current?.focus();
           bar.current?.select();
         })
@@ -395,7 +398,7 @@ export default function Preview({
   useEffect(
     () =>
       subscribe(
-        listen<{ account: string; error?: string }>("preview://revived", ({ payload }) => {
+        listenHere<{ account: string; error?: string }>("preview://revived", ({ payload }) => {
           if (payload.error) setError(payload.error);
           else setRevived(payload.account);
         })
@@ -647,7 +650,7 @@ export default function Preview({
   useEffect(
     () =>
       subscribe(
-        listen<Annotate>("preview://annotate", async (e) => {
+        listenHere<Annotate>("preview://annotate", async (e) => {
           const a = e.payload;
           if (a.project !== projectId) return;
 
@@ -1029,27 +1032,27 @@ export default function Preview({
               }}
             >
               <option value="" hidden />
-              {who.length > 1 && (
+              {lasting.length > 1 && (
                 <optgroup label={t("identity.switch")}>
-                  {who.filter((i) => i !== mine).map((i) => (
+                  {lasting.filter((i) => i !== mine).map((i) => (
                     <option key={i.id} value={`switch:${i.id}`}>
                       {identityName(i)}
                     </option>
                   ))}
                 </optgroup>
               )}
-              {who.length > 1 && !home && (
+              {lasting.length > 1 && !home && (
                 <optgroup label={t("identity.duplicate")}>
-                  {who.filter((i) => i !== mine).map((i) => (
+                  {lasting.filter((i) => i !== mine).map((i) => (
                     <option key={i.id} value={`beside:${i.id}`}>
                       {identityName(i)}
                     </option>
                   ))}
                 </optgroup>
               )}
-              {who.length > 1 && (
+              {lasting.length > 1 && (
                 <optgroup label={t("identity.open")}>
-                  {who.map((i) => (
+                  {lasting.map((i) => (
                     <option key={i.id} value={`new:${i.id}`}>
                       {identityName(i)}
                     </option>

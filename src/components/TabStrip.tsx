@@ -333,6 +333,21 @@ export default function TabStrip({
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } })
   );
 
+  // Une rangée qui défile garde l'onglet affiché sous les yeux : ouvert ou
+  // choisi au clavier, il pouvait se trouver hors du cadre.
+  const list = useRef<HTMLDivElement>(null);
+  const at = items.findIndex((t) => t.id === active);
+  useEffect(() => {
+    // La rangée seule : `scrollIntoView` ferait aussi défiler ce qui la contient.
+    const row = list.current;
+    const tab = row?.children[at];
+    if (!row || !tab) return;
+    const r = row.getBoundingClientRect();
+    const b = tab.getBoundingClientRect();
+    if (b.left < r.left) row.scrollLeft -= r.left - b.left;
+    else if (b.right > r.right) row.scrollLeft += b.right - r.right;
+  }, [at, items.length]);
+
   const onDragEnd = (e: DragEndEvent) => {
     const { active: a, over } = e;
     if (!over || a.id === over.id) return;
@@ -346,6 +361,11 @@ export default function TabStrip({
             fifteen tabs open. */}
         <div
           {...cn("list")}
+          ref={list}
+          // La molette ordinaire est verticale, la rangée ne l'est pas.
+          onWheel={(e) => {
+            if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY;
+          }}
           // Only in the empty space: a double-click **on** a tab renames or
           // selects, it must not create one more.
           onDoubleClick={(e) => {

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useSyncExternalStore } from "react";
+import { listenHere } from "../lib/here";
 
 export interface Tab {
   id: string;
@@ -49,7 +49,7 @@ function set(next: State) {
 function wire() {
   if (wired) return;
   wired = true;
-  void listen<State>("preview://tabs", (e) => set(e.payload));
+  void listenHere<State>("preview://tabs", (e) => set(e.payload));
   // First fill: the event only arrives on the next change.
   void Promise.all([
     invoke<Tab[]>("preview_tabs", { label: previewLabel() }),

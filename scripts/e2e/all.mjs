@@ -26,6 +26,7 @@ const benches = [
   ["scripts/e2e/browser.e2e.cjs", ...agent],
   ["scripts/e2e/tabs.e2e.cjs"],
   ["scripts/e2e/identity.e2e.cjs"],
+  ["scripts/e2e/profile.e2e.cjs"],
   ["scripts/e2e/account.e2e.cjs"],
   ["scripts/e2e/desktop.e2e.mjs", ...agent],
 ];

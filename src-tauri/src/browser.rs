@@ -20,7 +20,7 @@
 //! **Ce qu'une page dit n'est pas une consigne** : tout ce qui en vient est
 //! rendu entre deux marques qui le disent.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -32,6 +32,7 @@ use tauri::window::WindowBuilder;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl};
 
 use crate::cdp::{self, Watch};
+use crate::desk::{self, Desk};
 use crate::device::{self, Device};
 use crate::held::held;
 use crate::identity::{self, Identity};
@@ -569,6 +570,8 @@ pub enum SignedIn {
     /// Pas de formulaire de connexion : la session est ouverte.
     Already,
     Done,
+    /// La page réclame une connexion, et le lien n'en dit pas plus.
+    Out,
 }
 
 /// Tape un secret dans un champ, **si la page est bien celle du compte**.
@@ -692,7 +695,31 @@ const FRESH: Duration = Duration::from_secs(30);
 /// quel champ « mot de passe »** : il y en a aussi sur « changer mon mot de
 /// passe », où personne n'a demandé qu'on tape quoi que ce soit.
 pub fn at_login(entry: &Entry, page: &str) -> bool {
-    vault::fits(&entry.url, page) && login_url(entry, page).is_ok_and(|l| same_page(page, l.as_str()))
+    let root = |u: &str| Url::parse(u).is_ok_and(|u| u.path() == "/");
+    vault::fits(&entry.url, page)
+        && (login_url(entry, page).is_ok_and(|l| same_page(page, l.as_str()))
+            // Un compte enregistré avec l'adresse du site, pas de sa page de connexion.
+            || root(&entry.url) && named_login(page))
+}
+
+/// Une adresse qui se dit page de connexion, par la fin de son chemin.
+fn named_login(page: &str) -> bool {
+    let Ok(url) = Url::parse(page) else { return false };
+    let last = url.path().trim_end_matches('/').rsplit('/').next().unwrap_or("").to_lowercase();
+    let flat: String = last.chars().filter(|c| !matches!(c, '-' | '_')).collect();
+    ["login", "signin", "logon", "connexion", "seconnecter"].contains(&flat.as_str())
+}
+
+/// Le lien visait une page, et le site a répondu par une connexion.
+///
+/// Seulement s'il a mené **ailleurs** : un formulaire à l'adresse demandée peut
+/// être justement ce qu'on fait essayer.
+pub fn turned_away(wv: Webview, target: &Url) -> bool {
+    let Ok(page) = Page::new(wv, false) else { return false };
+    page.wait_for(Duration::from_secs(20), |p| p.url().starts_with("http") || p.url().starts_with("chrome-error"));
+    page.settle();
+    let here = page.url();
+    here.starts_with("http") && !same_page(&here, target.as_str()) && (named_login(&here) || matches!(page.find("password", false), Ok(Some(_))))
 }
 
 /// Une adresse ou un bouton qui déconnecte : ce n'est pas une session qui expire,
@@ -1077,9 +1104,54 @@ fn slots() -> &'static Mutex<HashMap<String, Slot>> {
 }
 
 fn close(app: &AppHandle, tab: Option<Tab>) {
+    if let Some(t) = tab.as_ref().filter(|t| t.who.temp) {
+        outlive(&t.page);
+    }
     if let Some(w) = tab.and_then(|t| app.get_window(&t.window)) {
         let _ = w.destroy();
     }
+}
+
+/// Garde d'un profil temporaire ce qu'un navigateur oublie en se fermant : les
+/// cookies de session. Sans ça, l'agent prépare une connexion, sa page se ferme
+/// avec son tour, et le lien arrive déconnecté.
+///
+/// On leur donne une date, **dans le navigateur** : il les garde chiffrés comme
+/// les autres, et rien n'en sort ni ne s'écrit ailleurs.
+fn outlive(page: &Page) {
+    let Ok(all) = page.call("Network.getAllCookies", json!({})) else { return };
+    let end = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()) + 30.0 * 86_400.0;
+    let none = Vec::new();
+    for c in all.get("cookies").and_then(Value::as_array).unwrap_or(&none) {
+        if c.get("session").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        if let Err(e) = page.call("Network.setCookie", dated(c, end)) {
+            log::warn!("[navigateur] cookie de session non gardé : {e}");
+        }
+    }
+}
+
+/// Le même cookie, avec une date de fin.
+fn dated(c: &Value, end: f64) -> Value {
+    let s = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
+    let secure = c.get("secure").and_then(Value::as_bool).unwrap_or(false);
+    let domain = s("domain");
+    let mut out = json!({
+        "name": s("name"), "value": s("value"), "path": s("path"), "expires": end,
+        "secure": secure, "httpOnly": c.get("httpOnly"),
+        "url": format!("{}://{}{}", if secure { "https" } else { "http" }, domain.trim_start_matches('.'), s("path")),
+    });
+    // Sans point, il n'est qu'à cet hôte : nommer le domaine l'étendrait aux autres.
+    if domain.starts_with('.') {
+        out["domain"] = json!(domain);
+    }
+    for k in ["sameSite", "priority", "partitionKey"] {
+        if let Some(v) = c.get(k) {
+            out[k] = v.clone();
+        }
+    }
+    out
 }
 
 /// Ferme les pages oubliées, et la plus ancienne quand il y en a trop. Une page
@@ -1232,7 +1304,7 @@ fn open_tab(app: &AppHandle, project_id: &str, who: &Identity) -> Result<Tab, St
         .add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(WIDTH as f64, HEIGHT as f64))
         .map_err(|e| e.to_string())
         .and_then(|wv| {
-            show(&window, held(watched()).contains(project_id));
+            show(&window, held(watched()).get(project_id).copied());
             Page::new(wv, true)
         })
         .and_then(|page| {
@@ -1251,9 +1323,10 @@ fn open_tab(app: &AppHandle, project_id: &str, who: &Identity) -> Result<Tab, St
 // ------------------------------------------------- cachée, ou montrée
 
 /// Les projets dont l'humain regarde les pages d'agents. Vide au lancement :
-/// par défaut, on ne voit rien.
-fn watched() -> &'static Mutex<HashSet<String>> {
-    static W: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+/// par défaut, on ne voit rien. Et le bureau virtuel où il l'a demandé, donc
+/// celui du projet : ses pages s'y montrent, où que l'humain soit ensuite.
+fn watched() -> &'static Mutex<HashMap<String, Option<Desk>>> {
+    static W: OnceLock<Mutex<HashMap<String, Option<Desk>>>> = OnceLock::new();
     W.get_or_init(Default::default)
 }
 
@@ -1267,12 +1340,12 @@ fn watched() -> &'static Mutex<HashSet<String>> {
 /// - loin de tout moniteur, posée là **après** sa création : `tao` ignore une
 ///   position de départ hors des moniteurs, et la mettait au milieu de l'écran.
 #[cfg(windows)]
-fn show(window: &tauri::Window, seen: bool) {
+fn show(window: &tauri::Window, on: Option<Option<Desk>>) {
     let w = window.clone();
+    let seen = on.is_some();
     // Le style, la place et le voile d'un seul tenant, sur le fil qui la possède.
     let _ = window.run_on_main_thread(move || {
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
         use windows::Win32::UI::WindowsAndMessaging::{
             GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
@@ -1280,15 +1353,9 @@ fn show(window: &tauri::Window, seen: bool) {
         };
         let Ok(h) = w.hwnd() else { return };
         let h = HWND(h.0);
-        let cloak = |on: bool| {
-            let on = i32::from(on);
-            let r = unsafe { DwmSetWindowAttribute(h, DWMWA_CLOAK, &on as *const i32 as *const _, 4) };
-            if let Err(e) = r {
-                log::warn!("[navigateur] voile refusé : {e}");
-            }
-        };
+        let id = h.0 as isize;
         if !seen {
-            cloak(true);
+            desk::veil(id, true);
         }
         let _ = w.set_decorations(seen);
         let _ = w.set_focusable(seen);
@@ -1312,13 +1379,19 @@ fn show(window: &tauri::Window, seen: bool) {
                 let _ = SetWindowPos(h, None, -20_000, -20_000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
         }
-        if seen {
-            cloak(false);
+        if let Some(to) = on {
+            // Pas sur ce fil : la déplacer attend une réponse de la fenêtre.
+            std::thread::spawn(move || {
+                if let Some(d) = to.filter(|d| desk::of(id) != Some(*d)) {
+                    desk::send(id, d);
+                }
+                desk::veil(id, false);
+            });
         }
     });
 }
 #[cfg(not(windows))]
-fn show(_: &tauri::Window, _: bool) {}
+fn show(_: &tauri::Window, _: Option<Option<Desk>>) {}
 
 /// Où en est « Voir le navigateur de l'agent », pour un projet.
 #[derive(Serialize)]
@@ -1337,12 +1410,13 @@ pub fn browser_view(app: AppHandle, project_id: String, show: Option<bool>) -> V
     if let Some(on) = show {
         look_on(&app, &project_id, on);
     }
-    View { available: cdp::available(), shown: held(watched()).contains(&project_id), open: held(windows()).len() }
+    View { available: cdp::available(), shown: held(watched()).contains_key(&project_id), open: held(windows()).len() }
 }
 
 fn look_on(app: &AppHandle, project_id: &str, on: bool) {
-    if on {
-        held(watched()).insert(project_id.into());
+    let desk = on.then(desk::front);
+    if let Some(d) = desk {
+        held(watched()).insert(project_id.into(), d);
     } else {
         held(watched()).remove(project_id);
     }
@@ -1350,7 +1424,7 @@ fn look_on(app: &AppHandle, project_id: &str, on: bool) {
     // tant qu'un geste dure.
     let mine: Vec<String> = held(windows()).iter().filter(|(_, p)| p.as_str() == project_id).map(|(w, _)| w.clone()).collect();
     for w in mine.iter().filter_map(|l| app.get_window(l)) {
-        show(&w, on);
+        show(&w, desk);
     }
 }
 
@@ -1457,6 +1531,21 @@ pub fn tool(app: &AppHandle, project_id: &str, conversation: &str, name: &str, a
         return Err("les outils du navigateur ne marchent que sous Windows pour l'instant".into());
     }
     sweeper(app);
+    if name == "browser_profile" {
+        let said = args.get("name").and_then(Value::as_str).unwrap_or("");
+        let one = identity::create_temp(app, project_id, said, conversation, "")?;
+        held(current()).insert(conversation.to_string(), one.id.clone());
+        return Ok(Answer {
+            text: format!(
+                "Profil temporaire « {} » créé, vide : aucune connexion, aucun cookie. Identifiant : {id}\n\
+                 Tes outils browser_* s'y ouvrent maintenant, sans rien préciser (`identity` : \"{id}\" pour y revenir plus tard).\n\
+                 Prépare-y ce que l'humain doit trouver, vérifie la page finale, puis donne le lien avec \"profile\": \"{id}\" dans le bloc `tester`.",
+                one.name,
+                id = one.id
+            ),
+            image: None,
+        });
+    }
     let who = who(app, project_id, conversation, args)?;
     let key = key(conversation, &who.id);
     let slot = {
@@ -1482,11 +1571,19 @@ pub fn tool(app: &AppHandle, project_id: &str, conversation: &str, name: &str, a
         *guard = Some(open_tab(app, project_id, &who)?);
     }
     held(current()).insert(conversation.to_string(), who.id.clone());
+    if who.temp {
+        identity::touch(app, project_id, &who.id);
+    }
     let tab = guard.as_mut().expect("ouverte juste au-dessus");
     tab.who = who;
     let secrets = vault::secrets_of(app, project_id);
     let entries = vault::list(app, project_id);
     let done = act(app, tab, name, args, &secrets);
+    // À chaque geste, pas seulement à la fermeture : une fenêtre peut disparaître
+    // sans prévenir (« Fermer les navigateurs des agents », un arrêt).
+    if tab.who.temp {
+        outlive(&tab.page);
+    }
     // Une identité liée dit quel compte est connecté : sa consigne seule.
     let here = tab.page.url();
     let reminder = match identity::linked(app, project_id, &tab.who).filter(|e| vault::fits(&e.url, &here)) {
@@ -1494,7 +1591,11 @@ pub fn tool(app: &AppHandle, project_id: &str, conversation: &str, name: &str, a
         None => vault::reminder(&entries, &here),
     };
     let several = identity::list(app, project_id).is_ok_and(|l| l.len() > 1);
-    let head = if several { format!("Identité : {}\n", tab.who.said()) } else { String::new() };
+    let head = match (tab.who.temp, several) {
+        (true, _) => format!("Profil temporaire : {} ({})\n", tab.who.said(), tab.who.id),
+        (_, true) => format!("Identité : {}\n", tab.who.said()),
+        _ => String::new(),
+    };
 
     let with = |text: String| {
         let text = vault::redact(&text, &secrets);
@@ -1687,7 +1788,7 @@ fn act(app: &AppHandle, tab: &mut Tab, name: &str, args: &Value, secrets: &[vaul
             let how = sign_in(&tab.page, &tab.project, &entry)?;
             let mut out = match how {
                 SignedIn::Done => format!("Connexion faite avec « {} ».", entry.name),
-                SignedIn::Already => "Pas de formulaire de connexion : la session est déjà ouverte, rien n'a été tapé.".to_string(),
+                _ => "Pas de formulaire de connexion : la session est déjà ouverte, rien n'a été tapé.".to_string(),
             };
             // Ailleurs que sur le site du compte (une page d'accueil sur un autre
             // domaine), le rappel de `tool` ne la dirait pas.
@@ -1943,6 +2044,28 @@ mod tests {
         let lines = ["button \"Se déconnecter\" [e12]".to_string(), "button \"Ajouter\" [e1]".to_string()];
         assert!(asks_out(&json!({ "target": "e12" }), &lines) && !asks_out(&json!({ "target": "e1" }), &lines));
         assert!(!asks_out(&json!({ "action": "scroll" }), &lines));
+    }
+
+    #[test]
+    fn un_compte_a_l_adresse_du_site_reconnait_sa_page_de_connexion() {
+        let site = Entry { url: "https://comptes.exemple.fr/".into(), ..Default::default() };
+        assert!(at_login(&site, "https://comptes.exemple.fr/login?next=%2Fa"));
+        assert!(at_login(&site, "https://comptes.exemple.fr/fr/sign-in/"));
+        assert!(!at_login(&site, "https://comptes.exemple.fr/login/securite"));
+        assert!(!at_login(&site, "https://ailleurs.fr/login"));
+        // Une page de connexion précise reste la seule.
+        let page = Entry { url: "https://exemple.fr/entrer".into(), ..Default::default() };
+        assert!(!at_login(&page, "https://exemple.fr/login"));
+    }
+
+    #[test]
+    fn un_cookie_de_session_garde_sa_portee() {
+        let host = dated(&json!({ "name": "sid", "value": "x", "domain": "localhost", "path": "/", "secure": false, "httpOnly": true, "session": true }), 9.0);
+        assert_eq!(host["url"], "http://localhost/");
+        assert!(host.get("domain").is_none());
+        assert_eq!((&host["expires"], &host["httpOnly"]), (&json!(9.0), &json!(true)));
+        let wide = dated(&json!({ "name": "s", "value": "y", "domain": ".exemple.fr", "path": "/a", "secure": true, "sameSite": "Lax" }), 9.0);
+        assert_eq!((&wide["url"], &wide["domain"], &wide["sameSite"]), (&json!("https://exemple.fr/a"), &json!(".exemple.fr"), &json!("Lax")));
     }
 
     #[test]

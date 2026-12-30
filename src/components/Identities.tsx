@@ -153,13 +153,16 @@ export default function Identities({ projectId }: { projectId: string }) {
           <div key={i.id} {...cn("entry")}>
             <div {...cn("what")}>
               <IdentityMark identity={i} />
-              {account && !i.paused && <span>{t("identity.linked", { name: account.name })}</span>}
+              {i.temp && <span>{t("identity.temp")}</span>}
+              {account && !i.temp && !i.paused && <span>{t("identity.linked", { name: account.name })}</span>}
               {account && i.paused && <span {...cn("error")}>{t("identity.paused", { name: account.name })}</span>}
             </div>
-            <button {...cn("link")} onClick={() => setEdit(i.id)}>
-              {t("vault.edit")}
-            </button>
-            <button
+            {!i.temp && (
+              <button {...cn("link")} onClick={() => setEdit(i.id)}>
+                {t("vault.edit")}
+              </button>
+            )}
+            {!i.temp && <button
               {...cn("link", { danger: asking === clear })}
               disabled={!!busy}
               onClick={() =>
@@ -171,7 +174,7 @@ export default function Identities({ projectId }: { projectId: string }) {
               }
             >
               {t(busy === clear ? "browserData.busy" : asking === clear ? "browserData.confirm" : "browserData.clear")}
-            </button>
+            </button>}
             {i.id && (
               <button
                 {...cn("link", { danger: asking === gone })}

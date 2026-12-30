@@ -25,33 +25,39 @@
   align-items: stretch;
   gap: 2px;
   overflow-x: auto;
+  scrollbar-width: var(--tab-scrollbar, auto);
 }
 
 .tab {
   display: flex;
   align-items: center;
   gap: 5px;
-  min-width: 0;
+  min-width: var(--tab-min, 0);
   max-width: 190px;
   // De l'air des deux côtés du libellé, y compris quand il n'y a pas de croix
   // à droite — un onglet unique n'a pas à coller son texte au bord.
   padding: 0 10px 0 9px;
   border-radius: 7px 7px 0 0;
-  background: transparent;
-  color: var(--text-faint);
+  // Une rangée posée sur un cadre très sombre se donne un corps et un bord par
+  // ces variables (`PreviewTabs`) ; sans elles, rien ne change.
+  border: var(--tab-line, 0) solid var(--tab-edge, transparent);
+  border-bottom: 0;
+  background: var(--tab-bg, transparent);
+  color: var(--tab-fg, var(--text-faint));
   transition:
     background var(--t),
     color var(--t);
 
   &:hover {
-    background: var(--surface-0);
-    color: var(--text-muted);
+    background: var(--tab-hover, var(--surface-0));
+    color: var(--tab-hover-fg, var(--text-muted));
   }
 
   // L'actif prend la couleur de ce qu'il y a dessous : les deux ne font qu'une
   // surface, et c'est ce qui le relie à son contenu.
   &.on {
-    background: var(--surface-1);
+    border-color: var(--tab-on-edge, transparent);
+    background: var(--tab-on, var(--surface-1));
     color: var(--text);
   }
 

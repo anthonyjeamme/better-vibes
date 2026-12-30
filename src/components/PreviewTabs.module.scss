@@ -1,3 +1,30 @@
+.strip {
+  // Dans la barre de titre, la rangée s'arrête avant les boutons de la fenêtre :
+  // les onglets rétrécissent jusqu'à ce plancher, puis la rangée défile.
+  // Doublé pour passer devant `flex: 0 0 auto` de `TabStrip`, quel que soit
+  // l'ordre des feuilles.
+  &.strip {
+    flex: 0 1 auto;
+  }
+  --tab-min: 96px;
+  --tab-scrollbar: none;
+  // Avec la pastille de l'identité, il faut encore la place du titre.
+  &:has(.lead > span) {
+    --tab-min: 160px;
+  }
+  --tab-line: 1px;
+  --tab-bg: var(--tab-rest);
+  --tab-edge: var(--tab-rest-edge);
+  --tab-fg: var(--n-300);
+  --tab-hover: color-mix(in srgb, var(--toolbar) 50%, var(--tab-rest));
+  --tab-hover-fg: var(--text);
+  --tab-on: var(--toolbar);
+  --tab-on-edge: var(--toolbar-edge);
+  // La croix et le « + », sur ces fonds-là.
+  --text-faint: var(--n-400);
+  --surface-3: color-mix(in srgb, var(--text) 14%, var(--toolbar));
+}
+
 .add {
   flex: 0 0 auto;
   display: grid;

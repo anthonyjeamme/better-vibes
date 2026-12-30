@@ -15,6 +15,7 @@
 }
 
 .left {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -47,12 +48,15 @@
 }
 
 // Toute la place libre déplace la fenêtre.
+// Il en reste toujours un peu, même quand les onglets remplissent la barre.
 .drag {
-  flex: 1;
+  flex: 1 0 32px;
   height: 100%;
 }
 
+// Jamais poussés dehors : c'est ce qui les précède qui cède.
 .controls {
+  flex: 0 0 auto;
   display: flex;
   height: 100%;
 }

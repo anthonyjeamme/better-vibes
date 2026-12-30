@@ -1,2 +1,4 @@
-En grille, une tâche de process au travail fait tourner le même indicateur qu'une conversation : sur sa carte, et sur celle de la conversation dont l'agent l'a lancée.
-Il s'arrête dès que la tâche finit ou t'attend ; sa carte dit alors « Attend votre réponse ».
+Chaque projet a son navigateur : ouvrir une page dans l'un ne change plus les onglets de l'autre. Sous Windows, il s'ouvre sur le bureau virtuel de son projet, et s'il est déjà ouvert ailleurs, tu restes où tu es.
+Un agent peut préparer une page avant de te la donner : connexion, compte, réglages. Son lien la rouvre dans cet état, sans toucher à tes sessions. S'il n'est plus valable, il le dit et propose de la refaire. Ces profils s'effacent après 24 heures sans servir (Windows).
+Les onglets du navigateur se voient bien en thème sombre. Quand il y en a beaucoup, ils rétrécissent puis défilent, et les boutons de la fenêtre restent à droite.
+En grille, une tâche de process au travail fait tourner le même indicateur qu'une conversation. Il s'arrête dès qu'elle finit ou t'attend ; sa carte dit alors « Attend votre réponse ».

@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::cdp::{self, Start, Told};
+use crate::desk;
 use crate::device;
 use crate::held::held;
 use crate::identity;
@@ -487,6 +488,8 @@ fn build(app: &AppHandle, label: &str, id: &str, start: &Start, project_id: &str
 
     let (titled, win, me) = (app.clone(), label.to_string(), id.to_string());
     let mut builder = WebviewBuilder::new(id, WebviewUrl::External(target))
+        // Donner le clavier à une page posée sur un autre bureau y emmènerait.
+        .focused(desk::with_me(&window))
         .on_document_title_changed(move |_, title| change(&titled, &win, &me, |t| t.title = title));
 
     // Ailleurs que sous Windows, ce que `cdp::equip` ne nous dira pas.
@@ -662,7 +665,12 @@ fn expired(app: &AppHandle, label: &str, id: &str) {
         // Où il allait, sinon d'où il venait ; jamais la connexion elle-même.
         let back = [&tab.wanted, &tab.from]
             .into_iter()
-            .find(|u| crate::vault::fits(&entry.url, u) && !crate::browser::at_login(&entry, u))
+            .enumerate()
+            // La page demandée vaut où qu'elle soit : un site peut faire se
+            // connecter ailleurs que chez lui. Celle d'avant, seulement si elle
+            // est du même site : on a pu en partir exprès.
+            .find(|(n, u)| (*n == 0 && u.starts_with("http") || crate::vault::fits(&entry.url, u)) && !crate::browser::at_login(&entry, u))
+            .map(|(_, u)| u)
             .and_then(|u| u.parse().ok());
         let Some(wv) = app.get_webview(&id) else { return };
         change(&app, &label, &id, |t| t.revived = Some(std::time::Instant::now()));
@@ -995,21 +1003,30 @@ pub async fn browser_test(
     project_id: String,
     account: Option<String>,
     identity: Option<String>,
+    profile: Option<String>,
 ) -> Result<Option<crate::browser::SignedIn>, String> {
     let target = url.parse().map_err(|e| format!("adresse illisible : {e}"))?;
     // Avant d'ouvrir : un compte ou une identité inconnus se disent tout de suite.
     let said = |s: &Option<String>| s.as_deref().unwrap_or("").trim().to_string();
-    let (who, entry) = identity::for_test(&app, &project_id, &said(&identity), &said(&account))?;
+    let (who, entry) = identity::for_test(&app, &project_id, &said(&profile), &said(&identity), &said(&account))?;
+    if who.temp {
+        identity::touch(&app, &project_id, &who.id);
+    }
     let id = show(&app, &url, &title, &project_id, &who.id, true)?;
-    let Some(entry) = entry else { return Ok(None) };
     if !crate::cdp::available() {
+        if entry.is_none() {
+            return Ok(None);
+        }
         return Err("page ouverte, mais la connexion automatique ne marche que sous Windows pour l'instant".into());
     }
     let wv = app.get_webview(&id).ok_or("onglet disparu")?;
-    tauri::async_runtime::spawn_blocking(move || crate::browser::bring(wv, &project_id, &who.id, &entry, &target))
-        .await
-        .map_err(|e| format!("connexion interrompue : {e}"))?
-        .map(Some)
+    tauri::async_runtime::spawn_blocking(move || match entry {
+        Some(entry) => crate::browser::bring(wv, &project_id, &who.id, &entry, &target).map(Some),
+        // Rien à taper : on regarde seulement si la page réclame une connexion.
+        None => Ok(crate::browser::turned_away(wv, &target).then_some(crate::browser::SignedIn::Out)),
+    })
+    .await
+    .map_err(|e| format!("connexion interrompue : {e}"))?
 }
 
 /// Montre une adresse dans l'aperçu du projet et rend l'onglet. `reuse` : un
@@ -1025,8 +1042,13 @@ fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, identity: &st
     let label = format!("preview-{}", slug(project_id));
 
     if let Some(w) = app.get_window(&label) {
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+        if desk::with_me(&w) {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        } else {
+            // Sur un autre bureau : l'onglet s'y ajoute, l'humain reste où il est.
+            let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+        }
         if reuse {
             let cut = |s: &str| s.split('#').next().unwrap_or("").trim_end_matches('/').to_string();
             let known = snapshot(&label).0.into_iter().find(|t| !t.home && t.identity == identity && cut(&t.url) == cut(url));
@@ -1050,7 +1072,11 @@ fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, identity: &st
         q(project_id)
     );
 
+    // Le bureau du projet, si l'humain n'y est pas.
+    let away = desk::elsewhere(app, project_id);
     let window = WindowBuilder::new(app, &label)
+        .visible(away.is_none())
+        .focused(away.is_none())
         .title(format!("{title} — preview"))
         .inner_size(1180.0, 860.0)
         .min_inner_size(520.0, 360.0)
@@ -1060,10 +1086,21 @@ fn show(app: &AppHandle, url: &str, title: &str, project_id: &str, identity: &st
         .build()
         .map_err(|e| e.to_string())?;
 
+    if let (Some(to), Some(id)) = (away, desk::handle(&window)) {
+        // Elle naît ici, et ne se déplace qu'affichée : voilée le temps du trajet.
+        desk::veil(id, true);
+        let _ = window.show();
+        if !desk::send(id, to) {
+            log::warn!("[preview] l'aperçu n'a pas pu rejoindre le bureau de son projet");
+        }
+        desk::veil(id, false);
+        let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    }
+
     let (w, h) = logical_size(&window);
     window
         .add_child(
-            WebviewBuilder::new(chrome_label(&label), WebviewUrl::App(chrome_page.into())),
+            WebviewBuilder::new(chrome_label(&label), WebviewUrl::App(chrome_page.into())).focused(away.is_none()),
             LogicalPosition::new(0.0, 0.0),
             LogicalSize::new(w, h),
         )
@@ -1135,6 +1172,19 @@ fn follow(app: &AppHandle) {
     static ON: std::sync::Once = std::sync::Once::new();
     let app = app.clone();
     ON.call_once(move || {
+        // Un profil temporaire ne s'efface pas sous un onglet ouvert.
+        let keep = app.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(5 * 60));
+            let open: Vec<(String, String)> = held(&registry())
+                .values()
+                .flat_map(|t| t.list.iter().map(|x| (t.project.clone(), x.identity.clone())).collect::<Vec<_>>())
+                .filter(|(_, i)| !i.is_empty())
+                .collect();
+            for (project, id) in open {
+                identity::touch(&keep, &project, &id);
+            }
+        });
         let me = app.clone();
         app.listen_any(identity::CHANGED, move |_| {
             // Hors du fil de l'interface : fermer un onglet peut en réveiller un.

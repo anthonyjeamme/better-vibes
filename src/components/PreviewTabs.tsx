@@ -119,6 +119,7 @@ export default function PreviewTabs({ projectId }: { projectId: string }) {
 
   return (
     <TabStrip
+      className={styles.strip}
       items={tabs.map((t) => ({
         id: t.id,
         label: label(

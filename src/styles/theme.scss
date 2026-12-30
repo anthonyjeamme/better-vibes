@@ -33,6 +33,13 @@
   // panels, so the active tab stands out and ties itself to its page.
   --frame: var(--n-950);
 
+  // Les onglets du navigateur, sur ce cadre : ceux du fond ont un corps et un
+  // bord, celui qu'on regarde est du ton de la barre d'adresse sous lui.
+  --tab-rest: var(--n-800);
+  --tab-rest-edge: var(--n-600);
+  --toolbar: var(--n-700);
+  --toolbar-edge: var(--n-500);
+
   --text: var(--n-100);
   --text-muted: var(--n-400);
   --text-faint: var(--n-500);
@@ -179,6 +186,10 @@
   --border: #e3e3e9;
   --border-strong: #d3d3dc;
   --frame: #e6e6ec;
+  --tab-rest: #d9d9e1;
+  --tab-rest-edge: #c3c3cd;
+  --toolbar: #fff;
+  --toolbar-edge: #b0b0bc;
 
   --text-strong: #000;
 

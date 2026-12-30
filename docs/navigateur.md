@@ -26,6 +26,7 @@ ne sont pas annoncés, et le bouton ouvre la page sans se connecter.
 | `browser_screenshot` | l'image, et son fichier à citer dans un message |
 | `browser_console` | erreurs de console, exceptions, dialogues |
 | `browser_login` | connecte la page avec un compte du coffre |
+| `browser_profile` | crée un profil temporaire, vide, et rend son identifiant |
 
 Une page se lit par son arbre d'accessibilité : du texte, et une référence
 (`e12`) sur ce qui se manipule. Plus court et plus sûr qu'une image.
@@ -79,6 +80,11 @@ Safari ne s'y verra pas.
   `preview.rs::shortcut` ; dans notre barre, `previewShortcut`.
 - **Restauration** : `preview-tabs.json`, dans les réglages de l'application, par
   projet. Un onglet retrouvé dort : sa page ne se charge que quand on y va.
+- **Une fenêtre par projet**, et chacune n'entend que ses onglets. `emit_to` ne
+  suffit pas : un `listen` sans cible reçoit tout. Passer par `src/lib/here.ts`.
+- **Bureaux virtuels** (`desk.rs`) : la fenêtre naît sur le bureau de celle du
+  projet. Déjà ouverte sur un autre, elle reçoit l'onglet et clignote dans la barre
+  des tâches ; l'humain n'est pas emmené.
 - **Popups** : demandée avec une taille (« Se connecter avec Google »), c'est la
   petite fenêtre du moteur ; sans taille, un onglet. Les deux gardent le lien avec
   la page qui les ouvre. Sans geste de l'humain, elle est refusée.
@@ -126,6 +132,26 @@ revient à la page voulue. Les règles :
 Le prix : un navigateur de plus en mémoire par identité ouverte. Windows seulement :
 ailleurs, les dossiers ne séparent pas les sessions.
 
+## Les profils temporaires
+
+Une identité que l'agent crée pour un essai, et prépare lui-même : connexion,
+compte, organisation, réglages, page. Le lien (`profile` du bloc `tester`) rouvre
+ce profil, dans cet état. Better Vibes ne garde que son identifiant et ne sait pas
+comment il a été préparé : rien de propre à un projet ici.
+Essai : `scripts/e2e/profile.e2e.cjs`.
+
+- **Les cookies de session** reçoivent une date de fin, dans le navigateur
+  (`browser::outlive`), après chaque geste de l'agent : sinon ils se perdent quand
+  sa page se ferme. Rien n'en sort.
+- **Pas gardés** : une saisie non envoyée, et `sessionStorage`.
+- **Effacé après 24 h sans servir** (`identity::sweep`), jamais tant qu'un onglet
+  l'utilise. La date vit à côté du dossier (`<dossier>.used`).
+- **Un lien dont le profil n'existe plus**, ou dont la page demande de se
+  connecter, le dit et propose de demander à l'agent de la préparer.
+- **Un `account` seul** s'ouvre dans l'identité liée, sinon dans un profil
+  temporaire à lui ; jamais dans la session de l'humain.
+- Absent des menus d'identité : il ne sert que par son identifiant.
+
 ## Le coffre
 
 Réglages du projet > Aperçu > Comptes de connexion. L'identifiant et le mot de
@@ -152,7 +178,7 @@ une fois dans le navigateur intégré, et la session sert à l'agent.
 ## Le bouton d'essai
 
 L'agent écrit un bloc de langue `tester`, de la même forme qu'une page vivante
-(`docs/embeds.md`), plus `account` :
+(`docs/embeds.md`), plus `profile`, `identity` ou `account` :
 
     ```tester
     {"title": "La page Clients", "path": "/clients", "needs": ["web"], "account": "Admin"}
@@ -161,7 +187,8 @@ L'agent écrit un bloc de langue `tester`, de la même forme qu'une page vivante
 Un clic lance les serveurs arrêtés, attend qu'ils répondent (trois minutes au
 plus), ouvre le navigateur intégré sur la page, et connecte si besoin. Un onglet
 déjà sur cette page est repris. Au téléphone, c'est un lien : la page doit être
-en ligne, ou servie sur le même Wi-Fi.
+en ligne, ou servie sur le même Wi-Fi, et elle s'ouvre dans le navigateur du
+téléphone, sans la préparation.
 
 ## Effacer les données de navigation
 

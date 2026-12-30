@@ -14,6 +14,7 @@ mod claude;
 mod commands;
 mod conversations;
 mod deploys;
+mod desk;
 mod device;
 mod documents;
 mod domains;
@@ -380,6 +381,7 @@ pub fn run() {
              * tourne encore — voir `purge`. */
             if engine {
                 purge::sweep(app.handle());
+                identity::sweep(app.handle().clone());
             }
 
             /* Le service d'abord : c'est lui qui doit porter le pont vers
@@ -568,6 +570,7 @@ pub fn run() {
             identity::identity_list,
             identity::identity_save,
             identity::identity_delete,
+            identity::identity_for_account,
             preview::preview_tab_identity,
             vault::vault_list,
             vault::vault_save,

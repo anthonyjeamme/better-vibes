@@ -413,7 +413,7 @@ fn tools(
 
 fn all_tools() -> Value {
     // Le même paramètre pour tous les outils du navigateur.
-    let identity = json!({ "type": "string", "description": "l'identité (une session à part : « Admin », « Office »…) dont prendre la page ; la situation les liste. Reste valable ensuite. Vide au départ : celle par défaut. Chacune garde sa page : passer de l'une à l'autre ne perd rien" });
+    let identity = json!({ "type": "string", "description": "l'identité (une session à part : « Admin », « Office »…) dont prendre la page ; la situation les liste. Reste valable ensuite. Vide au départ : celle par défaut. Un profil temporaire se prend par son identifiant. Chacune garde sa page : passer de l'une à l'autre ne perd rien" });
     json!([
         {
             "name": "services_list",
@@ -552,6 +552,15 @@ fn all_tools() -> Value {
                     "text": { "type": "string", "description": "le message, en mrkdwn Slack, tel que la personne le lira" }
                 },
                 "required": ["text"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "browser_profile",
+            "description": "Crée un profil de navigateur temporaire, vide, pour préparer ce que l'humain va essayer sans toucher à ses propres sessions. Tes outils browser_* s'y ouvrent ensuite : connecte-toi (browser_login avec un compte du coffre, ou ce que le projet prévoit), choisis ce qu'il faut (compte, organisation, réglages, données), va jusqu'à la page à essayer et vérifie qu'elle s'affiche comme il doit la voir. Puis mets l'identifiant rendu dans `profile` du bloc `tester` : le lien rouvre exactement ce profil. Un profil par situation à montrer ; reprends le même tant qu'elle ne change pas. Gardés : cookies, stockage local, sessions du site. Pas gardés : ce qui est saisi sans être envoyé, et le stockage propre à un onglet (sessionStorage). Il s'efface après 24 h sans servir.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string", "description": "ce que l'humain lira sur l'onglet, en deux ou trois mots : « Accueil, office »" } },
+                "required": ["name"], "additionalProperties": false
             }
         },
         {

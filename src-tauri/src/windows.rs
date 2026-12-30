@@ -72,6 +72,12 @@ impl WindowMap {
     }
 }
 
+/// La fenêtre où ce projet est ouvert, dans ce processus.
+pub fn host(app: &AppHandle, project_id: &str) -> Option<tauri::Window> {
+    let label = app.state::<WindowMap>().holder(app, project_id, "").unwrap_or_else(|| project_window_label(project_id));
+    app.get_window(&label)
+}
+
 fn focus(app: &AppHandle, label: &str) -> bool {
     if let Some(w) = app.get_webview_window(label) {
         let _ = w.unminimize();

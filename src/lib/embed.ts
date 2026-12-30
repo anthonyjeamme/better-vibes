@@ -38,6 +38,8 @@ export interface Embed {
   account: string;
   /** L'identité du navigateur où l'ouvrir (bloc `tester` seulement). */
   identity: string;
+  /** Le profil temporaire préparé par l'agent, par son identifiant (bloc `tester` seulement). */
+  profile: string;
 }
 
 /** Pourquoi un bloc ne se lit pas. L'écran en fait une phrase. */
@@ -116,6 +118,7 @@ export function readEmbed(source: string): Embed | Bad {
     needs,
     account: text(o.account),
     identity: text(o.identity),
+    profile: text(o.profile),
   };
 }
 

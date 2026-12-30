@@ -15,6 +15,8 @@ export interface Identity {
   account: string;
   /** The site refused that account: it no longer tries by itself. */
   paused: boolean;
+  /** A temporary profile, prepared by an agent for a link: it erases itself. */
+  temp?: boolean;
 }
 
 /** A vault entry, as far as we need it: never a login nor a password. */
