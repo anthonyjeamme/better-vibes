@@ -1362,6 +1362,7 @@ const fr: Partial_<Catalogue> = {
     archiveAll: "Tout archiver",
     archiveAllHint: "Archiver les conversations de cette section — elles restent cherchables et désarchivables",
     working: "Au travail",
+    processWorking: "Process au travail",
     done: "Terminé",
     unseen: "Terminé — pas encore lu",
     idle: "Pas commencée",

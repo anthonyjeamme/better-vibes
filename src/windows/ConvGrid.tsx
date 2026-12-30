@@ -37,6 +37,8 @@ import { useAgentStream, type StreamState } from "../store/agentStream";
 import type { Reason } from "../store/attention";
 import { settled, summarize, useThreadRows, type Row } from "../lib/threadGit";
 import { isOld, type Family } from "../lib/gridAge";
+import { tileWork } from "../lib/process";
+import { useProcesses } from "../store/process";
 import { GAP, gridLayout } from "../lib/gridLayout";
 import { prefs, usePrefs, usePrefsReady } from "../store/prefs";
 import styles from "./ConvGrid.module.scss";
@@ -50,6 +52,8 @@ export interface Tile {
   kind: string;
   pending: boolean;
   color: string;
+  /** Pour un onglet de process : l'identifiant de sa tâche. */
+  doc: string;
 }
 
 /**
@@ -271,12 +275,15 @@ function Card({
   onRemove,
   onReport,
   remembered,
+  work,
 }: {
   tile: Tile;
   projectId: string;
   project: string;
   hex: string;
   remembered?: { provider: string; model: string };
+  /** Ses tâches de process : au travail, ou en attente de l'humain. */
+  work: "busy" | "needs" | null;
   attention: Reason | undefined;
   cached?: Phase;
   cold: boolean;
@@ -295,15 +302,21 @@ function Card({
   const agent = isAgent(tile);
   const sure = agent && known(s);
   const live: Phase | null = sure ? phaseOf(s, attention) : null;
-  const phase: Phase = !agent
+  const own: Phase = !agent
     ? { is: "idle" }
     : live ?? (cached && cached.is !== "busy" ? cached : phaseOf(s, attention));
+  // Une tâche de process au travail fait travailler sa tuile — sauf si le fil
+  // lui-même attend l'humain ou a cassé : ça passe devant.
+  const lent = calm(own) ? work : null;
+  const phase: Phase =
+    lent === "busy" ? { is: "busy" } : lent === "needs" ? { is: "needs", why: "question" } : own;
+  const stateful = agent || !!lent;
   const frozen = agent && cold && calm(phase);
 
   // La tuile dit sa famille à la grille, qui en tient le décompte et le
   // cache — et seulement quand elle change : un fil qui écrit ne redessine
   // pas la grille. La clé tient en une chaîne pour que l'effet compare juste.
-  const bucket = agent ? bucketOf(phase, cold) : null;
+  const bucket = stateful ? bucketOf(phase, cold) : null;
   const liveKey = live ? JSON.stringify(live) : "";
   const { rows } = useThreadRows(projectId, tile.id, agent);
   const owes = rows.length > 0 && !settled(summarize(rows));
@@ -327,6 +340,7 @@ function Card({
     : null;
 
   const label = (() => {
+    if (lent) return t(lent === "busy" ? "grid.processWorking" : "process.waiting");
     if (!agent) {
       if (tile.pending) return t("grid.newTab");
       return t(`grid.${tile.kind as "notes" | "doc" | "task" | "chain" | "process"}`);
@@ -352,7 +366,7 @@ function Card({
 
   return (
     <div
-      {...cn("Card", { state, plain: !agent, cold: frozen, aged, open })}
+      {...cn("Card", { state, plain: !stateful, cold: frozen, aged, open })}
       hidden={hidden}
       role="button"
       tabIndex={0}
@@ -377,7 +391,7 @@ function Card({
             <Snowflake size={13} strokeWidth={1.9} />
           </span>
         )}
-        {agent && (
+        {stateful && (
           <span {...cn("state")} aria-label={label}>
             <StateIcon phase={phase} />
           </span>
@@ -471,6 +485,7 @@ export default function ConvGrid({
 
   const current = tiles.find((x) => x.id === opened) ?? null;
   const remembered = useRemembered(projectId);
+  const { runs, asks } = useProcesses(projectId);
 
   // La largeur décide des colonnes (`gridLayout`) : on la lit, et on la relit
   // quand la fenêtre change de taille.
@@ -568,6 +583,7 @@ export default function ConvGrid({
       hex={hexOf(tile.color)}
       attention={attention[tile.id]}
       remembered={remembered[tile.id]}
+      work={tileWork(tile, runs, asks)}
       cached={cache[tile.id]}
       cold={cold.has(tile.id)}
       onOpen={() => onOpen(tile.id)}

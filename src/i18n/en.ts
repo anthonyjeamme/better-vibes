@@ -1365,6 +1365,7 @@ const en = {
     archiveAll: "Archive all",
     archiveAllHint: "Archive the conversations in this section — they stay searchable and can be unarchived",
     working: "Working",
+    processWorking: "Process working",
     done: "Done",
     unseen: "Done — not seen yet",
     idle: "Not started",

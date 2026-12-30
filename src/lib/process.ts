@@ -379,6 +379,24 @@ export function inOrder(runs: Run[], asks: string[] = []): Run[] {
 }
 /** Elle avance toute seule : rien n'attend l'humain. */
 export const moving = (r: Run) => !over(r) && !r.blocked && r.phase !== "gate";
+/**
+ * Ce qu'une tuile de la grille dit des tâches de process : la sienne si c'est
+ * un onglet de process, celles que son agent a lancées si c'est une
+ * conversation. Une conversation ne dit que le travail : l'attente se lit déjà
+ * sur la tâche et sur l'icône Process.
+ */
+export function tileWork(
+  tile: { id: string; kind: string; doc: string },
+  runs: Run[],
+  asks: string[]
+): "busy" | "needs" | null {
+  const works = (r: Run) => moving(r) && !asks.includes(r.id);
+  if (tile.kind === "process") {
+    const r = runs.find((x) => x.id === tile.doc);
+    return !r || over(r) ? null : works(r) ? "busy" : "needs";
+  }
+  return runs.some((r) => r.asker?.conversation === tile.id && works(r)) ? "busy" : null;
+}
 export const attempt = (r: Run, step = r.step) => (r.fails[step] ?? 0) + 1;
 
 /**

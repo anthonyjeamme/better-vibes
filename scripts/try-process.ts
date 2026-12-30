@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import {
   answered, answersOf, checkInputs, enter, followed, globOf, inOrder, judged, needsHuman, pathsOf,
   bornAt, byAge, isTalk, lastWork, talkId, waysBack,
-  promptFor, readPlace, readProcess, refOf, reportOf, shortName, taskName, worked,
+  promptFor, readPlace, readProcess, refOf, reportOf, shortName, taskName, tileWork, worked,
   type Run,
 } from "../src/lib/process.ts";
 
@@ -129,5 +129,12 @@ is("un verdict", reportOf('```json\n{"done": true, "passed": false, "failed": ["
 const at = (id: string, more: Partial<Run>): Run => ({ ...base, id, phase: "work", ...more });
 const mixed = [at("finie", { phase: "done", updated: "5" }), at("avance", { updated: "4" }), at("demande", { updated: "2" }), at("porte", { phase: "gate", updated: "3" }), at("bloquee", { blocked: "x", updated: "1" })];
 is("l'ordre des tâches", inOrder(mixed, ["demande"]).map((r) => r.id), ["porte", "demande", "bloquee", "avance", "finie"]);
+
+// La grille : le travail d'une tâche, sur sa tuile et sur celle qui l'a lancée.
+const tab = (doc: string) => ({ id: "t", kind: "process", doc });
+is("la tuile d'une tâche", ["avance", "porte", "bloquee", "demande", "finie", ""].map((d) => tileWork(tab(d), mixed, ["demande"])), ["busy", "needs", "needs", "needs", null, null]);
+const talk = { id: "c1", kind: "", doc: "" };
+const mine = (more: Partial<Run>, asks: string[] = []) => tileWork(talk, [at("x", { asker: { conversation: "c1", title: "" }, ...more })], asks);
+is("la tuile de la conversation qui l'a lancée", [mine({}), mine({}, ["x"]), mine({ phase: "gate" }), mine({ phase: "done" }), tileWork(talk, mixed, [])], ["busy", null, null, null, null]);
 
 process.exit(bad === 0 ? 0 : 1);
