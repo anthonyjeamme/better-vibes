@@ -1,4 +1,5 @@
-Chaque projet a son navigateur : ouvrir une page dans l'un ne change plus les onglets de l'autre. Sous Windows, il s'ouvre sur le bureau virtuel de son projet, et s'il est déjà ouvert ailleurs, tu restes où tu es.
-Un agent peut préparer une page avant de te la donner : connexion, compte, réglages. Son lien la rouvre dans cet état, sans toucher à tes sessions. S'il n'est plus valable, il le dit et propose de la refaire. Ces profils s'effacent après 24 heures sans servir (Windows).
-Les onglets du navigateur se voient bien en thème sombre. Quand il y en a beaucoup, ils rétrécissent puis défilent, et les boutons de la fenêtre restent à droite.
-En grille, une tâche de process au travail fait tourner le même indicateur qu'une conversation. Il s'arrête dès qu'elle finit ou t'attend ; sa carte dit alors « Attend votre réponse ».
+Nouveau : les agents autonomes. Tu décris à Claude ce qu'un agent doit faire, il écrit sa fiche, et tu la valides. Dès qu'il y a du nouveau dans une source surveillée, l'agent ouvre une conversation, visible comme les autres.
+Un agent n'a que les outils de sa fiche et ne sort pas du projet. Si sa fiche change, il s'arrête jusqu'à ce que tu la valides de nouveau.
+Les clés des sources se saisissent dans les réglages du projet. Elles restent sur ton ordinateur et ne se réaffichent jamais.
+Sous Windows, quand Better Vibes reste actif en arrière-plan, il se relance tout seul s'il s'arrête, et un agent coupé en plein travail reprend.
+Les questions d'un agent gardent leurs retours à la ligne.
