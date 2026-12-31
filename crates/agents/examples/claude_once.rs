@@ -81,6 +81,7 @@ fn main() {
                 mcp: vec![],
                 config,
                 ephemeral: std::env::var_os("CLAUDE_EPHEMERAL").is_some(),
+                only: None,
             },
             Arc::new(Print),
         )

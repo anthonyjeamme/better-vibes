@@ -800,6 +800,12 @@ async function tell(projectId: string, id: string): Promise<void> {
   const root = (await ipc.getProject(projectId))?.path.replace(/\\/g, "/").replace(/\/$/, "") ?? "";
   const { files } = await latestFiles(projectId, run).catch(() => ({ files: [] as Found[] }));
   const text = sayEnd(run, files.map((f) => `${root}/${f.path}`));
+  await deliver(projectId, conversation, text, "Process");
+}
+
+/** Un message de l'atelier à un agent : dans son tour s'il travaille, sinon il
+ *  en ouvre un. Le fil montre de qui il vient. */
+export async function deliver(projectId: string, conversation: string, text: string, by: string): Promise<void> {
   // Comme pour un message du téléphone (`bridge.ts`, `follow`) : si aucune
   // fenêtre ne montre le projet, son déroulé est suivi d'ici.
   if (!(await invoke<boolean>("project_held", { projectId }))) await streamOf(conversation).start(projectId);
@@ -812,7 +818,7 @@ async function tell(projectId: string, id: string): Promise<void> {
   await emit("agent://said", {
     conversation,
     from: "process",
-    said: { text, by: "Process", ...(steered ? { steering: true } : {}) },
+    said: { text, by, ...(steered ? { steering: true } : {}) },
   });
   if (!steered) await invoke("agent_prompt", { projectId, conversation, text });
 }

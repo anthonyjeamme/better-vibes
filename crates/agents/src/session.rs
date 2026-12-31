@@ -117,6 +117,10 @@ pub struct Start {
     /// Une session jetable (agent ponctuel) : rien n'est gardé sur le disque,
     /// et elle n'apparaîtra pas dans les sessions à reprendre.
     pub ephemeral: bool,
+    /// Les seuls outils du moteur qu'elle reçoit, et les seuls serveurs `mcp`.
+    /// `None` : tout, comme d'habitude. Codex ne sait pas le faire : l'atelier
+    /// ne le lui demande pas.
+    pub only: Option<Vec<String>>,
 }
 
 /// Une session démarrée.

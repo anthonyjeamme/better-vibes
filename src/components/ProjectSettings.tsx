@@ -21,6 +21,7 @@ import Help, { code } from "./Help";
 import Modal from "./Modal";
 import DeployKeys from "./DeployKeys";
 import Identities from "./Identities";
+import SourceKeys from "./SourceKeys";
 import Vault from "./Vault";
 import { ASK, GRANT, PROVIDERS } from "./Trust";
 import styles from "./ProjectSettings.module.scss";
@@ -276,6 +277,8 @@ export default function ProjectSettings({
             </div>
           ))}
         </section>
+
+        <SourceKeys projectId={projectId} />
 
         {/* Off by default: a conversation stays a conversation. We open tasks
             to the agent when we want them, not before. */}

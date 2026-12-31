@@ -3,6 +3,7 @@
 
 mod about;
 mod agent;
+mod agentfile;
 mod attachments;
 mod avatar;
 mod bookmarks;
@@ -10,6 +11,7 @@ mod browser;
 mod identity;
 mod captures;
 mod cdp;
+mod crew;
 mod claude;
 mod commands;
 mod conversations;
@@ -23,12 +25,14 @@ mod envfiles;
 mod files;
 mod fsx;
 mod icon;
+mod inboxes;
 mod git;
 mod gate;
 mod tunnel;
 mod held;
 mod jobs;
 mod jsonfile;
+mod keepalive;
 mod link;
 mod links;
 mod favicons;
@@ -277,6 +281,12 @@ pub fn run() {
                     .build(),
             )?;
 
+            // Avant d'ouvrir la porte et le serveur MCP : un second service ne
+            // doit rien écrire de ce que le premier tient.
+            if as_service && link::already_serving(app.handle()) {
+                std::process::exit(0);
+            }
+
             let store = projects::Store::load(app.handle())?;
             app.manage(Mutex::new(store));
             app.manage(windows::WindowMap::default());
@@ -393,6 +403,8 @@ pub fn run() {
                     log::error!("[service] fenêtre de service refusée : {e}");
                 }
                 service::start(app.handle());
+                // Après la fenêtre de service : c'est elle qui ouvre les fils.
+                inboxes::start(app.handle().clone());
             }
 
             // `--background` : lancé avec la session, pour travailler, pas pour
@@ -573,6 +585,7 @@ pub fn run() {
             identity::identity_for_account,
             preview::preview_tab_identity,
             vault::vault_list,
+            agentfile::source_keys,
             vault::vault_save,
             vault::vault_delete,
             preview::preview_tabs,
@@ -605,6 +618,7 @@ pub fn run() {
             service::service_mounted,
             link::link_role,
             link::link_before_install,
+            keepalive::service_before_update,
             agent::agent_start,
             agent::transcript_read,
             agent::transcript_write,

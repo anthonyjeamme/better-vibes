@@ -120,6 +120,7 @@ fn show_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => raise(app),
             "quit" => {
+                crate::keepalive::disarm(app);
                 crate::link::goodbye();
                 app.exit(0)
             }
@@ -180,6 +181,8 @@ pub fn start(app: &AppHandle) {
         if let Err(e) = show_tray(app) {
             log::error!("[service] icône de notification : {e}");
         }
+        crate::keepalive::arm(app);
+        crate::keepalive::lock_after_boot();
     }
 }
 
@@ -271,6 +274,11 @@ pub fn service_set_background(app: AppHandle, on: bool) -> Result<(), String> {
                 return Err(format!("démarrage avec la session : {e}"));
             }
         }
+    }
+    if on {
+        crate::keepalive::arm(&app);
+    } else {
+        crate::keepalive::disarm(&app);
     }
     Ok(())
 }

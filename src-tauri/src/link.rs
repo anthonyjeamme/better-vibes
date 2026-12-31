@@ -731,6 +731,60 @@ pub fn serve(app: &AppHandle, mcp: u16) -> Result<(), String> {
     Ok(())
 }
 
+/// Un service de cette version tient-il déjà le poste ? Demandé **avant** d'ouvrir
+/// quoi que ce soit : la relance périodique (`keepalive.rs`) lance un service
+/// toutes les cinq minutes, et il ne doit rien toucher en passant.
+///
+/// Un service vivant mais muet (machine chargée) compte pour présent : deux
+/// services, ce serait deux ponts et deux veilleurs.
+pub fn already_serving(app: &AppHandle) -> bool {
+    let mine = env!("CARGO_PKG_VERSION");
+    let Some(card) = read_card(app).filter(|c| c.version == mine) else { return false };
+    if ping(&card) {
+        return true;
+    }
+    if std::env::args().any(|a| a == "--for-client") {
+        return false;
+    }
+    for _ in 0..10 {
+        if card.pid == std::process::id() || !ours_alive(card.pid) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        if ping(&card) {
+            return true;
+        }
+    }
+    true
+}
+
+/// Ce numéro est-il celui d'un better-vibes vivant ? Le système rend les
+/// numéros : après un redémarrage, celui de la carte peut être à n'importe qui.
+#[cfg(windows)]
+fn ours_alive(pid: u32) -> bool {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let Ok(me) = std::env::current_exe() else { return false };
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let found = unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        r.is_ok()
+    };
+    found
+        && std::path::Path::new(&String::from_utf16_lossy(&buf[..len as usize])).file_name() == me.file_name()
+}
+
+#[cfg(not(windows))]
+fn ours_alive(_pid: u32) -> bool {
+    false
+}
+
 /// À l'arrêt du service : la carte ne décrit plus rien.
 pub fn retire(app: &AppHandle) {
     if role() != Role::Service {
@@ -878,7 +932,8 @@ pub fn link_role() -> &'static str {
 /// le service le tient ouvert. On lui demande de s'arrêter, et on attend qu'il
 /// l'ait fait. Sans service séparé, rien à faire.
 #[tauri::command(async)]
-pub fn link_before_install() {
+pub fn link_before_install(app: AppHandle) {
+    crate::keepalive::postpone(&app);
     if role() != Role::Client {
         return;
     }

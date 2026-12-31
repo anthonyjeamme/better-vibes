@@ -384,6 +384,8 @@ impl Inner {
             request_id: ours,
             title,
             command,
+            tool: None,
+            path: None,
             options: options_of(&params),
         };
         match self.host.permission(&request) {

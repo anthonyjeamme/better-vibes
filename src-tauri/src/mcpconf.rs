@@ -39,7 +39,7 @@ pub const OURS: &str = "better-vibes";
 /// laissés vides. Deux structures auraient obligé à choisir avant de savoir :
 /// on tape une adresse, on se ravise, on tape une commande, et rien de ce qu'on
 /// avait écrit ne doit disparaître en chemin.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Server {
     /// Ce qui préfixe les outils chez le moteur : `mcp__<nom>__<outil>`. D'où
@@ -216,12 +216,60 @@ pub fn load(store: &SharedStore, project_id: &str) -> Result<Vec<Server>, String
 /// conversation tout entière qui n'existerait plus.
 pub fn servers(store: &SharedStore, project_id: &str) -> Vec<agents::McpServer> {
     match load(store, project_id) {
-        Ok(list) => list.iter().filter(|s| !s.off).filter_map(shape).collect(),
+        // Un serveur qui demande une clé du coffre n'est que pour l'agent
+        // autonome que l'humain a validé avec (`granted`).
+        Ok(list) => list.iter().filter(|s| !s.off && keys_of(s).is_empty()).filter_map(shape).collect(),
         Err(e) => {
             log::warn!("[mcp] {e} — l'agent n'aura que l'atelier");
             Vec::new()
         }
     }
+}
+
+const SECRET: &str = "${secret:";
+
+/// Les clés du coffre qu'un serveur demande, écrites `${secret:nom}`.
+pub fn keys_of(s: &Server) -> Vec<String> {
+    let all = [&s.command, &s.url].into_iter().chain(&s.args).chain(s.env.values()).chain(s.headers.values());
+    all.flat_map(|v| v.split(SECRET).skip(1).filter_map(|r| r.split_once('}')).map(|(name, _)| name.to_string()))
+        .collect()
+}
+
+/// Une clé ne va que dans un en-tête, vers une adresse chiffrée : dans une
+/// commande ou une adresse, elle finirait dans une liste de processus ou un
+/// journal.
+pub fn keys_safe(s: &Server) -> Result<(), String> {
+    let headers = Server { headers: s.headers.clone(), ..Default::default() };
+    if keys_of(s).len() != keys_of(&headers).len() {
+        return Err(format!("serveur MCP {} : une clé du coffre ne va que dans `headers`", s.name));
+    }
+    if !keys_of(s).is_empty() && !crate::agentfile::safe_url(&s.url) {
+        return Err(format!("serveur MCP {} : il faut une adresse https", s.name));
+    }
+    Ok(())
+}
+
+/// Les serveurs d'un agent autonome, tels que l'humain les a validés, leurs
+/// clés lues au dernier moment.
+pub fn granted(project_id: &str, servers: &[Server]) -> Result<Vec<agents::McpServer>, String> {
+    let mut out = vec![];
+    for s in servers {
+        keys_safe(s)?;
+        let mut s = s.clone();
+        for v in s.headers.values_mut() {
+            while let Some((before, rest)) = v.split_once(SECRET) {
+                let (name, after) = rest.split_once('}').ok_or("clé mal écrite dans mcp.json")?;
+                let key = crate::secrets::read(project_id, &crate::agentfile::slot(name))
+                    .map_err(|_| format!("la clé « {name} » n'est pas dans les réglages du projet"))?;
+                if key.contains(SECRET) {
+                    return Err(format!("la clé « {name} » est invalide"));
+                }
+                *v = format!("{before}{key}{after}");
+            }
+        }
+        out.extend(shape(&s));
+    }
+    Ok(out)
 }
 
 fn shape(s: &Server) -> Option<agents::McpServer> {
@@ -471,6 +519,20 @@ pub fn mcp_servers_write(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn une_cle_du_coffre_ne_sort_pas_des_en_tetes() {
+        let mut s = Server { name: "v3".into(), kind: "http".into(), url: "https://a/mcp".into(), ..Default::default() };
+        assert!(keys_safe(&s).is_ok() && keys_of(&s).is_empty());
+        s.headers.insert("Authorization".into(), "Bearer ${secret:v3-admin}".into());
+        assert_eq!(keys_of(&s), ["v3-admin"]);
+        assert!(keys_safe(&s).is_ok());
+        assert!(keys_safe(&Server { url: "http://exemple.fr".into(), ..s.clone() }).is_err());
+        assert!(keys_safe(&Server { url: "https://a/${secret:v3-admin}".into(), ..s.clone() }).is_err());
+        s.env.insert("K".into(), "${secret:v3-admin}".into());
+        assert!(keys_safe(&s).is_err());
+    }
+
 
     #[test]
     fn un_extrait_de_documentation_se_lit_tel_quel() {

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { errorText } from "../agentIpc";
 import { ipc } from "../ipc";
 import { isChief } from "../lib/chantier";
@@ -15,6 +16,7 @@ import {
   type To,
 } from "../lib/processSay";
 import { peek } from "./agentStream";
+import { crewAct, isCrewAct, type CrewAct } from "./crew";
 import { attachRun, chiefAct, type ChiefAct } from "./chantierTools";
 import {
   answerGate,
@@ -209,11 +211,15 @@ export async function act(projectId: string, a: Act | ChiefAct): Promise<Done> {
  * l'application tourne sans service. Le premier qui prend exécute.
  */
 export function hearActs(wants: (projectId: string) => boolean): () => void {
-  const un = listen<{ actId: number; projectId: string; body: Act | ChiefAct }>("process://act", async (e) => {
+  const un = listen<{ actId: number; projectId: string; body: Act | ChiefAct | CrewAct }>("process://act", async (e) => {
     const { actId, projectId, body } = e.payload;
-    if (!wants(projectId)) return;
+    // Un agent autonome ne dépend d'aucune fenêtre qu'on peut fermer.
+    if (isCrewAct(body) ? getCurrentWindow().label !== "service" : !wants(projectId)) return;
     if (!(await invoke<boolean>("process_take", { id: actId }))) return;
-    const reply = await act(projectId, body).then(
+    const doing = isCrewAct(body)
+      ? crewAct(projectId, body).then((): Done => ({ text: "", images: [] }))
+      : act(projectId, body);
+    const reply = await doing.then(
       (d) => ({ ok: true, ...d }),
       (err) => ({ ok: false, text: errorText(err) })
     );

@@ -1121,6 +1121,7 @@ struct AppHost {
 impl Host for AppHost {
     fn turn_started(&self, spontaneous: bool) {
         turn_began(&self.conversation);
+        crate::crew::turn_started(&self.app, &self.conversation);
         let _ = self.app.emit("agent://turn-start", json!({
             "conversation": self.conversation, "spontaneous": spontaneous
         }));
@@ -1129,6 +1130,7 @@ impl Host for AppHost {
     fn turn_finished(&self, outcome: &agents::TurnOutcome, text: &str, spontaneous: bool) {
         let remaining = turn_ended(&self.conversation);
         if remaining == 0 {
+            crate::crew::turn_finished(&self.app, &self.conversation, outcome.is_ok(), text);
             self.app.state::<crate::mcp::McpServer>().release_turn(&self.conversation);
             crate::browser::finished(&self.app, &self.conversation, false);
         }
@@ -1184,6 +1186,20 @@ impl Host for AppHost {
             return Verdict::Refuse;
         }
         let asked = if command.is_empty() { request.title.as_str() } else { command };
+        // Un agent autonome : sa fiche répond, jamais l'humain — personne ne
+        // regarde. « Laisser faire » ne l'élargit pas.
+        if crate::crew::is_member(&self.conversation) {
+            let tool = request.tool.as_deref().unwrap_or("");
+            let yes = declared_service_in(&self.app, &self.project_id, asked).is_none()
+                && crate::crew::root(&self.app, &self.project_id).is_ok_and(|root| {
+                    crate::crew::member(&self.app, &self.conversation)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|m| m.may_use(&root, tool, request.path.as_deref()))
+                });
+            log::info!("[agents] {} : {tool} {}", self.conversation, if yes { "permis" } else { "refusé" });
+            return if yes { Verdict::Grant } else { Verdict::Refuse };
+        }
         if let Some(service) = declared_service_in(&self.app, &self.project_id, asked) {
             let _ = self.app.emit(
                 "agent://redirect",
@@ -1215,6 +1231,10 @@ impl Host for AppHost {
     // avoir répondu d'avance** (`confirmations` = `auto`) : seulement quand un
     // oui suffit (`affirmative`) — un champ à remplir, on ne l'invente pas.
     fn elicitation(&self, request_id: i64, params: &Value) -> Option<Value> {
+        // Personne n'est là pour répondre à la place d'un agent autonome.
+        if crate::crew::is_member(&self.conversation) {
+            return Some(json!({ "action": "decline" }));
+        }
         let yes = affirmative(params);
         if let Some(content) = &yes {
             let store = self.app.state::<crate::projects::SharedStore>();
@@ -1645,6 +1665,10 @@ fn boot(
             agents::Resume::Load(id)
         }
     });
+    let member = crate::crew::member(app, conversation)?;
+    if member.is_some() && provider_id != CLAUDE {
+        return Err("Un agent autonome tourne avec Claude : lui seul sait limiter ses outils.".into());
+    }
     let provider = provider_for(app, &provider_id)?;
 
     // Our supervisor, wired into the session: the agent sees the real state of
@@ -1657,11 +1681,11 @@ fn boot(
     // Et ce que le projet ajoute par-dessus — **jamais à la place du nôtre** :
     // un homonyme remplacerait l'atelier, celui qui rend vraie la règle « rien
     // ne tourne hors d'ici ».
-    mcp.extend(
-        crate::mcpconf::servers(&app.state::<crate::projects::SharedStore>(), project_id)
-            .into_iter()
-            .filter(|s| s.name != crate::mcpconf::OURS),
-    );
+    let theirs = match &member {
+        Some(m) => crate::mcpconf::granted(project_id, &m.servers)?,
+        None => crate::mcpconf::servers(&app.state::<crate::projects::SharedStore>(), project_id),
+    };
+    mcp.extend(theirs.into_iter().filter(|s| s.name != crate::mcpconf::OURS));
 
     let epoch = NEXT_EPOCH.fetch_add(1, Ordering::SeqCst);
     let host = Arc::new(AppHost {
@@ -1688,6 +1712,7 @@ fn boot(
             mcp,
             config: remembered_config(app, &key),
             ephemeral: false,
+            only: member.as_ref().map(|m| m.builtin()),
         },
         host,
     )?;

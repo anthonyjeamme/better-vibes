@@ -8,7 +8,7 @@
 //
 // Rust → ici (demandes, avec `id`) :
 //   open {cwd, model?, effort?, resume?, fork?, mcpServers,
-//         disallowedTools, claudePath, persist?}     → {sessionId, models, commands}
+//         disallowedTools, only?, claudePath, persist?} → {sessionId, models, commands}
 //   prompt {text, context?}                            → {}   (la fin arrive par `sdk` result)
 //   steer {text}                                       → {outcome: injected|promptRequired}
 //   interrupt                                          → {}
@@ -109,6 +109,12 @@ function agentEnv(extra) {
   return env;
 }
 
+/** Chaque geste d'un agent autonome passe par l'atelier (`canUseTool`), même
+ *  celui qu'une règle du dépôt autorise d'avance. Un refus, lui, reste un refus. */
+const askAlways = async () => ({
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" },
+});
+
 async function open(p) {
   let resume = p.resume ?? undefined;
   // Bifurquer : une copie de l'histoire du parent sous un nouvel identifiant,
@@ -134,8 +140,11 @@ async function open(p) {
     // l'atelier qui tranche (« laisser faire » compris), relu à chaque demande.
     permissionMode: "default",
     systemPrompt: { type: "preset", preset: "claude_code" },
-    tools: { type: "preset", preset: "claude_code" },
-    settingSources: ["user", "project", "local"],
+    // `only` : un agent autonome. Ses outils sont comptés, et rien n'arrive par
+    // les réglages de la personne — ni connecteur, ni règle qui autorise.
+    tools: p.only ?? { type: "preset", preset: "claude_code" },
+    settingSources: p.only ? ["project"] : ["user", "project", "local"],
+    ...(p.only ? { strictMcpConfig: true, hooks: { PreToolUse: [{ hooks: [askAlways] }] } } : {}),
     mcpServers: p.mcpServers ?? {},
     disallowedTools: p.disallowedTools ?? [],
     ...(p.model ? { model: p.model } : {}),

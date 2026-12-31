@@ -469,6 +469,14 @@ const en = {
     late: "{names} still isn't answering. Check its output in the bottom bar, then try again.",
   },
 
+  sourceKeys: {
+    title: "Autonomous agent keys",
+    hint: "What this project's agents need to read their sources. Kept by the system, never shown again nor written to the repository.",
+    present: "Key saved — type to replace",
+    absent: "Paste the key",
+    save: "Save",
+    remove: "Remove",
+  },
   vault: {
     title: "Sign-in accounts",
     hint: "So the agent can work signed in without ever seeing a password: Better Vibes fills the form itself, and only on the account's own site. Login and password go to Windows' encrypted store, never to the repository, and are never shown again here.",

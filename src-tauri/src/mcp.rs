@@ -40,6 +40,8 @@ pub struct McpServer {
     tokens: Mutex<HashMap<String, Caller>>,
     /// Questions in flight: id -> where the answer comes back.
     asks: Mutex<HashMap<u64, Pending>>,
+    /// Les questions dont la réponse se range ici, qu'un agent l'attende ou non.
+    verdicts: Mutex<HashMap<u64, Verdict>>,
     next_ask: std::sync::atomic::AtomicU64,
 }
 
@@ -48,6 +50,30 @@ pub struct McpServer {
 struct Pending {
     conversation: Option<String>,
     tx: std::sync::mpsc::SyncSender<String>,
+}
+
+/// Ce que devient la réponse à une question, hors de l'agent qui l'a posée.
+enum Verdict {
+    /// Oui (le premier choix) accepte cette version d'une fiche d'agent.
+    Approve { project: String, card: String, print: String, background: bool },
+    /// Un avis : le fermer suffit.
+    Nothing,
+}
+
+/// Une question sans personne au bout : sa réponse part en message dans le fil.
+pub fn ask_open(app: &AppHandle, conversation: &str, question: &str, options: &[&str]) -> u64 {
+    let id = app.state::<McpServer>().next_ask.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let options: Vec<Value> = options.iter().map(|o| json!({ "label": o })).collect();
+    let _ = app.emit(
+        "agent://ask",
+        json!({ "conversation": conversation, "askId": id, "question": question, "options": options, "plan": null, "push": null }),
+    );
+    id
+}
+
+/// La réponse à cette question ne réveille personne.
+pub fn swallow(app: &AppHandle, id: u64) {
+    held(&app.state::<McpServer>().verdicts).insert(id, Verdict::Nothing);
 }
 
 /// Ouvre une attente que l'interface comblera par `mcp_reply`.
@@ -201,6 +227,7 @@ pub fn start(app: AppHandle) -> Result<McpServer, String> {
         port,
         tokens: Mutex::new(HashMap::new()),
         asks: Mutex::new(HashMap::new()),
+        verdicts: Mutex::new(HashMap::new()),
         next_ask: std::sync::atomic::AtomicU64::new(1),
     })
 }
@@ -212,6 +239,7 @@ pub fn stub(port: u16) -> McpServer {
         port,
         tokens: Mutex::new(HashMap::new()),
         asks: Mutex::new(HashMap::new()),
+        verdicts: Mutex::new(HashMap::new()),
         next_ask: std::sync::atomic::AtomicU64::new(1),
     }
 }
@@ -403,6 +431,8 @@ fn tools(
                 n if n.starts_with("deploy") => with_deploys,
                 "slack_reply" => with_slack,
                 n if n.starts_with("process") => with_processes,
+                "conversation_start" => false,
+                n if n.starts_with("agent") => !chief,
                 n if n.starts_with("browser") => crate::cdp::available(),
                 _ => true,
             }
@@ -552,6 +582,33 @@ fn all_tools() -> Value {
                     "text": { "type": "string", "description": "le message, en mrkdwn Slack, tel que la personne le lira" }
                 },
                 "required": ["text"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "agent_submit",
+            "description": "Fait valider par l'humain un agent autonome, écrit par toi dans `.better-vibes/agents/<nom>.md`. À appeler après chaque création ou changement : non validée, la fiche ne part pas. Seule une réponse avec `approved: true` vaut accord. Format : un en-tête entre deux lignes `---`, puis les instructions. Champs : name ; model (identifiant Claude) ; sources: [noms] ; tools: [outils de Claude Code comme Read, Grep, Glob, et `mcp__serveur` ou `mcp__serveur__outil`] — tout le reste lui est refusé ; maxParallel ; maxPerDay ; enabled: true|false. Une source se déclare dans `.better-vibes/sources.json` : {\"sources\":[{\"name\",\"url\",\"key\",\"everyMinutes\"}]} ; Better Vibes y lit `<url>/inbox` et `<url>/claim`. Une clé ne s'écrit jamais : `key` est son nom, l'humain la saisit au PC dans les réglages du projet, et un serveur de `.better-vibes/mcp.json` la reçoit dans un en-tête par `Bearer ${secret:nom}`. N'écris ni ne change une fiche que si l'humain le demande.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "agent": { "type": "string", "description": "le nom du fichier, sans .md" } },
+                "required": ["agent"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "agents_status",
+            "description": "Où en sont les agents autonomes du projet : validés ou non, dernier passage du veilleur sur chaque source, erreurs, conversations en cours.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "conversation_start",
+            "description": "Ouvre une autre conversation, visible de l'humain, et lui confie un travail séparé. Elle ne sait rien de la tienne : le brief doit se suffire. Rend la main tout de suite ; son dernier message te reviendra. Trois au plus à la fois.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "ce qu'on lira sur l'onglet, trois ou quatre mots" },
+                    "brief": { "type": "string", "description": "le travail : contexte, but, limites, ce qu'elle doit te rendre" },
+                    "tools": { "type": "array", "items": { "type": "string" }, "description": "moins d'outils que toi ; sans ce champ, les mêmes" }
+                },
+                "required": ["title", "brief"], "additionalProperties": false
             }
         },
         {
@@ -879,6 +936,17 @@ fn dispatch(app: &AppHandle, caller: &Caller, method: &str, params: Value) -> Re
             let with_slack = slack_enabled(app, &caller.project_id);
             let with_processes = processes_enabled(app, &caller.project_id);
             let chief = crate::process::is_chief(&caller.conversation);
+            // Un agent autonome ne voit que ce que sa fiche lui donne.
+            if let Some(m) = crate::crew::member(app, &caller.conversation)? {
+                let all = all_tools();
+                let mine: Vec<&Value> = all
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| t["name"].as_str().is_some_and(|n| m.may_call(n)))
+                    .collect();
+                return Ok(json!({ "tools": mine }));
+            }
             Ok(json!({ "tools": tools(with_tasks, with_forks, with_deploys, with_slack, with_processes, chief) }))
         }
         "tools/call" => {
@@ -991,6 +1059,7 @@ fn wait_human(
     options: Value,
     plan: Option<Value>,
     push: Option<Value>,
+    verdict: Option<Verdict>,
 ) -> Result<Value, String> {
     let server = app.state::<McpServer>();
     let is_plan = plan.is_some();
@@ -1005,6 +1074,10 @@ fn wait_human(
             tx,
         },
     );
+
+    if let Some(v) = verdict {
+        held(&server.verdicts).insert(ask_id, v);
+    }
 
     let _ = app.emit(
         "agent://ask",
@@ -1188,6 +1261,11 @@ Corrige ce qui doit l'être, commite, puis rappelle `push` en autonome. Si un po
 
 fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Result<Value, String> {
     let project_id = caller.project_id.as_str();
+    match crate::crew::member(app, &caller.conversation)? {
+        Some(m) if !m.may_call(name) => return Err(format!("« {name} » n'est pas dans ta fiche.")),
+        None if name == "conversation_start" => return Err("cet outil est celui d'un agent autonome".into()),
+        _ => {}
+    }
     let store = app.state::<SharedStore>();
     let sup = app.state::<Supervisor>();
 
@@ -1603,7 +1681,7 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 "skip": list("skip"),
                 "choices": list("choices"),
             });
-            wait_human(app, caller, title, json!([]), Some(plan), None)
+            wait_human(app, caller, title, json!([]), Some(plan), None, None)
         }
 
         "ask" => {
@@ -1612,7 +1690,7 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 .and_then(Value::as_str)
                 .ok_or("paramètre `question` manquant")?;
             let options = args.get("options").cloned().unwrap_or(json!([]));
-            wait_human(app, caller, question, options, None, None)
+            wait_human(app, caller, question, options, None, None, None)
         }
 
         // --- the release
@@ -1651,7 +1729,66 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
                 json!([]),
                 None,
                 Some(json!({ "repo": repo, "why": why })),
+                None,
             )
+        }
+
+        // --- les agents autonomes
+        "conversation_start" => Ok(text_result(crate::crew::start_child(app, &caller.conversation, &args)?)),
+
+        "agent_submit" => {
+            let id = args.get("agent").and_then(Value::as_str).ok_or("paramètre `agent` manquant")?;
+            let root = crate::projects::root_of(&store, project_id)?;
+            let card = crate::agentfile::load(&root, id)?;
+            let w = crate::agentfile::whole(&store, project_id, card)?;
+            if crate::agentfile::approved(app, project_id, &w) {
+                return Ok(text_result("Cette version est déjà validée.".into()));
+            }
+            let mut missing: Vec<String> = w
+                .sources
+                .iter()
+                .map(|s| s.key.clone())
+                .chain(w.servers.iter().flat_map(crate::mcpconf::keys_of))
+                .filter(|k| !crate::agentfile::present(project_id, k))
+                .collect();
+            missing.sort();
+            missing.dedup();
+            let question = crate::agentfile::question(&w, &missing);
+            let verdict = Verdict::Approve {
+                project: project_id.to_string(),
+                card: w.card.id.clone(),
+                print: w.print.clone(),
+                background: w.card.enabled,
+            };
+            wait_human(app, caller, &question, json!([{ "label": "Valider cet agent" }, { "label": "Ne pas valider" }]), None, None, Some(verdict))
+        }
+
+        "agents_status" => {
+            let root = crate::projects::root_of(&store, project_id)?;
+            let agents: Vec<Value> = crate::agentfile::all(&root)
+                .into_iter()
+                .map(|c| match c.and_then(|c| crate::agentfile::whole(&store, project_id, c)) {
+                    Ok(w) => json!({
+                        "agent": w.card.id,
+                        "name": w.card.name,
+                        "enabled": w.card.enabled,
+                        "approved": crate::agentfile::approved(app, project_id, &w),
+                        "sources": w.sources.iter().map(|s| json!({
+                            "name": s.name,
+                            "everyMinutes": s.every_minutes,
+                            "keyPresent": crate::agentfile::present(project_id, &s.key),
+                            "watcher": crate::inboxes::status(app, project_id, &s.name),
+                        })).collect::<Vec<_>>(),
+                    }),
+                    Err(e) => json!({ "error": e }),
+                })
+                .collect();
+            let out = json!({
+                "background": crate::service::background(app),
+                "agents": agents,
+                "conversations": crate::crew::list(app, project_id)?,
+            });
+            Ok(text_result(serde_json::to_string_pretty(&out).unwrap_or_default()))
         }
 
         // --- un message à quelqu'un de l'organisation
@@ -2139,11 +2276,36 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
 /// (`wait_human`). L'interface envoie alors la réponse en message.
 #[tauri::command]
 pub fn ask_answer(app: AppHandle, ask_id: u64, answer: String, picked: Option<usize>) -> bool {
-    let payload = json!({
+    let mut payload = json!({
         "answer": answer,
         "picked": picked,
         "free": picked.is_none(),
     });
+    let verdict = held(&app.state::<McpServer>().verdicts).remove(&ask_id);
+    match verdict {
+        Some(Verdict::Nothing) => return true,
+        // Rangé ici et pas par l'agent : c'est l'humain qui accepte, et la
+        // réponse vaut même si plus personne ne l'attend.
+        Some(Verdict::Approve { project, card, print, background }) => {
+            let done = match picked {
+                Some(0) => crate::agentfile::approve(&app, &project, &card, &print),
+                _ => Err("pas validé".into()),
+            };
+            payload["approved"] = json!(done.is_ok());
+            if let Err(e) = &done {
+                payload["why"] = json!(e);
+            }
+            if done.is_ok() && background && !crate::service::background(&app) {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = crate::service::service_set_background(app, true) {
+                        log::error!("[agents] arrière-plan : {e}");
+                    }
+                });
+            }
+        }
+        None => {}
+    }
     app.state::<McpServer>().answer(ask_id, payload.to_string())
 }
 

@@ -146,6 +146,7 @@ fn start_with(
                 mcp,
                 config,
                 ephemeral: false,
+                only: None,
             },
             host,
         )

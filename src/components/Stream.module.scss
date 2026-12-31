@@ -454,6 +454,8 @@
   font-size: 11px;
   line-height: 1.4;
   color: var(--text-faint);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 // Une modification de fichier. Repliée, mais jamais noyée dans les outils :

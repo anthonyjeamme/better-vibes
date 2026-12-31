@@ -99,6 +99,7 @@ pub fn ask(provider: &dyn Provider, cwd: &str, prompt: &str, tier: Tier, timeout
             mcp: vec![],
             config: tier_config(provider.id(), tier),
             ephemeral: true,
+            only: None,
         },
         host.clone(),
     )?;

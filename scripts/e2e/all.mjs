@@ -30,6 +30,8 @@ const benches = [
   ["scripts/e2e/account.e2e.cjs"],
   ["scripts/e2e/desktop.e2e.mjs", ...agent],
 ];
+// De vrais tours, toujours : seulement si on les a demandés.
+if (agent.length) benches.push(["scripts/e2e/crew.e2e.cjs"]);
 const failed = [];
 for (const b of benches) {
   console.log(`\n── ${b.join(" ")}`);

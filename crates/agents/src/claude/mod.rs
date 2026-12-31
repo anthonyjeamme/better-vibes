@@ -67,6 +67,13 @@ pub struct ClaudeSdk {
 /// y compris « laisser faire ».
 pub const DISALLOWED: [&str; 3] = ["AskUserQuestion", "Bash(git push:*)", "PowerShell(git push:*)"];
 
+/// Un agent que personne ne regarde ne lit pas non plus les fichiers de clés.
+const SECRETS: [&str; 2] = ["Read(**/.env*)", "Read(**/.dev.vars*)"];
+
+fn disallowed(alone: bool) -> Vec<&'static str> {
+    DISALLOWED.iter().chain(SECRETS.iter().filter(|_| alone)).copied().collect()
+}
+
 /// Les serveurs MCP, dans la forme du SDK : un objet par nom.
 pub fn mcp_config(servers: &[McpServer]) -> Map<String, Value> {
     servers
@@ -264,6 +271,11 @@ impl Inner {
                     request_id: ours,
                     title,
                     command,
+                    tool: Some(name.to_string()),
+                    path: ["file_path", "notebook_path", "path"]
+                        .iter()
+                        .find_map(|k| input.get(k).and_then(Value::as_str))
+                        .map(str::to_string),
                     options: vec![
                         PermissionOption { option_id: "allow".into(), name: "Allow".into(), kind: PermissionKind::AllowOnce },
                         PermissionOption { option_id: "deny".into(), name: "Deny".into(), kind: PermissionKind::RejectOnce },
@@ -315,6 +327,7 @@ impl ClaudeSdk {
                 mcp: vec![],
                 config: vec![],
                 ephemeral: true,
+                only: None,
             },
             host,
         )?;
@@ -426,7 +439,8 @@ impl ClaudeSdk {
                 "resume": resume,
                 "fork": fork,
                 "mcpServers": mcp_config(&spec.mcp),
-                "disallowedTools": DISALLOWED,
+                "disallowedTools": disallowed(spec.only.is_some()),
+                "only": spec.only,
                 "persist": !spec.ephemeral,
             })
         };

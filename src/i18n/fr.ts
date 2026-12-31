@@ -470,6 +470,14 @@ const fr: Partial_<Catalogue> = {
     late: "{names} ne répond toujours pas. Regarde sa sortie dans la barre du bas, puis réessaie.",
   },
 
+  sourceKeys: {
+    title: "Clés des agents autonomes",
+    hint: "Ce que les agents de ce projet attendent pour lire leurs sources. Gardées par Windows, jamais réaffichées ni écrites dans le dépôt.",
+    present: "Clé enregistrée — saisir pour remplacer",
+    absent: "Coller la clé",
+    save: "Enregistrer",
+    remove: "Retirer",
+  },
   vault: {
     title: "Comptes de connexion",
     hint: "Pour que l'agent travaille connecté sans jamais voir un mot de passe : Better Vibes remplit le formulaire lui-même, et seulement sur le site du compte. L'identifiant et le mot de passe vont dans le magasin chiffré de Windows, jamais dans le dépôt, et ne se réaffichent pas ici.",

@@ -517,6 +517,7 @@ button {
 .ask-question {
   margin: 0 0 14px;
   line-height: 1.45;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

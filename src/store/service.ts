@@ -45,6 +45,8 @@ async function updateWhenAlone() {
     // Relu juste avant : le téléchargement se décide maintenant, pas il y a
     // une seconde.
     if (!idle() || !(await invoke<boolean>("service_alone"))) return;
+    // Le relanceur ne doit pas ouvrir l'exécutable pendant qu'on le remplace.
+    await invoke("service_before_update").catch(() => {});
     await update.downloadAndInstall();
     await relaunch();
   } catch (e) {

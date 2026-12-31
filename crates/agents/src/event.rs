@@ -219,6 +219,11 @@ pub struct Permission {
     /// à la main).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// L'outil, par son nom chez le moteur, et le fichier qu'il vise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     pub options: Vec<PermissionOption>,
 }
 

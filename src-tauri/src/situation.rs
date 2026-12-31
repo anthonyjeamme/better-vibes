@@ -144,6 +144,9 @@ fn clip(text: &str, max: usize) -> String {
 /// `conversation` : le fil pour lequel on prépare le tour. Le bloc est presque
 /// entièrement commun au projet ; seul ce qui touche aux onglets de tâche en dépend.
 pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
+    if let Ok(Some(m)) = crate::crew::member(app, conversation) {
+        return crate::crew::situation(&m);
+    }
     let store = app.state::<SharedStore>();
     let mut out = String::new();
 

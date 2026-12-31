@@ -43,6 +43,7 @@ Prerequisites: Node, pnpm, Rust, WebView2 (shipped with Windows 11), and
 ```
 docs/CHARTE.md          the reference document
 docs/consommation.md    what the tool spends, and how we know
+docs/agents.md          agents that start on their own, and what they may do
 docs/services.md        what can be launched, and what never runs together
 docs/ordonnanceur.md    design note: the scheduler (not built)
 docs/plugins.md         design note: plugins (not built)

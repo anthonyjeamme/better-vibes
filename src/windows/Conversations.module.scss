@@ -259,6 +259,11 @@
   line-height: 1.45;
   color: var(--text);
   margin-bottom: 8px;
+  // Une fiche d'agent se valide sur son texte entier, lignes comprises.
+  max-height: 45vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .choices {
