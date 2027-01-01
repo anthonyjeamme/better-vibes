@@ -1,4 +1,4 @@
-Les conversations des agents autonomes disent ce qui est arrivé. Leur titre donne le type et le sujet, par exemple « Mention · Outils d'accueil ». Leur premier message dit qui a demandé, où, avec un extrait et le lien.
-Chaque source choisit ses mots, et ce qu'elle ne dit pas ne s'affiche pas. Ce message est signé de l'agent, plus de ton nom.
-Les adresses web écrites dans un message sont cliquables, au PC comme au téléphone.
-En grille, les fichiers ouverts et les agents autonomes ne posent plus de carte. Un indicateur dans la barre de titre montre les agents ; une carte apparaît seulement quand l'un d'eux attend ta réponse.
+Un projet peut maintenant être un dossier qui contient son dépôt dans « main », ses worktrees dans « worktrees », et à sa racine les réglages propres à ce PC. Les projets à l'ancienne marchent comme avant.
+Les services, les commandes et les liens se lisent dans le dépôt et à la racine du projet ; en cas de différence, ceux de ce PC l'emportent.
+Dans le panneau de droite, sous les services, on voit chaque worktree : sa branche, ses modifications, ses commits non poussés, et s'il est mal rangé.
+Le bouton « Ranger ce projet… » passe un projet à cette forme. Il montre d'abord ce qui va bouger, ne commite et ne supprime rien, et remet tout en place si quelque chose bloque.
