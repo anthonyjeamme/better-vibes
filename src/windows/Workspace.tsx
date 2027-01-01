@@ -295,6 +295,8 @@ export default function Workspace({
   const [asking, setAsking] = useState<ReadonlySet<string>>(new Set());
   const [committing, setCommitting] = useState<Task | null>(null);
   const [gitKey, setGitKey] = useState(0);
+  /** Monte quand le dépôt change de dossier : rien de ce que l'arbre a lu ne vaut plus. */
+  const [moves, setMoves] = useState(0);
 
   /**
    * **La file : enchaîner sans être le déclencheur.**
@@ -1418,7 +1420,10 @@ export default function Workspace({
         return (
           <>
             <Services projectId={projectId} />
-            <Worktrees projectId={projectId} refreshKey={gitKey} onMoved={() => setGitKey((k) => k + 1)} />
+            <Worktrees projectId={projectId} refreshKey={gitKey} onMoved={() => {
+              setGitKey((k) => k + 1);
+              setMoves((n) => n + 1);
+            }} />
           </>
         );
       case "git":
@@ -1569,7 +1574,7 @@ Réponse de l'humain : ${fix}`), {
           droite : c'est l'arborescence du dépôt, pas un panneau de l'atelier.
           Rangée, elle n'est pas montée du tout — un arbre replié continuerait
           de tenir ses dossiers lus en mémoire pour personne. */}
-      <Sided on={filesOpen} tree={<FileTree projectId={projectId} />}>
+      <Sided on={filesOpen} tree={<FileTree key={moves} projectId={projectId} />}>
       {/* Les colonnes, et ce qui les borde. Sa largeur est à toi ; ce qu'elle
           porte aussi, depuis le crayon de la barre de titre. */}
       <SplitPane id="workspace-side" min={260} max={640} initial={340}>

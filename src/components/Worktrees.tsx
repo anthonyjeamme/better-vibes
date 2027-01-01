@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowUp, ChevronRight, Copy, FolderGit2, FolderTree, GitBranch, RotateCw, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
@@ -50,7 +50,7 @@ export default function Worktrees({
 }: {
   projectId: string;
   refreshKey: number;
-  /** Le dépôt a changé de dossier : le panneau Git doit le relire. */
+  /** Le dépôt a changé de dossier : le panneau Git et les fichiers se relisent. */
   onMoved: () => void;
 }) {
   const t = useT();
@@ -60,6 +60,12 @@ export default function Worktrees({
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const [open, toggle] = useFold(`worktrees:${projectId}`);
+
+  // Où étaient les dépôts à la lecture d'avant. Comparer plutôt que se fier au
+  // bouton : un projet se range aussi depuis une autre fenêtre, ou un agent.
+  const places = useRef<{ project: string; at: string } | null>(null);
+  const moved = useRef(onMoved);
+  moved.current = onMoved;
 
   const refresh = useCallback(async () => {
     setReading(true);
@@ -71,6 +77,10 @@ export default function Worktrees({
       setTrees(list);
       setPlan(next);
       setError("");
+      const at = list.filter((w) => w.main).map((w) => w.path).join("\n");
+      const before = places.current;
+      places.current = { project: projectId, at };
+      if (before?.project === projectId && before.at !== at) moved.current();
     } catch (e) {
       setError(String(e));
     } finally {
@@ -163,7 +173,6 @@ export default function Worktrees({
         <Tidy
           projectId={projectId}
           plan={plan}
-          onMoved={onMoved}
           onClose={() => {
             setOpened(false);
             void refresh();
@@ -175,17 +184,7 @@ export default function Worktrees({
 }
 
 /** Ce qui va bouger, avant que rien ne bouge. */
-function Tidy({
-  projectId,
-  plan,
-  onMoved,
-  onClose,
-}: {
-  projectId: string;
-  plan: Plan;
-  onMoved: () => void;
-  onClose: () => void;
-}) {
+function Tidy({ projectId, plan, onClose }: { projectId: string; plan: Plan; onClose: () => void }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -196,7 +195,6 @@ function Tidy({
     setError("");
     try {
       await invoke("migration_run", { projectId, undo });
-      onMoved();
       onClose();
     } catch (e) {
       setError(String(e));

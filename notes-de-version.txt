@@ -1,4 +1,1 @@
-Un projet peut maintenant être un dossier qui contient son dépôt dans « main », ses worktrees dans « worktrees », et à sa racine les réglages propres à ce PC. Les projets à l'ancienne marchent comme avant.
-Les services, les commandes et les liens se lisent dans le dépôt et à la racine du projet ; en cas de différence, ceux de ce PC l'emportent.
-Dans le panneau de droite, sous les services, on voit chaque worktree : sa branche, ses modifications, ses commits non poussés, et s'il est mal rangé.
-Le bouton « Ranger ce projet… » passe un projet à cette forme. Il montre d'abord ce qui va bouger, ne commite et ne supprime rien, et remet tout en place si quelque chose bloque.
+Après « Ranger ce projet… », la liste des fichiers à gauche montre tout de suite les nouveaux dossiers, sans avoir à l'actualiser. C'est vrai aussi quand le projet a été rangé depuis une autre fenêtre ou par un agent.

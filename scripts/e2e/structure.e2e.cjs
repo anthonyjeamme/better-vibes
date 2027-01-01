@@ -94,6 +94,7 @@ const windowOf = (port, start) =>
     check("la fenêtre est là", !!page);
     await invoke(page, "open_project", { id: PID, currentLabel: "launcher" });
     await page.evaluate((id) => {
+      localStorage.setItem(`sidebar:files:${id}`, "1");
       history.replaceState({}, "", `${location.pathname}?project=${encodeURIComponent(id)}`);
       location.reload();
     }, PID);
@@ -106,6 +107,9 @@ const windowOf = (port, start) =>
     const before = await text();
     check("l'un est mal rangé, un seul", (before.match(/mal rangé/gi) ?? []).length === 1, before);
     check("il a une modification et un commit à pousser", /jeu-eau eau mal rangé 1 modif\. 1 non poussé/i.test(before), before);
+    const files = page.locator('[class*="FileTree"]').first();
+    const named = (n) => files.getByText(n, { exact: true }).count();
+    check("les fichiers montrent le dépôt", await until(async () => (await named("a.txt")) === 1));
     await panel.scrollIntoViewIfNeeded();
     await shot("avant");
 
@@ -125,6 +129,7 @@ const windowOf = (port, start) =>
     check("la conversation aussi", (await invoke(page, "conversations_list", { projectId: PID }).catch(() => JSON.parse(fs.readFileSync(path.join(PROJECT, ".better-vibes/conversations.json"), "utf8")))).some((c) => c.id === "cnotes"));
     const git = page.locator('[class*="Git"]').filter({ hasText: /modifs/ }).first();
     check("le panneau Git suit le dépôt", await until(async () => /main/.test(await git.innerText()) && !/\bjeu\b/.test(await git.innerText())), await git.innerText().catch(() => ""));
+    check("les fichiers aussi", await until(async () => (await named("main")) === 1 && (await named("worktrees")) === 1 && (await named("a.txt")) === 0), await files.innerText().catch(() => ""));
     await shot("apres");
   } catch (e) {
     check("allé au bout", false, e?.stack ?? e);
