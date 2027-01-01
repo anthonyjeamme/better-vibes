@@ -1,1 +1,3 @@
-Après « Ranger ce projet… », la liste des fichiers à gauche montre tout de suite les nouveaux dossiers, sans avoir à l'actualiser. C'est vrai aussi quand le projet a été rangé depuis une autre fenêtre ou par un agent.
+Une conversation d'agent autonome qui s'est bien terminée part toute seule aux archives. Celles qui ont échoué restent visibles, avec un signal dans la barre de titre, comme celles où tu as écrit.
+L'agent n'écrit plus de résumé à la fin : son résultat est ce qu'il a produit, par exemple son commentaire dans la tâche. S'il échoue, il dit en une phrase ce qui a bloqué.
+Les conversations déjà terminées avant cette version se rangent avec le bouton d'archivage.
