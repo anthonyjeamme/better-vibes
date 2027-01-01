@@ -120,7 +120,7 @@ pub fn start(app: AppHandle) {
 fn ready(app: &AppHandle, project: &str) -> Vec<Whole> {
     let store = app.state::<SharedStore>();
     let Ok(root) = crate::projects::root_of(&store, project) else { return vec![] };
-    if !root.join(agentfile::DIR).is_dir() {
+    if !agentfile::folder(&root).is_dir() {
         return vec![];
     }
     agentfile::all(&root)

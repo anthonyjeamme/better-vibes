@@ -3,7 +3,7 @@
 The project's reference document. Decisions are settled against this text.
 It is not frozen: we amend it explicitly, we never work around it in silence.
 
-Last revised: 14 August 2026.
+Last revised: 1 January 2027.
 
 ---
 
@@ -676,6 +676,10 @@ tasks, decisions, footprints — lives in files **in the repository**, versioned
 by git, readable and editable by hand.
 
 Not in a database tucked away in an application folder.
+
+What belongs to one person and one machine — notes, captures, conversations,
+settings — stays out of the repository when the project is a container:
+`structure.md` says what goes where, and which of the two wins.
 
 Intended consequences:
 

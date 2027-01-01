@@ -16,6 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::layout::Layout;
 use crate::projects::SharedStore;
 use crate::held::held;
 
@@ -105,8 +106,11 @@ fn seen(root: &Path) -> ProjectIcon {
 }
 
 fn find(root: &Path) -> Option<String> {
-    for rel in CANDIDATES {
-        let path: PathBuf = rel.split('/').fold(root.to_path_buf(), |p, part| p.join(part));
+    // Le conteneur d'abord, puis le dépôt ; un seul dossier à l'ancienne.
+    let mut bases = vec![root.to_path_buf(), Layout::of(root).repo_dir()];
+    bases.dedup();
+    for (rel, base) in CANDIDATES.iter().flat_map(|rel| bases.iter().map(move |b| (rel, b))) {
+        let path: PathBuf = rel.split('/').fold(base.clone(), |p, part| p.join(part));
         let Ok(meta) = std::fs::metadata(&path) else {
             continue;
         };
@@ -152,14 +156,16 @@ fn find(root: &Path) -> Option<String> {
 /// changing the icon would have no visible effect.
 const OURS: [&str; 4] = ["icon.svg", "icon.png", "icon.ico", "icon.jpg"];
 
+/// Choisie, l'icône va au dépôt : elle voyage avec lui.
 fn ours_dir(root: &Path) -> PathBuf {
-    root.join(".better-vibes")
+    Layout::of(root).shared_dir()
 }
 
 fn clear_ours(root: &Path) {
-    let dir = ours_dir(root);
-    for name in OURS {
-        let _ = std::fs::remove_file(dir.join(name));
+    for dir in [ours_dir(root), Layout::of(root).personal_dir()] {
+        for name in OURS {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
     }
 }
 
@@ -239,6 +245,7 @@ pub async fn project_clear_icon(
 
 /// Does the project have a **chosen** icon, as opposed to a detected one?
 fn has_custom(root: &Path) -> bool {
-    let dir = ours_dir(root);
-    OURS.iter().any(|n| dir.join(n).is_file())
+    [ours_dir(root), Layout::of(root).personal_dir()]
+        .iter()
+        .any(|dir| OURS.iter().any(|n| dir.join(n).is_file()))
 }

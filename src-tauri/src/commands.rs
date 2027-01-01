@@ -7,8 +7,8 @@
 //! connector (`supabase/functions/voice`) asks for one, the phone bridge
 //! (`src/store/bridge.ts`) runs it here and sends the result back.
 //!
-//! Definitions live in `<project>/.better-vibes/commands.json`, next to
-//! `services.json`, versioned with the project.
+//! Definitions live in `.better-vibes/commands.json`, next to `services.json`,
+//! read the same way (`layout.rs`).
 //!
 //! **Safety is the whole design.** What runs from afar is only ever a
 //! declaration of this file, never text that came over the wire:
@@ -33,10 +33,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::Manager;
 
+use crate::layout::{self, List};
 use crate::projects::SharedStore;
 
-const DIR: &str = ".better-vibes";
-const FILE: &str = "commands.json";
 /// Without a declared deadline.
 const DEFAULT_TIMEOUT: u64 = 20;
 /// Nothing runs longer than this, whatever the file says: a command answers,
@@ -98,12 +97,6 @@ pub struct ProjectCommand {
     pub timeout_secs: Option<u64>,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub struct CommandFile {
-    #[serde(default)]
-    pub commands: Vec<ProjectCommand>,
-}
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
@@ -115,19 +108,10 @@ pub struct Outcome {
     pub ms: u64,
 }
 
-fn file_path(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    Ok(crate::projects::root_of(store, project_id)?.join(DIR).join(FILE))
-}
+const COMMANDS: List = List { file: "commands.json", field: Some("commands"), key: "id", dirs: true };
 
 pub fn read(store: &SharedStore, project_id: &str) -> Result<Vec<ProjectCommand>, String> {
-    let path = file_path(store, project_id)?;
-    match std::fs::read_to_string(&path) {
-        Ok(raw) => serde_json::from_str::<CommandFile>(&raw)
-            .map(|f| f.commands)
-            .map_err(|e| format!("commands.json illisible : {e}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(format!("lecture impossible : {e}")),
-    }
+    layout::read(&crate::projects::root_of(store, project_id)?, &COMMANDS)
 }
 
 /// One parameter's value, checked against its declaration, as the text that

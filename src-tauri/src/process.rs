@@ -51,7 +51,7 @@ fn existing(root: &Path, rel: &str) -> Result<Option<PathBuf>, String> {
 
 /// Un nom de tâche devient un dossier **et une branche** : rien d'autre que des
 /// lettres, des chiffres et des tirets.
-fn plain(name: &str) -> bool {
+pub(crate) fn plain(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('-')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
@@ -269,7 +269,7 @@ pub fn process_worktree(
     worktree(&root_of(&store, &project_id)?, &repo, &folder, &branch, &from)
 }
 
-fn worktree(root: &Path, repo: &str, folder: &str, branch: &str, from: &str) -> Result<bool, String> {
+pub(crate) fn worktree(root: &Path, repo: &str, folder: &str, branch: &str, from: &str) -> Result<bool, String> {
     let repo = inside(root, repo)?;
     let target = inside(root, folder)?;
     if branch.starts_with('-') || from.starts_with('-') {

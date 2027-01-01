@@ -298,6 +298,10 @@ fn find_plain(places: &Places, raw: &str) -> Option<PathBuf> {
     if places.cwd != places.root {
         bases.push(&places.root);
     }
+    let repo = crate::layout::Layout::of(&places.root).repo_dir();
+    if !bases.contains(&&repo) {
+        bases.push(&repo);
+    }
     for base in bases {
         for dir in IMAGE_DIRS {
             search(&base.join(dir), &wanted, SEARCH_DEPTH, &mut left, &mut found);

@@ -7,10 +7,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::jsonfile;
+use crate::layout::{self, List};
 use crate::projects::SharedStore;
 
-const FILE: &str = "links.json";
+const LIST: List = List { file: "links.json", field: None, key: "id", dirs: false };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,17 +20,13 @@ pub struct Link {
     pub url: String,
 }
 
-fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
-    jsonfile::path_in(store, project_id, FILE)
-}
-
-/// Lire, modifier, réécrire — sous le verrou du fichier. Voir `jsonfile`.
+/// Lire, modifier, réécrire — sous le verrou du fichier. Voir `layout`.
 fn update(
     store: &SharedStore,
     project_id: &str,
     f: impl FnOnce(&mut Vec<Link>) -> bool,
 ) -> Result<Vec<Link>, String> {
-    jsonfile::update(&path(store, project_id)?, f)
+    layout::update(&crate::projects::root_of(store, project_id)?, &LIST, f)
 }
 
 /// Une adresse sans schéma est presque toujours une adresse web qu'on a tapée
@@ -47,8 +43,8 @@ fn clean_url(url: &str) -> String {
 
 #[tauri::command(async)]
 pub fn links_list(store: tauri::State<'_, SharedStore>, project_id: String) -> Vec<Link> {
-    path(&store, &project_id)
-        .map(|p| jsonfile::read(&p))
+    crate::projects::root_of(&store, &project_id)
+        .and_then(|root| layout::read(&root, &LIST))
         .unwrap_or_default()
 }
 

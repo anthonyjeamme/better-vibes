@@ -27,6 +27,7 @@ use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Manager};
 
 use crate::held::held;
+use crate::layout::Layout;
 use crate::projects::SharedStore;
 
 const DIR: &str = ".better-vibes";
@@ -171,7 +172,7 @@ fn read_all(root: &Path, dir: &Path, depth: usize, out: &mut String) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let ours = dir.starts_with(root.join(DIR));
+    let ours = dir.starts_with(root.join(DIR)) || dir.starts_with(Layout::of(root).shared_dir());
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();

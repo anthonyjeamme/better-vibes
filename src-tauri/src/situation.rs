@@ -165,6 +165,34 @@ pub fn build(app: &AppHandle, project_id: &str, conversation: &str) -> String {
             p.name,
             p.path.display()
         ));
+        let at = crate::layout::Layout::of(&p.path);
+        if at.split() {
+            let repo = &at.repo;
+            // L'agent est lancé dans le conteneur : il ne lit pas de lui-même
+            // les consignes que le dépôt porte.
+            let rules: Vec<String> = ["CLAUDE.md", "AGENTS.md"]
+                .iter()
+                .filter(|f| at.repo_dir().join(f).is_file())
+                .map(|f| format!("{repo}/{f}"))
+                .collect();
+            out.push_str(&format!(
+                "Ce dossier n'est pas un dépôt : il contient le dépôt git, {repo}/, et ses\n\
+                 worktrees, {}/. La config partagée avec l'équipe (services, commandes,\n\
+                 tâches, agents) est dans {repo}/.better-vibes/ ; celle de l'humain (notes,\n\
+                 captures, réglages) est dans .better-vibes/, hors de git, et l'emporte.\n",
+                at.worktrees
+            ));
+            if !rules.is_empty() {
+                out.push_str(&format!("Les consignes du dépôt sont à lire avant d'y travailler : {}.\n", rules.join(", ")));
+            }
+            out.push('\n');
+        }
+        if at.repo_dir().join(".git").exists() {
+            out.push_str(
+                "Un worktree se crée par l'outil `worktree_create`, jamais par `git worktree\n\
+                 add` ni par l'outil du moteur : il irait se poser ailleurs.\n\n",
+            );
+        }
     }
 
     // --- the vocabulary

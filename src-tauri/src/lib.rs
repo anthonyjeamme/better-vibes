@@ -25,6 +25,7 @@ mod envfiles;
 mod files;
 mod fsx;
 mod icon;
+mod worktrees;
 mod inboxes;
 mod git;
 mod gate;
@@ -32,6 +33,7 @@ mod tunnel;
 mod held;
 mod jobs;
 mod jsonfile;
+mod layout;
 mod keepalive;
 mod link;
 mod links;
@@ -39,6 +41,7 @@ mod favicons;
 mod mcp;
 mod mcpconf;
 mod mem;
+mod migrate;
 mod notes;
 mod plan;
 mod prefs;
@@ -519,6 +522,9 @@ pub fn run() {
             process::process_files,
             process::process_claim,
             process::process_worktree,
+            worktrees::worktrees_list,
+            migrate::migration_plan,
+            migrate::migration_run,
             process::process_port,
             process::process_lease,
             process::process_release,

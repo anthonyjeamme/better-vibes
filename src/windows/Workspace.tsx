@@ -40,6 +40,7 @@ import FileTree from "../components/FileTree";
 import Modal from "../components/Modal";
 import Quota from "../components/Quota";
 import Services from "../components/Services";
+import Worktrees from "../components/Worktrees";
 import Links from "../components/Links";
 import Threads from "../components/Threads";
 import Inbox from "../components/Inbox";
@@ -1414,7 +1415,12 @@ export default function Workspace({
   const panel = (id: PanelId) => {
     switch (id) {
       case "services":
-        return <Services projectId={projectId} />;
+        return (
+          <>
+            <Services projectId={projectId} />
+            <Worktrees projectId={projectId} refreshKey={gitKey} onMoved={() => setGitKey((k) => k + 1)} />
+          </>
+        );
       case "git":
         return <Git projectId={projectId} refreshKey={gitKey} />;
       case "deploys":

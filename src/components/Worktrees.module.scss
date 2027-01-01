@@ -1,0 +1,180 @@
+// Même colonne que les services, même titre, mêmes blocs : ce qui change, c'est
+// ce qu'on y lit.
+.Worktrees {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+
+.foldName {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+
+  &:hover {
+    color: var(--text-muted);
+  }
+}
+
+.tool {
+  margin: -6px 0;
+  width: 22px;
+  height: 22px;
+}
+
+.tree {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-1);
+
+  &.gone {
+    opacity: 0.6;
+  }
+}
+
+// Un nom de worktree est souvent long, et la colonne étroite : on coupe, le
+// chemin entier est dans l'infobulle.
+.name,
+.branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+
+  svg {
+    flex: 0 0 auto;
+    color: var(--text-faint);
+  }
+
+  span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.name {
+  font-size: 12px;
+
+  em {
+    flex: 0 0 auto;
+    margin-left: auto;
+    font-size: 10.5px;
+    font-style: normal;
+    color: var(--text-faint);
+  }
+}
+
+.branch {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+
+  &.work {
+    color: var(--text);
+  }
+
+  &.warn {
+    color: var(--warn);
+  }
+}
+
+.error {
+  margin: 0;
+  font-size: 11px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.tidy {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12.5px;
+
+  p {
+    margin: 0;
+    color: var(--text-muted);
+  }
+
+  .error {
+    color: var(--danger);
+  }
+}
+
+.moves {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    overflow-wrap: anywhere;
+  }
+
+  li span:last-child {
+    color: var(--text-muted);
+  }
+}
+
+.blockers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  strong {
+    font-weight: 600;
+    color: var(--warn);
+  }
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}

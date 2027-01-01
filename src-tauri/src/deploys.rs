@@ -71,10 +71,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::held::held;
+use crate::layout::{self, List};
 use crate::projects::SharedStore;
 
-const DIR: &str = ".better-vibes";
-const FILE: &str = "deploys.json";
 const KEYS_FILE: &str = "deploy-keys.json";
 
 /// Une cible : « ce projet livre ça, là ».
@@ -313,22 +312,14 @@ fn clip(mut out: String, max: usize, said: &str) -> String {
 
 // ------------------------------------------------------------------- cibles
 
-fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
-    let root = held(&store)
-        .get(project_id)
-        .map(|p| p.path)
-        .ok_or_else(|| format!("unknown project: {project_id}"))?;
-    Ok(root.join(DIR).join(FILE))
-}
+const TARGETS: List = List { file: "deploys.json", field: None, key: "id", dirs: false };
 
 /// Les cibles du projet. `pub` parce que le serveur MCP en a besoin : c'est
 /// dans cette liste qu'un agent choisit ce qu'il surveille, et il n'y a pas de
 /// seconde source.
 pub fn load(store: &SharedStore, project_id: &str) -> Vec<Target> {
-    let list = path(store, project_id)
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|raw| serde_json::from_str::<Vec<Target>>(&raw).ok())
+    let list = crate::projects::root_of(store, project_id)
+        .and_then(|root| layout::read(&root, &TARGETS))
         .unwrap_or_default();
     expand(list)
 }
@@ -602,12 +593,7 @@ pub fn deploys_write(
         .filter(|t| !t.id.is_empty() && !t.provider.is_empty() && !t.project.is_empty())
         .collect();
 
-    let p = path(&store, &project_id)?;
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create: {e}"))?;
-    }
-    let body = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
-    crate::fsx::write_atomic(&p, body).map_err(|e| format!("cannot write: {e}"))?;
+    layout::write(&crate::projects::root_of(&store, &project_id)?, &TARGETS, &list)?;
     Ok(list)
 }
 

@@ -21,6 +21,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::layout::Layout;
 use crate::projects::SharedStore;
 
 const DIR: &str = ".better-vibes";
@@ -87,10 +88,6 @@ fn not(b: &bool) -> bool {
 struct Doc {
     #[serde(default)]
     mcp_servers: BTreeMap<String, Entry>,
-}
-
-fn path(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    Ok(crate::projects::root_of(store, project_id)?.join(DIR).join(FILE))
 }
 
 /// Un nom qui puisse préfixer des outils : lettres, chiffres, tiret, souligné.
@@ -204,8 +201,28 @@ fn render(servers: &[Server]) -> Result<String, String> {
 }
 
 pub fn load(store: &SharedStore, project_id: &str) -> Result<Vec<Server>, String> {
-    let p = path(store, project_id)?;
-    parse(&std::fs::read_to_string(&p).unwrap_or_default())
+    let (shared, mine) = layers(store, project_id)?;
+    Ok(merged(shared, mine))
+}
+
+/// Les serveurs du dépôt et ceux du poste. Projet à l'ancienne : tout est dans
+/// les seconds.
+fn layers(store: &SharedStore, project_id: &str) -> Result<(Vec<Server>, Vec<Server>), String> {
+    let at = Layout::of(&crate::projects::root_of(store, project_id)?);
+    let read = |p: PathBuf| parse(&std::fs::read_to_string(p).unwrap_or_default());
+    Ok((
+        if at.split() { read(at.shared_dir().join(FILE))? } else { Vec::new() },
+        read(at.personal_dir().join(FILE))?,
+    ))
+}
+
+/// Une entrée du poste remplace celle du dépôt en entier : mêler l'adresse de
+/// l'une et les clés de l'autre enverrait un secret au mauvais serveur.
+fn merged(shared: Vec<Server>, mine: Vec<Server>) -> Vec<Server> {
+    let mut out: Vec<Server> =
+        shared.into_iter().filter(|s| !mine.iter().any(|m| m.name == s.name)).chain(mine.iter().cloned()).collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
 }
 
 /// Ce qu'on passe à l'agent à l'ouverture d'une session, quel que soit son
@@ -461,9 +478,9 @@ pub fn mcp_servers_write(
     project_id: String,
     servers: Vec<Server>,
 ) -> Result<Vec<Server>, String> {
-    let p = path(&store, &project_id)?;
+    let at = Layout::of(&crate::projects::root_of(&store, &project_id)?);
     // Relecture avant écriture : on ne remplace pas ce qu'on n'a pas su lire.
-    parse(&std::fs::read_to_string(&p).unwrap_or_default())?;
+    let (shared, mine) = layers(&store, &project_id)?;
 
     let mut clean: Vec<Server> = Vec::new();
     for s in servers {
@@ -503,11 +520,26 @@ pub fn mcp_servers_write(
         });
     }
 
-    let body = render(&clean)?;
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("création impossible : {e}"))?;
+    let put = |dir: PathBuf, before: &[Server], after: &[Server]| -> Result<(), String> {
+        if before == after {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| format!("création impossible : {e}"))?;
+        crate::fsx::write_atomic(dir.join(FILE), render(after)?).map_err(|e| format!("écriture impossible : {e}"))
+    };
+    if at.split() {
+        // Chacun retourne dans son fichier ; un nouveau va au dépôt.
+        let (here, there): (Vec<Server>, Vec<Server>) =
+            clean.iter().cloned().partition(|s| mine.iter().any(|m| m.name == s.name));
+        let listed = |s: &&Server| clean.iter().any(|c| c.name == s.name);
+        let covered = shared.iter().filter(|s| mine.iter().any(|m| m.name == s.name)).filter(listed).cloned();
+        let mut there: Vec<Server> = there.into_iter().chain(covered).collect();
+        there.sort_by(|a, b| a.name.cmp(&b.name));
+        put(at.shared_dir(), &shared, &there)?;
+        put(at.personal_dir(), &mine, &here)?;
+    } else {
+        put(at.personal_dir(), &mine, &clean)?;
     }
-    crate::fsx::write_atomic(&p, body).map_err(|e| format!("écriture impossible : {e}"))?;
 
     // Après l'écriture seulement : une liste qu'on n'a pas su poser n'a rien
     // changé, et il n'y a rien à rejouer.

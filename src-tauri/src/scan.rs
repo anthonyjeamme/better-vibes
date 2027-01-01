@@ -667,6 +667,19 @@ fn unique_ids(services: &mut [Service]) {
 ///
 /// Proposes, decides nothing: the list goes back to the interface and the human
 /// promotes what they keep (§1).
+/// Ce que le projet sait lancer, relatif à sa racine. Dans un conteneur, on ne
+/// lit que le dépôt : chaque worktree reproposerait les mêmes services.
+pub fn project(root: &Path) -> Vec<Service> {
+    let at = crate::layout::Layout::of(root);
+    let mut out = scan(&at.repo_dir());
+    if at.split() {
+        for s in &mut out {
+            s.dir = format!("{}/{}", at.repo, s.dir).trim_end_matches('/').to_string();
+        }
+    }
+    out
+}
+
 pub fn scan(root: &Path) -> Vec<Service> {
     /* Les installations en tête, et ce n'est pas de la hiérarchie : c'est
        l'ordre dans lequel on s'en sert. Un dépôt qu'on vient de cloner n'a

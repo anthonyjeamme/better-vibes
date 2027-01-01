@@ -52,13 +52,9 @@ pub struct Domain {
     pub note: String,
 }
 
-fn dir(store: &SharedStore, project_id: &str) -> Option<PathBuf> {
-    Some(
-        held(&store)
-            .get(project_id)?
-            .path
-            .join(".better-vibes"),
-    )
+fn file(store: &SharedStore, project_id: &str) -> Option<PathBuf> {
+    let root = held(store).get(project_id)?.path;
+    Some(crate::layout::Layout::of(&root).item("domains.json"))
 }
 
 /// The declared identifiers, and nothing else.
@@ -67,10 +63,10 @@ fn dir(store: &SharedStore, project_id: &str) -> Option<PathBuf> {
 /// Returns an empty list when the project declares none — that isn't a missing
 /// configuration, it's the default state.
 pub fn ids(store: &SharedStore, project_id: &str) -> Vec<String> {
-    let Some(dir) = dir(store, project_id) else {
+    let Some(path) = file(store, project_id) else {
         return Vec::new();
     };
-    std::fs::read_to_string(dir.join("domains.json"))
+    std::fs::read_to_string(path)
         .ok()
         .and_then(|raw| serde_json::from_str::<DomainsFile>(&raw).ok())
         .map(|f| f.domains.into_iter().map(|d| d.id).collect())
@@ -82,11 +78,11 @@ pub fn domains_read(
     store: tauri::State<'_, SharedStore>,
     project_id: String,
 ) -> Result<Vec<Domain>, String> {
-    let Some(dir) = dir(&store, &project_id) else {
+    let Some(path) = file(&store, &project_id) else {
         return Err(format!("unknown project: {project_id}"));
     };
 
-    let raw = match std::fs::read_to_string(dir.join("domains.json")) {
+    let raw = match std::fs::read_to_string(path) {
         Ok(s) => s,
         // No declared domains: that isn't an error, it's a project that doesn't
         // need any yet. A domain is earned.

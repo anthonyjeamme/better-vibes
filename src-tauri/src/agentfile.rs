@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::held::held;
+use crate::layout::Layout;
 use crate::mcpconf::Server;
 use crate::projects::SharedStore;
 
@@ -177,21 +178,26 @@ pub fn parse_sources(raw: &str) -> Result<Vec<Source>, String> {
 }
 
 pub fn sources(root: &Path) -> Result<Vec<Source>, String> {
-    parse_sources(&std::fs::read_to_string(root.join(SOURCES)).unwrap_or_default())
+    parse_sources(&std::fs::read_to_string(Layout::of(root).item("sources.json")).unwrap_or_default())
+}
+
+/// Le dossier des fiches : celui du dépôt, quand le projet en contient un.
+pub fn folder(root: &Path) -> PathBuf {
+    Layout::of(root).item("agents")
 }
 
 pub fn load(root: &Path, id: &str) -> Result<Card, String> {
     if !plain(id) {
         return Err(format!("nom de fiche invalide : {id}"));
     }
-    let raw = std::fs::read_to_string(root.join(DIR).join(format!("{id}.md")))
+    let raw = std::fs::read_to_string(folder(root).join(format!("{id}.md")))
         .map_err(|_| format!("{DIR}/{id}.md n'existe pas"))?;
     parse(id, &raw).map_err(|e| format!("{DIR}/{id}.md : {e}"))
 }
 
 /// Les fiches du projet, dans l'ordre des noms ; `Err` pour celles qui ne se lisent pas.
 pub fn all(root: &Path) -> Vec<Result<Card, String>> {
-    let mut ids: Vec<String> = std::fs::read_dir(root.join(DIR))
+    let mut ids: Vec<String> = std::fs::read_dir(folder(root))
         .into_iter()
         .flatten()
         .flatten()

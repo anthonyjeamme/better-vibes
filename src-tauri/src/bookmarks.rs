@@ -12,10 +12,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::jsonfile;
+use crate::layout::{self, List};
 use crate::projects::SharedStore;
 
-const FILE: &str = "bookmarks.json";
+const LIST: List = List { file: "bookmarks.json", field: None, key: "url", dirs: false };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {
@@ -26,23 +26,19 @@ pub struct Bookmark {
     pub title: String,
 }
 
-fn path(store: &SharedStore, project_id: &str) -> Result<std::path::PathBuf, String> {
-    jsonfile::path_in(store, project_id, FILE)
-}
-
 fn load(store: &SharedStore, project_id: &str) -> Vec<Bookmark> {
-    path(store, project_id)
-        .map(|p| jsonfile::read(&p))
+    crate::projects::root_of(store, project_id)
+        .and_then(|root| layout::read(&root, &LIST))
         .unwrap_or_default()
 }
 
-/// Lire, modifier, réécrire — sous le verrou du fichier. Voir `jsonfile`.
+/// Lire, modifier, réécrire — sous le verrou du fichier. Voir `layout`.
 fn update(
     store: &SharedStore,
     project_id: &str,
     f: impl FnOnce(&mut Vec<Bookmark>) -> bool,
 ) -> Result<Vec<Bookmark>, String> {
-    jsonfile::update(&path(store, project_id)?, f)
+    layout::update(&crate::projects::root_of(store, project_id)?, &LIST, f)
 }
 
 /// Two addresses point at the same bookmark if everything but the anchor

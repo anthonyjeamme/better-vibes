@@ -34,7 +34,6 @@ use serde::{Deserialize, Serialize};
 use crate::projects::SharedStore;
 use crate::held::held;
 
-const DIR: &str = ".better-vibes";
 const SUB: &str = "tasks";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,7 +325,7 @@ pub const NATURES: [&str; 3] = ["bug", "feature", "chore"];
 // -------------------------------------------------------------------- file
 
 fn dir(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    Ok(crate::projects::root_of(store, project_id)?.join(DIR).join(SUB))
+    Ok(crate::layout::Layout::of(&crate::projects::root_of(store, project_id)?).item(SUB))
 }
 
 fn render(task: &Task) -> String {

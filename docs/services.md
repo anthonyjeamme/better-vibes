@@ -6,7 +6,8 @@ together.
 Code: `src-tauri/src/services.rs` (the supervisor), `src-tauri/src/mcp.rs` (the
 agent's access), `src-tauri/src/acp.rs` (the dam),
 `src/components/Services.tsx`. Definitions in
-`<project>/.better-vibes/services.json`, versioned with the project (§6).
+`.better-vibes/services.json`, versioned with the project (§6) — in the
+repository when the project is a container, see `structure.md`.
 
 ---
 

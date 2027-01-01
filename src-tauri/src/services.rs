@@ -4,8 +4,9 @@
 //! owns the processes, their ports, their logs and their state. An agent never
 //! starts a server itself: it asks here.
 //!
-//! Service definitions live in `<project>/.better-vibes/services.json`, so
-//! versioned with the project (§6). Run state, on the other hand, is in memory:
+//! Service definitions live in `.better-vibes/services.json`, in the repository
+//! (§6), with this machine's own on top when the project is a container
+//! (`layout.rs`). Run state, on the other hand, is in memory:
 //! what is running is not repository data.
 
 use std::collections::HashMap;
@@ -20,6 +21,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::projects::SharedStore;
 use crate::held::held;
+use crate::layout::{self, List};
 
 const DIR: &str = ".better-vibes";
 const FILE: &str = "services.json";
@@ -108,12 +110,6 @@ pub struct Service {
     /// serialisations nobody could explain.
     #[serde(default)]
     pub locks: Vec<String>,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub struct ServiceFile {
-    #[serde(default)]
-    pub services: Vec<Service>,
 }
 
 /// Run state, returned to the interface.
@@ -359,23 +355,14 @@ fn key(project_id: &str, service_id: &str) -> String {
     format!("{project_id}:{service_id}")
 }
 
-fn file_path(store: &SharedStore, project_id: &str) -> Result<PathBuf, String> {
-    Ok(crate::projects::root_of(store, project_id)?.join(DIR).join(FILE))
-}
+pub const SERVICES: List = List { file: FILE, field: Some("services"), key: "id", dirs: true };
 
 // -------------------------------------------------------------- definition
 
 /// Internal read, callable from another module — the command is only a
 /// facade over it.
 pub fn read(store: &SharedStore, project_id: &str) -> Result<Vec<Service>, String> {
-    let path = file_path(store, project_id)?;
-    match std::fs::read_to_string(&path) {
-        Ok(raw) => serde_json::from_str::<ServiceFile>(&raw)
-            .map(|f| f.services)
-            .map_err(|e| format!("services.json is unreadable: {e}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(format!("cannot read: {e}")),
-    }
+    layout::read(&crate::projects::root_of(store, project_id)?, &SERVICES)
 }
 
 /// **`async` est obligatoire, et c'est le journal du 9 septembre qui l'impose.**
@@ -409,13 +396,7 @@ pub fn services_write(
     project_id: String,
     services: Vec<Service>,
 ) -> Result<(), String> {
-    let path = file_path(&store, &project_id)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create: {e}"))?;
-    }
-    let raw = serde_json::to_string_pretty(&ServiceFile { services })
-        .map_err(|e| format!("cannot serialise: {e}"))?;
-    crate::fsx::write_atomic(&path, raw).map_err(|e| format!("cannot write: {e}"))
+    layout::write(&crate::projects::root_of(&store, &project_id)?, &SERVICES, &services)
 }
 
 // ----------------------------------------------------------------- analysis
@@ -443,7 +424,7 @@ pub async fn services_analyze(
     project_id: String,
 ) -> Result<Vec<Service>, String> {
     let root = crate::projects::root_of(&store, &project_id)?;
-    tauri::async_runtime::spawn_blocking(move || crate::scan::scan(&root))
+    tauri::async_runtime::spawn_blocking(move || crate::scan::project(&root))
         .await
         .map_err(|e| format!("analysis interrupted: {e}"))
 }

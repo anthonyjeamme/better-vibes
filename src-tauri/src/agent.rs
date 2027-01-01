@@ -2400,6 +2400,25 @@ pub fn agent_reset(
     forget_session(&app, &key, &dir);
 }
 
+/// Combien de conversations de ce projet ont un tour en cours.
+pub fn busy_in(app: &AppHandle, project_id: &str) -> usize {
+    let prefix = format!("{project_id}/");
+    held(&app.state::<AgentState>().0).keys().filter_map(|k| k.strip_prefix(&prefix)).filter(|c| is_turning(c)).count()
+}
+
+/// Ferme les agents au repos d'un projet : ils tiennent son dossier ouvert, et
+/// un agent n'est qu'un cache — son fil le rouvre au prochain message.
+pub fn rest_in(app: &AppHandle, project_id: &str) {
+    let prefix = format!("{project_id}/");
+    held(&app.state::<AgentState>().0).retain(|k, a| {
+        let idle = k.strip_prefix(&prefix).is_some_and(|c| !is_turning(c));
+        if idle {
+            a.session.kill_now();
+        }
+        !idle
+    });
+}
+
 /// Called when the application closes: no agent outlives it.
 pub fn shutdown(state: &AgentState) {
     for (_, agent) in held(&state.0).drain() {

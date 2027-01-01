@@ -479,6 +479,24 @@ fn all_tools() -> Value {
             }
         },
         {
+            "name": "worktrees_list",
+            "description": "Les worktrees du projet : chemin, branche, fichiers modifiés, commits non poussés, et ceux qui ne sont pas à leur place.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "worktree_create",
+            "description": "Crée un worktree à sa place dans le projet, sur une branche du même nom, et rend son chemin. Toujours par ici plutôt que `git worktree add` ou l'outil du moteur, qui le posent ailleurs.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "nom du dossier et de la branche : lettres sans accent, chiffres, tirets" },
+                    "from": { "type": "string", "description": "branche ou commit de départ ; vide = celui du dépôt" },
+                    "repo": { "type": "string", "description": "le dépôt, si le projet en a plusieurs" }
+                },
+                "required": ["name"], "additionalProperties": false
+            }
+        },
+        {
             "name": "service_stop",
             "description": "Arrête un service et tout son arbre de processus.",
             "inputSchema": {
@@ -1699,6 +1717,19 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
         // proposes, the human decides. What is checked here is only what would
         // make the question pointless — a repository that doesn't exist, or
         // has nothing to push — so the human is never asked for nothing.
+        "worktrees_list" => {
+            let root = crate::projects::root_of(&store, project_id)?;
+            let all = crate::worktrees::list(&root)?;
+            Ok(text_result(serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?))
+        }
+
+        "worktree_create" => {
+            let root = crate::projects::root_of(&store, project_id)?;
+            let said = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let folder = crate::worktrees::create(&root, &said("name"), &said("from"), &said("repo"))?;
+            Ok(text_result(format!("Créé : {} (branche {}).", root.join(&folder).display(), said("name"))))
+        }
+
         "push" => {
             let root = crate::projects::root_of(&store, project_id)?;
             let wanted = args
