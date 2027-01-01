@@ -16,6 +16,7 @@ import Preferences from "./components/Preferences";
 import Technique from "./components/Technique";
 import TitleBar from "./components/TitleBar";
 import ViewSwitch from "./components/ViewSwitch";
+import CrewStatus from "./components/CrewStatus";
 import Launcher from "./windows/Launcher";
 import Preview from "./windows/Preview";
 import Workspace from "./windows/Workspace";
@@ -173,7 +174,14 @@ export default function App() {
             <PreviewTabs projectId={route.projectId} />
           ) : undefined
         }
-        view={route.kind === "project" ? <ViewSwitch projectId={route.projectId} /> : undefined}
+        view={
+          route.kind === "project" ? (
+            <>
+              <CrewStatus projectId={route.projectId} />
+              <ViewSwitch projectId={route.projectId} />
+            </>
+          ) : undefined
+        }
         right={route.kind === "project" ? <PanelPicker /> : undefined}
       />
 

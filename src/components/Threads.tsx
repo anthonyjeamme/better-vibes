@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Thermometer } from "lucide-react";
+import { isCrew } from "../lib/crew";
 import getClassName from "../lib/classname";
 import { locale, useT } from "../i18n";
 import { useAgentStream, usageOf } from "../store/agentStream";
@@ -116,7 +117,7 @@ export default function Threads({ projectId }: { projectId: string }) {
    */
   useEffect(() => {
     void invoke<Conv[]>("conversations_list", { projectId })
-      .then((l) => setList(l.filter((c) => !c.kind && !c.pending)))
+      .then((l) => setList(l.filter((c) => !c.kind && !c.pending && !isCrew(c.id))))
       .catch(() => setList([]));
   }, [projectId, now]);
 

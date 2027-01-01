@@ -438,7 +438,7 @@ function Card({
 export default function ConvGrid({
   projectId,
   tiles,
-  opened,
+  sheet: current,
   attention,
   cold,
   stale,
@@ -452,7 +452,9 @@ export default function ConvGrid({
 }: {
   projectId: string;
   tiles: Tile[];
-  opened: string | null;
+  /** Ce qu'on regarde par-dessus — pas toujours une tuile : un fichier ouvert
+   *  depuis l'arbre, la conversation d'un agent autonome. */
+  sheet: Tile | null;
   attention: Record<string, Reason>;
   cold: ReadonlySet<string>;
   /** Plus d'un jour sans servir. */
@@ -466,6 +468,7 @@ export default function ConvGrid({
   threads: ReactNode;
 }) {
   const t = useT();
+  const opened = current?.id ?? null;
   const [project, setProject] = useState("");
   useEffect(() => {
     void ipc.getProject(projectId).then((p) => setProject(p?.name ?? ""));
@@ -483,7 +486,6 @@ export default function ConvGrid({
     return () => document.removeEventListener("keydown", esc);
   }, [opened, onClose]);
 
-  const current = tiles.find((x) => x.id === opened) ?? null;
   const remembered = useRemembered(projectId);
   const { runs, asks } = useProcesses(projectId);
 

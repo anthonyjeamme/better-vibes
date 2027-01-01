@@ -1358,6 +1358,12 @@ const fr: Partial_<Catalogue> = {
     linkNote: "Appeler ce lien fait partir le tour tout de suite, ou à la fin de celui en cours. Il reste valable jusqu'à ce que tu le révoques ; sans boucle en cours ou better-vibes fermé, l'appel est refusé. Garde-le secret : il suffit à lancer l'agent.",
   },
 
+  crew: {
+    title: "Agents autonomes",
+    busy: "Agents autonomes : {count} au travail",
+    archive: "Archiver celles qui ont fini ({count})",
+  },
+
   grid: {
     columns: "Colonnes",
     grid: "Grille",

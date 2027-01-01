@@ -512,6 +512,17 @@ pub fn list(app: &AppHandle, project: &str) -> Result<Vec<Value>, String> {
     })
 }
 
+/// Tous les fils d'un projet, pour l'indicateur de la barre de titre.
+#[tauri::command(async)]
+pub fn crew_list(app: AppHandle, project_id: String) -> Result<Vec<Value>, String> {
+    with(&app, false, |c| {
+        c.iter()
+            .filter(|(_, m)| m.project == project_id)
+            .map(|(id, m)| json!({ "conversation": id, "state": m.state, "asked": m.asked, "started": m.started }))
+            .collect()
+    })
+}
+
 pub fn root(app: &AppHandle, project: &str) -> Result<PathBuf, String> {
     crate::projects::root_of(&app.state::<SharedStore>(), project)
 }

@@ -3,6 +3,10 @@
 Un agent autonome part seul quand une source surveillée a du nouveau. Il ouvre
 une conversation Better Vibes ordinaire, visible au PC et au téléphone.
 
+Au PC, elle ne se pose pas parmi les autres : un seul indicateur, dans la barre
+de titre, dit combien travaillent et les ouvre. Elle ne prend une carte que si
+l'agent attend une réponse. Au téléphone, elle est dans la liste.
+
 Rien ne se règle par l'interface, sauf les clés : Claude écrit les fichiers à la
 demande de l'humain, puis appelle l'outil `agent_submit`, et l'humain valide.
 

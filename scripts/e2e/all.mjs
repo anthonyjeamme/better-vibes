@@ -21,6 +21,7 @@ const benches = [
   ["scripts/e2e/split.e2e.cjs"],
   ["scripts/e2e/process.e2e.cjs"],
   ["scripts/e2e/grid.e2e.cjs"],
+  ["scripts/e2e/quiet.e2e.cjs"],
   ["scripts/e2e/embed.e2e.cjs", ...agent],
   ["scripts/e2e/images.e2e.cjs"],
   ["scripts/e2e/browser.e2e.cjs", ...agent],

@@ -1363,6 +1363,12 @@ const en = {
     linkNote: "Calling this link sends the turn right away, or at the end of the running one. It stays valid until you revoke it; with no loop running or better-vibes closed, the call is refused. Keep it secret: it is enough to start the agent.",
   },
 
+  crew: {
+    title: "Autonomous agents",
+    busy: "Autonomous agents: {count} working",
+    archive: "Archive the finished ones ({count})",
+  },
+
   grid: {
     columns: "Columns",
     grid: "Grid",

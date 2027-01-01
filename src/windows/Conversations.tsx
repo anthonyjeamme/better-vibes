@@ -85,6 +85,8 @@ import { useOpenDoc } from "../store/openDoc";
 import { openTaskTab, useOpenTaskTab } from "../store/openTaskTab";
 import Document from "../components/Document";
 import ConvGrid from "./ConvGrid";
+import { isCrew } from "../lib/crew";
+import { useCrew } from "../store/crewWatch";
 import { leaveWork, useConvView } from "../store/convView";
 import Chantiers from "../components/Chantiers";
 import styles from "./Conversations.module.scss";
@@ -2233,7 +2235,27 @@ export default function Conversations({
   const [every, setList] = useState<Conversation[]>([]);
   // Les conversations d'étape d'un process ne sont pas des onglets : la vue de
   // leur tâche les montre. `setList`, lui, garde la liste entière.
-  const list = useMemo(() => every.filter((c) => !isTalk(c.id)), [every]);
+  // Celles des agents autonomes se lisent depuis la barre de titre
+  // (`CrewStatus`) : ici, seulement celle qu'on a demandé à voir, ou qui attend
+  // une réponse.
+  const crew = useCrew(projectId);
+  const [summoned, setSummoned] = useState<ReadonlySet<string>>(new Set());
+  const waiting = useMemo(
+    () => new Set(crew.filter((c) => c.is === "waits").map((c) => c.id)),
+    [crew]
+  );
+  const list = useMemo(
+    () =>
+      every.filter(
+        (c) =>
+          !isTalk(c.id) && (!isCrew(c.id) || summoned.has(c.id) || waiting.has(c.id))
+      ),
+    [every, summoned, waiting]
+  );
+  const unsummon = (ids: string[]) =>
+    setSummoned((s) => new Set([...s].filter((id) => !ids.includes(id))));
+  /** Fermer celle d'un agent qui n'attend rien : elle retourne en fond. */
+  const background = (id: string) => isCrew(id) && !waiting.has(id);
 
   /**
    * En grille, la conversation ouverte par-dessus — `null` : on regarde les
@@ -2248,7 +2270,41 @@ export default function Conversations({
   const reveal = useCallback((id: string) => {
     if (viewRef.current === "grid") setOpened(id);
   }, []);
-  const closeGrid = useCallback(() => setOpened(null), []);
+  const closeGrid = useCallback(() => {
+    setOpened(null);
+    setSummoned(new Set());
+  }, []);
+
+  /**
+   * **En grille, un fichier se regarde et se referme** : ni tuile, ni ligne dans
+   * le fichier des conversations. Ouvrir dix fichiers ne laisse rien derrière.
+   *
+   * Refermé, il reste monté un instant : l'éditeur enregistre au repos de la
+   * frappe (`Pad`), et le démonter aussitôt perdrait les derniers mots.
+   */
+  const [peeks, setPeeks] = useState<Conversation[]>([]);
+  const peekDoc = useCallback(
+    (path: string, name: string) => {
+      const was = peeks.find((p) => p.doc === path);
+      const id = was?.id ?? freshId();
+      if (!was) {
+        setPeeks((l) => [
+          ...l,
+          { id, title: name, pane: id, pending: false, color: "", kind: "doc", doc: path, parent: "", keep: false },
+        ]);
+      }
+      setOpened(id);
+    },
+    [peeks]
+  );
+  useEffect(() => {
+    if (peeks.every((p) => p.id === opened)) return;
+    const timer = setTimeout(
+      () => setPeeks((l) => l.filter((p) => p.id === opened)),
+      2000
+    );
+    return () => clearTimeout(timer);
+  }, [peeks, opened]);
 
   /**
    * **Fermer un enchaînement arrête ce qu'il a envoyé**, et on le dit avant.
@@ -2512,6 +2568,12 @@ export default function Conversations({
           reveal(already.id);
           return;
         }
+        if (viewRef.current === "grid") {
+          setList((l) => l.filter((c) => c.id !== id));
+          void invoke("conversation_delete", { projectId, id }).catch(() => {});
+          peekDoc(doc.path, doc.name);
+          return;
+        }
         setList((l) =>
           l.map((c) =>
             c.id === id
@@ -2592,7 +2654,7 @@ export default function Conversations({
       setList((l) => l.map((c) => (c.id === id ? { ...c, pending: false } : c)));
       void invoke("conversation_ready", { projectId, id }).catch(() => {});
     },
-    [projectId, list]
+    [projectId, list, peekDoc]
   );
 
   // A mode that opens on emptiness asks for a gesture before it serves: there is
@@ -2807,13 +2869,16 @@ export default function Conversations({
       (id: string) => {
         // Une conversation d'étape s'ouvre dans la vue de sa tâche.
         const run = isTalk(id) ? runOfTalk(projectId, id) : undefined;
-        const found = list.find((c) => (run ? c.kind === "process" && c.doc === run : c.id === id));
+        const found = (isCrew(id) ? every : list).find((c) =>
+          run ? c.kind === "process" && c.doc === run : c.id === id
+        );
         if (found) {
+          if (isCrew(id)) setSummoned((s) => new Set(s).add(id));
           setActive((a) => ({ ...a, [paneOf(found)]: found.id }));
           reveal(found.id);
         }
       },
-      [projectId, list, reveal]
+      [projectId, every, list, reveal]
     )
   );
 
@@ -2847,6 +2912,7 @@ export default function Conversations({
               reveal(already.id);
               return;
             }
+            if (viewRef.current === "grid") return peekDoc(doc.path, doc.name);
             const here = list.find((c) => c.id === active[paneOf(c)]);
             const id = freshId();
             const fresh: Conversation = {
@@ -2887,7 +2953,7 @@ export default function Conversations({
           // seul, surtout pas pour dire non.
           .catch(() => {});
       },
-      [projectId, list, active, reveal]
+      [projectId, list, active, reveal, peekDoc]
     )
   );
 
@@ -3281,14 +3347,16 @@ export default function Conversations({
         void invoke("conversation_archive", { projectId, id }).catch(() => {});
       }
     };
-    const shown = opened && list.some((c) => c.id === opened) ? opened : null;
+    const mounted = [...list, ...peeks];
+    const sheet = mounted.find((c) => c.id === opened) ?? null;
     return (
       <>
         {alerts}
         <ConvGrid
           projectId={projectId}
-          tiles={list}
-          opened={shown}
+          // Un document gardé en onglet reste dans les colonnes.
+          tiles={list.filter((c) => c.kind !== "doc" && !background(c.id))}
+          sheet={sheet}
           attention={attention}
           cold={cold}
           stale={stale}
@@ -3303,12 +3371,12 @@ export default function Conversations({
               () => drop(id)
             )
           }
-          threads={list.map((c) => (
+          threads={mounted.map((c) => (
             <Thread
               key={c.id}
               projectId={projectId}
               conv={c}
-              visible={c.id === shown}
+              visible={c === sheet}
               pending={c.pending}
               onRename={(title) => rename(c.id, title)}
               onChoose={(resume, kind, doc, dir) =>
@@ -3425,8 +3493,11 @@ export default function Conversations({
           void invoke("conversation_move", { projectId, id, to }).catch(() => {});
         };
 
-        const closePane = (tabs: Conversation[]) =>
-          guard(tabs, () => dropPane(tabs));
+        const closePane = (all: Conversation[]) => {
+          unsummon(all.map((c) => c.id));
+          const tabs = all.filter((c) => !background(c.id));
+          if (tabs.length > 0) guard(tabs, () => dropPane(tabs));
+        };
         const dropPane = (tabs: Conversation[]) => {
           const ids = new Set(tabs.map((t) => t.id));
           setList((l) => l.filter((c) => !ids.has(c.id)));
@@ -3439,7 +3510,7 @@ export default function Conversations({
         };
 
         const remove = (id: string) =>
-          guard(
+          background(id) ? unsummon([id]) : guard(
             list.filter((c) => c.id === id),
             () => drop(id)
           );

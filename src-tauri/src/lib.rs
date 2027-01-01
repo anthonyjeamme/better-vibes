@@ -449,6 +449,7 @@ pub fn run() {
             captures::capture_shot,
             captures::capture_delete,
             conversations::conversations_list,
+            crew::crew_list,
             conversations::conversations_archived,
             conversations::conversation_archive,
             conversations::conversation_unarchive,
