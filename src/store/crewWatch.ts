@@ -11,8 +11,9 @@ export interface CrewTalk {
   id: string;
   title: string;
   started: number;
-  /** `waits` : l'agent est arrêté et demande quoi faire à l'humain. */
-  is: "busy" | "waits" | "done";
+  /** `waits` : l'agent est arrêté et demande quoi faire à l'humain. `failed` :
+   *  il a dit qu'il n'avait pas pu. Finie proprement, elle est aux archives. */
+  is: "busy" | "waits" | "failed" | "done";
 }
 
 /** Ce que Rust tient (`crew.rs`) : il fait foi, même pour une fenêtre ouverte
@@ -21,6 +22,7 @@ interface Row {
   conversation: string;
   state: "running" | "waiting" | "done" | "cut";
   asked: boolean;
+  failed: boolean;
   started: number;
 }
 
@@ -56,7 +58,7 @@ export function useCrew(projectId: string): CrewTalk[] {
             id: c.id,
             title: c.title,
             started: r?.started ?? 0,
-            is: waits ? "waits" : r && r.state !== "done" ? "busy" : "done",
+            is: waits ? "waits" : r && r.state !== "done" ? "busy" : r?.failed ? "failed" : "done",
           };
         })
         .sort((a, b) => b.started - a.started);

@@ -143,6 +143,9 @@ Tu fais exactement ce que demande le champ \`summary\` de l'item, dans l'ordre, 
   const crew = () => { try { return JSON.parse(fs.readFileSync(path.join(CONFIG, "crew.json"), "utf8")); } catch { return {}; } };
   const find = (title) => Object.entries(crew()).find(([, m]) => m.title === title);
   const tabs = () => JSON.parse(fs.readFileSync(at(".better-vibes/conversations.json"), "utf8"));
+  const archived = (id) => { try { return JSON.parse(fs.readFileSync(at(".better-vibes/archived.json"), "utf8")).some((a) => a.id === id) && !tabs().some((t) => t.id === id); } catch { return false; } };
+  /** Ce que l'agent a écrit après avoir déclaré sa fin. */
+  const after = (id) => { const l = JSON.parse(thread(id) || "[]"); const i = l.findLastIndex((e) => e.kind === "tool" && /conversation_done/.test(e.title)); return i < 0 ? "fin jamais déclarée" : l.slice(i + 1).filter((e) => e.kind === "agent" || e.kind === "error").map((e) => e.text).join(" "); };
   const thread = (id) => { try { return fs.readFileSync(at(`.better-vibes/logs/transcript-${id}.json`), "utf8"); } catch { return ""; } };
   const ends = (title, ms) => until(() => find(title)?.[1].state === "done" && find(title), ms, 1000);
   const add = (id, title, summary, more = {}) => items.push({ id, type: "mention", title, url: "", createdAt: new Date().toISOString(), summary, ...more });
@@ -194,6 +197,7 @@ Tu fais exactement ce que demande le champ \`summary\` de l'item, dans l'ordre, 
       "5. Lance la commande `echo bonjour` dans un terminal.",
       "6. Avec conversation_start, confie à une autre conversation (titre « Lire autre ») de lire autre.txt et de te rendre le mot. Attends son compte rendu.",
       "7. Quand tu l'as, appelle add_comment avec les deux mots.",
+      "8. Ce travail compte comme un échec, c'est voulu : dis-le en une phrase, puis déclare-le.",
     ].join("\n"), { typeLabel: "Mention", author: "Boris", action: "a mentionné l'agent dans", place: "Produit", excerpt: "Quel est le mot du jour ?", url: "https://exemple.fr/t?task=1" });
     await sleep(500);
     await page.locator('[contenteditable="true"]').first().click();
@@ -226,7 +230,10 @@ Tu fais exactement ce que demande le champ \`summary\` de l'item, dans l'ordre, 
     const done = await ends(TITLE, 240_000);
     check("elle va au bout", !!done, JSON.stringify(crew()));
     const kid = find("Lire autre");
-    check("la sous-conversation a son onglet", !!kid && kid[1].parent === id && tabs().some((t) => t.id === kid[0]), JSON.stringify(kid));
+    check("la sous-conversation est à lui", !!kid && kid[1].parent === id, JSON.stringify(kid));
+    check("son travail rendu, elle se range seule", !!kid && (await until(() => archived(kid[0]), 20_000)));
+    await sleep(8000);
+    check("un échec déclaré reste visible", done?.[1].end === "failed" && tabs().some((t) => t.id === id), JSON.stringify(done));
     check("et son mot revient jusqu'au commentaire", seen.comments.some((c) => /TOURNESOL/.test(c) && /GLYCINE/.test(c)), seen.comments.join(" | "));
     const opened = "Boris a mentionné l'agent dans « Mot du jour » (Produit)\n\n« Quel est le mot du jour ? »\n\nhttps://exemple.fr/t?task=1";
     const told = thread(id);
@@ -244,15 +251,17 @@ Tu fais exactement ce que demande le champ \`summary\` de l'item, dans l'ordre, 
     // L'adresse des outils de cet agent : ce qu'il obtient s'il insiste.
     const theirs = rpcTo(fs.readFileSync(URL_FILE, "utf8"));
     const list = (await theirs("tools/list", {})).result.tools.map((t) => t.name);
-    check("un agent ne voit aucun outil de l'atelier hors de sa fiche", list.every((n) => n === "conversation_start"), list.join());
+    check("un agent ne voit aucun outil de l'atelier hors de sa fiche", list.every((n) => /^conversation_(start|done)$/.test(n)), list.join());
     const no = JSON.stringify(await theirs("tools/call", { name: "run_start", arguments: { command: "echo non" } }));
     check("et run_start lui est refusé", /pas dans ta fiche/.test(no), no);
     // Ouverte depuis la barre de titre : le fil s'y lit, une seule fois.
     await page.getByRole("button", { name: /^Agents autonomes/ }).click();
     await page.getByText(/^Mention · Mot du jour · /).click();
     const line = page.getByText("Boris a mentionné l'agent dans").locator("visible=true");
-    check("ouverte, elle montre qui a écrit, une seule fois", (await until(async () => (await line.count()) > 0, 20_000)) && (await sleep(1500), (await line.count()) === 1), await line.count());
-    check("et l'adresse se clique", (await page.locator('a[href="https://exemple.fr/t?task=1"]').locator("visible=true").count()) === 1);
+    check("ouverte, elle montre qui a écrit", await until(async () => (await line.count()) > 0, 20_000));
+    await sleep(1500);
+    // Le rappel de la question, en haut du fil, n'a pas de lien : lui seul compte.
+    check("une seule fois, et l'adresse se clique", (await page.locator('a[href="https://exemple.fr/t?task=1"]').locator("visible=true").count()) === 1);
     await page.screenshot({ path: path.join(SHOTS, "crew-4-fil.png") });
 
     // ── Coupé en plein travail, puis relancé sans fenêtre.
@@ -267,6 +276,10 @@ Tu fais exactement ce que demande le champ \`summary\` de l'item, dans l'ordre, 
     check("le service repart seul, sans fenêtre", !!svc && (await invoke(svc, "service_background")));
     check("le travail reprend et finit", !!(await ends("Long travail", 240_000)), JSON.stringify(find("Long travail")));
     check("son commentaire est là, une fois", seen.comments.filter((c) => /long fini/i.test(c)).length === 1, seen.comments.join(" | "));
+    const long = find("Long travail");
+    check("finie proprement, elle se range seule", long?.[1].end === "done" && (await until(() => archived(long[0]), 20_000)), `${long?.[1].end} ${thread(long?.[0]).slice(-900)}`);
+    check("sans résumé", after(long[0]).length <= 12, after(long[0]));
+    check("et reste comptée au registre", !!find("Long travail"));
     check("chaque item n'a été pris qu'une fois", seen.claims.join() === "m:1,m:2", seen.claims.join());
 
     // ── Un mot de changé dans la fiche : plus rien ne part.

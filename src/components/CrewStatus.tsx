@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
-import { Archive, Bot, Check, CircleHelp, LoaderCircle } from "lucide-react";
+import { Archive, Bot, Check, CircleHelp, LoaderCircle, TriangleAlert } from "lucide-react";
 import getClassName from "../lib/classname";
 import { locale, useT } from "../i18n";
 import { streamOf } from "../store/agentStream";
@@ -33,8 +33,10 @@ export default function CrewStatus({ projectId }: { projectId: string }) {
   const t = useT();
   const talks = useCrew(projectId);
   const busy = talks.filter((c) => c.is === "busy").length;
-  const waits = talks.some((c) => c.is === "waits");
-  const done = talks.filter((c) => c.is === "done");
+  const waits = talks.some((c) => c.is === "waits" || c.is === "failed");
+  // Celles qui ont fini proprement se rangent seules : restent les échecs, et
+  // celles que l'agent ou l'humain n'a pas closes.
+  const done = talks.filter((c) => c.is === "done" || c.is === "failed");
 
   const archive = async (gone: CrewTalk[]) => {
     for (const c of gone) {
@@ -49,6 +51,7 @@ export default function CrewStatus({ projectId }: { projectId: string }) {
   const icon = (c: CrewTalk) => {
     const p = { size: 13, strokeWidth: 1.75 };
     if (c.is === "busy") return <LoaderCircle {...p} {...cn("spin")} />;
+    if (c.is === "failed") return <TriangleAlert {...p} />;
     return c.is === "waits" ? <CircleHelp {...p} /> : <Check {...p} />;
   };
   const items: ContextMenuItem[] = talks.slice(0, SHOWN).map((c) => ({

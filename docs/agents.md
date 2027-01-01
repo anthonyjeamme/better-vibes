@@ -7,6 +7,10 @@ Au PC, elle ne se pose pas parmi les autres : un seul indicateur, dans la barre
 de titre, dit combien travaillent et les ouvre. Elle ne prend une carte que si
 l'agent attend une réponse. Au téléphone, elle est dans la liste.
 
+Finie proprement, elle part seule aux archives, où elle reste lisible. Restent
+visibles : un échec, une conversation où l'humain a écrit, une fin que l'agent
+n'a pas déclarée. L'indicateur signale les échecs et sait archiver le reste.
+
 Rien ne se règle par l'interface, sauf les clés : Claude écrit les fichiers à la
 demande de l'humain, puis appelle l'outil `agent_submit`, et l'humain valide.
 
@@ -113,6 +117,17 @@ et écrit partout.
 `conversation_start` lui ouvre une sous-conversation visible : trois à la fois,
 jamais plus d'outils que lui, et elle n'en ouvre pas d'autre. Son dernier message
 revient à l'agent.
+
+## Finir
+
+Le résultat d'un agent est ce qu'il produit avec ses outils : un commentaire, un
+fichier. Il n'écrit pas de résumé, seulement « Terminé. » (sans aucun texte, le
+moteur lui réclamerait une réponse). Il appelle `conversation_done`, ou
+`conversation_done` avec `failed` après une phrase sur ce qui a bloqué. Better
+Vibes le lui dit à chaque tour : rien à mettre dans la fiche. Une
+sous-conversation, elle, finit par le texte rendu à l'agent.
+
+Une conversation rangée compte toujours dans `maxPerDay`.
 
 ## Rester debout
 

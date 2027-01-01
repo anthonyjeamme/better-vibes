@@ -1121,7 +1121,7 @@ struct AppHost {
 impl Host for AppHost {
     fn turn_started(&self, spontaneous: bool) {
         turn_began(&self.conversation);
-        crate::crew::turn_started(&self.app, &self.conversation);
+        crate::crew::turn_started(&self.app, &self.conversation, spontaneous);
         let _ = self.app.emit("agent://turn-start", json!({
             "conversation": self.conversation, "spontaneous": spontaneous
         }));
@@ -1129,8 +1129,9 @@ impl Host for AppHost {
 
     fn turn_finished(&self, outcome: &agents::TurnOutcome, text: &str, spontaneous: bool) {
         let remaining = turn_ended(&self.conversation);
+        let mut declared = false;
         if remaining == 0 {
-            crate::crew::turn_finished(&self.app, &self.conversation, outcome.is_ok(), text);
+            declared = crate::crew::turn_finished(&self.app, &self.conversation, outcome.is_ok(), text);
             self.app.state::<crate::mcp::McpServer>().release_turn(&self.conversation);
             crate::browser::finished(&self.app, &self.conversation, false);
         }
@@ -1138,6 +1139,8 @@ impl Host for AppHost {
             Ok(done) => json!({
                 "ok": true, "stopReason": done.stop_reason, "usage": done.usage,
             }),
+            // L'agent avait déjà déclaré sa fin : rien à relancer, rien à signaler.
+            Err(_) if declared => json!({ "ok": true }),
             Err(e) => json!({ "ok": false, "error": e }),
         };
         payload["text"] = json!(text);
@@ -2118,11 +2121,17 @@ pub async fn agent_respond_permission(
 /// Returns `{ outcome: "injected" | "promptRequired" }` — the caller decides.
 #[tauri::command]
 pub async fn agent_steer(
+    app: AppHandle,
     state: tauri::State<'_, AgentState>,
     project_id: String,
     conversation: String,
     text: String,
+    // Écrit par une personne, pas par l'atelier.
+    human: Option<bool>,
 ) -> Result<Value, String> {
+    if human == Some(true) {
+        crate::crew::spoken(&app, &conversation);
+    }
     let session = session_in(&state, &format!("{project_id}/{conversation}"))?;
     let steered = tauri::async_runtime::spawn_blocking(move || session.steer(&text))
         .await

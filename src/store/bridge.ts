@@ -844,7 +844,7 @@ async function handle(r: Request, claimed = false): Promise<boolean | void> {
     await follow(l.project, conversation);
     const steered =
       running.has(conversation) &&
-      (await invoke<unknown>("agent_steer", { projectId: l.project, conversation, text: told })
+      (await invoke<unknown>("agent_steer", { projectId: l.project, conversation, text: told, human: true })
         .then((r) => JSON.stringify(r).includes("injected"))
         .catch(() => false));
     await emit("agent://said", {

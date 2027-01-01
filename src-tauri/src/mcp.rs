@@ -431,7 +431,7 @@ fn tools(
                 n if n.starts_with("deploy") => with_deploys,
                 "slack_reply" => with_slack,
                 n if n.starts_with("process") => with_processes,
-                "conversation_start" => false,
+                "conversation_start" | "conversation_done" => false,
                 n if n.starts_with("agent") => !chief,
                 n if n.starts_with("browser") => crate::cdp::available(),
                 _ => true,
@@ -627,6 +627,17 @@ fn all_tools() -> Value {
                     "tools": { "type": "array", "items": { "type": "string" }, "description": "moins d'outils que toi ; sans ce champ, les mêmes" }
                 },
                 "required": ["title", "brief"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "conversation_done",
+            "description": "Déclare ton travail terminé. À appeler en dernier, une fois le résultat produit ; réponds ensuite seulement « Terminé. », sans résumé : la conversation se range seule. Avec `failed`, elle reste sous les yeux de l'humain.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "failed": { "type": "boolean", "description": "vrai si le résultat attendu n'existe pas ; dis d'abord en une phrase ce qui a bloqué" }
+                },
+                "additionalProperties": false
             }
         },
         {
@@ -1281,7 +1292,7 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
     let project_id = caller.project_id.as_str();
     match crate::crew::member(app, &caller.conversation)? {
         Some(m) if !m.may_call(name) => return Err(format!("« {name} » n'est pas dans ta fiche.")),
-        None if name == "conversation_start" => return Err("cet outil est celui d'un agent autonome".into()),
+        None if matches!(name, "conversation_start" | "conversation_done") => return Err("cet outil est celui d'un agent autonome".into()),
         _ => {}
     }
     let store = app.state::<SharedStore>();
@@ -1766,6 +1777,7 @@ fn call_tool(app: &AppHandle, caller: &Caller, name: &str, args: Value) -> Resul
 
         // --- les agents autonomes
         "conversation_start" => Ok(text_result(crate::crew::start_child(app, &caller.conversation, &args)?)),
+        "conversation_done" => Ok(text_result(crate::crew::declare(app, &caller.conversation, &args)?)),
 
         "agent_submit" => {
             let id = args.get("agent").and_then(Value::as_str).ok_or("paramètre `agent` manquant")?;

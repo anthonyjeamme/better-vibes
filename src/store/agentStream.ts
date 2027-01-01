@@ -2283,6 +2283,7 @@ export function streamOf(key: string) {
             projectId,
             conversation: key,
             text,
+            human: true,
           });
           if (res?.outcome === "injected") {
             said(key, { text, steering: true });

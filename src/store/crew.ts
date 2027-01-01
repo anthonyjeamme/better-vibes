@@ -9,11 +9,11 @@ import { remote } from "./remote";
  *
  * Tout se décide côté Rust (`crew.rs`) : quand partir, avec quels outils, quand
  * relancer. Ici, les trois gestes qui demandent une page : ouvrir le fil et lui
- * dire son premier message, lui en dire un autre, ou seulement le montrer. La
+ * dire son premier message, lui en dire un autre, le montrer ou le ranger. La
  * fenêtre de service les fait, jamais une fenêtre qu'on peut fermer.
  */
 export interface CrewAct {
-  action: "crew-open" | "crew-say" | "crew-show";
+  action: "crew-open" | "crew-say" | "crew-show" | "crew-file";
   conversation: string;
   title: string;
   model?: string;
@@ -40,8 +40,19 @@ async function show(projectId: string, a: CrewAct) {
   await remote.sync().catch((e) => console.warn("[crew] sync", e));
 }
 
+/** Finie : aux archives, où elle reste lisible. Déjà fermée par l'humain : rien. */
+async function file(projectId: string, { conversation: id }: CrewAct) {
+  const open = await invoke<{ id: string }[]>("conversations_list", { projectId });
+  if (!open.some((c) => c.id === id)) return;
+  await streamOf(id).stop();
+  await invoke("conversation_archive", { projectId, id });
+  await emit("conversations://changed", { projectId });
+  await remote.sync().catch((e) => console.warn("[crew] sync", e));
+}
+
 export async function crewAct(projectId: string, a: CrewAct): Promise<void> {
   if (a.action === "crew-show") return show(projectId, a);
+  if (a.action === "crew-file") return file(projectId, a);
   if (a.action === "crew-say") {
     await show(projectId, a);
     return deliver(projectId, a.conversation, a.text, a.by ?? "");
