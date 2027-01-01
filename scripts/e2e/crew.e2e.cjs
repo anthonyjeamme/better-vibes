@@ -265,7 +265,7 @@ Tu fais exactement ce que demande le champ \`summary\` de l'item, dans l'ordre, 
     await page.screenshot({ path: path.join(SHOTS, "crew-4-fil.png") });
 
     // ── Coupé en plein travail, puis relancé sans fenêtre.
-    add("m:2", "Long travail", "Lis mot.txt, puis écris un texte de 1500 mots sur les tournesols dans ta réponse, puis appelle add_comment avec « long fini ».");
+    add("m:2", "Long travail", "Lis mot.txt, puis appelle add_comment une fois, avec un texte de 1500 mots sur les tournesols qui finit par « long fini ».");
     check("un second item part", await until(() => find("Long travail")?.[1].state === "running" && !find("Long travail")[1].first, 120_000, 300));
     await sleep(3000);
     sweep();
