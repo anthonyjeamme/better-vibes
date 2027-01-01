@@ -28,4 +28,10 @@
 .text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+
+  a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
 }

@@ -55,14 +55,44 @@ Une source ne réveille qu'un agent : le premier par nom de fichier.
 
 - `GET <url>/inbox?since=<date ISO>` →
   `{ "hasNew": true, "items": [{ "id", "type", "title", "url", "createdAt", "summary"? }] }`.
-  Les champs en plus sont transmis à l'agent. Une réponse peut être coupée, les
-  plus anciens d'abord.
+  Une réponse peut être coupée, les plus anciens d'abord.
 - `POST <url>/claim` avec `{ "id" }` → `{ "claimed": true }`. Déjà pris :
   `{ "claimed": false }`, 404, 409 ou 410.
 
 Un même `id` peut revenir avec un `createdAt` plus récent : c'est un nouveau
 travail. En panne, les essais s'espacent jusqu'à 30 minutes ; au bout de
 30 minutes, une conversation prévient l'humain.
+
+### Ce que l'humain en lit
+
+Better Vibes ne sait pas ce qu'une source surveille : les mots viennent d'elle.
+Tous ces champs sont facultatifs ; ce qui manque ne s'affiche pas.
+
+| Champ | Ce que c'est | Tâches | Mail | Panne |
+|---|---|---|---|---|
+| `typeLabel` | le type, pour une personne | Mention | Mail | Panne |
+| `author` | qui, par son nom ; absent si inconnu | Boris | Anna | |
+| `action` | ce qu'il a fait, suivi du titre | a mentionné l'agent dans | a écrit | |
+| `place` | ce qui le contient : tableau, canal, boîte, serveur | Produit | contact@ | Production |
+| `excerpt` | l'extrait, lisible, sans marqueur ni balise ; à défaut, `summary` | | | |
+
+La conversation s'appelle `<typeLabel> · <title>`. Son premier message :
+
+```
+Boris a mentionné l'agent dans « Outils d'accueil » (Produit)
+
+« Peut-on déjà trier les fiches par date ? »
+
+https://exemple.fr/tableau?task=12
+```
+
+Sans `author` ou sans `action`, la première ligne devient
+`Panne : « API » (Production)`. Tout est du texte : ni Markdown ni HTML. Le lien
+ne s'affiche qu'en http ou https. Les longueurs sont coupées : 60 caractères
+pour le titre dans l'onglet, 600 pour l'extrait.
+
+L'agent, lui, reçoit l'item entier, champs inconnus compris, après ses
+instructions. Elles ne s'affichent pas dans le fil.
 
 ## L'accord
 

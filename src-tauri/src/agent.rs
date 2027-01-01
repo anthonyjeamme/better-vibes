@@ -1810,6 +1810,21 @@ pub fn transcript_read(
         .unwrap_or_else(|| json!([]))
 }
 
+/// Les fils d'agents autonomes que le service a déjà écrits.
+static CREW_PEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// **Le fil d'un agent autonome appartient au service**, qui l'a ouvert : la
+/// fenêtre projet ne le monte pas, et l'attendre le laisserait sans personne
+/// pour l'écrire. `None` : le service ne le suit pas (relancé depuis), la règle
+/// commune décide.
+fn crew_pen(kept: &mut HashSet<String>, service: bool, conversation: &str) -> Option<bool> {
+    if service {
+        kept.insert(conversation.to_string());
+        return Some(true);
+    }
+    kept.contains(conversation).then_some(false)
+}
+
 /// **Un seul stylo par fil.** Deux webviews suivent parfois la même
 /// conversation — la fenêtre projet affiche `main` pendant que l'aperçu la
 /// pilote — et chacune tenait sa copie du déroulé : en fin de tour, les deux
@@ -1817,7 +1832,14 @@ pub fn transcript_read(
 /// divergent. Le fil appartient à sa fenêtre projet ; une autre fenêtre
 /// n'écrit que si celle-là n'existe pas. On ne peut pas interdire à l'aperçu
 /// de *suivre* le fil — c'est son travail — mais on lui retire le stylo.
-fn holds_pen(app: &AppHandle, label: &str, project_id: &str) -> bool {
+fn holds_pen(app: &AppHandle, label: &str, project_id: &str, conversation: &str) -> bool {
+    if crate::crew::is_member(conversation) {
+        let mut kept = held(&CREW_PEN);
+        let kept = kept.get_or_insert_with(HashSet::new);
+        if let Some(yes) = crew_pen(kept, label == crate::service::LABEL, conversation) {
+            return yes;
+        }
+    }
     // Le service suit les fils que personne n'a ouverts — un message du
     // téléphone sur un poste sans fenêtre. Dès qu'une fenêtre montre le
     // projet, c'est elle qui écrit.
@@ -1843,7 +1865,9 @@ pub fn transcript_write(
     via_client: Option<String>,
 ) {
     let label = via_client.unwrap_or_else(|| window.label().to_string());
-    if !holds_pen(&app, &label, &project_id) {
+    // Vider un fil se fait de la fenêtre qui le montre, qui que soit son stylo.
+    let emptied = entries.as_array().is_some_and(Vec::is_empty);
+    if !emptied && !holds_pen(&app, &label, &project_id, &conversation) {
         return;
     }
     if let Some(p) = transcript_path(&store, &project_id, &conversation) {
@@ -2420,6 +2444,16 @@ mod tests {
     use std::time::Instant;
     use std::sync::atomic::AtomicI64;
     use std::sync::mpsc::sync_channel;
+
+    #[test]
+    fn le_fil_d_un_agent_est_ecrit_par_qui_le_suit() {
+        let mut kept = HashSet::new();
+        // Le service ne l'a pas encore écrit : la règle commune décide.
+        assert_eq!(crew_pen(&mut kept, false, "amycrdqf87doo"), None);
+        assert_eq!(crew_pen(&mut kept, true, "amycrdqf87doo"), Some(true));
+        assert_eq!(crew_pen(&mut kept, false, "amycrdqf87doo"), Some(false));
+        assert_eq!(crew_pen(&mut kept, false, "aautrefil0000"), None);
+    }
 
     #[test]
     fn une_confirmation_se_repond_oui_un_champ_libre_non() {

@@ -1,10 +1,30 @@
 import { useMemo, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import getClassName from "../lib/classname";
+import { splitLinks } from "../lib/links";
 import { parseRefs } from "../lib/refs";
 import Ref from "./Ref";
 import styles from "./Said.module.scss";
 
 const cn = getClassName(styles);
+
+const linked = (text: string, key: number): ReactNode[] =>
+  splitLinks(text).map((p, i) =>
+    p.href ? (
+      <a
+        key={`${key}-${i}`}
+        href={p.href}
+        onClick={(e) => {
+          e.preventDefault();
+          void invoke("open_external", { url: p.href }).catch((err) => console.error("open_external", p.href, err));
+        }}
+      >
+        {p.text}
+      </a>
+    ) : (
+      p.text
+    )
+  );
 
 /** A blank that only separated a paragraph from an image isn't prose. */
 function trimEdges(parts: ReactNode[]): ReactNode[] {
@@ -92,9 +112,8 @@ export default function Said({
     // neither. Anything else reopens a paragraph.
     if (n.kind === "text" && row.length > 0 && !n.text.trim()) return;
     flushRow();
-    para.push(
-      n.kind === "text" ? n.text : <Ref key={i} path={n.path} block={false} />
-    );
+    if (n.kind === "text") para.push(...linked(n.text, i));
+    else para.push(<Ref key={i} path={n.path} block={false} />);
   });
   flushPara();
   flushRow();

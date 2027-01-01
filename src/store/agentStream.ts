@@ -15,6 +15,7 @@ import {
 } from "../agentIpc";
 import { translate } from "../i18n";
 import { subscribe } from "../lib/subscribe";
+import { isCrew } from "../lib/crew";
 import { COLD_TTL } from "../lib/compactRule";
 import { planSpent } from "./plan";
 import { CatchUp } from "../lib/catchUp";
@@ -1717,6 +1718,13 @@ function wire(): Promise<unknown> {
       // We save at the end of a turn, not on every chunk: one write per turn is
       // enough, and the stream stays fluid.
       void persist(key, stateOf(key).entries);
+
+      // Le fil d'un agent autonome qu'on n'a pas ouvert ici : le service vient
+      // de l'écrire. En garder une copie la montrerait en double à l'ouverture,
+      // devant celle du disque.
+      if (inFlight === 0 && isCrew(key) && !projects.has(key)) {
+        set(key, { entries: [], turnStart: 0, dropped: 0, trimmed: false });
+      }
     })
   );
 
@@ -1900,7 +1908,10 @@ export function streamOf(key: string) {
       await wire();
       projects.set(key, projectId);
       const st = stateOf(key);
-      if (st.status === "ready" || st.status === "busy") return;
+      // Le fil d'un agent autonome a pu tourner sans être ouvert ici : il a l'air
+      // prêt, et rien n'en a été relu.
+      const unread = isCrew(key) && !loaded.has(key);
+      if (!unread && (st.status === "ready" || st.status === "busy")) return;
       set(key, { status: "starting", error: null, failed: false });
       try {
         const info = await agentIpc.start(projectId, key);
@@ -2057,6 +2068,8 @@ export function streamOf(key: string) {
       opts: {
         echo?: boolean;
         echoText?: string;
+        /** Pas la personne de ce poste : son nom, affiché avec le message. */
+        by?: string;
         steering?: boolean;
         /**
          * The command, when it is one. Its presence implies `bare`: it goes out
@@ -2106,6 +2119,7 @@ export function streamOf(key: string) {
         // A task sends a technical prompt; we show the human request.
         said(key, {
           text: opts.echoText ?? text,
+          by: opts.by,
           steering: opts.steering,
           command: opts.command,
         });

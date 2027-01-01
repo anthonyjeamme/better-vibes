@@ -18,6 +18,8 @@ export interface CrewAct {
   title: string;
   model?: string;
   text: string;
+  /** À l'ouverture : ce que l'humain lit à la place de `text`. */
+  said?: string;
   /** Le nom de l'agent, affiché avec ce qu'on lui dit. */
   by?: string;
 }
@@ -62,5 +64,5 @@ export async function crewAct(projectId: string, a: CrewAct): Promise<void> {
     await show(projectId, a);
   }
   // Rendu dès que c'est parti : un tour peut durer une heure.
-  void stream.prompt(a.text, { echoText: a.title }).catch((e) => console.error("[crew]", e));
+  void stream.prompt(a.text, { echoText: a.said || a.title, by: a.by }).catch((e) => console.error("[crew]", e));
 }

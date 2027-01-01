@@ -936,6 +936,12 @@ button {
   overflow-wrap: anywhere;
 }
 
+.msg.user .bubble a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .msg.user.steering .bubble {
   border-style: dashed;
 }

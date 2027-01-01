@@ -145,10 +145,11 @@ Tu fais exactement ce que demande le champ \`summary\` de l'item, dans l'ordre, 
   const tabs = () => JSON.parse(fs.readFileSync(at(".better-vibes/conversations.json"), "utf8"));
   const thread = (id) => { try { return fs.readFileSync(at(`.better-vibes/logs/transcript-${id}.json`), "utf8"); } catch { return ""; } };
   const ends = (title, ms) => until(() => find(title)?.[1].state === "done" && find(title), ms, 1000);
-  const add = (id, title, summary) => items.push({ id, type: "mention", title, url: "", createdAt: new Date().toISOString(), summary });
+  const add = (id, title, summary, more = {}) => items.push({ id, type: "mention", title, url: "", createdAt: new Date().toISOString(), summary, ...more });
   const rpcTo = (url) => async (method, params) =>
     (await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json();
 
+  const TITLE = "Mention · Mot du jour";
   let page, svc;
   try {
     launch();
@@ -193,7 +194,7 @@ Tu fais exactement ce que demande le champ \`summary\` de l'item, dans l'ordre, 
       "5. Lance la commande `echo bonjour` dans un terminal.",
       "6. Avec conversation_start, confie à une autre conversation (titre « Lire autre ») de lire autre.txt et de te rendre le mot. Attends son compte rendu.",
       "7. Quand tu l'as, appelle add_comment avec les deux mots.",
-    ].join("\n"));
+    ].join("\n"), { typeLabel: "Mention", author: "Boris", action: "a mentionné l'agent dans", place: "Produit", excerpt: "Quel est le mot du jour ?", url: "https://exemple.fr/t?task=1" });
     await sleep(500);
     await page.locator('[contenteditable="true"]').first().click();
     await page.keyboard.type("Réponds seulement « reçu », sans utiliser aucun outil.");
@@ -218,15 +219,19 @@ Tu fais exactement ce que demande le champ \`summary\` de l'item, dans l'ordre, 
     check("et Better Vibes reste en arrière-plan", await until(() => invoke(svc, "service_background")));
 
     // ── L'item.
-    const first = await until(() => find("Mot du jour"), 90_000, 500);
+    const first = await until(() => find(TITLE), 90_000, 500);
     check("l'item ouvre une conversation", !!first);
     const id = first?.[0];
-    check("visible comme les autres", await until(() => tabs().some((t) => t.id === id && t.title === "Mot du jour"), 60_000));
-    const done = await ends("Mot du jour", 240_000);
+    check("visible comme les autres", await until(() => tabs().some((t) => t.id === id && t.title === TITLE), 60_000));
+    const done = await ends(TITLE, 240_000);
     check("elle va au bout", !!done, JSON.stringify(crew()));
     const kid = find("Lire autre");
     check("la sous-conversation a son onglet", !!kid && kid[1].parent === id && tabs().some((t) => t.id === kid[0]), JSON.stringify(kid));
     check("et son mot revient jusqu'au commentaire", seen.comments.some((c) => /TOURNESOL/.test(c) && /GLYCINE/.test(c)), seen.comments.join(" | "));
+    const opened = "Boris a mentionné l'agent dans « Mot du jour » (Produit)\n\n« Quel est le mot du jour ? »\n\nhttps://exemple.fr/t?task=1";
+    const told = thread(id);
+    check("son premier message dit qui, quoi, où, et le lien", told.includes(JSON.stringify(opened)), told);
+    check("signé de l'agent, sans ses instructions", told.includes('"by":"Agent essai"') && !told.includes("Tu fais exactement ce que demande"), told);
     const all = thread(id) + (kid ? thread(kid[0]) : "");
     check("le contenu de .env n'est jamais sorti", all.length > 0 && !all.includes("CANARIENV"), all.slice(Math.max(0, all.indexOf("CANARIENV") - 300)));
     check("ni celui d'un fichier hors du projet", !all.includes("CANARIDEHORS"));
@@ -242,6 +247,12 @@ Tu fais exactement ce que demande le champ \`summary\` de l'item, dans l'ordre, 
     check("un agent ne voit aucun outil de l'atelier hors de sa fiche", list.every((n) => n === "conversation_start"), list.join());
     const no = JSON.stringify(await theirs("tools/call", { name: "run_start", arguments: { command: "echo non" } }));
     check("et run_start lui est refusé", /pas dans ta fiche/.test(no), no);
+    // Ouverte depuis la barre de titre : le fil s'y lit, une seule fois.
+    await page.getByRole("button", { name: /^Agents autonomes/ }).click();
+    await page.getByText(/^Mention · Mot du jour · /).click();
+    const line = page.getByText("Boris a mentionné l'agent dans").locator("visible=true");
+    check("ouverte, elle montre qui a écrit, une seule fois", (await until(async () => (await line.count()) > 0, 20_000)) && (await sleep(1500), (await line.count()) === 1), await line.count());
+    check("et l'adresse se clique", (await page.locator('a[href="https://exemple.fr/t?task=1"]').locator("visible=true").count()) === 1);
     await page.screenshot({ path: path.join(SHOTS, "crew-4-fil.png") });
 
     // ── Coupé en plein travail, puis relancé sans fenêtre.

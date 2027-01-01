@@ -3,7 +3,8 @@
 //! Toute source parle le même contrat :
 //!
 //! - `GET <url>/inbox?since=<date>` → `{ hasNew, items?: [{ id, type, title,
-//!   url, createdAt, summary? }] }` ;
+//!   url, createdAt, summary? }] }`, plus de quoi le dire à l'humain
+//!   (`crew::opening`, `docs/agents.md`) ;
 //! - `POST <url>/claim` `{ id }` → l'item est pris, il ne revient plus. Déjà
 //!   pris : 409, ou `{ claimed: false }`.
 //!
@@ -204,8 +205,7 @@ fn one(app: &AppHandle, project: &str, w: &Whole, s: &Source) -> Result<(), Stri
             keep(&b)?;
         }
         let q = &b.queue[0];
-        let title = crew::short(q.item["title"].as_str().unwrap_or(&w.card.name), 60);
-        crew::enlist(app, project, &q.conversation, w, &title, crew::first_prompt(&w.card.instructions, &s.name, &q.item))?;
+        crew::enlist(app, project, &q.conversation, w, &q.item, crew::first_prompt(&w.card.instructions, &s.name, &q.item))?;
         b.queue.remove(0);
         keep(&b)?;
     }

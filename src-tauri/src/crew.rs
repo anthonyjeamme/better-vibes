@@ -64,6 +64,9 @@ pub struct Member {
     pub asked: bool,
     /// Le premier message, gardé jusqu'à ce qu'il soit parti.
     pub first: String,
+    /// Ce que l'humain en lit : ce qui est arrivé, sans les instructions.
+    #[serde(default)]
+    pub said: String,
     /// Les comptes rendus de ses sous-conversations, pas encore remis.
     pub mail: Vec<String>,
 }
@@ -222,6 +225,51 @@ pub fn first_prompt(instructions: &str, source: &str, item: &Value) -> String {
     )
 }
 
+/// Un champ facultatif d'un item, sur une ligne. Absent, vide ou d'une autre
+/// forme : rien.
+fn field(item: &Value, key: &str, max: usize) -> Option<String> {
+    item[key].as_str().map(|s| short(s, max)).filter(|s| !s.is_empty())
+}
+
+/// « Mention · Outils d'accueil ». Les mots viennent de la source, jamais d'ici :
+/// on ne sait pas ce qu'elle surveille.
+pub fn headline(item: &Value, fallback: &str) -> String {
+    let title = field(item, "title", 60).unwrap_or_else(|| fallback.into());
+    match field(item, "typeLabel", 30) {
+        Some(label) => format!("{label} · {title}"),
+        None => title,
+    }
+}
+
+/// Ce que l'humain lit en tête du fil : qui, quoi, où, l'extrait, le lien. Ce
+/// que la source ne dit pas ne laisse pas de trou.
+pub fn opening(item: &Value, fallback: &str) -> String {
+    let title = field(item, "title", 200).unwrap_or_else(|| fallback.into());
+    let (author, label) = (field(item, "author", 80), field(item, "typeLabel", 30));
+    let mut head = match (&author, field(item, "action", 80), &label) {
+        (Some(who), Some(did), _) => format!("{who} {did} « {title} »"),
+        (_, _, Some(label)) => format!("{label} : « {title} »"),
+        _ => title,
+    };
+    if let Some(place) = field(item, "place", 80) {
+        head += &format!(" ({place})");
+    }
+    if let Some(who) = author.filter(|who| !head.starts_with(who.as_str())) {
+        head += &format!(" — {who}");
+    }
+    let mut parts = vec![head];
+    if let Some(text) = ["excerpt", "summary"].iter().find_map(|k| item[*k].as_str().map(str::trim).filter(|s| !s.is_empty())) {
+        let clean: String = text.chars().filter(|c| *c == '\n' || !c.is_control()).take(600).collect();
+        parts.push(format!("« {} »", clean.trim_end()));
+    }
+    if let Some(url) = item["url"].as_str().filter(|u| {
+        u.len() <= 2000 && !u.contains(char::is_whitespace) && (u.starts_with("https://") || u.starts_with("http://"))
+    }) {
+        parts.push(url.into());
+    }
+    parts.join("\n\n")
+}
+
 /// Inscrit le fil. Rien ne part encore : `tick` l'ouvre. Écrit d'abord, ouvert
 /// ensuite — une coupure entre les deux ne perd rien.
 pub fn enlist(
@@ -229,14 +277,14 @@ pub fn enlist(
     project: &str,
     conversation: &str,
     w: &crate::agentfile::Whole,
-    title: &str,
+    item: &Value,
     first: String,
 ) -> Result<(), String> {
     let m = Member {
         project: project.into(),
         agent: w.card.id.clone(),
         name: w.card.name.clone(),
-        title: title.into(),
+        title: headline(item, &w.card.name),
         model: w.card.model.clone(),
         tools: w.card.tools.clone(),
         servers: w.servers.clone(),
@@ -247,6 +295,7 @@ pub fn enlist(
         not_before: 0,
         asked: false,
         first,
+        said: opening(item, &w.card.name),
         mail: vec![],
     };
     // Déjà inscrit : une coupure juste après l'inscription, on ne recommence pas.
@@ -316,6 +365,7 @@ fn child_of(
         not_before: 0,
         asked: false,
         first: format!("L'agent « {} » te confie ce travail. Ton dernier message lui sera remis tel quel.\n\n{brief}", boss.name),
+        said: String::new(),
         mail: vec![],
         ..boss.clone()
     })
@@ -468,7 +518,7 @@ fn show(app: &AppHandle, m: &Member, id: &str, action: &str, text: &str) -> Resu
     crate::process::act(
         app,
         &m.project,
-        json!({ "action": action, "conversation": id, "title": m.title, "model": m.model, "text": text, "by": m.name }),
+        json!({ "action": action, "conversation": id, "title": m.title, "model": m.model, "text": text, "said": m.said, "by": m.name }),
     )
     .map(|_| ())
 }
@@ -557,7 +607,7 @@ mod tests {
             project: "p".into(), agent: "x".into(), name: "X".into(), title: "T".into(), model: String::new(),
             tools: vec!["Read".into(), "mcp__v3".into(), "mcp__better-vibes__services_list".into()],
             servers: vec![], parent: parent.map(Into::into), state: State::Running, cuts: 0, started: 0,
-            not_before: 0, asked: false, first: String::new(), mail: vec![],
+            not_before: 0, asked: false, first: String::new(), said: String::new(), mail: vec![],
         }
     }
 
@@ -592,6 +642,38 @@ mod tests {
         assert!(!inside(&root, &base.join("secret.txt").to_string_lossy()));
         assert!(!inside(&root, &base.join("projet-bis/x").to_string_lossy()));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Chaque source dit ce qu'elle sait : rien n'est supposé du reste.
+    #[test]
+    fn ce_qui_est_arrive_se_lit() {
+        let full = json!({
+            "title": "Outils\nd'accueil", "typeLabel": "Mention", "author": "Boris", "action": "a mentionné l'agent dans",
+            "place": "Produit", "excerpt": "Peut-on trier ?\nMerci", "summary": "brut", "url": "https://exemple.fr/t?task=1",
+        });
+        assert_eq!(headline(&full, "X"), "Mention · Outils d'accueil");
+        assert_eq!(
+            opening(&full, "X"),
+            "Boris a mentionné l'agent dans « Outils d'accueil » (Produit)\n\n« Peut-on trier ?\nMerci »\n\nhttps://exemple.fr/t?task=1"
+        );
+        // Une panne n'a pas d'auteur ; un mail n'a pas forcément de verbe.
+        let alert = json!({ "title": "API", "typeLabel": "Panne", "place": "Production", "action": "a cassé" });
+        assert_eq!(opening(&alert, "X"), "Panne : « API » (Production)");
+        let mail = json!({ "title": "Devis", "typeLabel": "Mail", "author": "Anna", "place": "contact@" });
+        assert_eq!(opening(&mail, "X"), "Mail : « Devis » (contact@) — Anna");
+        // Une source d'avant ces champs, et des champs d'une autre forme.
+        let old = json!({ "title": "Livrer", "summary": "brut", "url": "", "author": null, "place": 3 });
+        assert_eq!((headline(&old, "X"), opening(&old, "X")), ("Livrer".into(), "Livrer\n\n« brut »".into()));
+        let odd = json!({ "url": "javascript:alert(1)", "excerpt": " " });
+        assert_eq!((headline(&odd, "X"), opening(&odd, "X")), ("X".into(), "X".into()));
+    }
+
+    /// Le registre d'une version d'avant ne doit pas devenir illisible.
+    #[test]
+    fn un_ancien_registre_se_lit() {
+        let mut old = serde_json::to_value(m(None)).unwrap();
+        old.as_object_mut().unwrap().remove("said");
+        assert!(serde_json::from_value::<Member>(old).unwrap().said.is_empty());
     }
 
     #[test]

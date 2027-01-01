@@ -1,5 +1,4 @@
-Nouveau : les agents autonomes. Tu décris à Claude ce qu'un agent doit faire, il écrit sa fiche, et tu la valides. Dès qu'il y a du nouveau dans une source surveillée, l'agent ouvre une conversation, visible comme les autres.
-Un agent n'a que les outils de sa fiche et ne sort pas du projet. Si sa fiche change, il s'arrête jusqu'à ce que tu la valides de nouveau.
-Les clés des sources se saisissent dans les réglages du projet. Elles restent sur ton ordinateur et ne se réaffichent jamais.
-Sous Windows, quand Better Vibes reste actif en arrière-plan, il se relance tout seul s'il s'arrête, et un agent coupé en plein travail reprend.
-Les questions d'un agent gardent leurs retours à la ligne.
+Les conversations des agents autonomes disent ce qui est arrivé. Leur titre donne le type et le sujet, par exemple « Mention · Outils d'accueil ». Leur premier message dit qui a demandé, où, avec un extrait et le lien.
+Chaque source choisit ses mots, et ce qu'elle ne dit pas ne s'affiche pas. Ce message est signé de l'agent, plus de ton nom.
+Les adresses web écrites dans un message sont cliquables, au PC comme au téléphone.
+En grille, les fichiers ouverts et les agents autonomes ne posent plus de carte. Un indicateur dans la barre de titre montre les agents ; une carte apparaît seulement quand l'un d'eux attend ta réponse.

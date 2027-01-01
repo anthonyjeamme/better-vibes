@@ -38,6 +38,7 @@ import {
   useThread,
   type Data,
 } from "./data";
+import { splitLinks } from "./links";
 import Markdown from "./Markdown";
 import Shots from "./Shots";
 import Consent, { isConsent } from "./Consent";
@@ -830,7 +831,17 @@ function ThreadBody({ data, conv }: { data: Data; conv: Conversation }) {
       {shown.map((m, i) =>
         m.k === "user" ? (
           <div key={i} className={m.steering ? "msg user steering" : "msg user"}>
-            <div className="bubble">{m.t}</div>
+            <div className="bubble">
+              {splitLinks(m.t).map((p, j) =>
+                p.href ? (
+                  <a key={j} href={p.href} target="_blank" rel="noreferrer">
+                    {p.text}
+                  </a>
+                ) : (
+                  p.text
+                )
+              )}
+            </div>
             {(m.phone || m.voice || m.steering || m.by) && (
               <div className="msg-meta">
                 {m.by && <span className="via">{m.by}</span>}
