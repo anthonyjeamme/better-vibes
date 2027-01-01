@@ -109,12 +109,25 @@ const member = (state, asked = false) => ({
     const keep = page.getByText("Qu'il demande");
     if (await until(async () => (await keep.count()) > 0, 3000)) await keep.first().click();
 
+    // L'écran au repos, souris à l'écart : après les fichiers, il doit être le même.
+    const rest = async () => {
+      await page.mouse.move(2, 400);
+      await sleep(600);
+      return page.screenshot();
+    };
+    await sleep(3000);
+    const before = await rest();
     for (const f of ["alpha.md", "beta.md", "gamma.md"]) {
       await page.locator('[class*="FileTree"]').getByText(f, { exact: true }).click();
       check(`${f} s'ouvre`, await until(async () => (await page.getByRole("dialog").getByText("Un fichier du projet.").locator("visible=true").count()) > 0, 8000));
+      check("… sans icône à côté de son nom", (await page.getByRole("dialog").locator('[class*="sheetHead"] svg.lucide-file-text').count()) === 0);
+      if (f === "gamma.md") await shot("fichier-ouvert");
       await page.keyboard.press("Escape");
       await sleep(400);
     }
+    const after = await rest();
+    fs.writeFileSync(path.join(SHOTS, "fichier-ferme.png"), after);
+    check("refermés, l'écran est le même qu'avant, au pixel près", before.equals(after));
     // Deux mentions : ce que `crew.ts` fait pour chacune.
     for (const a of AGENTS) {
       await invoke(page, "conversation_create", { projectId: PID, id: a, title: "Messagerie", after: null, pane: null, pending: false });

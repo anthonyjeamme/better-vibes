@@ -668,9 +668,12 @@ export default function ConvGrid({
         <section {...cn("sheet")} role="dialog" aria-modal="true">
           {current && (
             <header {...cn("sheetHead")}>
-              <span {...cn("lead")}>
-                <KindIcon tile={current} hex={hexOf(current.color)} />
-              </span>
+              {/* Un fichier : son nom suffit, pas d'icône. */}
+              {current.kind !== "doc" && (
+                <span {...cn("lead")}>
+                  <KindIcon tile={current} hex={hexOf(current.color)} />
+                </span>
+              )}
               <span {...cn("sheetTitle")}>
                 {current.pending
                   ? t("conversation.fresh")
